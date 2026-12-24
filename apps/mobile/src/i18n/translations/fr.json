@@ -3155,6 +3155,7 @@
   "12be08143e973c23": "Désactivé",
   "e057f123111a678b": [["count", "plural", { "one": ["Toutes les ", ["count"], " minutes"], "other": ["Toutes les ", ["count"], " minutes"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["Toutes les ", ["count"], " secondes"], "other": ["Toutes les ", ["count"], " secondes"] }]],
+  "bed764f3d7060bcc": "Avant expiration du cache",
   "a4656c0da1840e7b": [["names"], " nécessite ", ["providerName"], " ", ["version"], " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ", ["latestVersion"], ". Passe au cask claude-code@latest : ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7700,7 +7701,7 @@
   "9211ab7bfcd695a8": "Votre connexion et l’historique des fils sont conservés.",
   "9b4d683af9160610": "Sensible",
   "7328ef5a5167c6e2": "Avancé",
-  "3da1d993be0e661e": "Seuls les fils Claude de plus de 200 000 tokens sont compactés.",
+  "aea94a1a157cbbe3": "Seuls les fils Claude de plus de 200 000 tokens sont compactés. « Avant expiration du cache » est en bêta.",
   "488894c9b68517b1": "Mises à jour automatiques",
   "0636e5ba7d87a000": "Quand aucun agent ne travaille",
   "47df001126c2c3d8": "Vérifications d’état",

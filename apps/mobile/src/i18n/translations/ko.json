@@ -3144,6 +3144,7 @@
   "12be08143e973c23": "끔",
   "e057f123111a678b": [["count", "plural", { "one": [["count"], "분마다"], "other": [["count"], "분마다"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": [["count"], "초마다"], "other": [["count"], "초마다"] }]],
+  "bed764f3d7060bcc": "캐시 만료 전",
   "a4656c0da1840e7b": [["names"], "을(를) 사용하려면 ", ["providerName"], " ", ["version"], " 이상이 필요하지만 Homebrew claude-code cask에는 ", ["latestVersion"], "까지만 있습니다. claude-code@latest cask로 전환하세요: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -6960,7 +6961,7 @@
   "9211ab7bfcd695a8": "로그인과 스레드 기록은 유지됩니다.",
   "9b4d683af9160610": "민감",
   "7328ef5a5167c6e2": "고급",
-  "3da1d993be0e661e": "200,000 토큰을 넘는 Claude 스레드가 압축됩니다.",
+  "aea94a1a157cbbe3": "200,000 토큰을 넘는 Claude 스레드가 압축됩니다. ‘캐시 만료 전’은(는) 베타입니다.",
   "488894c9b68517b1": "자동 업데이트",
   "0636e5ba7d87a000": "에이전트가 작업하지 않을 때",
   "47df001126c2c3d8": "상태 확인",

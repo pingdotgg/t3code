@@ -3994,6 +3994,7 @@
   "12be08143e973c23": "Av",
   "e057f123111a678b": [["count", "plural", { "one": ["Varje minut"], "other": ["Var ", ["count"], ":e minut"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["Varje sekund"], "other": ["Var ", ["count"], ":e sekund"] }]],
+  "bed764f3d7060bcc": "Innan cachen går ut",
   "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
   "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
   "5d381e48fec89417": "Kunde inte kontrollera den här miljöns npm-register. Kontrollera anslutningen och registerinställningarna.",

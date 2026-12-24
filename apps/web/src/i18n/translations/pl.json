@@ -4734,6 +4734,7 @@
   "12be08143e973c23": "Wyłączone",
   "e057f123111a678b": [["count", "plural", { "few": ["Co ", ["count"], " minuty"], "many": ["Co ", ["count"], " minut"], "one": ["Co ", ["count"], " minutę"], "other": ["Co ", ["count"], " minuty"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "few": ["Co ", ["count"], " sekundy"], "many": ["Co ", ["count"], " sekund"], "one": ["Co ", ["count"], " sekundę"], "other": ["Co ", ["count"], " sekundy"] }]],
+  "bed764f3d7060bcc": "Przed wygaśnięciem cache",
   "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",
   "14cba9a2080ebbc9": "Ten serwer nie obsługuje sprawdzania rejestru. Zaktualizuj go przed przełączeniem torów.",
   "5d381e48fec89417": "Nie udało się sprawdzić rejestru npm tego środowiska. Sprawdź połączenie i ustawienia rejestru.",

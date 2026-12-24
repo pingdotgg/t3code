@@ -56,7 +56,9 @@ export function ScopedSettingChoice<
   const shown = pending?.value ?? state.value;
   const text =
     shown === null ? m(msg({ context: "values differ across targets" })`Mixed`) : props.text(shown);
-  const note = pending?.busy === true ? m(msg("Saving…")) : state.note;
+  // Under the title: beside it, a label and its value don't both fit on a small phone.
+  const line =
+    pending?.busy === true ? m(msg("Saving…")) : [text, state.note].filter(Boolean).join(" · ");
   const disabled = state.disabled || pending?.busy === true;
   const pick = (id: string) => {
     const value = props.options.find((option) => String(option) === id);
@@ -67,9 +69,8 @@ export function ScopedSettingChoice<
   return (
     <MatrixListRow
       title={props.label}
-      note={note === null ? null : { tone: "muted", text: note }}
+      note={{ tone: "muted", text: line }}
       oneLine
-      value={text}
       disabled={disabled}
       {...(disabled
         ? {}

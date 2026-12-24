@@ -4236,6 +4236,7 @@
   "12be08143e973c23": "Desactivado",
   "e057f123111a678b": [["count", "plural", { "one": ["Cada ", ["count"], " minuto"], "other": ["Cada ", ["count"], " minutos"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["Cada ", ["count"], " segundo"], "other": ["Cada ", ["count"], " segundos"] }]],
+  "bed764f3d7060bcc": "Antes de caducar la caché",
   "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
   "14cba9a2080ebbc9": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
   "5d381e48fec89417": "No se pudo comprobar el registro npm de este entorno. Revisa la conexión y los ajustes del registro.",

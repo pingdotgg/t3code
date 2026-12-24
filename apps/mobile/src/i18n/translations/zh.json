@@ -3136,6 +3136,7 @@
   "12be08143e973c23": "关闭",
   "e057f123111a678b": [["count", "plural", { "one": ["每 ", ["count"], " 分钟"], "other": ["每 ", ["count"], " 分钟"] }]],
   "f0dc72d44eabad5a": [["count", "plural", { "one": ["每 ", ["count"], " 秒"], "other": ["每 ", ["count"], " 秒"] }]],
+  "bed764f3d7060bcc": "缓存过期前",
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -6739,7 +6740,7 @@
   "9211ab7bfcd695a8": "你的登录信息和会话历史会保留。",
   "9b4d683af9160610": "敏感",
   "7328ef5a5167c6e2": "高级",
-  "3da1d993be0e661e": "仅压缩超过 200,000 个 token 的 Claude 线程。",
+  "aea94a1a157cbbe3": "仅压缩超过 200,000 个 token 的 Claude 线程。“缓存过期前”为测试版。",
   "488894c9b68517b1": "自动更新",
   "0636e5ba7d87a000": "在没有智能体工作时",
   "47df001126c2c3d8": "状态检查",
