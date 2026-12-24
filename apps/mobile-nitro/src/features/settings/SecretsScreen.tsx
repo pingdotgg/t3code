@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   environmentFormChoice,
   environmentFormFixedNote,
@@ -213,6 +214,7 @@ export function SecretProviderScreen() {
     if (outcome.failed.length === 0 && waiting.length === 0) leave();
   };
 
+  const symbolOf = useEnvironmentSymbol();
   const removable =
     row === null
       ? []
@@ -311,6 +313,7 @@ export function SecretProviderScreen() {
               <ChoiceRow
                 key={environmentId}
                 title={label}
+                icon={symbolOf(environmentId)}
                 {...(saved
                   ? {
                       description: m(msg({ context: "an environment a form was saved on" })`Saved`),
@@ -351,6 +354,7 @@ export function SecretProviderScreen() {
                     ...removable.map(({ environmentId, label }) => ({
                       id: environmentId as string,
                       title: label,
+                      systemImage: symbolOf(environmentId),
                       group: "",
                       on: false,
                     })),

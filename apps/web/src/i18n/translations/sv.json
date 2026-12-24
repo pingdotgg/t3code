@@ -13001,5 +13001,18 @@
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
   "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
-  "deb41defe99b5896": "Anslut alla datorer med det här projektet för att ändra detta."
+  "deb41defe99b5896": "Anslut alla datorer med det här projektet för att ändra detta.",
+  "a23cffd25d5f1c06": "Ange en giltig API-nyckel.",
+  "26104f1d82a0f696": "Uppdatera miljön först",
+  "01bce06d802355bf": "Kräver en API-nyckel",
+  "25a2f85e4f05ab5c": "En administratör måste lägga till en nyckel",
+  "9ded865817e608cb": "Tryck för att byta nyckel",
+  "820c3ac983ea2d1f": "API-nyckeln sparades",
+  "dd2d80a21f7be086": ["Använda ", ["provider"], " för diktering?"],
+  "e5f06e14a8030fcd": [["disclosure"], " Välj Den här enheten för att sluta dela."],
+  "357ace21164fa023": ["Använd ", ["provider"]],
+  "aff155d2426f4a2d": ["Ta bort ", ["provider"], "-nyckeln från ", ["environment"], "?"],
+  "bcf89eb816869618": "Alla som använder den för diktering eller uppläsning förlorar åtkomsten.",
+  "ecfde332cd778baf": "Ta bort nyckel",
+  "2d9d3ae9615d03f3": ["Återkalla alla andra klienter på ", ["count"], " miljöer?"]
 }

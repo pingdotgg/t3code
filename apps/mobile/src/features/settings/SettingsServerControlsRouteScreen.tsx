@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -204,6 +205,7 @@ export function SettingsEnvironmentMaintenanceRouteScreen() {
 function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const gt = useGT();
   const m = useMessages();
+  const symbolOf = useEnvironmentSymbol();
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -724,7 +726,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}
-                        icon="server.rack"
+                        icon={symbolOf(target.environmentId)}
                         label={target.label}
                         onPress={() =>
                           navigation.navigate("SettingsEnvironmentDetail", {

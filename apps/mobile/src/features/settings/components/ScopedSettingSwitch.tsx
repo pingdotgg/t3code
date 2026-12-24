@@ -28,18 +28,9 @@ export function ScopedSettingSwitch<Environment extends MatrixEnvironment>(props
   const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
     null,
   );
-  const reported = scopedSwitch(props.targets, m);
+  const state = scopedSwitch(props.targets, m);
   // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && reported.writes(pending.on).length === 0)
-    setPending(null);
-  // The whole row shows the new value from the tap on, so nothing in it changes a second time.
-  const state =
-    pending === null
-      ? reported
-      : scopedSwitch(
-          props.targets.map((target) => ({ ...target, on: pending.on })),
-          m,
-        );
+  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
   const save = async (environments: ReadonlyArray<Environment>, on: boolean) => {
     setPending({ on, busy: true });
     const outcome = await writeToEnvironments(environments, (environment) =>
@@ -63,7 +54,7 @@ export function ScopedSettingSwitch<Environment extends MatrixEnvironment>(props
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       label={props.label}
       {...(props.description === undefined ? {} : { description: props.description })}
-      state={state}
+      state={pending === null ? state : { ...state, value: pending.on, mixed: false, note: null }}
       saving={pending?.busy === true}
       onChange={(on) => void save(state.writes(on), on)}
     />

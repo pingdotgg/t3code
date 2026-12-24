@@ -16,6 +16,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
+  type SpeechAcceleration,
   type SpeechModelUnloadTimeout,
 } from "@t3tools/contracts/speech";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -27,6 +28,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import { usePickedValues } from "../../lib/usePickedValues.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -208,28 +210,29 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
     AsyncResult.getOrElse(useAtomValue(voiceModelsAtom(props.environmentId)), () => null)?.models ??
     [];
   const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const [busy, setBusy] = useState<VoiceEnginePatch | "unload" | null>(null);
+  // A save doesn't grey the rows: they show the pick at once.
+  const { shown: engine, pick } = usePickedValues(status?.supported ? status : null);
+  const [saves, setSaves] = useState(0);
+  const [unloading, setUnloading] = useState(false);
   const disabled =
     !canManage ||
-    busy !== null ||
     models.some((model) => model.state === "downloading" || model.state === "verifying");
   const loadState = status?.supported ? status.modelLoadState : undefined;
 
   // The environment changes model memory on its own (idle unload, dictation), so poll while
   // shown, one request at a time: refreshing cancels a pending one.
   useEffect(() => {
-    if (loadState === undefined || disabled || !focused || statusResult.waiting) return;
+    if (loadState === undefined || disabled || saves > 0 || !focused || statusResult.waiting)
+      return;
     const timer = setTimeout(refreshStatus, 1_000);
     return () => clearTimeout(timer);
-  }, [loadState, disabled, focused, statusResult.waiting, refreshStatus]);
+  }, [loadState, disabled, saves, focused, statusResult.waiting, refreshStatus]);
 
-  if (connection === null || !status?.supported) return null;
-  const engine = busy === null || busy === "unload" ? status : { ...status, ...busy };
+  if (connection === null || engine === null) return null;
   const hardware = speechHardware(engine, m);
 
   const run = async (change: VoiceEnginePatch | "unload", failure: string) => {
-    if (disabled) return;
-    setBusy(change);
+    setSaves((count) => count + 1);
     const result =
       change === "unload"
         ? await runAtomCommand(appAtomRegistry, unloadVoiceModel, connection)
@@ -237,7 +240,7 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
             prepared: connection,
             ...change,
           });
-    setBusy(null);
+    setSaves((count) => count - 1);
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
       alert(
@@ -246,6 +249,7 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
       );
     }
     refreshStatus();
+    return result._tag === "Success";
   };
 
   return (
@@ -268,9 +272,12 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
         selected={engine.acceleration}
         disabled={disabled}
         choices={hardware.choices.map(({ value, label }) => ({ id: value, title: label }))}
-        onSelect={(acceleration) =>
-          void run({ acceleration }, m(msg("Could not change transcription hardware")))
-        }
+        onSelect={(id) => {
+          const acceleration = id as SpeechAcceleration;
+          void pick({ acceleration }, () =>
+            run({ acceleration }, m(msg("Could not change transcription hardware"))),
+          );
+        }}
       />
       <MenuRow
         label={m(msg("Unload model"))}
@@ -281,19 +288,24 @@ export function SpeechEngineSection(props: { readonly environmentId: Environment
           id: timeout,
           title: m(SPEECH_UNLOAD_LABELS[timeout]),
         }))}
-        onSelect={(timeout) =>
-          void run(
-            { modelUnloadTimeout: timeout as SpeechModelUnloadTimeout },
-            m(msg("Could not change when the model unloads")),
-          )
-        }
+        onSelect={(id) => {
+          const modelUnloadTimeout = id as SpeechModelUnloadTimeout;
+          void pick({ modelUnloadTimeout }, () =>
+            run({ modelUnloadTimeout }, m(msg("Could not change when the model unloads"))),
+          );
+        }}
       />
       {loadState === undefined ? null : (
         <ActionRow
           title={m(msg("Unload now"))}
-          busy={busy === "unload"}
+          busy={unloading}
           disabled={disabled || loadState !== "loaded"}
-          onPress={() => void run("unload", m(msg("Could not unload the model")))}
+          onPress={() => {
+            setUnloading(true);
+            void run("unload", m(msg("Could not unload the model"))).finally(() =>
+              setUnloading(false),
+            );
+          }}
         />
       )}
     </GroupedSection>

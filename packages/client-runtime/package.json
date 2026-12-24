@@ -350,7 +350,10 @@
     "./issue-tracker-hosts": "./src/issueTrackerHosts.ts",
     "./state/thread-notices": "./src/state/threadNotices.ts",
     "./state/thread-title": "./src/state/threadTitle.ts",
-    "./created-pairing-links": "./src/createdPairingLinks.ts"
+    "./created-pairing-links": "./src/createdPairingLinks.ts",
+    "./machine-symbols": "./src/machineSymbols.ts",
+    "./picked-values": "./src/pickedValues.ts",
+    "./speech-key-form": "./src/speechKeyForm.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

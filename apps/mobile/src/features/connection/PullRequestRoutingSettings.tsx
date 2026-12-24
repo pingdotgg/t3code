@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useAtomValue } from "@effect/atom-react";
 import {
   pullRequestRoutingConnectionKey,
@@ -24,6 +25,7 @@ export function PullRequestRoutingSettings() {
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
   const [saving, setSaving] = useState(false);
+  const symbolOf = useEnvironmentSymbol();
   if (catalog.entries.size < 2) return null;
 
   return (
@@ -41,6 +43,7 @@ export function PullRequestRoutingSettings() {
           return (
             <SettingsSelectRow
               key={environmentId}
+              icon={symbolOf(environmentId)}
               label={label}
               value={m(
                 PULL_REQUEST_ROUTING_OPTIONS.find(({ value }) => value === selected)?.label ?? "",

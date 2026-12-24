@@ -1,3 +1,4 @@
+import { useSaving } from "../../lib/useSaving";
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -211,11 +212,10 @@ function useServerBeta(
 ) {
   const m = useMessages();
   const { selectedTargets } = useSettingsEnvironmentFilter();
-  const reported = selectedTargets.filter(
+  const offering = useWithPendingSettings(selectedTargets).filter(
     (target) =>
       capability === undefined || target.serverConfig.environment.capabilities[capability] === true,
   );
-  const offering = useWithPendingSettings(reported);
   const scope = settingsFilterScope(offering, null);
   const all = resolveScopedSettingsTargets(scope, offering);
   const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
@@ -225,9 +225,8 @@ function useServerBeta(
     targets: availability.targets,
     note: availability.note,
     disabled: availability.disabled,
-    saving: offering.some((target, index) => target !== reported[index]),
     write: (patch: ServerSettingsPatch) =>
-      void save(
+      save(
         all.map((target) => target.environment),
         (current) =>
           planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteSettingsNow }, m),
@@ -248,8 +247,9 @@ function ServerBetaSection(props: {
   readonly children?: ReactNode;
 }) {
   const { setting, confirmOn } = props;
+  const { saving, track } = useSaving();
   const m = useMessages();
-  const { targets, note, disabled, saving, write } = useServerBeta([setting], props.capability);
+  const { targets, note, disabled, write } = useServerBeta([setting], props.capability);
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
   const denied = value === true ? undefined : props.deniedOn;
@@ -262,7 +262,7 @@ function ServerBetaSection(props: {
     m,
   );
   const change = (next: boolean) => {
-    const apply = () => write({ [setting]: next });
+    const apply = () => track(write({ [setting]: next }));
     if (!next || confirmOn === undefined) return apply();
     void Dialog.confirm({
       ...confirmOn(

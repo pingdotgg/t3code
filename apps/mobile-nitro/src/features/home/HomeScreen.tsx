@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -198,7 +199,6 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
-  ENVIRONMENT_MACHINE_SYMBOLS,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -763,9 +763,7 @@ function ChatsContent() {
             value: environment.environmentId,
             label: environment.environmentLabel,
             systemImage:
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                machineByEnvironmentId.get(environment.environmentId) ?? "server"
-              ],
+              MACHINE_SYMBOLS[machineByEnvironmentId.get(environment.environmentId) ?? "server"],
           })),
         ],
         environmentFilter,

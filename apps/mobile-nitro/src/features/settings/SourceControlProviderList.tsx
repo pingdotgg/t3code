@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   environmentWriteFailure,
@@ -31,7 +32,6 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { Mark } from "./SourceControlScreens.tsx";
 import { saveEnvironmentSettings } from "./settingsWriter.ts";
 
@@ -146,21 +146,14 @@ function OfferSwitch(props: {
   const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
     null,
   );
-  const targets = sourceControlOfferTargets(kind, environments, (id) =>
-    readEnvironmentScope(id, AuthSettingsWriteScope),
+  const state = scopedSwitch(
+    sourceControlOfferTargets(kind, environments, (id) =>
+      readEnvironmentScope(id, AuthSettingsWriteScope),
+    ),
+    m,
   );
-  const reported = scopedSwitch(targets, m);
   // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && reported.writes(pending.on).length === 0)
-    setPending(null);
-  // The whole row shows the new value from the tap on, so nothing in it changes a second time.
-  const state =
-    pending === null
-      ? reported
-      : scopedSwitch(
-          targets.map((target) => ({ ...target, on: pending.on })),
-          m,
-        );
+  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
   const save = async (to: ReadonlyArray<SourceControlEnvironment>, on: boolean) => {
     setPending({ on, busy: true });
     const outcome = await writeToEnvironments(to, ({ environmentId }) =>
@@ -185,7 +178,7 @@ function OfferSwitch(props: {
       icon="folder.badge.plus"
       title={m(msg("Offer for projects"))}
       description={m(msg("When you add or publish one"))}
-      state={state}
+      state={pending === null ? state : { ...state, value: pending.on, mixed: false, note: null }}
       saving={pending?.busy === true}
       onChange={(on) => void save(state.writes(on), on)}
     />

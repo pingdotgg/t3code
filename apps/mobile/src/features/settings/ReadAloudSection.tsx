@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
@@ -25,6 +26,8 @@ import {
   removeSpeechSynthesisModel,
   speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -38,13 +41,14 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { CatalogPicker } from "./CatalogPicker";
-import { SpeechKeySheet, type SpeechKeyTarget } from "./SpeechKeyForm";
+import { type SpeechKeyFormTarget, SpeechKeySheet } from "./SpeechKeyForm";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
 export function ReadAloudSection() {
   const gt = useGT();
+  const symbolOf = useEnvironmentSymbol();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
@@ -88,7 +92,7 @@ export function ReadAloudSection() {
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [error, setError] = useState("");
   // Kept as it was opened, so a dropped connection doesn't take the form and its text with it.
-  const [editingKey, setEditingKey] = useState<SpeechKeyTarget | null>(null);
+  const [editingKey, setEditingKey] = useState<SpeechKeyFormTarget | null>(null);
   const installSourceVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
@@ -468,7 +472,15 @@ export function ReadAloudSection() {
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
+                        icon={symbolOf(environment.environmentId)}
                         label={environment.label}
+                        leading={
+                          <EnvironmentMachineSymbol
+                            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                            size={20}
+                            tintColorClassName="accent-icon"
+                          />
+                        }
                         selected={
                           settings.provider === "local" &&
                           settings.environmentId === environment.environmentId
@@ -490,6 +502,13 @@ export function ReadAloudSection() {
                   <ListSection
                     key={environment.environmentId}
                     title={gt`Cloud via ${{ environment: environment.label }}`}
+                    titleIcon={
+                      <EnvironmentMachineSymbol
+                        kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                        size={16}
+                        tintColorClassName="accent-icon-muted"
+                      />
+                    }
                   >
                     {CloudSpeechSynthesisProvider.literals.map((provider) => (
                       <ListChoiceRow

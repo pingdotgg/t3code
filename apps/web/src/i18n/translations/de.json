@@ -13515,5 +13515,18 @@
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
   "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
-  "deb41defe99b5896": "Verbinde jeden Rechner mit diesem Projekt, um das zu ändern."
+  "deb41defe99b5896": "Verbinde jeden Rechner mit diesem Projekt, um das zu ändern.",
+  "a23cffd25d5f1c06": "Gib einen gültigen API-Schlüssel ein.",
+  "26104f1d82a0f696": "Aktualisiere zuerst die Umgebung",
+  "01bce06d802355bf": "Braucht einen API-Schlüssel",
+  "25a2f85e4f05ab5c": "Ein Admin muss einen Schlüssel hinzufügen",
+  "9ded865817e608cb": "Tippen, um den Schlüssel zu ändern",
+  "820c3ac983ea2d1f": "API-Schlüssel gespeichert",
+  "dd2d80a21f7be086": [["provider"], " zum Diktieren verwenden?"],
+  "e5f06e14a8030fcd": [["disclosure"], " Wähle „Dieses Gerät“, um das Teilen zu beenden."],
+  "357ace21164fa023": [["provider"], " verwenden"],
+  "aff155d2426f4a2d": ["Den ", ["provider"], "-Schlüssel von ", ["environment"], " entfernen?"],
+  "bcf89eb816869618": "Alle, die ihn für Diktat oder Vorlesen nutzen, verlieren den Zugriff.",
+  "ecfde332cd778baf": "Schlüssel entfernen",
+  "2d9d3ae9615d03f3": ["Alle anderen Clients auf ", ["count"], " Umgebungen widerrufen?"]
 }

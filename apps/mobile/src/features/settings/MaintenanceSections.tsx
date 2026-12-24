@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useAtomValue } from "@effect/atom-react";
 import {
   BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS,
@@ -288,9 +289,10 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     }),
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
+  const symbolOf = useEnvironmentSymbol();
   return (
     <ListRow
-      icon="server.rack"
+      icon={symbolOf(environment.environmentId)}
       label={environment.label}
       detail={
         AsyncResult.isFailure(query)

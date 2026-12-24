@@ -30,7 +30,10 @@ import { useState } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import {
+  EnvironmentMachineSymbol,
+  useEnvironmentSymbol,
+} from "../../components/EnvironmentMachineSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -210,6 +213,7 @@ function SecretProviderSheet(props: {
     setChoice(settleFormSave(choice, draft, targets.reached, outcome, sameSecretProviderDraft));
   };
 
+  const symbolOf = useEnvironmentSymbol();
   const removable =
     row === null
       ? []
@@ -364,6 +368,7 @@ function SecretProviderSheet(props: {
                   ...removable.map(({ environmentId, label }) => ({
                     id: environmentId,
                     title: label,
+                    image: symbolOf(environmentId),
                     attributes: { destructive: true },
                   })),
                 ]}

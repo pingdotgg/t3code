@@ -9734,5 +9734,11 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "ea03bc97c8d79db7": "To środowisko nie ma adresu do udostępnienia. Wpisz kod na drugim urządzeniu.",
+  "5aaec0f11f4c790a": "Każdy, kto go ma, może połączyć się raz. Widoczny tylko tutaj.",
+  "13b435db5895907a": "To środowisko nie ma adresu do udostępnienia. Wpisz kod na drugim urządzeniu.",
+  "2d9d3ae9615d03f3": ["Unieważnić wszystkich innych klientów w środowiskach (", ["count"], ")?"],
+  "4d30492b2a57572e": "Przeniesiono na mniej obciążony komputer",
+  "87acec7c6a16d463": "Projekt jeszcze się tam ładuje. Wyślij ponownie, aby tam zacząć."
 }

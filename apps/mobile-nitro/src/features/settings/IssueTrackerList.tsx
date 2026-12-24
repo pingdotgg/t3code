@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type IssueTrackerCell,
@@ -28,7 +29,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { IssueTrackerCredentialForm, Mark } from "./SourceControlScreens.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;

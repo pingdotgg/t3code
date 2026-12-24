@@ -14065,5 +14065,18 @@
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
   "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
-  "deb41defe99b5896": "Połącz każdą maszynę z tym projektem, aby to zmienić."
+  "deb41defe99b5896": "Połącz każdą maszynę z tym projektem, aby to zmienić.",
+  "a23cffd25d5f1c06": "Wprowadź prawidłowy klucz API.",
+  "26104f1d82a0f696": "Najpierw zaktualizuj środowisko",
+  "01bce06d802355bf": "Wymaga klucza API",
+  "25a2f85e4f05ab5c": "Administrator musi dodać klucz",
+  "9ded865817e608cb": "Dotknij, aby zmienić klucz",
+  "820c3ac983ea2d1f": "Klucz API zapisany",
+  "dd2d80a21f7be086": ["Używać ", ["provider"], " do dyktowania?"],
+  "e5f06e14a8030fcd": [["disclosure"], " Wybierz To urządzenie, aby zakończyć udostępnianie."],
+  "357ace21164fa023": ["Użyj ", ["provider"]],
+  "aff155d2426f4a2d": ["Usunąć klucz ", ["provider"], " z ", ["environment"], "?"],
+  "bcf89eb816869618": "Osoby używające go do dyktowania lub czytania stracą dostęp.",
+  "ecfde332cd778baf": "Usuń klucz",
+  "2d9d3ae9615d03f3": ["Unieważnić wszystkich innych klientów w środowiskach (", ["count"], ")?"]
 }

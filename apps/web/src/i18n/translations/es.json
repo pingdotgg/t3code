@@ -13261,5 +13261,18 @@
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
   "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
-  "deb41defe99b5896": "Conecta todas las máquinas con este proyecto para cambiar esto."
+  "deb41defe99b5896": "Conecta todas las máquinas con este proyecto para cambiar esto.",
+  "a23cffd25d5f1c06": "Introduce una clave de API válida.",
+  "26104f1d82a0f696": "Actualiza antes el entorno",
+  "01bce06d802355bf": "Requiere una clave de API",
+  "25a2f85e4f05ab5c": "Un administrador debe añadir una clave",
+  "9ded865817e608cb": "Toca para cambiar la clave",
+  "820c3ac983ea2d1f": "Clave de API guardada",
+  "dd2d80a21f7be086": ["¿Usar ", ["provider"], " para el dictado?"],
+  "e5f06e14a8030fcd": [["disclosure"], " Selecciona Este dispositivo para dejar de compartir."],
+  "357ace21164fa023": ["Usar ", ["provider"]],
+  "aff155d2426f4a2d": ["¿Quitar la clave de ", ["provider"], " de ", ["environment"], "?"],
+  "bcf89eb816869618": "Quienes la usen para dictado o lectura en voz alta perderán el acceso.",
+  "ecfde332cd778baf": "Quitar clave",
+  "2d9d3ae9615d03f3": ["¿Revocar todos los demás clientes en ", ["count"], " entornos?"]
 }

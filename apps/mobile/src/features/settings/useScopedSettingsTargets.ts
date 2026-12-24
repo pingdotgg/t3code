@@ -45,8 +45,6 @@ export function useScopedSettingsTargets() {
     checkouts,
     scope,
     targets,
-    /** `targets` as the environments report them, without unfinished saves. */
-    savedTargets: resolveScopedSettingsTargets(scope, selectedTargets),
     writableEnvironments,
     canWrite,
     availability: (change: Parameters<typeof settingAvailability>[1]) =>

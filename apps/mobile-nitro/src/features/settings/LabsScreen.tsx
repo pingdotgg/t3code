@@ -1,3 +1,4 @@
+import { useSaving } from "../../lib/useSaving.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   deleteOldToolCallsConfirmation,
@@ -257,11 +258,10 @@ function useServerBeta(
   capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups",
 ) {
   const m = useMessages();
-  const reported = environments.filter(
+  const offering = useWithPendingSettings(environments).filter(
     (target) =>
       capability === undefined || target.serverConfig.environment.capabilities[capability] === true,
   );
-  const offering = useWithPendingSettings(reported);
   const scope = settingsFilterScope(offering, null);
   const all = resolveScopedSettingsTargets(scope, offering);
   const availability = settingAvailability(all, settings, canWriteSettingsNow, m);
@@ -269,9 +269,8 @@ function useServerBeta(
     targets: availability.targets,
     note: availability.note,
     disabled: availability.disabled,
-    saving: offering.some((target, index) => target !== reported[index]),
     write: (patch: ServerSettingsPatch) =>
-      void saveSettings(
+      saveSettings(
         all.map((target) => target.environment),
         (current) =>
           planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteSettingsNow }, m),
@@ -293,8 +292,9 @@ function ServerBetaSection(
   },
 ) {
   const { setting, confirmOn } = props;
+  const { saving, track } = useSaving();
   const m = useMessages();
-  const { targets, note, disabled, saving, write } = useServerBeta(
+  const { targets, note, disabled, write } = useServerBeta(
     props.environments,
     [setting],
     props.capability,
@@ -323,7 +323,7 @@ function ServerBetaSection(
       }))
     )
       return;
-    write({ [setting]: next });
+    track(write({ [setting]: next }));
   };
   return (
     <GroupedSection footer={note ?? denied ?? props.description}>

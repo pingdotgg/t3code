@@ -9055,5 +9055,11 @@
   "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
-  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
+  "ea03bc97c8d79db7": "Este ambiente não tem endereço para compartilhar. Digite o código no outro dispositivo.",
+  "5aaec0f11f4c790a": "Quem o tiver pode se conectar uma vez. Mostrado só aqui.",
+  "13b435db5895907a": "Este ambiente não tem endereço para compartilhar. Digite o código no outro dispositivo.",
+  "2d9d3ae9615d03f3": ["Revogar todos os outros clientes em ", ["count"], " ambientes?"],
+  "4d30492b2a57572e": "Movido para uma máquina menos ocupada",
+  "87acec7c6a16d463": "O projeto ainda está carregando. Envie de novo para começar lá."
 }

@@ -8599,5 +8599,11 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "ea03bc97c8d79db7": "This environment has no address to share. Enter the code on the other device.",
+  "5aaec0f11f4c790a": "Anyone with it can connect, once. Shown only here.",
+  "13b435db5895907a": "This environment has no address to share. Enter the code on the other device.",
+  "2d9d3ae9615d03f3": ["Revoke all other clients on ", ["count"], " environments?"],
+  "4d30492b2a57572e": "Moved to a less busy machine",
+  "87acec7c6a16d463": "It is still loading the project. Send again to start there."
 }

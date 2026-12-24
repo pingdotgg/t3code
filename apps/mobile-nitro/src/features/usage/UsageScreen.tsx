@@ -39,6 +39,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
@@ -214,6 +215,7 @@ export function UsageScreen() {
       id === null ? null : toggleUsageEnvironment(selected, environments, id),
     );
 
+  const symbolOf = useEnvironmentSymbol();
   const environmentFilter = {
     items: [
       {
@@ -225,6 +227,7 @@ export function UsageScreen() {
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
         title: environment.label,
+        systemImage: symbolOf(environment.environmentId),
         group: m(msg("Environments")),
         on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
       })),

@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   EMPTY_LINK_DRAFT,
@@ -51,7 +52,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { accessLabel, LINK_ACCESS_CHOICES } from "../thread/LinkRequestCard.tsx";
 import { FieldRow, SettingsPage, ValueRow } from "./controls.tsx";
-import { MACHINE_SYMBOLS, reconnectEnvironment } from "./EnvironmentRows.tsx";
+import { reconnectEnvironment } from "./EnvironmentRows.tsx";
 
 const NO_PREPARED_CONNECTION = Atom.make(Option.none<unknown>()).pipe(
   Atom.withLabel("nitro:link-environment:no-prepared-connection"),

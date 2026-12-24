@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { LOAD_PREFERENCES, loadPreferenceForWeight } from "@t3tools/client-runtime/load-balancing";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -18,12 +19,14 @@ export function LoadBalancingSection(props: {
 }) {
   const m = useMessages();
   const { loadBalancingEnabled, loadBalancingWeights } = useAtomValue(preferencesAtom);
+  const symbolOf = useEnvironmentSymbol();
   return (
     <GroupedSection
       title={m(msg("Load balancing"))}
       footer={m(msg("New threads start on the project's least busy machine."))}
     >
       <ToggleRow
+        icon="arrow.left.arrow.right"
         title={m(msg("Automatically balance load"))}
         value={loadBalancingEnabled}
         onChange={(enabled) => void savePreferences({ loadBalancingEnabled: enabled })}
@@ -34,6 +37,7 @@ export function LoadBalancingSection(props: {
             return (
               <ValueRow
                 key={environmentId}
+                icon={symbolOf(environmentId)}
                 label={label}
                 value={m(LOAD_PREFERENCES.find(({ value }) => value === selected)?.label ?? "")}
                 chevron="down"

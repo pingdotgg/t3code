@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   environmentMcpUrl,
@@ -33,7 +34,6 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { prompt } from "../../ui/uikit.ts";
 import { ValueRow } from "./controls.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { saveEnvironmentSettings } from "./settingsWriter.ts";
 

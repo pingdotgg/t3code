@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   pullRequestRoutingConnectionKey,
@@ -28,6 +29,7 @@ export function PullRequestRoutingSection() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const [saving, setSaving] = useState(false);
+  const symbolOf = useEnvironmentSymbol();
   if (catalog.entries.size < 2) return null;
   return (
     <View layout={{ paddingTop: 24 }}>
@@ -47,6 +49,7 @@ export function PullRequestRoutingSection() {
           return (
             <View key={environmentId}>
               <GroupedRow
+                icon={symbolOf(environmentId)}
                 title={label}
                 disabled={disabled}
                 detail={option === undefined ? "" : m(option.label)}

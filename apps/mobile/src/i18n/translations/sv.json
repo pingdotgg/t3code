@@ -8851,5 +8851,11 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "ea03bc97c8d79db7": "Den här miljön har ingen adress att dela. Ange koden på den andra enheten.",
+  "5aaec0f11f4c790a": "Den som har den kan ansluta en gång. Visas bara här.",
+  "13b435db5895907a": "Den här miljön har ingen adress att dela. Ange koden på den andra enheten.",
+  "2d9d3ae9615d03f3": ["Återkalla alla andra klienter på ", ["count"], " miljöer?"],
+  "4d30492b2a57572e": "Flyttad till en mindre belastad dator",
+  "87acec7c6a16d463": "Projektet läses fortfarande in. Skicka igen för att starta där."
 }

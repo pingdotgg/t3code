@@ -9249,5 +9249,11 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "ea03bc97c8d79db7": "Diese Umgebung hat keine Adresse zum Teilen. Gib den Code auf dem anderen Gerät ein.",
+  "5aaec0f11f4c790a": "Wer ihn hat, kann sich einmal verbinden. Nur hier sichtbar.",
+  "13b435db5895907a": "Diese Umgebung hat keine Adresse zum Teilen. Gib den Code auf dem anderen Gerät ein.",
+  "2d9d3ae9615d03f3": ["Alle anderen Clients auf ", ["count"], " Umgebungen widerrufen?"],
+  "4d30492b2a57572e": "Auf einen freieren Rechner verschoben",
+  "87acec7c6a16d463": "Das Projekt wird dort noch geladen. Sende erneut, um dort zu starten."
 }

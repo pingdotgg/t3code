@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   draftProblemCopy,
@@ -64,6 +65,7 @@ export function McpServerScreen() {
 
 function McpServerForm({ editor }: { readonly editor: Editor }) {
   const m = useMessages();
+  const symbolOf = useEnvironmentSymbol();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { id, mode, draft, choice } = editor;
@@ -251,6 +253,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
               <ChoiceRow
                 key={environmentId}
                 title={label}
+                icon={symbolOf(environmentId)}
                 {...(saved
                   ? {
                       description: m(msg({ context: "an environment a form was saved on" })`Saved`),

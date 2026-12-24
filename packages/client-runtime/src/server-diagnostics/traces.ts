@@ -128,6 +128,7 @@ export function traceSections(
       {
         key: `problem:${reading.environmentId}`,
         title: reading.label,
+        machine: reading.machine,
         line: firstSentence(reason),
         danger: reading.denied === null && !partial,
         detail: reason,

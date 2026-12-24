@@ -39,6 +39,7 @@ export function environmentLoadRows(
       key: environmentId,
       environmentId,
       title: readings.length === 1 ? resolve(msg("Resources")) : reading.label,
+      ...(readings.length === 1 ? {} : { machine: reading.machine }),
       readable: data !== null,
       ...(data === null
         ? reading.isPending
@@ -100,11 +101,10 @@ export function processRow(
 }
 
 export function processDetailRows(
-  { environment, name, process }: EnvironmentProcess,
+  { name, process }: EnvironmentProcess,
   { resolve, locale }: DiagnosticsText = SOURCE_TEXT,
 ): ReadonlyArray<DiagnosticsRow> {
   return [
-    { key: "environment", title: resolve(msg("Environment")), value: environment },
     {
       key: "cpu",
       title: resolve(msg("CPU")),

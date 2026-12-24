@@ -11,6 +11,7 @@ import { Linking, Platform, useWindowDimensions, View } from "react-native";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
@@ -187,9 +188,10 @@ function TranscribeOnRow(props: {
     <SettingsSelectRow
       label={gt`Transcribe on`}
       value={value}
-      actions={items.map(({ id, title, subtitle, selected, disabled }) => ({
+      actions={items.map(({ id, title, machine, subtitle, selected, disabled }) => ({
         id,
         title,
+        image: machine === null ? "iphone" : ENVIRONMENT_MACHINE_SYMBOLS[machine],
         subtitle,
         state: selected ? ("on" as const) : ("off" as const),
         ...(disabled ? { attributes: { disabled: true } } : {}),
@@ -298,7 +300,7 @@ export function SettingsVoiceRouteScreen() {
             value={
               !AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled !== false
             }
-            disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+            disabled={!AsyncResult.isSuccess(preferences)}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
           <TranscribeOnRow
@@ -339,7 +341,7 @@ export function SettingsVoiceRouteScreen() {
               value={
                 AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true
               }
-              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+              disabled={!AsyncResult.isSuccess(preferences)}
               onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
             />
           </SettingsSection>
@@ -363,7 +365,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const ready = AsyncResult.isSuccess(preferencesResult);
   const environmentMenu = useSettingsEnvironmentMenu();
   const entries = deviceMicrophoneOrder(
     AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,

@@ -76,6 +76,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -228,12 +229,14 @@ function TaskList(props: {
   const target = environments.find((entry) =>
     readEnvironmentScope(entry.environmentId, AuthOrchestrationOperateScope),
   );
+  const symbolOf = useEnvironmentSymbol();
   return (
     <>
       <GroupedSection>
         {failures.map(({ environment, failure }) => (
           <GroupedRow
             key={`failed:${environment.environmentId}`}
+            icon={symbolOf(environment.environmentId)}
             title={environment.label}
             subtitle={m(msg("Could not load tasks"))}
             chevron
@@ -915,6 +918,7 @@ function ScheduledTaskEditor(props: {
               ),
             );
 
+  const symbolOf = useEnvironmentSymbol();
   return (
     <SettingsPage lazy>
       {canOperate ? null : (
@@ -938,6 +942,7 @@ function ScheduledTaskEditor(props: {
                   items={targets.map((target) => ({
                     id: target.environmentId,
                     title: target.label,
+                    systemImage: symbolOf(target.environmentId),
                     group: "env",
                     on: target.environmentId === environmentId,
                   }))}

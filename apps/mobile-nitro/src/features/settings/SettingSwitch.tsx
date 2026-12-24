@@ -7,6 +7,7 @@ import {
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { ComponentProps } from "react";
 
+import { useSaving } from "../../lib/useSaving.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { ScopedToggleRow } from "./controls.tsx";
 
@@ -18,8 +19,6 @@ type BooleanSettingKey = {
 export interface SettingsPageWrites extends SettingAccess {
   /** With unfinished saves in them, so a switch shows a change at once and takes it back. */
   readonly targets: ReadonlyArray<SettingTarget>;
-  /** The same ones without those saves. */
-  readonly savedTargets: ReadonlyArray<SettingTarget>;
   readonly checkouts: SettingCheckouts;
   readonly write: (patch: ServerSettingsPatch) => Promise<boolean>;
 }
@@ -29,6 +28,8 @@ type SettingSwitchProps = Pick<
   "icon" | "title" | "description"
 > & {
   readonly page: SettingsPageWrites;
+  /** The targets that have the setting, when not all of the page's do. */
+  readonly targets?: ReadonlyArray<SettingTarget>;
   /** Locked for a reason the setting itself does not tell, such as a policy on one of its parts. */
   readonly disabled?: boolean;
 } & (
@@ -43,11 +44,14 @@ type SettingSwitchProps = Pick<
 export function SettingSwitch(props: SettingSwitchProps) {
   const m = useMessages();
   const { page, setting } = props;
-  const isOn =
-    "isOn" in props ? props.isOn : (settings: ServerSettings) => settings[setting] === true;
-  const state = settingSwitch(page.targets, setting, isOn, page, page.checkouts, m);
-  const saving = page.targets.some(
-    (target, index) => isOn(target.settings) !== isOn(page.savedTargets[index]!.settings),
+  const { saving, track } = useSaving();
+  const state = settingSwitch(
+    props.targets ?? page.targets,
+    setting,
+    "isOn" in props ? props.isOn : (settings) => settings[setting] === true,
+    page,
+    page.checkouts,
+    m,
   );
   return (
     <ScopedToggleRow
@@ -57,8 +61,10 @@ export function SettingSwitch(props: SettingSwitchProps) {
       state={{ ...state, disabled: state.disabled || props.disabled === true }}
       saving={saving}
       onChange={(on) =>
-        void page.write(
-          "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+        track(
+          page.write(
+            "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+          ),
         )
       }
     />
