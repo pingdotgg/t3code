@@ -1,6 +1,5 @@
 import {
   collectComposerModelMentions,
-  endsComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -193,11 +192,12 @@ export function composerChips(input: ComposerChipInputs): {
     links,
   );
   const taken = [...inline, ...links, ...(findMath ? composerMathRanges(text, findMath) : [])];
-  // A chip already shown stays one when backspace removes the space after it.
+  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
+  // and a chip already shown stays one when backspace removes the space after it.
   const modelMentions = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      (endsComposerModelMention(text, mention.end) ||
+      (/\s/u.test(text[mention.end] ?? "") ||
         input.previousModels.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )),

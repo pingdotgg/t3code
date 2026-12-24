@@ -444,14 +444,20 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("Review [package.json](package.json).", collect)).toBe(
       "Review [package.json](package.json). ",
     );
-    expect(restoreTrailingTokenSpace("Check **[a.md](a.md)**", collect)).toBe(
-      "Check **[a.md](a.md)** ",
-    );
-    expect(restoreTrailingTokenSpace("Check *[a.md](a.md)*", collect)).toBe(
-      "Check *[a.md](a.md)* ",
-    );
-    expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
-      "Check ~~[a.md](a.md)~~ ",
-    );
+    // Closing markers already make the file a chip, so no space goes after them.
+    for (const [text, chips] of [
+      ["Check **[a.md](a.md)**", 1],
+      ["Check *[a.md](a.md)*", 1],
+      ["Check ~~[a.md](a.md)~~", 1],
+      ['**("[a.md](a.md)")**.', 1],
+      ["**[a.md](a.md)**を確認", 1],
+      ["**[a.md](a.md)**word", 0],
+      ["**[a.md](a.md)**слово", 0],
+      ["**[a.md](a.md)**`code`", 0],
+      ["`x [a.md](a.md)**.`", 0],
+    ] as const) {
+      expect(collect(text), text).toHaveLength(chips);
+      expect(restoreTrailingTokenSpace(text, collect)).toBe(text);
+    }
   });
 });

@@ -1,3 +1,5 @@
+import { CJK_CHARACTER } from "@t3tools/shared/markdownLinks";
+
 export type RichTextMark = "bold" | "italic" | "strike" | "code";
 
 interface RichTextSpan {
@@ -35,8 +37,7 @@ const WORD_CHARACTER_AFTER = /^[\p{L}\p{M}\p{N}_]/u;
 const PUNCTUATION = /^(?!\uFFFC)[\p{P}\p{S}]/u;
 // The renderer's `remark-cjk-friendly` treats CJK punctuation as a letter and lets a CJK neighbour
 // stand in for space, so `**重要。**请` stays bold.
-const CJK =
-  /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u;
+const CJK = new RegExp(`^${CJK_CHARACTER.source}`, "u");
 
 /** Whether a delimiter run with `c` on one side may still open or close before punctuation on the other. */
 export const flanksPunctuation = (c: string) =>

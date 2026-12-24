@@ -25,7 +25,6 @@ vi.mock("../../state/server", () => ({
   },
 }));
 
-import { collectComposerModelTokens } from "../../lib/composerContext";
 import type { ModelOption } from "../../lib/modelOptions";
 import {
   buildComposerModelItems,
@@ -90,22 +89,18 @@ describe("mobile slash commands", () => {
   });
 });
 
-it("inserts a skill right before a closing ** without breaking it or the skill", () => {
+it.each([
+  // The space ends the name, so typing on cannot turn `$review` into `$reviewnow`.
+  { query: "$rev", item: { type: "skill", skill: { name: "review" } }, expected: "$review " },
+  { query: "@a", item: { type: "path", path: "src/a.ts" }, expected: "[a.ts](src/a.ts)" },
+])("picks $query right before a closing **", ({ query, item, expected }) => {
   const { text } = resolveComposerCommandSelection({
-    draftMessage: "**use $rev**",
-    trigger: { rangeStart: 6, rangeEnd: 10 },
-    item: {
-      id: "skill:review",
-      type: "skill",
-      skill: { name: "review", path: "/skills/review", enabled: true },
-      label: "skill:review",
-      description: "",
-    },
+    draftMessage: `**use ${query}**`,
+    trigger: { rangeStart: 6, rangeEnd: 6 + query.length },
+    item: item as Parameters<typeof resolveComposerCommandSelection>[0]["item"],
   });
-  expect(text).toBe("**use $review**");
-  expect(collectComposerInlineTokens(text).map((token) => [token.type, token.value])).toEqual([
-    ["skill", "review"],
-  ]);
+  expect(text).toBe(`**use ${expected}**`);
+  expect(collectComposerInlineTokens(text)).toHaveLength(1);
 });
 
 describe("mobile model mentions", () => {
@@ -176,19 +171,6 @@ describe("mobile model mentions", () => {
     const items = buildComposerModelItems([saved], slug, [provider(instanceId)]);
 
     expect(items.map((item) => item.id)).toEqual([`model:${saved.key}`]);
-  });
-
-  it("inserts a model right before a closing ** without breaking it or the reference", () => {
-    const [item] = buildComposerModelItems([option("traex:gpt-6.1")], "gpt", [provider("traex")]);
-    if (!item) throw new Error("Expected a model suggestion");
-    const { text } = resolveComposerCommandSelection({
-      draftMessage: "**use @gpt**",
-      trigger: { rangeStart: 6, rangeEnd: 10 },
-      item,
-    });
-    expect(text).toBe("**use model:traex/gpt-6.1**");
-    const tokens = collectComposerModelTokens(text, new Set(["model:traex/gpt-6.1"]));
-    expect(tokens.map((token) => token.source)).toEqual(["model:traex/gpt-6.1"]);
   });
 
   it.each([

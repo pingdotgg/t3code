@@ -287,13 +287,13 @@ export function resolveComposerCommandSelection(input: {
   if (item.type === "path") {
     replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
   } else if (item.type === "skill") {
-    replacement = `$${item.skill.name}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
+    replacement = `$${item.skill.name} `;
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
-    replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
+    replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
   }
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }

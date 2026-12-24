@@ -1287,6 +1287,10 @@ export function isWindowsDrivePathHref(href: string): boolean {
 // plus the Arabic-script comma, semicolon, question mark, and full stop.
 export const SCRIPT_PUNCTUATION = /(?=[　-〿＀-￯،؛؟۔])[\p{P}\p{S}]/u;
 
+/** Characters that may touch closing emphasis marks without a space, as in `**重要**です`. */
+export const CJK_CHARACTER =
+  /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u;
+
 /** Where ASCII text runs into such a mark, or -1. Unicode before it may make the mark part of the text. */
 export function scriptPunctuationAfterAscii(text: string): number {
   const index = text.search(/[^!-~]/u);

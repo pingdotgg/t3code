@@ -1,6 +1,6 @@
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { CJK_CHARACTER, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -77,8 +77,10 @@ const FILE_LINK_OPEN_REGEX = new RegExp(
   `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
+// A file picked inside bold gets no space, so closing markers bound the link too, unless a word or code follows.
+// The look for a closing backtick stops at the next `[`, or many links would each scan the rest of the text.
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source})|[)"'${MENTION_TRAILING_CHARS}]*(?:\\*+(?!\\*)|~+(?!~))(?!(?!${CJK_CHARACTER.source})[\\p{L}\\p{N}]|[^\\s\\p{L}\\p{N}\`[]*\`))`,
   "uy",
 );
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
