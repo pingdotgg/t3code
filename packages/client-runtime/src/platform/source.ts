@@ -2,10 +2,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
-import type {
-  BearerConnectionRegistration,
-  PlatformConnectionRegistration,
-} from "../connection/catalog.ts";
+import type { PlatformConnectionRegistration } from "../connection/catalog.ts";
 
 export class PlatformConnectionSource extends Context.Service<
   PlatformConnectionSource,
@@ -15,12 +12,13 @@ export class PlatformConnectionSource extends Context.Service<
     // alongside it).
     readonly registrations: Stream.Stream<ReadonlyArray<PlatformConnectionRegistration>>;
     /**
-     * The host refused this registration's bearer, so a source that signs in itself can do so
-     * again. `requested` means the user asked to reconnect.
+     * The host refused this registration's credential, so a source that signs in itself can do so
+     * again. `requested` means the user asked to reconnect. Succeeds with `true` when the next
+     * connection attempt already waits for the new credential, without a new registration.
      */
     readonly credentialRefused?: (
-      registration: BearerConnectionRegistration,
+      registration: PlatformConnectionRegistration,
       options: { readonly requested: boolean },
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<boolean>;
   }
 >()("@t3tools/client-runtime/platform/source/PlatformConnectionSource") {}

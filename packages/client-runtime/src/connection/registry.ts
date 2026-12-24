@@ -1016,14 +1016,16 @@ export const make = Effect.gen(function* () {
       (registration) => registration.target.environmentId === environmentId,
     );
     const scope = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
-    if (registration?._tag !== "BearerConnectionRegistration" || scope === undefined) return;
+    if (registration === undefined || scope === undefined) return;
     const { phase, lastFailure } = yield* SubscriptionRef.get(scope.supervisor.state);
     if (
       phase === "blocked" &&
       lastFailure?.reason === "authentication" &&
-      isHostCredentialRefusal(lastFailure)
+      isHostCredentialRefusal(lastFailure) &&
+      platformSource.credentialRefused !== undefined &&
+      (yield* platformSource.credentialRefused(registration, options))
     ) {
-      yield* platformSource.credentialRefused?.(registration, options) ?? Effect.void;
+      yield* scope.supervisor.retryNow;
     }
   });
 

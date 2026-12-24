@@ -46,7 +46,10 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { APP_VERSION } from "../branding";
 import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import {
+  readDesktopPrimaryBearerToken,
+  replaceRefusedDesktopPrimaryBearerToken,
+} from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
   readPrimaryEnvironmentTarget,
@@ -915,6 +918,9 @@ const layerPlatformConnectionSource = Layer.effect(
       ),
       // Untraced: a blocked backend is reported again on every poll.
       credentialRefused: Effect.fnUntraced(function* (registration, { requested }) {
+        if (registration._tag === "PrimaryConnectionRegistration") {
+          return replaceRefusedDesktopPrimaryBearerToken(requested);
+        }
         yield* Ref.update(refusedRef, (current) => {
           const { connectionId } = registration.target;
           const previous = current.get(connectionId);
@@ -924,6 +930,7 @@ const layerPlatformConnectionSource = Layer.effect(
             requested: requested || (previous?.registration === registration && previous.requested),
           });
         });
+        return false;
       }),
     });
   }),
