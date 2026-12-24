@@ -227,6 +227,40 @@ it("follows the selected command across edits only while it remains eligible", a
   act(() => root.unmount());
 });
 
+it("keeps an active @ search open when text changes before selection catches up", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe({ text }: { text: string }) {
+    menu = useComposerCommandMenu({
+      draftMessage: text,
+      ownerKey: "draft",
+      environmentId: null,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe text="@Foreign" />));
+  await act(async () => menu?.onSelectionChange({ start: 8, end: 8 }));
+  await act(async () => root.render(<Probe text="@Foreign " />));
+  await act(async () => menu?.onSelectionChange({ start: 9, end: 9 }));
+  await act(async () => root.render(<Probe text="@Foreign Subsidiaries" />));
+  await act(async () => menu?.onSelectionChange({ start: 21, end: 21 }));
+  expect(menu?.trigger).toEqual({
+    kind: "path",
+    query: "Foreign Subsidiaries",
+    rangeStart: 0,
+    rangeEnd: 21,
+  });
+  act(() => root.unmount());
+});
+
 it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
