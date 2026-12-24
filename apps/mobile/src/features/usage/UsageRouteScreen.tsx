@@ -2,10 +2,15 @@ import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useAtomValue } from "@effect/atom-react";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  shownUsageEnvironments,
+  toggleUsageEnvironment,
+  toggleUsageProvider,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -60,12 +65,15 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { environmentPresentations } from "../../state/presentation";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
@@ -141,7 +149,8 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
-  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const headerOnly = tabActivity?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -164,8 +173,16 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsAtom,
+    tabActivity?.active ?? true,
+  );
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const hiddenEnvironments = AsyncResult.isSuccess(preferences)
+    ? preferences.value.usageHiddenEnvironments
+    : undefined;
+  const selectedEnvironmentIds = shownUsageEnvironments(presentations.keys(), hiddenEnvironments);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -280,7 +297,7 @@ function UsageScreen(props: {
         id: "all",
         title: gt`All environments`,
         selected: selectedEnvironmentIds === null,
-        onPress: () => setSelectedEnvironmentIds(null),
+        onPress: () => void savePreferences({ usageHiddenEnvironments: [] }),
       },
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
@@ -290,9 +307,14 @@ function UsageScreen(props: {
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>
-          setSelectedEnvironmentIds((selected) =>
-            toggleUsageEnvironment(selected, environments, environment.environmentId),
-          ),
+          void savePreferences({
+            transform: (current) => ({
+              usageHiddenEnvironments: toggleUsageEnvironment(
+                current.usageHiddenEnvironments,
+                environment.environmentId,
+              ),
+            }),
+          }),
       })),
       ...(showingLimits ? [] : [providerGroup]),
     ],

@@ -16,7 +16,12 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  refreshUsageLimits,
+  shownUsageEnvironments,
+  toggleUsageEnvironment,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -219,8 +224,11 @@ export function UsagePage() {
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const selectedEnvironmentIds = shownUsageEnvironments(
+    presentations.keys(),
+    preferences.hiddenEnvironments,
+  );
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -237,7 +245,6 @@ export function UsagePage() {
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
@@ -410,7 +417,8 @@ export function UsagePage() {
             environments={environments}
             selectedEnvironments={selectedEnvironments}
             selectedEnvironmentIds={selectedEnvironmentIds}
-            onSelectionChange={setSelectedEnvironmentIds}
+            hiddenEnvironments={preferences.hiddenEnvironments}
+            onHiddenChange={(next) => updatePreferences({ hiddenEnvironments: next })}
             showUsageStatus={!showingLimits}
             refreshing={refreshingUsage}
             isPartial={isPartial}
@@ -1213,7 +1221,8 @@ function UsageEnvironmentFilter({
   environments,
   selectedEnvironments,
   selectedEnvironmentIds,
-  onSelectionChange,
+  hiddenEnvironments,
+  onHiddenChange,
   showUsageStatus,
   refreshing,
   isPartial,
@@ -1224,7 +1233,8 @@ function UsageEnvironmentFilter({
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly onSelectionChange: (ids: ReadonlySet<EnvironmentId> | null) => void;
+  readonly hiddenEnvironments: readonly EnvironmentId[] | undefined;
+  readonly onHiddenChange: (ids: readonly EnvironmentId[]) => void;
   readonly showUsageStatus: boolean;
   readonly refreshing: boolean;
   readonly isPartial: boolean;
@@ -1292,7 +1302,9 @@ function UsageEnvironmentFilter({
         <MenuCheckboxItem
           checked={allSelected}
           closeOnClick={false}
-          onCheckedChange={(checked) => onSelectionChange(checked ? null : new Set())}
+          onCheckedChange={(checked) =>
+            onHiddenChange(checked ? [] : environments.map(({ environmentId }) => environmentId))
+          }
         >
           <T>All environments</T>
         </MenuCheckboxItem>
@@ -1332,12 +1344,11 @@ function UsageEnvironmentFilter({
                 data-pin-item-id={environment.environmentId}
                 checked={checked}
                 closeOnClick={false}
-                onCheckedChange={(nextChecked) => {
-                  const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
-                  if (nextChecked) next.add(environment.environmentId);
-                  else next.delete(environment.environmentId);
-                  onSelectionChange(next.size === environments.length ? null : next);
-                }}
+                onCheckedChange={() =>
+                  onHiddenChange(
+                    toggleUsageEnvironment(hiddenEnvironments, environment.environmentId),
+                  )
+                }
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span dir="auto" className="min-w-0 flex-1 truncate">

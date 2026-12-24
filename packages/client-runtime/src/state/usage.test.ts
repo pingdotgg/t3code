@@ -13,7 +13,12 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  refreshUsage,
+  refreshUsageLimits,
+  shownUsageEnvironments,
+  toggleUsageEnvironment,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -158,4 +163,15 @@ describe("limits refresh cooldown", () => {
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
   });
+});
+
+it("keeps an environment switched off while it is away and shows one added later", () => {
+  const a = EnvironmentId.make("a");
+  const b = EnvironmentId.make("b");
+  const c = EnvironmentId.make("c");
+  const hidden = toggleUsageEnvironment(undefined, b);
+  expect(shownUsageEnvironments([a, b, c], hidden)).toEqual(new Set([a, c]));
+  expect(shownUsageEnvironments([a], hidden)).toBeNull();
+  expect(shownUsageEnvironments([a, b], toggleUsageEnvironment(hidden, a))).toEqual(new Set());
+  expect(shownUsageEnvironments([a, b], toggleUsageEnvironment(hidden, b))).toBeNull();
 });

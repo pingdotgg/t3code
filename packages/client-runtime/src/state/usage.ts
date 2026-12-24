@@ -62,6 +62,25 @@ export function toggleUsageProvider(
   return next;
 }
 
+/** Takes the environments switched off, so one added later shows. `null` means all. */
+export function shownUsageEnvironments(
+  environmentIds: Iterable<EnvironmentId>,
+  hidden: readonly EnvironmentId[] = [],
+): ReadonlySet<EnvironmentId> | null {
+  const ids = [...environmentIds];
+  const shown = ids.filter((id) => !hidden.includes(id));
+  return shown.length === ids.length ? null : new Set(shown);
+}
+
+export function toggleUsageEnvironment(
+  hidden: readonly EnvironmentId[] = [],
+  environmentId: EnvironmentId,
+): readonly EnvironmentId[] {
+  return hidden.includes(environmentId)
+    ? hidden.filter((id) => id !== environmentId)
+    : [...hidden, environmentId];
+}
+
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(
   result: { readonly cause: Cause.Cause<unknown> },
