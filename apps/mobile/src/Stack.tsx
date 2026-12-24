@@ -132,6 +132,7 @@ import {
 import { SettingsPairingLinkRouteScreen } from "./features/settings/access/SettingsPairingLinkRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
+  SettingsIssueTrackerOverviewRouteScreen,
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlHostRouteScreen,
   SettingsSourceControlProviderRouteScreen,
@@ -246,6 +247,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsSourceControlProvider: msg({
     context: "settings page of one source control provider",
   })`Provider`,
+  SettingsIssueTrackerOverview: msg("Issue tracker"),
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
@@ -396,6 +398,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsSourceControlProvider: createNativeStackScreen({
     screen: SettingsSourceControlProviderRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsIssueTrackerOverview: createNativeStackScreen({
+    screen: SettingsIssueTrackerOverviewRouteScreen,
     options: settingsPage(),
   }),
   SettingsIssueTracker: createNativeStackScreen({

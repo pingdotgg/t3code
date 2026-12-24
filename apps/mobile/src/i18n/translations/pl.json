@@ -7562,7 +7562,6 @@
   "28a7fc63df8afd24": "Te bazy danych wciąż zajmują przestrzeń zwolnioną przez czyszczenie historii.",
   "627edeaa6c3ac7d9": "Te bazy danych wciąż zajmują miejsce zwolnione przez czyszczenie historii. Jeśli przy maszynie widać polecenie, uruchom je na niej. Uruchamia ono ponownie usługę w tle. Najpierw zamknij aplikację desktopową, jeśli to ona hostuje to środowisko.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
-  "288deff2475e5b17": ["Trackery zgłoszeń · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Zmień kolejność ", ["item"]],
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
@@ -7577,7 +7576,6 @@
   "e41992e7a0c790d7": ["Nie udało się załadować dokumentu ", ["document"]],
   "7ea577074766295f": "Otwórz w przeglądarce",
   "84dd53f770598d36": "Użyj domyślnych środowiska dla tego projektu",
-  "0c6a492b49c4667c": ["Zarządzaj ", ["provider"]],
   "7b43c9e41d7bb5eb": "Nazwa nowej gałęzi",
   "795d309da3ee9571": "Gałąź bazowa worktree",
   "f85f86d550f7586e": "Nazwa gałęzi worktree",
@@ -9731,5 +9729,15 @@
   "4fe134b7f6a99d88": "Ukryty na listach wyboru. Nic nie jest usuwane.",
   "5cb248fcd866a3ad": "Ukrywa na listach wyboru. Nic nie jest usuwane.",
   "dd86157bde66a373": "Nowe wątki startują na najmniej obciążonym komputerze projektu.",
-  "320723707e10aa8d": "Komunikaty"
+  "320723707e10aa8d": "Komunikaty",
+  "1ff3df2e46b0cb8b": ["Odłączyć ", ["tracker"], "?"],
+  "d5a3ecee09c702a3": ["Spowoduje to usunięcie poświadczenia i jego powiązań z projektami z: ", ["environment"], "."],
+  "0b0f57c90ecf9e63": "Poświadczenie odrzucone",
+  "a61bfb1d0cb752e3": ["Połączono jako ", ["account"]],
+  "8a5d555e3af13dd3": ["Różnie · połączono na ", ["environment"]],
+  "2e62b451b5a37d4a": ["Różnie · niepołączone na ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Różnie · poświadczenie odrzucone na ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Zostanie połączone na: ", ["environments"]],
+  "ea86390a27cd7d7f": "Inne konta",
+  "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]]
 }

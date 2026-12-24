@@ -7215,7 +7215,6 @@
   "28a7fc63df8afd24": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde.",
   "627edeaa6c3ac7d9": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Zeigt ein Rechner einen Befehl, führe ihn dort aus. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
-  "288deff2475e5b17": ["Issue-Tracker · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": [["item"], " neu anordnen"],
   "cad1b4daa85f3b10": "Umgebungen und Projekte der Einstellungen filtern",
@@ -7230,7 +7229,6 @@
   "e41992e7a0c790d7": [["document"], " konnte nicht geladen werden"],
   "7ea577074766295f": "Im Browser öffnen",
   "84dd53f770598d36": "Umgebungsstandards für dieses Projekt verwenden",
-  "0c6a492b49c4667c": [["provider"], " verwalten"],
   "7b43c9e41d7bb5eb": "Name des neuen Branches",
   "795d309da3ee9571": "Basis-Branch des Worktrees",
   "f85f86d550f7586e": "Branch-Name des Worktrees",
@@ -9246,5 +9244,15 @@
   "4fe134b7f6a99d88": "Nicht in der Auswahl. Nichts wird gelöscht.",
   "5cb248fcd866a3ad": "Blendet es in der Auswahl aus. Nichts wird gelöscht.",
   "dd86157bde66a373": "Neue Threads starten auf dem freiesten Rechner des Projekts.",
-  "320723707e10aa8d": "Ansagen"
+  "320723707e10aa8d": "Ansagen",
+  "1ff3df2e46b0cb8b": [["tracker"], " trennen?"],
+  "d5a3ecee09c702a3": ["Dadurch werden die Anmeldedaten und ihre Projektverknüpfungen von ", ["environment"], " entfernt."],
+  "0b0f57c90ecf9e63": "Anmeldedaten abgelehnt",
+  "a61bfb1d0cb752e3": ["Verbunden als ", ["account"]],
+  "8a5d555e3af13dd3": ["Gemischt · verbunden auf ", ["environment"]],
+  "2e62b451b5a37d4a": ["Gemischt · nicht verbunden auf ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Gemischt · Anmeldedaten abgelehnt auf ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Wird verbunden auf ", ["environments"]],
+  "ea86390a27cd7d7f": "Weitere Konten",
+  "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]]
 }

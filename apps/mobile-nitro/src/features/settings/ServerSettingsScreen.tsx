@@ -62,7 +62,6 @@ import { SettingSourcesRow } from "./SettingSourcesScreen.tsx";
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
 import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
-import { IssueTrackerSection } from "./SourceControlScreens.tsx";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts.ts";
 import {
@@ -71,6 +70,7 @@ import {
   WorktreeCleanupSection,
   WorktreeLocationRow,
 } from "./WorktreeSettings.tsx";
+import { IssueTrackerList } from "./IssueTrackerList.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -462,7 +462,6 @@ export function ServerSettingsScreen() {
     />
   );
 
-  const firstTarget = selectedTargets[0] ?? null;
   // Rows name the environments they can't change while there are others that they can.
   const readOnly = targets.every((target) => !settingsPage.canWrite(target.environmentId))
     ? reference
@@ -671,10 +670,7 @@ export function ServerSettingsScreen() {
         {page === "source-control" ? (
           <>
             {projectSelected ? null : <SourceControlProviderList environments={selectedTargets} />}
-            {!projectSelected &&
-            firstTarget?.serverConfig.environment.capabilities.issues === true ? (
-              <IssueTrackerSection target={firstTarget} />
-            ) : null}
+            {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
             {projectSelected ? (
               <ProjectAccountSection
                 targets={targets}

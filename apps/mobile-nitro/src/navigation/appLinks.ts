@@ -140,6 +140,7 @@ export type SettingsLinkScreen =
         | "AddProviderSignIn"
         | "SourceControlProvider"
         | "SourceControlHost"
+        | "IssueTrackerOverview"
         | "WritingInstructions"
         | "VoiceModels"
         | "VoiceDictionary"

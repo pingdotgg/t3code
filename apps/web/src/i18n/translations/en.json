@@ -12706,5 +12706,11 @@
   "b93f87aed0f7e667": [["number"], " selected"],
   "a70db33352edefce": "Import projects",
   "5c8385206c044a41": "Can't run",
-  "317de69d0b76a9ae": ["Paused · ", ["schedule"]]
+  "317de69d0b76a9ae": ["Paused · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "Credential rejected",
+  "a61bfb1d0cb752e3": ["Connected as ", ["account"]],
+  "8a5d555e3af13dd3": ["Mixed · connected on ", ["environment"]],
+  "2e62b451b5a37d4a": ["Mixed · not connected on ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Mixed · credential rejected on ", ["environment"]],
+  "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]]
 }

@@ -12267,5 +12267,11 @@
   "b93f87aed0f7e667": ["已选 ", ["number"], " 个"],
   "a70db33352edefce": "导入项目",
   "5c8385206c044a41": "无法运行",
-  "317de69d0b76a9ae": ["已暂停 · ", ["schedule"]]
+  "317de69d0b76a9ae": ["已暂停 · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "凭据被拒绝",
+  "a61bfb1d0cb752e3": ["已连接为 ", ["account"]],
+  "8a5d555e3af13dd3": ["不一致 · 仅连接于 ", ["environment"]],
+  "2e62b451b5a37d4a": ["不一致 · 未连接 ", ["environment"]],
+  "29da9c9ab2dbdeee": ["不一致 · 凭据被拒绝于 ", ["environment"]],
+  "b6a3887f9f88accc": ["不一致 · 已连接 ", ["count"], " / ", ["total"]]
 }

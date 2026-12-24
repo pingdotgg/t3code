@@ -12980,5 +12980,11 @@
   "b93f87aed0f7e667": [["number"], " valda"],
   "a70db33352edefce": "Importera projekt",
   "5c8385206c044a41": "Kan inte köras",
-  "317de69d0b76a9ae": ["Pausad · ", ["schedule"]]
+  "317de69d0b76a9ae": ["Pausad · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "Autentiseringsuppgiften avvisades",
+  "a61bfb1d0cb752e3": ["Ansluten som ", ["account"]],
+  "8a5d555e3af13dd3": ["Blandat · ansluten på ", ["environment"]],
+  "2e62b451b5a37d4a": ["Blandat · inte ansluten på ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Blandat · autentiseringsuppgift avvisad på ", ["environment"]],
+  "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]]
 }

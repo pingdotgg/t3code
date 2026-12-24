@@ -6569,7 +6569,6 @@
   "28a7fc63df8afd24": "These databases still hold space freed by history cleanup.",
   "627edeaa6c3ac7d9": "These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
-  "288deff2475e5b17": ["Issue trackers · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reorder ", ["item"]],
   "cad1b4daa85f3b10": "Filter settings environments and projects",
@@ -6584,7 +6583,6 @@
   "e41992e7a0c790d7": ["Couldn't load the ", ["document"]],
   "7ea577074766295f": "Open in Browser",
   "84dd53f770598d36": "Use environment defaults for this project",
-  "0c6a492b49c4667c": ["Manage ", ["provider"]],
   "7b43c9e41d7bb5eb": "New branch name",
   "795d309da3ee9571": "Worktree base branch",
   "f85f86d550f7586e": "Worktree branch name",
@@ -8596,5 +8594,15 @@
   "4fe134b7f6a99d88": "Hidden from pickers. Nothing is deleted.",
   "5cb248fcd866a3ad": "Hides it from pickers. Nothing is deleted.",
   "dd86157bde66a373": "New threads start on the project's least busy machine.",
-  "320723707e10aa8d": "Announce"
+  "320723707e10aa8d": "Announce",
+  "1ff3df2e46b0cb8b": ["Disconnect ", ["tracker"], "?"],
+  "d5a3ecee09c702a3": ["This removes the credential and its project links from ", ["environment"], "."],
+  "0b0f57c90ecf9e63": "Credential rejected",
+  "a61bfb1d0cb752e3": ["Connected as ", ["account"]],
+  "8a5d555e3af13dd3": ["Mixed · connected on ", ["environment"]],
+  "2e62b451b5a37d4a": ["Mixed · not connected on ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Mixed · credential rejected on ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Connects it on ", ["environments"]],
+  "ea86390a27cd7d7f": "Other accounts",
+  "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]]
 }

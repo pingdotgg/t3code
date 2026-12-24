@@ -208,6 +208,18 @@ export function matrixSignInNote(
 
 export type WrittenEnvironment = Pick<MatrixEnvironment, "environmentId" | "label">;
 
+/** The one environment that differs from the rest; between two, the one that isn't `good`. */
+export function oddCellOut<Cell extends { readonly state: string }>(
+  cells: ReadonlyArray<Cell>,
+  good: Cell["state"],
+): Cell | undefined {
+  const byState = new Map<string, Cell[]>();
+  for (const cell of cells) byState.set(cell.state, [...(byState.get(cell.state) ?? []), cell]);
+  if (byState.size !== 2) return undefined;
+  const odd = [...byState.values()].filter((group) => group.length === 1).map(([cell]) => cell!);
+  return odd.find(({ state }) => state !== good) ?? odd[0];
+}
+
 /** What a write to several environments left behind. */
 export interface EnvironmentWriteOutcome<Environment extends WrittenEnvironment> {
   readonly saved: ReadonlyArray<Environment>;

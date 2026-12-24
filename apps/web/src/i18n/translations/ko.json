@@ -12480,5 +12480,11 @@
   "b93f87aed0f7e667": [["number"], "개 선택됨"],
   "a70db33352edefce": "프로젝트 가져오기",
   "5c8385206c044a41": "실행할 수 없음",
-  "317de69d0b76a9ae": ["일시 중지됨 · ", ["schedule"]]
+  "317de69d0b76a9ae": ["일시 중지됨 · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "자격 증명 거부됨",
+  "a61bfb1d0cb752e3": [["account"], "(으)로 연결됨"],
+  "8a5d555e3af13dd3": ["혼합 · ", ["environment"], ": 연결됨"],
+  "2e62b451b5a37d4a": ["혼합 · ", ["environment"], ": 연결 안 됨"],
+  "29da9c9ab2dbdeee": ["혼합 · ", ["environment"], ": 자격 증명 거부됨"],
+  "b6a3887f9f88accc": ["혼합 · 연결됨 ", ["count"], " / ", ["total"]]
 }

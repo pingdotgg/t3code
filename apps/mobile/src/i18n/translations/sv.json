@@ -6821,7 +6821,6 @@
   "28a7fc63df8afd24": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning.",
   "627edeaa6c3ac7d9": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Om en dator visar ett kommando kör du det där. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
-  "288deff2475e5b17": ["Ärendehanterare · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Ändra ordning på ", ["item"]],
   "cad1b4daa85f3b10": "Filtrera miljöer och projekt i inställningar",
@@ -6836,7 +6835,6 @@
   "e41992e7a0c790d7": ["Kunde inte läsa in ", ["document"]],
   "7ea577074766295f": "Öppna i webbläsaren",
   "84dd53f770598d36": "Använd miljöns standardvärden för det här projektet",
-  "0c6a492b49c4667c": ["Hantera ", ["provider"]],
   "7b43c9e41d7bb5eb": "Namn på ny gren",
   "795d309da3ee9571": "Basgren för worktree",
   "f85f86d550f7586e": "Grennamn för worktree",
@@ -8848,5 +8846,15 @@
   "4fe134b7f6a99d88": "Dolt i väljare. Inget tas bort.",
   "5cb248fcd866a3ad": "Döljer det i väljare. Inget tas bort.",
   "dd86157bde66a373": "Nya trådar startar på projektets minst belastade dator.",
-  "320723707e10aa8d": "Meddelas"
+  "320723707e10aa8d": "Meddelas",
+  "1ff3df2e46b0cb8b": ["Koppla från ", ["tracker"], "?"],
+  "d5a3ecee09c702a3": ["Detta tar bort autentiseringsuppgiften och dess projektlänkar från ", ["environment"], "."],
+  "0b0f57c90ecf9e63": "Autentiseringsuppgiften avvisades",
+  "a61bfb1d0cb752e3": ["Ansluten som ", ["account"]],
+  "8a5d555e3af13dd3": ["Blandat · ansluten på ", ["environment"]],
+  "2e62b451b5a37d4a": ["Blandat · inte ansluten på ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Blandat · autentiseringsuppgift avvisad på ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Ansluts på ", ["environments"]],
+  "ea86390a27cd7d7f": "Andra konton",
+  "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]]
 }

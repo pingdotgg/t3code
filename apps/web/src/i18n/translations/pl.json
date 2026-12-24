@@ -14044,5 +14044,11 @@
   "b93f87aed0f7e667": ["Wybrano: ", ["number"]],
   "a70db33352edefce": "Importuj projekty",
   "5c8385206c044a41": "Nie można uruchomić",
-  "317de69d0b76a9ae": ["Wstrzymane · ", ["schedule"]]
+  "317de69d0b76a9ae": ["Wstrzymane · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "Poświadczenie odrzucone",
+  "a61bfb1d0cb752e3": ["Połączono jako ", ["account"]],
+  "8a5d555e3af13dd3": ["Różnie · połączono na ", ["environment"]],
+  "2e62b451b5a37d4a": ["Różnie · niepołączone na ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Różnie · poświadczenie odrzucone na ", ["environment"]],
+  "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]]
 }

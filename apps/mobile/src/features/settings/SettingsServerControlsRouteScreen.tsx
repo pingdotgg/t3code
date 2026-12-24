@@ -35,7 +35,7 @@ import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingSwitch } from "./components/SettingSwitch";
-import { IssueTrackerSection } from "./components/IssueTrackerSection";
+import { IssueTrackerList } from "./components/IssueTrackerList";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
 import { SourceControlProviderList } from "./components/SourceControlProviderList";
@@ -570,7 +570,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 {projectSelected ? null : (
                   <SourceControlProviderList environments={selectedTargets} />
                 )}
-                {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
+                {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
                 {projectSelected ? (
                   <ProjectAccountSection
                     targets={targets}

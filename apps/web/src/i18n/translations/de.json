@@ -13494,5 +13494,11 @@
   "b93f87aed0f7e667": [["number"], " ausgewählt"],
   "a70db33352edefce": "Projekte importieren",
   "5c8385206c044a41": "Kann nicht laufen",
-  "317de69d0b76a9ae": ["Pausiert · ", ["schedule"]]
+  "317de69d0b76a9ae": ["Pausiert · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "Anmeldedaten abgelehnt",
+  "a61bfb1d0cb752e3": ["Verbunden als ", ["account"]],
+  "8a5d555e3af13dd3": ["Gemischt · verbunden auf ", ["environment"]],
+  "2e62b451b5a37d4a": ["Gemischt · nicht verbunden auf ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Gemischt · Anmeldedaten abgelehnt auf ", ["environment"]],
+  "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]]
 }

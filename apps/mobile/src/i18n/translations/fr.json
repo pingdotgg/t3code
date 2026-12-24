@@ -7081,7 +7081,6 @@
   "28a7fc63df8afd24": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique.",
   "627edeaa6c3ac7d9": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique. Si une machine affiche une commande, lancez-la sur cette machine. Elle redémarre le service en arrière-plan. Quittez d’abord l’app de bureau si elle héberge l’environnement.",
   "4bc26e3e2f357d11": [["size"], " Gio"],
-  "288deff2475e5b17": ["Gestionnaires de tickets · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Réordonner ", ["item"]],
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
@@ -7096,7 +7095,6 @@
   "e41992e7a0c790d7": ["Impossible de charger le document : ", ["document"]],
   "7ea577074766295f": "Ouvrir dans le navigateur",
   "84dd53f770598d36": "Utiliser les valeurs par défaut de l’environnement pour ce projet",
-  "0c6a492b49c4667c": ["Gérer ", ["provider"]],
   "7b43c9e41d7bb5eb": "Nom de la nouvelle branche",
   "795d309da3ee9571": "Branche de base du worktree",
   "f85f86d550f7586e": "Nom de branche du worktree",
@@ -9108,5 +9106,15 @@
   "4fe134b7f6a99d88": "Masqué des sélecteurs. Rien n’est supprimé.",
   "5cb248fcd866a3ad": "Le masque des sélecteurs. Rien n’est supprimé.",
   "dd86157bde66a373": "Les nouveaux fils démarrent sur la machine la moins chargée du projet.",
-  "320723707e10aa8d": "Annonces"
+  "320723707e10aa8d": "Annonces",
+  "1ff3df2e46b0cb8b": ["Déconnecter ", ["tracker"], " ?"],
+  "d5a3ecee09c702a3": ["L’identifiant et ses projets associés seront supprimés de ", ["environment"], "."],
+  "0b0f57c90ecf9e63": "Identifiant refusé",
+  "a61bfb1d0cb752e3": ["Connecté en tant que ", ["account"]],
+  "8a5d555e3af13dd3": ["Mixte · connecté sur ", ["environment"]],
+  "2e62b451b5a37d4a": ["Mixte · non connecté sur ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Mixte · identifiant refusé sur ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Sera connecté sur ", ["environments"]],
+  "ea86390a27cd7d7f": "Autres comptes",
+  "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]]
 }

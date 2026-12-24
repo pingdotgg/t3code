@@ -7023,7 +7023,6 @@
   "28a7fc63df8afd24": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico.",
   "627edeaa6c3ac7d9": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico. Se uma máquina mostrar um comando, execute-o nela. Isso reinicia o serviço em segundo plano. Feche o app desktop antes se ele hospedar o ambiente.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
-  "288deff2475e5b17": ["Rastreadores de issues · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
@@ -7038,7 +7037,6 @@
   "e41992e7a0c790d7": ["Não foi possível carregar ", ["document"]],
   "7ea577074766295f": "Abrir no navegador",
   "84dd53f770598d36": "Usar os padrões do ambiente neste projeto",
-  "0c6a492b49c4667c": ["Gerenciar ", ["provider"]],
   "7b43c9e41d7bb5eb": "Nome do novo branch",
   "795d309da3ee9571": "Branch base do worktree",
   "f85f86d550f7586e": "Nome do branch do worktree",
@@ -9052,5 +9050,15 @@
   "4fe134b7f6a99d88": "Oculto nos seletores. Nada é excluído.",
   "5cb248fcd866a3ad": "Oculta dos seletores. Nada é excluído.",
   "dd86157bde66a373": "Novas threads começam na máquina menos ocupada do projeto.",
-  "320723707e10aa8d": "Avisos"
+  "320723707e10aa8d": "Avisos",
+  "1ff3df2e46b0cb8b": ["Desconectar ", ["tracker"], "?"],
+  "d5a3ecee09c702a3": ["Isso remove a credencial e os vínculos com projetos de ", ["environment"], "."],
+  "0b0f57c90ecf9e63": "Credencial recusada",
+  "a61bfb1d0cb752e3": ["Conectado como ", ["account"]],
+  "8a5d555e3af13dd3": ["Misto · conectado em ", ["environment"]],
+  "2e62b451b5a37d4a": ["Misto · não conectado em ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Misto · credencial recusada em ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Será conectado em ", ["environments"]],
+  "ea86390a27cd7d7f": "Outras contas",
+  "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]]
 }

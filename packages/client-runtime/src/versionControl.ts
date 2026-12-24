@@ -5,7 +5,6 @@ import type {
 } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import { sourceControlInstallHintText } from "./contractLabels.ts";
@@ -18,10 +17,6 @@ import {
 } from "./environmentMatrix.ts";
 
 type Discovery = AsyncResult.AsyncResult<SourceControlDiscoveryResult, unknown>;
-type DiscoveryAtoms = (target: {
-  readonly environmentId: EnvironmentId;
-  readonly input: Record<string, never>;
-}) => Atom.Atom<Discovery>;
 
 export interface VersionControlRow extends MatrixRow {
   readonly kind: string;
@@ -92,18 +87,4 @@ export function versionControlDetails(
       return environments.length === 1 ? text : `${environment.label}: ${text}`;
     })
     .join("\n");
-}
-
-/** Several environments' discoveries as one atom; the same environments share one. */
-export function createDiscoveriesAtom(discovery: DiscoveryAtoms) {
-  const family = Atom.family((key: string) => {
-    const ids = JSON.parse(key) as ReadonlyArray<EnvironmentId>;
-    return Atom.make(
-      (get): ReadonlyMap<EnvironmentId, Discovery> =>
-        new Map(
-          ids.map((environmentId) => [environmentId, get(discovery({ environmentId, input: {} }))]),
-        ),
-    );
-  });
-  return (environmentIds: ReadonlyArray<EnvironmentId>) => family(JSON.stringify(environmentIds));
 }

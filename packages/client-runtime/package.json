@@ -346,7 +346,8 @@
     "./source-control-hosts": "./src/sourceControlHosts.ts",
     "./worktree-layout-approval": "./src/worktreeLayoutApproval.ts",
     "./openrouter-sign-in": "./src/openRouterSignIn.ts",
-    "./state/scoped-settings-writer": "./src/state/scopedSettingsWriter.ts"
+    "./state/scoped-settings-writer": "./src/state/scopedSettingsWriter.ts",
+    "./issue-tracker-hosts": "./src/issueTrackerHosts.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

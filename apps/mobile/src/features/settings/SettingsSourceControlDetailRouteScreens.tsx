@@ -13,6 +13,7 @@ import { hasSourceControlHostSettings } from "@t3tools/client-runtime/source-con
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -27,6 +28,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
+import { IssueTrackerAccounts, IssueTrackerOverview } from "./components/IssueTrackerList";
 import {
   IssueTrackerCredentialForm,
   IssueTrackerProjectRows,
@@ -231,78 +233,124 @@ export function SettingsSourceControlProviderRouteScreen({
   );
 }
 
-export function SettingsIssueTrackerRouteScreen({
-  route,
-}: StaticScreenProps<{
+type IssueTrackerParams = {
   readonly environmentId: EnvironmentId;
   readonly tracker: string;
-  readonly accountId?: string;
-}>) {
+  readonly accountId?: string | undefined;
+};
+
+/** One tracker account on one environment: its credential and the projects that read it. */
+function IssueTrackerSettings(props: IssueTrackerParams) {
   const gt = useGT();
   const messages = useMessages();
-  const { environmentId } = route.params;
+  const { environmentId, accountId } = props;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
   const tracker = [...(query.data?.trackers ?? []), ...(query.data?.accounts ?? [])].find(
-    (entry) => entry.tracker === route.params.tracker && entry.accountId === route.params.accountId,
+    (entry) => entry.tracker === props.tracker && entry.accountId === accountId,
   );
+  const added =
+    accountId === undefined
+      ? (query.data?.accounts ?? []).filter((account) => account.tracker === props.tracker)
+      : [];
   const disabled = !canWrite || !canEdit;
   const usable = tracker?.connected === true && tracker.account !== null;
   const canAddAccount =
     tracker !== undefined &&
-    route.params.accountId === undefined &&
-    (tracker.connected ||
-      (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
+    accountId === undefined &&
+    (tracker.connected || added.length > 0) &&
     environment?.serverConfig.environment.capabilities.issueTrackerAccounts === true;
+  if (!environment || !tracker) return <Unavailable />;
+  const environments = [
+    {
+      environmentId,
+      label: environment.label,
+      machine: resolveEnvironmentMachineKind(environment.serverConfig),
+      online: true,
+    },
+  ];
   return (
-    <DetailPage title={tracker?.displayName ?? gt`Issue tracker`}>
-      {!environment || !tracker ? (
+    <>
+      <Text selectable className="px-2 text-sm text-foreground-muted">
+        {issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
+      </Text>
+      <SettingsSection title={tracker.credential.label}>
+        <IssueTrackerCredentialForm
+          environments={environments}
+          tracker={tracker}
+          disabled={disabled}
+        />
+      </SettingsSection>
+      {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
+        <SettingsSection
+          title={gt`Projects`}
+          footer={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+        >
+          <IssueTrackerProjectRows
+            environmentId={environmentId}
+            tracker={tracker}
+            bindings={issueTrackerBindings(query.data)}
+            refreshing={query.isPending}
+            refreshFailed={query.error !== null}
+            disabled={disabled}
+          />
+        </SettingsSection>
+      ) : null}
+      <IssueTrackerAccounts environmentId={environmentId} accounts={added} />
+      {canAddAccount ? (
+        <SettingsSection
+          title={gt`Another account`}
+          footer={gt`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`}
+        >
+          <IssueTrackerCredentialForm
+            environments={environments}
+            tracker={tracker}
+            disabled={disabled}
+            addAccount
+          />
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+}
+
+/** One tracker for everything the Settings filter selects. */
+export function SettingsIssueTrackerOverviewRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly tracker: string; readonly name: string }>) {
+  const { tracker, name } = route.params;
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const [only, ...others] = selectedTargets;
+  return (
+    <DetailPage title={name}>
+      {only === undefined ? (
         <Unavailable />
+      ) : others.length === 0 ? (
+        <IssueTrackerSettings
+          key={only.environmentId}
+          environmentId={only.environmentId}
+          tracker={tracker}
+        />
       ) : (
-        <>
-          <Text selectable className="px-2 text-sm text-foreground-muted">
-            {issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
-          </Text>
-          <SettingsSection title={tracker.credential.label}>
-            <IssueTrackerCredentialForm
-              environmentId={environmentId}
-              tracker={tracker}
-              disabled={disabled}
-            />
-          </SettingsSection>
-          {usable && hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data)) ? (
-            <SettingsSection
-              title={gt`Projects`}
-              footer={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
-            >
-              <IssueTrackerProjectRows
-                environmentId={environmentId}
-                tracker={tracker}
-                bindings={issueTrackerBindings(query.data)}
-                refreshing={query.isPending}
-                refreshFailed={query.error !== null}
-                disabled={disabled}
-              />
-            </SettingsSection>
-          ) : null}
-          {canAddAccount ? (
-            <SettingsSection
-              title={gt`Another account`}
-              footer={gt`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`}
-            >
-              <IssueTrackerCredentialForm
-                environmentId={environmentId}
-                tracker={tracker}
-                disabled={disabled}
-                addAccount
-              />
-            </SettingsSection>
-          ) : null}
-        </>
+        <IssueTrackerOverview tracker={tracker} environments={selectedTargets} />
       )}
+    </DetailPage>
+  );
+}
+
+export function SettingsIssueTrackerRouteScreen({ route }: StaticScreenProps<IssueTrackerParams>) {
+  const gt = useGT();
+  const { environmentId, tracker } = route.params;
+  const query = useEnvironmentQuery(
+    issueTrackerEnvironment.connections({ environmentId, input: {} }),
+  );
+  const name = query.data?.trackers.find((entry) => entry.tracker === tracker)?.displayName;
+  return (
+    <DetailPage title={name ?? gt`Issue tracker`}>
+      <IssueTrackerSettings {...route.params} />
     </DetailPage>
   );
 }

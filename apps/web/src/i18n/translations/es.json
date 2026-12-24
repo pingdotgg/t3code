@@ -13240,5 +13240,11 @@
   "b93f87aed0f7e667": [["number"], " seleccionados"],
   "a70db33352edefce": "Importar proyectos",
   "5c8385206c044a41": "No se puede ejecutar",
-  "317de69d0b76a9ae": ["En pausa · ", ["schedule"]]
+  "317de69d0b76a9ae": ["En pausa · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "Credencial rechazada",
+  "a61bfb1d0cb752e3": ["Conectado como ", ["account"]],
+  "8a5d555e3af13dd3": ["Mixto · conectado en ", ["environment"]],
+  "2e62b451b5a37d4a": ["Mixto · sin conexión en ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Mixto · credencial rechazada en ", ["environment"]],
+  "b6a3887f9f88accc": ["Mixto · conectado en ", ["count"], " de ", ["total"]]
 }

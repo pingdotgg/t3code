@@ -86,6 +86,7 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SecretProviderScreen, SecretsScreen } from "./SecretsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import {
+  IssueTrackerOverviewScreen,
   IssueTrackerScreen,
   SourceControlHostScreen,
   SourceControlProviderScreen,
@@ -136,6 +137,7 @@ const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
+const StandardIssueTrackerOverviewScreen = standardSettings(IssueTrackerOverviewScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
@@ -471,6 +473,11 @@ export function SettingsTab() {
         name="SourceControlCredential"
         component={SourceControlCredentialScreen}
         options={{ title: m(msg("Credentials")) }}
+      />
+      <SettingsStack.Screen
+        name="IssueTrackerOverview"
+        component={StandardIssueTrackerOverviewScreen}
+        options={({ route }) => ({ title: route.params.name })}
       />
       <SettingsStack.Screen
         name="IssueTracker"

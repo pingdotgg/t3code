@@ -13322,5 +13322,11 @@
   "b93f87aed0f7e667": [["number"], " 件選択"],
   "a70db33352edefce": "プロジェクトをインポート",
   "5c8385206c044a41": "実行できません",
-  "317de69d0b76a9ae": ["一時停止中 · ", ["schedule"]]
+  "317de69d0b76a9ae": ["一時停止中 · ", ["schedule"]],
+  "0b0f57c90ecf9e63": "資格情報が拒否されました",
+  "a61bfb1d0cb752e3": [["account"], " として接続済み"],
+  "8a5d555e3af13dd3": ["混在 · ", ["environment"], ": 接続済み"],
+  "2e62b451b5a37d4a": ["混在 · ", ["environment"], ": 未接続"],
+  "29da9c9ab2dbdeee": ["混在 · ", ["environment"], ": 資格情報の拒否"],
+  "b6a3887f9f88accc": ["混在 · 接続済み ", ["count"], " / ", ["total"]]
 }

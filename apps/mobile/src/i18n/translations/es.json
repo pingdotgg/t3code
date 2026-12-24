@@ -7057,7 +7057,6 @@
   "28a7fc63df8afd24": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial.",
   "627edeaa6c3ac7d9": "Estas bases de datos aún ocupan el espacio liberado al limpiar el historial. Si una máquina muestra un comando, ejecútalo allí. Reinicia el servicio en segundo plano. Si la app de escritorio aloja el entorno, ciérrala primero.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
-  "288deff2475e5b17": ["Gestores de issues · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar los entornos y proyectos de los ajustes",
@@ -7072,7 +7071,6 @@
   "e41992e7a0c790d7": ["No se pudo cargar ", ["document"]],
   "7ea577074766295f": "Abrir en el navegador",
   "84dd53f770598d36": "Usar los valores predeterminados del entorno para este proyecto",
-  "0c6a492b49c4667c": ["Gestionar ", ["provider"]],
   "7b43c9e41d7bb5eb": "Nombre de la nueva rama",
   "795d309da3ee9571": "Rama base del worktree",
   "f85f86d550f7586e": "Nombre de la rama del worktree",
@@ -9088,5 +9086,15 @@
   "4fe134b7f6a99d88": "Oculto en los selectores. No se borra nada.",
   "5cb248fcd866a3ad": "Lo oculta en los selectores. No se borra nada.",
   "dd86157bde66a373": "Los hilos nuevos empiezan en la máquina menos ocupada del proyecto.",
-  "320723707e10aa8d": "Avisos"
+  "320723707e10aa8d": "Avisos",
+  "1ff3df2e46b0cb8b": ["¿Desconectar ", ["tracker"], "?"],
+  "d5a3ecee09c702a3": ["Esto elimina la credencial y sus vínculos con proyectos de ", ["environment"], "."],
+  "0b0f57c90ecf9e63": "Credencial rechazada",
+  "a61bfb1d0cb752e3": ["Conectado como ", ["account"]],
+  "8a5d555e3af13dd3": ["Mixto · conectado en ", ["environment"]],
+  "2e62b451b5a37d4a": ["Mixto · sin conexión en ", ["environment"]],
+  "29da9c9ab2dbdeee": ["Mixto · credencial rechazada en ", ["environment"]],
+  "1b9a5a786ad1eb56": ["Se conectará en ", ["environments"]],
+  "ea86390a27cd7d7f": "Otras cuentas",
+  "b6a3887f9f88accc": ["Mixto · conectado en ", ["count"], " de ", ["total"]]
 }

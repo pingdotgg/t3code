@@ -430,6 +430,8 @@ export type SettingsRoutes = {
     readonly kind: SourceControlProviderKind;
     readonly credentialId: string | null;
   };
+  /** One tracker for every environment the Settings filter selects. */
+  IssueTrackerOverview: { readonly tracker: string; readonly name: string };
   IssueTracker: {
     readonly environmentId: EnvironmentId;
     readonly tracker: string;
