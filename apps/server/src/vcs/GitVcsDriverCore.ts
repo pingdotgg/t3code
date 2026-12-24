@@ -1131,10 +1131,12 @@ const createTrace2Monitor = Effect.fnUntraced(function* (
 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const traceFilePath = yield* fs.makeTempFileScoped({
-    prefix: `t3code-git-trace2-${process.pid}-`,
-    suffix: ".json",
-  });
+  // Git's detached auto-maintenance inherits GIT_TRACE2_EVENT and can append after the command
+  // exits, so removing the directory can fail with ENOTEMPTY. A leftover temp file is harmless.
+  const traceFilePath = yield* Effect.acquireRelease(
+    fs.makeTempFile({ prefix: `t3code-git-trace2-${process.pid}-`, suffix: ".json" }),
+    (file) => Effect.ignore(fs.remove(path.dirname(file), { recursive: true })),
+  );
   const hookStartByChildKey = new Map<
     string,
     { hookName: string; startedAtMs: number; sid: string | undefined; nested: boolean }
@@ -10412,7 +10414,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // T3's own git calls never rewrite a worktree's index, so refresh it once.
   const refreshNewWorktreeIndex = Effect.fn("refreshNewWorktreeIndex")(function* (
     worktreePath: string,
-    beforeReturning: boolean,
+    // `started` refreshes now, but a second pass, when the first came too early, waits like `later`.
+    when: "now" | "started" | "later",
   ) {
     const indexPath = path.resolve(
       worktreePath,
@@ -10436,8 +10439,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
       );
     const checkoutSecond = yield* indexSecond;
-    yield* refresh();
-    const refreshedSecond = yield* indexSecond;
+    if (when !== "later") yield* refresh();
+    const refreshedSecond = when === "later" ? checkoutSecond : yield* indexSecond;
     if (
       Option.isNone(checkoutSecond) ||
       Option.isNone(refreshedSecond) ||
@@ -10452,8 +10455,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const checkoutTime = checkoutSecond.value;
     const delay = (checkoutTime + 1) * 1000 + 50 - (yield* Clock.currentTimeMillis);
     if (delay >= 2_000) return;
-    if (delay <= 0) return yield* refresh();
-    if (beforeReturning) {
+    if (delay <= 0 && when !== "later") return yield* refresh();
+    if (when === "now") {
       yield* Effect.sleep(Duration.millis(delay));
       return yield* refresh();
     }
@@ -10471,7 +10474,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cause,
       });
     yield* Effect.gen(function* () {
-      yield* Effect.sleep(Duration.millis(delay));
+      yield* Effect.sleep(Duration.millis(Math.max(0, delay)));
       const copied = yield* Effect.tryPromise({
         try: () => indexFileStamp(indexPath),
         catch: swapFailed,
@@ -10925,7 +10928,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
-    const worktreePath = yield* withWorktreeCreationLock(
+    const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
         if (newRefName) {
@@ -11017,26 +11020,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ).pipe(Effect.ignore),
                 ),
               );
-        yield* (
+        const cloned = yield* (
           fastCheckout
             ? checkoutCache
                 .create({
+                  prepared: options?.preparedCheckout,
                   cwd: input.cwd,
                   worktreePath,
                   refName: checkoutRef,
                   checkoutWorkers,
                   lockReason,
                 })
-                .pipe(Effect.flatMap((cloned) => (cloned ? Effect.void : stockCheckout)))
-            : stockCheckout
+                .pipe(
+                  Effect.filterOrElse(
+                    (created) => created !== null,
+                    () => stockCheckout.pipe(Effect.as(null)),
+                  ),
+                )
+            : stockCheckout.pipe(Effect.as(null))
         ).pipe(
-          Effect.andThen(sparseCheckout),
-          Effect.andThen(
+          Effect.tap(sparseCheckout),
+          Effect.tap(
             fastCheckout
               ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
               : Effect.void,
           ),
-          Effect.andThen(
+          Effect.tap(
             onWorktreeClaimed
               ? Effect.uninterruptible(
                   onWorktreeClaimed(worktreePath).pipe(
@@ -11050,7 +11059,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               : Effect.void,
           ),
         );
-        return worktreePath;
+        return { worktreePath, cloned };
       }).pipe(
         Effect.onError((cause) =>
           newRefName && createdBranch && !claimed
@@ -11086,19 +11095,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     yield* updateWorktreeSubmodules(worktreePath, options);
 
-    // Before the worktree is returned: a refresh holds index.lock, so running it in the
-    // background would race the setup script's and the agent's own git commands.
-    yield* refreshNewWorktreeIndex(
-      worktreePath,
-      options?.refreshIndexBeforeReturning === true,
-    ).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning(
-          "worktree index refresh failed; Git keeps re-reading its files until the index is rewritten",
-          { worktreePath, cause },
+    // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
+    // A full checkout refreshes before the worktree is returned: a refresh holds index.lock, so
+    // it would race the setup script's and the agent's own git commands.
+    if (cloned?.wroteFiles !== false) {
+      yield* refreshNewWorktreeIndex(
+        worktreePath,
+        options?.refreshIndexBeforeReturning === true ? "now" : cloned ? "later" : "started",
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning(
+            "worktree index refresh failed; Git keeps re-reading its files until the index is rewritten",
+            { worktreePath, cause },
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     if (newRefName && base) {
       yield* Effect.gen(function* () {
@@ -12283,6 +12295,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
+    prepareWorktreeCheckout: checkoutCache?.prepare ?? (() => Effect.succeed(Effect.succeed(null))),
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {

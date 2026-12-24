@@ -87,6 +87,7 @@ import {
 import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { mergeListSlices, parseResumePoint } from "../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -198,8 +199,19 @@ export class PullRequestService extends Context.Service<
   PullRequestService,
   {
     readonly list: (
-      input: PullRequestListInput,
-    ) => Effect.Effect<PullRequestListResult, PullRequestError>;
+      input: PullRequestListInput & {
+        /** Holds the merged list to `limit`, which otherwise bounds each repository. */
+        readonly cutToLimit?: boolean;
+        /** Rows may lack mergeability, labels and review requests. Not for use with `filters`. */
+        readonly brief?: boolean;
+      },
+    ) => Effect.Effect<
+      PullRequestListResult & {
+        /** Repositories with more rows that `nextCursors` cannot reach. */
+        readonly ended?: ReadonlyArray<{ readonly host: string; readonly repository: string }>;
+      },
+      PullRequestError
+    >;
     readonly listStats: (
       input: PullRequestListStatsInput,
     ) => Effect.Effect<PullRequestListStatsResult, PullRequestError>;
@@ -1272,14 +1284,19 @@ const make = Effect.gen(function* () {
       if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
       const identity = project.repositoryIdentity;
       let kind = identity?.provider;
-      const repository = sourceControlDefinitions.repositorySelector(project.repositoryIdentity);
-      if (!identity || kind === undefined || repository === null) continue;
+      if (!identity || kind === undefined) continue;
       const recognized = sourceControlDefinitions.recognizeRemote(identity.locator.remoteUrl);
       const remote =
         recognized === null
           ? undefined
           : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
       kind = remote?.kind ?? kind;
+      // The host just found may name the repository apart from the remote's path.
+      const repository = sourceControlDefinitions.repositorySelector({
+        ...identity,
+        provider: kind,
+      });
+      if (repository === null) continue;
       const host = remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
@@ -1584,12 +1601,13 @@ const make = Effect.gen(function* () {
 
   const decodeCursors = (
     cursors: PullRequestListInput["cursors"],
-  ): Effect.Effect<ReadonlyMap<string, ListCursor> | null, PullRequestError> => {
+  ): Effect.Effect<ReadonlyMap<string, ListCursor | undefined> | null, PullRequestError> => {
     if (cursors === undefined) return Effect.succeed(null);
-    const decoded = new Map<string, ListCursor>();
+    const decoded = new Map<string, ListCursor | undefined>();
     for (const [key, raw] of Object.entries(cursors)) {
-      const cursor = parseListCursor(raw);
-      if (cursor === null) {
+      const from = parseResumePoint(raw);
+      const cursor = from?.cursor === undefined ? undefined : parseListCursor(from.cursor);
+      if (from === null || cursor === null) {
         return Effect.fail(
           new PullRequestOperationError({
             operation: "list",
@@ -1859,6 +1877,7 @@ const make = Effect.gen(function* () {
             limit,
             query: input.query,
             filters: input.filters,
+            brief: input.brief,
             ...(cursor === undefined
               ? {}
               : {
@@ -1919,8 +1938,8 @@ const make = Effect.gen(function* () {
                   },
                 ],
                 // A continuation keeps its cursor so the next load retries the slice that failed.
-                truncated: cursor !== undefined,
-                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
+                truncated: input.cursors?.[key] !== undefined,
+                nextCursor: input.cursors?.[key] ?? null,
               }),
             ),
           );
@@ -1982,6 +2001,7 @@ const make = Effect.gen(function* () {
         limit,
         query: input.query,
         filters: input.filters,
+        brief: input.brief,
         ...(cursor === undefined
           ? {}
           : {
@@ -2184,11 +2204,28 @@ const make = Effect.gen(function* () {
       }
     }
     for (const batch of batches) {
-      if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
+      if (batch.errors.length > 0 && !batch.refillFailed && batch.nextCursor !== null) {
+        nextCursors[batch.key] = batch.nextCursor;
+      }
     }
-    const entries = batches
-      .flatMap((batch) => batch.entries)
-      .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    const merged = mergeListSlices(
+      batches
+        // A failed refill still has the rows read before it.
+        .filter((batch) => batch.errors.length === 0 || batch.refillFailed)
+        .map((batch) => ({
+          key: batch.key,
+          from: parseResumePoint(input.cursors?.[batch.key])!,
+          rows: batch.entries,
+          nextCursor: batch.nextCursor,
+        })),
+      {
+        limit: input.cutToLimit === true ? limit : undefined,
+        idOf: (entry) => String(entry.number),
+        compare: (left, right) => right.updatedAt.localeCompare(left.updatedAt),
+      },
+    );
+    const entries = merged.rows;
+    Object.assign(nextCursors, merged.nextCursors);
     // Hover cards on listed rows read from here. A pinned account or a mid-read refresh is another
     // scope; half the cache stays free for previews read directly.
     if ((yield* routingCredential) === null && epochCounter === epochAtStart) {
@@ -2219,9 +2256,21 @@ const make = Effect.gen(function* () {
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-      truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
+      truncated:
+        batches.some((batch) => batch.truncated) ||
+        merged.ended.length > 0 ||
+        Object.keys(nextCursors).length > 0,
       nextCursors,
       ...(batches.some((batch) => batch.refillFailed) ? { [refillFailed]: true } : {}),
+      ...(merged.ended.length === 0
+        ? {}
+        : {
+            ended: selected.flatMap((project) =>
+              merged.ended.includes(project.cursorKey)
+                ? [{ host: project.host, repository: project.repository }]
+                : [],
+            ),
+          }),
     };
   });
 
@@ -3926,6 +3975,8 @@ const make = Effect.gen(function* () {
         host,
         limit,
         query,
+        cutToLimit,
+        brief,
         cursorEntries,
       ] = JSON.parse(key) as [
         number,
@@ -3937,6 +3988,8 @@ const make = Effect.gen(function* () {
         string | null,
         number | null,
         string | null,
+        boolean,
+        boolean,
         ReadonlyArray<[string, string]> | null,
       ];
       return listUncached({
@@ -3948,8 +4001,10 @@ const make = Effect.gen(function* () {
         ...(host === null ? {} : { host }),
         ...(limit === null ? {} : { limit }),
         ...(query === null ? {} : { query }),
+        cutToLimit,
+        brief,
         ...(cursorEntries === null ? {} : { cursors: Object.fromEntries(cursorEntries) }),
-      } as PullRequestListInput);
+      } as Parameters<typeof listUncached>[0]);
     },
     {
       capacity: LIST_CACHE_CAPACITY,
@@ -3984,6 +4039,8 @@ const make = Effect.gen(function* () {
       input.limit ?? null,
       // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
       input.query?.normalize("NFC") ?? null,
+      input.cutToLimit === true,
+      input.brief === true,
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
