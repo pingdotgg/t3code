@@ -37,6 +37,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import com.margelo.nitro.app.t3platform.canWriteClipboard
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -572,6 +573,7 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
     } catch (_: Throwable) {
       return
     }
+    if (!canWriteClipboard(context)) return
     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     showCopied(true)
     removeCallbacks(clearCopied)

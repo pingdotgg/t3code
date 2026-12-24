@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3platform
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -23,6 +24,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import android.provider.Settings
@@ -88,6 +90,17 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
 import org.json.JSONObject
+
+/** Whether Android accepts clipboard writes from this app. A blocked write is dropped without an error. */
+@Suppress("DEPRECATION")
+fun canWriteClipboard(context: Context): Boolean {
+  val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+  // Android 8 doesn't know this op by name and throws, so assume the default, which is allowed.
+  val mode =
+    runCatching { appOps.checkOpNoThrow("android:write_clipboard", Process.myUid(), context.packageName) }
+      .getOrDefault(AppOpsManager.MODE_ALLOWED)
+  return mode == AppOpsManager.MODE_ALLOWED
+}
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
@@ -349,6 +362,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     mainHandler.post {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      if (!canWriteClipboard(AndroidHost.context)) return@post
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
       activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
