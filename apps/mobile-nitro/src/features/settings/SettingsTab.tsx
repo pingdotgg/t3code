@@ -24,7 +24,7 @@ import {
   LicensesScreen,
 } from "./AboutScreens.tsx";
 import { AccessClientScreen } from "./AccessClientScreen.tsx";
-import { AccessEnvironmentScreen, AccessScreen } from "./AccessScreen.tsx";
+import { AccessPermissionsScreen, AccessScreen } from "./AccessScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
@@ -32,16 +32,38 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import {
+  TextGeneratorFormScreen,
+  TextGeneratorModelsScreen,
+  TextGeneratorScreen,
+} from "./TextGeneratorScreens.tsx";
+import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { PairingLinkScreen } from "./PairingLinkScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
-import { ClaudeAccountScreen } from "./ClaudeAccounts.tsx";
+import {
+  AddProviderScreen,
+  AddProviderEnvironmentsScreen,
+  AddProviderAgentScreen,
+  AddProviderDetailsScreen,
+  AddProviderVariableScreen,
+  AddProviderSecretScreen,
+  AddProviderSignInScreen,
+} from "./AddProviderScreens.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
+import {
+  CustomModelChoiceScreen,
+  CustomModelCopyScreen,
+  CustomModelOptionScreen,
+  CustomModelScreen,
+} from "./CustomModelScreens.tsx";
+import { ProviderModelsScreen } from "./ProviderModelsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
+import { ProviderSessionsScreen } from "./ProviderSessionsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -133,9 +155,9 @@ export function SettingsTab() {
         options={{ title: m(msg("Sharing & access")) }}
       />
       <SettingsStack.Screen
-        name="AccessEnvironment"
-        component={AccessEnvironmentScreen}
-        options={{ title: m(msg("Sharing & access")) }}
+        name="AccessPermissions"
+        component={AccessPermissionsScreen}
+        options={{ title: m(msg("Your permissions")) }}
       />
       <SettingsStack.Screen
         name="AccessClient"
@@ -241,6 +263,36 @@ export function SettingsTab() {
         }}
       />
       <SettingsStack.Screen
+        name="ProviderModels"
+        component={ProviderModelsScreen}
+        options={{ title: m(msg("Models")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModel"
+        component={CustomModelScreen}
+        options={{ title: m(msg("Custom model")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModelOption"
+        component={CustomModelOptionScreen}
+        options={{ title: m(msg("Option")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModelChoice"
+        component={CustomModelChoiceScreen}
+        options={{ title: m(msg("Choice")) }}
+      />
+      <SettingsStack.Screen
+        name="CustomModelCopy"
+        component={CustomModelCopyScreen}
+        options={{ title: m(msg("Copy options")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderSessions"
+        component={ProviderSessionsScreen}
+        options={{ title: m(msg("Native sessions")) }}
+      />
+      <SettingsStack.Screen
         name="ProviderSecret"
         component={ProviderSecretScreen}
         options={{
@@ -253,9 +305,68 @@ export function SettingsTab() {
         options={{ title: m(msg("Environment variable")) }}
       />
       <SettingsStack.Screen
-        name="ClaudeAccount"
-        component={ClaudeAccountScreen}
-        options={{ title: m(msg`Add ${{ provider: "Claude" }} account`) }}
+        name="TextGenerator"
+        component={TextGeneratorScreen}
+        options={{ title: m(msg("Text generator")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGeneratorModels"
+        component={TextGeneratorModelsScreen}
+        options={{ title: m(msg("Models")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGeneratorForm"
+        component={TextGeneratorFormScreen}
+        options={{ title: m(msg("Text generator")) }}
+      />
+      <SettingsStack.Screen
+        name="UsageSource"
+        component={UsageSourceScreen}
+        options={{ title: m(msg("Usage source")) }}
+      />
+      <SettingsStack.Screen
+        name="AddUsageSource"
+        component={AddUsageSourceScreen}
+        options={{ title: m(msg("Add usage source")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProvider"
+        component={AddProviderScreen}
+        options={{ title: m(msg({ context: "verb, adds a provider" })`Add provider`) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderEnvironments"
+        component={AddProviderEnvironmentsScreen}
+        options={{ title: m(msg("Where to add it")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderAgent"
+        component={AddProviderAgentScreen}
+        options={{ title: m(msg("Choose an agent")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderVariable"
+        component={AddProviderVariableScreen}
+        options={{ title: m(msg("Environment variable")) }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderDetails"
+        component={AddProviderDetailsScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderSecret"
+        component={AddProviderSecretScreen}
+        options={{
+          title: m(msg({ context: "settings page of one coding agent provider" })`Provider`),
+        }}
+      />
+      <SettingsStack.Screen
+        name="AddProviderSignIn"
+        component={AddProviderSignInScreen}
+        options={{ title: m(msg("Sign in")) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"

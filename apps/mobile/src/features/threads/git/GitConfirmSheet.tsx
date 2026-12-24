@@ -7,7 +7,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useCallback, useMemo } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 
 import * as Dialog from "../../../components/ui/Dialog";
@@ -95,30 +95,29 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     [branchName, confirmAction, includesCommit, messages, terminology],
   );
 
+  // Ask where to push while this sheet is still up, and before creating a branch, so cancelling
+  // leaves both the sheet and the checkout as they are.
+  const chooseRemote = (input: GitActionRequestInput) =>
+    withChosenPushRemote(input, gitStatus.data);
+
   const continuePendingAction = async () => {
     if (!canWriteSourceControl || !confirmAction || !copy || !branchName) return;
+    const chosen = await chooseRemote({ action: confirmAction, expectedBranch: branchName });
+    if (chosen === null) return;
     returnToThread({ environmentId, threadId });
-    await gitActions.onRunSelectedThreadGitAction({
-      action: confirmAction,
-      expectedBranch: branchName,
-    });
+    await gitActions.onRunSelectedThreadGitAction(chosen);
   };
 
-  const movePendingActionToFeatureBranch = useCallback(async () => {
+  const movePendingActionToFeatureBranch = async () => {
     if (!canCreateFeatureBranch || !confirmAction || !copy) return;
-    returnToThread({ environmentId, threadId });
-
+    const chosen = await chooseRemote({ action: confirmAction, featureBranch: true });
+    if (chosen === null) return;
     if (includesCommit) {
-      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+      returnToThread({ environmentId, threadId });
+      await gitActions.onRunSelectedThreadGitAction(chosen);
       return;
     }
 
-    // Ask where the new branch pushes before creating it, so cancelling leaves the checkout as is.
-    const chosen = await withChosenPushRemote<GitActionRequestInput>(
-      { action: confirmAction, featureBranch: true },
-      gitStatus.data,
-    );
-    if (chosen === null) return;
     const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
     // Another client may have switched branches while the remote chooser was open.
@@ -127,6 +126,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       Dialog.alert(messages(msg("Git action failed")), messages(msg("The branch changed")));
       return;
     }
+    returnToThread({ environmentId, threadId });
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName, startBranch);
     if (created === null) return;
@@ -135,19 +135,13 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       expectedBranch: newBranchName,
       ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote } : {}),
     });
-  }, [
-    branchName,
-    canCreateFeatureBranch,
-    confirmAction,
-    copy,
-    gitActions,
-    gitStatus.data,
-    includesCommit,
-    messages,
-    returnToThread,
-    environmentId,
-    threadId,
-  ]);
+  };
+
+  const [isRunning, setIsRunning] = useState(false);
+  const runOnce = (run: () => Promise<void>) => {
+    setIsRunning(true);
+    void run().finally(() => setIsRunning(false));
+  };
 
   return (
     <FitSheet
@@ -164,15 +158,15 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
         <SheetActionButton
           icon="arrow.right.circle"
           label={copy?.continueLabel ?? gt`Continue`}
-          disabled={!canWriteSourceControl || !copy}
-          onPress={() => void continuePendingAction()}
+          disabled={!canWriteSourceControl || !copy || isRunning}
+          onPress={() => runOnce(continuePendingAction)}
         />
         <SheetActionButton
           icon="arrow.branch"
           label={gt`Feature branch & continue`}
-          disabled={!canCreateFeatureBranch || !copy}
+          disabled={!canCreateFeatureBranch || !copy || isRunning}
           tone="primary"
-          onPress={() => void movePendingActionToFeatureBranch()}
+          onPress={() => runOnce(movePendingActionToFeatureBranch)}
         />
       </View>
     </FitSheet>
