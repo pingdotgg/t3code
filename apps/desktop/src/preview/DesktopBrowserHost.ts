@@ -1049,6 +1049,8 @@ export const make = Effect.gen(function* () {
         tab.streamingOwners.size > 0 ||
         tab.capturing.size > 0 ||
         tab.waitingScreenshots.length > 0 ||
+        // Closing a guest during a copy can crash the app; see `takeScreenshot`.
+        (nativeCaptures.get(tab.debuggee.webContents) ?? 0) > 0 ||
         (activeDownloads.get(tab.debuggee.webContents)?.size ?? 0) > 0)
     );
   };
