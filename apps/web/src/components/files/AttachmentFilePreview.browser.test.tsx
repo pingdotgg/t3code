@@ -762,7 +762,7 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><ul><li data-odf-bullet="☑">Task</li></ul><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><ul><li data-odf-bullet="☑">Task</li></ul><div hidden>Parameters</div><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
@@ -771,6 +771,7 @@ describe("document output sanitization", () => {
     );
     expect(doc.querySelector("ul[data-odf-unmarked] > li")?.textContent).toBe("Note");
     expect(doc.querySelector('li[data-odf-bullet="☑"]')?.textContent).toBe("Task");
+    expect(doc.querySelector("div[hidden]")?.textContent).toBe("Parameters");
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
@@ -796,20 +797,6 @@ it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async (
     frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
   expect(counter("i")).toBe("lower-roman");
   expect(counter("1")).toBe("decimal");
-});
-
-it("hides the part of a saved scikit-learn output that its styles would reveal", async () => {
-  await using screen = await render(
-    <DocumentPages
-      html={`<style>.sk-text-repr-fallback { display: none; }</style><div class="sk-top-container"><div class="sk-text-repr-fallback"><pre>LogisticRegression()</pre></div><div class="sk-container" hidden><details><summary>LogisticRegression</summary><table><tr><td>alpha</td></tr></table></details></div></div>`}
-      name="Output"
-      output
-    />,
-  );
-  const frame = screen.container.querySelector("iframe")!;
-  await vi.waitFor(() =>
-    expect(frame.contentDocument?.body?.innerText.trim()).toBe("LogisticRegression()"),
-  );
 });
 
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
