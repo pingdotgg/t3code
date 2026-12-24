@@ -80,48 +80,4 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
       expect(request.headers.get("authorization")).toBe("Bearer desktop-bearer-token");
     }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()));
   });
-
-  it.effect("refreshes a rejected desktop bearer token once and retries the request", () => {
-    let currentToken = "desktop-bearer-token-1";
-    const rejections: Array<string> = [];
-    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init);
-      const accepted = request.headers.get("authorization") === "Bearer desktop-bearer-token-2";
-      const _tag = request.url.endsWith("/api/connect/preferences")
-        ? "EnvironmentHttpUnauthorizedError"
-        : "EnvironmentAuthInvalidError";
-      return Promise.resolve(
-        accepted ? new Response(null, { status: 200 }) : Response.json({ _tag }, { status: 401 }),
-      );
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    Object.defineProperty(globalThis, "window", {
-      configurable: true,
-      value: {
-        location: { origin: "t3code://app" },
-        desktopBridge: {
-          getLocalEnvironmentBearerToken: (options?: { readonly rejectedToken?: string }) => {
-            if (options?.rejectedToken !== undefined) {
-              rejections.push(options.rejectedToken);
-              currentToken = "desktop-bearer-token-2";
-            }
-            return Promise.resolve(currentToken);
-          },
-        } as unknown as DesktopBridge,
-      },
-    });
-
-    return Effect.gen(function* () {
-      for (const path of ["/api/connect/preferences", "/api/auth/browser-session"]) {
-        expect((yield* HttpClient.get(`http://127.0.0.1:3773${path}`)).status).toBe(401);
-      }
-      expect(rejections).toEqual([]);
-      fetchMock.mockClear();
-
-      const response = yield* HttpClient.get("http://127.0.0.1:3773/api/connect/link-state");
-      expect(response.status).toBe(200);
-      expect(rejections).toEqual(["desktop-bearer-token-1"]);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()));
-  });
 });

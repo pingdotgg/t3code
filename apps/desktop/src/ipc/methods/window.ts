@@ -4,7 +4,6 @@ import {
   ContextMenuSource,
   DesktopAppBrandingSchema,
   DesktopEnvironmentBootstrapSchema,
-  DesktopLocalEnvironmentBearerTokenOptionsSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
   PickedThemeFileSchema,
@@ -266,13 +265,11 @@ function extractWslDistroFromEnvironmentId(envId: string): string | null {
 
 export const getLocalEnvironmentBearerToken = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL,
-  payload: Schema.UndefinedOr(DesktopLocalEnvironmentBearerTokenOptionsSchema),
+  payload: Schema.Void,
   result: Schema.String,
-  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* (options) {
+  handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* () {
     const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-    return options?.rejectedToken !== undefined
-      ? yield* localAuth.refreshBearerToken(options.rejectedToken)
-      : yield* localAuth.getBearerToken;
+    return yield* localAuth.getBearerToken;
   }),
 });
 
