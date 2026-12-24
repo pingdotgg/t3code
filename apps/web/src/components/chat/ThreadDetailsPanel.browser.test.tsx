@@ -480,9 +480,19 @@ it("names the Changes row's line counts in words for screen readers", async () =
 });
 
 it.each([
-  { name: "the left-out file on the branch it created", returnsOn: "feature", branch: "new" },
-  { name: "every file on another branch", returnsOn: "other", branch: "other" },
-])("a commit that failed off the page reopens with its message and $name", async (row) => {
+  {
+    name: "after you left keeps the left-out file on the branch it created",
+    leavesFirst: true,
+    returnsOn: "feature",
+    branch: "new",
+  },
+  {
+    name: "before you left includes every file on another branch",
+    leavesFirst: false,
+    returnsOn: "other",
+    branch: "other",
+  },
+])("a commit that failed $name and keeps its message", async (row) => {
   const folder = `/work/${row.branch}`;
   const open = (currentBranch: string) =>
     setup({
@@ -523,9 +533,10 @@ it.each([
 
   using toast = vi.spyOn(toastManager, "add");
   const { commitHook } = state;
-  await screen.unmount();
+  if (row.leavesFirst) await screen.unmount();
   commitHook.resolve(createsBranch ? { createdBranch: row.branch } : {});
   await vi.waitFor(() => expect(toast).toHaveBeenCalled());
+  if (!row.leavesFirst) await screen.unmount();
 
   using _after = open(row.returnsOn);
   await using _returned = await render(gitActions);

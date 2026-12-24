@@ -1006,7 +1006,7 @@ interface FailedCommit {
   readonly createdBranch: string | undefined;
 }
 
-// Dialog state of commits that failed after their control left the page, one per environment and folder.
+// Dialog state of failed commits, for a control that left the page. One per environment and folder.
 const failedCommits = new Map<string, FailedCommit>();
 
 // Local state belongs to one checkout; a new key drops it when the target changes.
@@ -1061,14 +1061,6 @@ function CheckoutGitActionsControl({
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
-  const isOnPageRef = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a commit that outlives this control that its state is gone
-  useEffect(() => {
-    isOnPageRef.current = true;
-    return () => {
-      isOnPageRef.current = false;
-    };
-  }, []);
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
     readonly createdBranch: string | null;
   } | null>(null);
@@ -1442,7 +1434,6 @@ function CheckoutGitActionsControl({
       featureBranch,
       skipDefaultBranchPrompt: featureBranch,
       onFailed: (createdBranch) => {
-        if (isOnPageRef.current) return;
         failedCommits.set(failedCommitKey, {
           message: commitMessage,
           excludedFiles,
