@@ -10,6 +10,10 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  plaintextStorageQuestion,
+  providerSignOutNote,
+} from "@t3tools/client-runtime/provider-sign-in";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -23,10 +27,11 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 
-import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { useCopyToClipboard, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "@t3tools/shared/url";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
+import { textDirection } from "../../textDirection";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -124,6 +129,18 @@ export function ProviderAuthenticationSection({
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "Provider sign-in link",
+      unavailableMessage: msg("Clipboard API is unavailable while copying Provider sign-in link."),
+      failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
+    },
+    onCopy: () => {
+      if (interaction?.type === "browser" && interaction.requiresConsent)
+        void send({ type: "browser", action: "accept" });
+    },
+    onError: () => setLinkError(gt`Could not copy the sign-in link.`),
+  });
   const active = isProviderAuthActive(auth);
   // The server only replays the last 16,384 characters of terminal output.
   const keepTerminal = active && interaction?.type === "terminal";
@@ -157,7 +174,9 @@ export function ProviderAuthenticationSection({
             ? gt`Complete sign-in in the terminal.`
             : interaction?.type === "credentials"
               ? gt`Enter your credentials to continue.`
-              : gt`Finish signing in in your browser.`))
+              : interaction?.type === "plaintextStorage"
+                ? gt`Choose how to save your sign-in.`
+                : gt`Finish signing in in your browser.`))
     : signedIn
       ? gt`Signed in.`
       : isDiscovering
@@ -284,6 +303,8 @@ export function ProviderAuthenticationSection({
     if (!hasMethodChoice && canStart) void startSignIn();
   }
 
+  const storageQuestion = m(plaintextStorageQuestion(providerName, environmentLabel));
+
   async function send(response: ProviderAuthResponse) {
     if (!auth?.flowId || !interaction) return false;
     return run(() =>
@@ -318,29 +339,15 @@ export function ProviderAuthenticationSection({
     }
   }
 
-  function copySignInLink(link: string) {
-    // Copy during the click to retain clipboard activation; consent must still be recorded before use.
-    const copied = writeTextToClipboard(link, {
-      target: "Provider sign-in link",
-      unavailableMessage: msg("Clipboard API is unavailable while copying Provider sign-in link."),
-      failureMessage: msg("Failed to copy Provider sign-in link to the clipboard."),
-    });
-    void (async () => {
-      await copied;
-      if (interaction?.type === "browser" && interaction.requiresConsent)
-        await send({ type: "browser", action: "accept" });
-    })().catch(() => setLinkError(gt`Could not copy the sign-in link.`));
-  }
-
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
 
   function confirmSignOut() {
+    const question = gt`Sign out of ${{ provider: providerName }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`;
+    const note = providerSignOutNote(provider, environmentLabel);
     void ensureLocalApi()
-      .dialogs.confirm(
-        gt`Sign out of ${{ provider: providerName }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
-      )
+      .dialogs.confirm(note === null ? question : `${question} ${m(note)}`)
       .then((confirmed) => {
         if (confirmed) void run(() => logout(target), "signOut");
       });
@@ -366,9 +373,16 @@ export function ProviderAuthenticationSection({
         <ExternalLinkIcon aria-hidden />
         <T>Open browser</T>
       </Button>
-      <Button size="sm" variant="outline" disabled={disabled} onClick={() => copySignInLink(url)}>
-        <CopyIcon aria-hidden />
-        <T>Copy link</T>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={disabled}
+        // Copy during the click to retain clipboard activation; consent must still be recorded
+        // before use.
+        onClick={() => copyToClipboard(url, undefined)}
+      >
+        {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+        {isCopied ? gt`Copied` : <T>Copy link</T>}
       </Button>
     </div>
   ) : null;
@@ -493,6 +507,21 @@ export function ProviderAuthenticationSection({
         fields={interaction.fields}
         disabled={disabled}
         onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
+      />
+    </div>
+  ) : active && interaction?.type === "plaintextStorage" ? (
+    <div className="grid gap-3">
+      <p
+        role="status"
+        dir={textDirection(storageQuestion)}
+        className="text-sm text-muted-foreground"
+      >
+        {storageQuestion}
+      </p>
+      <ProviderAuthPlaintextChoice
+        size="sm"
+        disabled={disabled}
+        onChoose={(allow) => void send({ type: "plaintextStorage", allow })}
       />
     </div>
   ) : active && interaction?.type === "deviceCode" ? (
@@ -775,6 +804,28 @@ export function ProviderAuthenticationSection({
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+/** Whether the provider may save the sign-in in a file without encryption. */
+export function ProviderAuthPlaintextChoice({
+  size,
+  disabled,
+  onChoose,
+}: {
+  readonly size: "xs" | "sm";
+  readonly disabled: boolean;
+  readonly onChoose: (allow: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size={size} variant="outline" disabled={disabled} onClick={() => onChoose(true)}>
+        <T>Save without encryption</T>
+      </Button>
+      <Button size={size} variant="ghost" disabled={disabled} onClick={() => onChoose(false)}>
+        <T>Don't save</T>
+      </Button>
+    </div>
   );
 }
 
