@@ -1,3 +1,6 @@
+import { balancedSendDeadline } from "@t3tools/client-runtime/load-balancing";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { ensureLayoutCommandsApproved } from "@t3tools/client-runtime/worktree-layout-approval";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -10,7 +13,7 @@ import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { AppBar } from "../../components/ui/AppBar";
@@ -159,7 +162,7 @@ function NewTaskWorkspaceIcon(props: {
   );
 }
 
-const MACHINE_READY_TIMEOUT_MS = 8_000;
+const SENDING = { kind: "preparing", preparingWorktree: false, serverOwned: false } as const;
 
 export function NewTaskDraftScreen(props: {
   readonly initialProjectRef?: {
@@ -614,17 +617,38 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  // A send that moved the draft to a less busy machine goes on once that machine's branches are here.
-  const resumeRef = useRef<{ readonly projectKey: string; readonly timer: number } | null>(null);
+  // The first message while a send looks for a less busy machine. It shows as sent, on the machine
+  // the draft was on, until the send has settled where it goes.
+  const [sending, setSending] = useState<QueuedThreadMessage | null>(null);
+  const moveRef = useRef<{
+    readonly projectKey: string;
+    readonly settle: (message: QueuedThreadMessage | null) => void;
+  } | null>(null);
+  const leftRef = useRef(false);
   const machineReady =
     environmentConnected &&
     flow.isWorkspaceSettled &&
     flow.isGitRepoKnown &&
     flow.selectedModel !== null &&
     (flow.workspaceMode !== "worktree" || !flow.isGitRepo || flow.selectedBranchName !== null);
-  async function handleStart(
-    balanced = false,
-  ): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
+  /** The message for a less busy machine, with the draft moved there, or null to start on this one. */
+  async function moveToLeastBusy(from: EnvironmentProject): Promise<QueuedThreadMessage | null> {
+    const deadline = balancedSendDeadline();
+    const target = await Promise.race([flow.pickBalancedProject(), deadline]);
+    if (target === null || leftRef.current) return null;
+    const projectKey = scopedProjectKey(target.environmentId, target.id);
+    const moved = new Promise<QueuedThreadMessage | null>((settle) => {
+      moveRef.current = { projectKey, settle };
+    });
+    setProject(target);
+    const message = await Promise.race([moved, deadline]);
+    moveRef.current = null;
+    if (message === null && !leftRef.current && flow.getSelectedProjectKey() === projectKey) {
+      setProject(from);
+    }
+    return message;
+  }
+  async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
     if (
@@ -715,32 +739,33 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    if (!balanced && environmentConnected && flow.autoBalance.auto) {
-      flow.setSubmitting(true);
-      const target = await flow.pickBalancedProject();
-      if (target !== null) {
-        const projectKey = scopedProjectKey(target.environmentId, target.id);
-        resumeRef.current = {
-          projectKey,
-          timer: setTimeout(() => {
-            if (resumeRef.current?.projectKey !== projectKey) return;
-            resumeRef.current = null;
-            flow.setSubmitting(false);
-            Dialog.alert(
-              gt`Moved to a less busy machine`,
-              gt`It is still loading the project. Send again to start there.`,
-            );
-          }, MACHINE_READY_TIMEOUT_MS) as unknown as number,
-        };
-        setProject(target);
-        return null;
-      }
+    const giveUp = () => {
       flow.setSubmitting(false);
-    }
-    // Asked before the message is built, so a yes sends the draft as it is then.
-    if (workspaceMode === "worktree" && environmentConnected) {
+      setSending(null);
+      return null;
+    };
+    let message: QueuedThreadMessage | null = null;
+    if (environmentConnected && flow.autoBalance.auto) {
+      const here = flow.buildPendingTaskMessage(creationMetadata, {
+        currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
+      });
+      if (!here) return null;
+      promptInputRef.current?.blur();
       flow.setSubmitting(true);
-      const { environmentId, id: projectId, title } = selectedProject;
+      setSending(here);
+      message = (await moveToLeastBusy(selectedProject)) ?? here;
+      if (leftRef.current) return null;
+    }
+    const start = {
+      environmentId: message?.environmentId ?? selectedProject.environmentId,
+      projectId: message?.creation?.projectId ?? selectedProject.id,
+      title: message?.creation?.projectTitle ?? selectedProject.title,
+      workspaceMode: message?.creation?.workspaceMode ?? workspaceMode,
+    };
+    // Asked before the message is built, so a yes sends the draft as it is then.
+    if (start.workspaceMode === "worktree" && environmentConnected) {
+      flow.setSubmitting(true);
+      const { environmentId, projectId, title } = start;
       const approval = await ensureLayoutCommandsApproved(
         {
           registry: appAtomRegistry,
@@ -764,25 +789,24 @@ export function NewTaskDraftScreen(props: {
         },
         m,
       );
-      flow.setSubmitting(false);
-      if (approval.status === "cancelled") return null;
+      if (approval.status === "cancelled") return giveUp();
       if (approval.status === "blocked") {
         Dialog.alert(gt`Commands not approved`, approval.message);
-        return null;
+        return giveUp();
       }
     }
 
-    const message = flow.buildPendingTaskMessage(creationMetadata, {
+    message ??= flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
-    if (!message) {
-      return null;
-    }
+    if (!message) return giveUp();
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
-    const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
+    const outgoing = message;
+    const queued = await settlePromise(() => enqueueThreadOutboxMessage(outgoing));
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
+      setSending(null);
       const error = squashAtomCommandFailure(queued);
       Dialog.alert(
         gt`Could not queue task`,
@@ -811,29 +835,39 @@ export function NewTaskDraftScreen(props: {
     return message.messageId;
   }
 
-  const resumeStart = useEffectEvent((projectKey: string | null, submitting: boolean) => {
-    if (resumeRef.current === null || resumeRef.current.projectKey !== projectKey) return;
-    // The unlock renders first, so the send below reads an unlocked draft.
-    if (submitting) {
-      flow.setSubmitting(false);
-      return;
-    }
-    clearTimeout(resumeRef.current.timer);
-    resumeRef.current = null;
-    void handleStart(true);
+  const settleMove = useEffectEvent((projectKey: string | null) => {
+    const move = moveRef.current;
+    if (move === null || move.projectKey !== projectKey || !selectedProject) return;
+    const message =
+      canOperate && !cloneBlocksStart
+        ? flow.buildPendingTaskMessage(creationMetadata, {
+            currentCheckoutBranch: flow.currentCheckoutBranchName,
+          })
+        : null;
+    move.settle(
+      message !== null &&
+        isModelSelectionUnavailable(
+          selectedEnvironmentServerConfig,
+          message.modelSelection,
+          selectedProject.id,
+        )
+        ? null
+        : message,
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a send waits here for the new machine's repository state, which only arrives by rendering its project
   useEffect(() => {
-    if (machineReady) resumeStart(flow.selectedProjectKey, flow.submitting);
-  }, [machineReady, flow.selectedProjectKey, flow.submitting]);
-  const abandonResume = useEffectEvent(() => {
-    if (resumeRef.current === null) return;
-    clearTimeout(resumeRef.current.timer);
-    resumeRef.current = null;
-    flow.setSubmitting(false);
+    if (machineReady) settleMove(flow.selectedProjectKey);
+  }, [machineReady, flow.selectedProjectKey]);
+  const leaveSend = useEffectEvent(() => {
+    leftRef.current = true;
+    if (sending !== null) flow.setSubmitting(false);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the draft gives up a send that still waits, and unlocks it
-  useEffect(() => () => abandonResume(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the draft gives up a send that still looks for a machine, and unlocks it
+  useEffect(() => {
+    leftRef.current = false;
+    return () => leaveSend();
+  }, []);
 
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
@@ -1130,7 +1164,9 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  if (!flow.selectedModel) {
+  // A machine that is still loading has no model yet, which must not replace the sent message.
+  const shownModel = sending?.modelSelection ?? flow.selectedModel;
+  if (!shownModel) {
     return (
       <>
         <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
@@ -1165,12 +1201,14 @@ export function NewTaskDraftScreen(props: {
       </>
     );
   }
+  // The draft may be on its way to another machine; the screen stays with the one it was sent from.
+  const shownEnvironmentId = sending?.environmentId ?? selectedProject.environmentId;
   const thread = draftThreadShell(
     {
-      environmentId: selectedProject.environmentId,
-      projectId: selectedProject.id,
+      environmentId: shownEnvironmentId,
+      projectId: sending?.creation?.projectId ?? selectedProject.id,
       threadId: ThreadId.make(creationMetadata.threadId),
-      modelSelection: flow.selectedModel,
+      modelSelection: shownModel,
       runtimeMode: flow.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       branch: flow.selectedBranchName,
@@ -1182,16 +1220,17 @@ export function NewTaskDraftScreen(props: {
   return (
     <>
       <ThreadScreenBinding
-        environmentId={selectedProject.environmentId}
+        environmentId={shownEnvironmentId}
         header={
           <DraftThreadHeader thread={thread} project={selectedProject} cwd={flow.workspaceCwd} />
         }
         draftMode={{
           content: heroViewport,
-          controls: draftControls,
+          controls: sending === null ? draftControls : () => null,
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
+          sending: sending !== null,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}
@@ -1208,11 +1247,12 @@ export function NewTaskDraftScreen(props: {
         environmentLabel={selectedEnvironmentLabel}
         feedbackSubmissions={[]}
         onDismissFeedback={() => {}}
-        selectedThreadFeed={[]}
+        selectedThreadFeed={sending === null ? [] : undefined}
+        pendingCreationMessage={sending}
         activityRun={null}
         activeWorkStartedAt={null}
         isCompacting={false}
-        creationState={null}
+        creationState={sending === null ? null : SENDING}
         activePendingApproval={null}
         activePendingApprovals={[]}
         respondingApprovalId={null}
@@ -1224,7 +1264,10 @@ export function NewTaskDraftScreen(props: {
         activeThreadBusy={false}
         canStopThread={false}
         queuedRunEdit={null}
-        composerDraftKey={flow.draftKey}
+        // The draft keeps its text until the send succeeds; the thread's own composer is empty.
+        composerDraftKey={
+          sending === null ? flow.draftKey : scopedThreadKey(shownEnvironmentId, sending.threadId)
+        }
         followUpBehavior="queue"
         canSteerActiveTurn={false}
         isSavingQueuedEdit={false}

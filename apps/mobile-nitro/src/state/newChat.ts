@@ -278,7 +278,7 @@ export const offersAutoBalance = (project: EnvironmentProject): boolean =>
   readPreferences().loadBalancingEnabled && projectMachines(projectScope(project)).size > 1;
 
 /** Files, mentions and a picked branch belong to the machine they were picked on. */
-function draftStaysOnMachine(threadId: ThreadId, project: EnvironmentProject): boolean {
+export function draftStaysOnMachine(threadId: ThreadId, project: EnvironmentProject): boolean {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   const key = `${project.environmentId}:${threadId}`;
   return (
