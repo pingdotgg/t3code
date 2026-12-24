@@ -1586,12 +1586,6 @@ interface InsightSource {
   readonly toOriginal: (offset: number) => number;
 }
 
-/**
- * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
- * at the same indentation closes; the end of the text closes one that never does. Lines in code
- * neither open nor close one, and an opening Words does not read as a quote's first line, as in
- * an HTML block or a quote's lazy line, stays text.
- */
 function mergeHalfOpenRanges(
   ranges: ReadonlyArray<readonly [number, number]>,
 ): ReadonlyArray<readonly [number, number]> {
@@ -1610,6 +1604,12 @@ function mergeHalfOpenRanges(
   return merged;
 }
 
+/**
+ * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
+ * at the same indentation closes; the end of the text closes one that never does. Lines in code
+ * neither open nor close one, and an opening Words does not read as a quote's first line, as in
+ * an HTML block or a quote's lazy line, stays text.
+ */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
   const rawCode: Array<readonly [number, number]> = [];
