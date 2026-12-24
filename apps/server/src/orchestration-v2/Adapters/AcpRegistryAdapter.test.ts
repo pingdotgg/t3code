@@ -795,6 +795,56 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    it.effect.each(["initial", "changed"] as const)(
+      "uses the last reported model when requesting %s after the picker disappears",
+      (next) =>
+        Effect.gen(function* () {
+          const { controller } = yield* openPicks({
+            storedModel: "initial",
+            turnModels: ["initial", next],
+            ...(next === "initial" ? { rejectedModel: next } : {}),
+            runtime: {
+              models: { currentModelId: "initial", availableModels: [] },
+              onPrompt: Effect.fn("picker.onPrompt")(function* (_p, _o, ctrl) {
+                yield* ctrl.emitSessionUpdate({
+                  sessionUpdate: "config_option_update",
+                  configOptions: [modelOpt("model", "changed", false, ["changed"])],
+                });
+                yield* ctrl.emitSessionUpdate({
+                  sessionUpdate: "config_option_update",
+                  configOptions: [],
+                });
+                return END_TURN;
+              }),
+            },
+          });
+          assert.lengthOf(controller.prompts(), next === "initial" ? 1 : 2);
+          assert.isEmpty(controller.modelWrites());
+        }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.each(["config", "legacy"] as const)(
+      "writes the selected Copilot model even when the %s picker omits it",
+      (picker) =>
+        Effect.gen(function* () {
+          const { controller } = yield* openPicks({
+            agentId: "github-copilot-cli",
+            storedModel: "current",
+            turnModels: ["current"],
+            runtime:
+              picker === "legacy"
+                ? { models: { currentModelId: "current", availableModels: [] } }
+                : { configOptions: [modelOpt("model", "current", false, [])] },
+          });
+          assert.deepEqual(controller.modelWrites(), picker === "legacy" ? ["current"] : []);
+          assert.deepEqual(
+            controller.configWrites(),
+            picker === "config" ? [{ configId: "model", value: "current" }] : [],
+          );
+          assert.lengthOf(controller.prompts(), 1);
+        }).pipe(Effect.provide(layerTest)),
+    );
+
     it.effect.each(["config", "legacy", "updated-config"] as const)(
       "rejects an unavailable explicit model in a %s catalog before inference",
       (catalog) => {
