@@ -141,6 +141,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const authJsonLockLinkResult = yield* fileSystem
             .readLink(path.join(shadowHome, "auth.json.lock"))
             .pipe(Effect.result);
+          const authJsonLockExists = yield* fileSystem.exists(
+            path.join(shadowHome, "auth.json.lock"),
+          );
 
           expect(sessionsTarget).toBe(path.join(sharedHome, "sessions"));
           expect(configTarget).toBe(path.join(sharedHome, "config.toml"));
@@ -150,6 +153,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(authContents).toContain("shadow");
           expect(authLockLinkResult._tag).toBe("Failure");
           expect(authJsonLockLinkResult._tag).toBe("Failure");
+          expect(authJsonLockExists).toBe(true);
         }),
     );
 
