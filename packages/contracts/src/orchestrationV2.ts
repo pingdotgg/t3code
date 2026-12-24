@@ -947,7 +947,7 @@ const ExistingWorkspaceLaunchStrategies = [
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
-    worktreePath: TrimmedNonEmptyString,
+    worktreePath: NonBlankString,
     branch: Schema.optional(GitRefName),
   }),
 ] as const;

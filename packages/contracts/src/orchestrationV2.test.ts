@@ -64,6 +64,18 @@ describe("orchestration V2 contracts", () => {
     expect(encode(decode(strategy))).toEqual(strategy);
   });
 
+  it("preserves trailing spaces in existing worktree paths", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2ThreadLaunchWorkspaceStrategy);
+    const decode = Schema.decodeUnknownSync(codec);
+    const encode = Schema.encodeSync(codec);
+    const strategy = {
+      type: "existing_worktree",
+      worktreePath: "/shop/ui ",
+    };
+
+    expect(encode(decode(strategy))).toEqual(strategy);
+  });
+
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
