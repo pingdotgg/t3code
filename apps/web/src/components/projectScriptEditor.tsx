@@ -1,3 +1,12 @@
+import {
+  PROJECT_ACTION_ICONS,
+  type ProjectActionInput,
+  projectActionInput,
+  commandForProjectScript,
+  decodeProjectScriptKeybindingRule,
+  keybindingValueForCommand,
+  nextProjectScriptId,
+} from "@t3tools/client-runtime/project-actions";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -16,15 +25,10 @@ import {
   PlayIcon,
   WrenchIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
-import {
-  keybindingValueForCommand,
-  decodeProjectScriptKeybindingRule,
-} from "~/lib/projectScriptKeybindings";
 import { keybindingFromKeyboardEvent } from "~/components/settings/KeybindingsSettings.logic";
-import { commandForProjectScript, nextProjectScriptId } from "~/projectScripts";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./chat/useComposerMenuState";
 import {
@@ -52,15 +56,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { Switch } from "./ui/switch";
 import { Textarea } from "./ui/textarea";
 
-const SCRIPT_ICONS: Array<{ id: ProjectScriptIcon; label: string | Msg }> = [
-  { id: "play", label: msg({ context: "icon name, play symbol" })`Play` },
-  { id: "test", label: msg("Test") },
-  { id: "lint", label: msg("Lint") },
-  { id: "configure", label: msg("Configure") },
-  { id: "build", label: msg("Build") },
-  { id: "debug", label: msg("Debug") },
-];
-
 export function ScriptIcon({
   icon,
   className = "size-3.5",
@@ -76,34 +71,9 @@ export function ScriptIcon({
   return <PlayIcon className={className} />;
 }
 
-export interface NewProjectScriptInput {
-  name: string;
-  command: string;
-  icon: ProjectScriptIcon;
-  runOnWorktreeCreate: boolean;
-  waitForSetup: boolean;
-  runOnSettle: boolean;
-  stopOnSettle?: boolean;
-  /** Omit to preserve the current shortcut when the form did not edit it. */
-  keybinding?: string | null;
-  previewUrl: string | null;
-  autoOpenPreview: boolean;
-}
+export type NewProjectScriptInput = ProjectActionInput;
 
 export type ProjectScriptActionResult = AtomCommandResult<void, unknown>;
-
-export const EMPTY_PROJECT_SCRIPT_INPUT: NewProjectScriptInput = {
-  name: "",
-  command: "",
-  icon: "play",
-  runOnWorktreeCreate: false,
-  waitForSetup: false,
-  runOnSettle: false,
-  stopOnSettle: false,
-  keybinding: null,
-  previewUrl: null,
-  autoOpenPreview: false,
-};
 
 /**
  * `onActionCreated` reports a new action's ID once its settings are saved, so a
@@ -131,16 +101,8 @@ export function editorRequestForScript(
   return {
     scriptId: script.id,
     initial: {
-      name: script.name,
-      command: script.command,
-      icon: script.icon,
-      runOnWorktreeCreate: script.runOnWorktreeCreate,
-      waitForSetup: script.runOnWorktreeCreate && script.async === false,
-      runOnSettle: script.runOnSettle ?? false,
-      stopOnSettle: script.stopOnSettle ?? false,
+      ...projectActionInput(script),
       keybinding: keybindingValueForCommand(keybindings, commandForProjectScript(script.id)),
-      previewUrl: script.previewUrl ?? null,
-      autoOpenPreview: script.autoOpenPreview ?? false,
     },
   };
 }
@@ -483,7 +445,7 @@ function ProjectScriptEditorForm({
                   </PopoverTrigger>
                   <PopoverPopup align="start">
                     <div className="grid grid-cols-3 gap-2">
-                      {SCRIPT_ICONS.map((entry) => {
+                      {PROJECT_ACTION_ICONS.map((entry) => {
                         const isSelected = entry.id === icon;
                         return (
                           <button

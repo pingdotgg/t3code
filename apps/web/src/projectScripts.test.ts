@@ -1,11 +1,10 @@
-import { shortcutLabelForCommand } from "./keybindings";
-import { describe, expect, it } from "vite-plus/test";
-
 import {
   commandForProjectScript,
   nextProjectScriptId,
   releaseClaimedRoles,
-} from "./projectScripts";
+} from "@t3tools/client-runtime/project-actions";
+import { shortcutLabelForCommand } from "./keybindings";
+import { describe, expect, it } from "vite-plus/test";
 
 describe("projectScripts helpers", () => {
   it.each(["install-javascript-dependencies"])(

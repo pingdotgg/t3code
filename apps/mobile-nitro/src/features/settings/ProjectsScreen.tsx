@@ -54,6 +54,7 @@ import { confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
 import { ConfirmRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { updateProjectMembers, useProjectSettings } from "./ProjectIconScreens.tsx";
 import { useProjectModel } from "./projectModel.ts";
+import { ProjectActionsSection } from "./ProjectActionScreens.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
@@ -282,7 +283,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
   const model = useProjectModel(members);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const labelOf = (project: EnvironmentProject) =>
+  const labelOf = (project: Pick<EnvironmentProject, "environmentId">) =>
     presentations.get(project.environmentId)?.entry.target.label ?? null;
   const connected = (project: EnvironmentProject) => isConnected(presentations, project);
   const canOrganize = members.every(
@@ -428,6 +429,12 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           onChange={(archived) => void update({ archived })}
         />
       </GroupedSection>
+      <ProjectActionsSection
+        groupKey={props.group.key}
+        displayName={displayName}
+        members={members}
+        labelOf={labelOf}
+      />
       <GroupedSection
         title={m(msg("Checkouts"))}
         footer={m(

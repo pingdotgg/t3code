@@ -12930,5 +12930,7 @@
   "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
   "bac62ec12d456c64": "Iniciar con cada sesión",
   "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
-  "b647f53a6b1b9128": "Icono"
+  "b647f53a6b1b9128": "Icono",
+  "175993820f6c905c": "Se ejecuta al crear un worktree",
+  "dc4df3b83a0432c8": "Se ejecuta cuando se resuelve un hilo"
 }

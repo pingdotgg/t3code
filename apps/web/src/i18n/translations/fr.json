@@ -12989,5 +12989,7 @@
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
   "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
-  "b647f53a6b1b9128": "Icon"
+  "b647f53a6b1b9128": "Icon",
+  "175993820f6c905c": "S’exécute à la création d’un worktree",
+  "dc4df3b83a0432c8": "S’exécute quand un fil est clos"
 }

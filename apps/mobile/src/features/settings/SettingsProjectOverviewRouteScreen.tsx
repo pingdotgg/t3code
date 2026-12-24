@@ -59,6 +59,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useProjectModel } from "./SettingsProjectModelRouteScreen";
 import { useProjectMembersUpdate, useSelectedProject } from "./useSelectedProject";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { ProjectActionsSection } from "./ProjectActionsSection";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -175,7 +176,8 @@ function ProjectOverviewContent(props: {
     members: props.members,
   });
   const navigation = useNavigation();
-  const model = useProjectModel(useSelectedProject());
+  const project = useSelectedProject();
+  const model = useProjectModel(project);
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
@@ -392,6 +394,8 @@ function ProjectOverviewContent(props: {
           />
         </SettingsSection>
       ) : null}
+
+      {project === null ? null : <ProjectActionsSection project={project} />}
 
       <SettingsSection
         title={gt`Checkouts`}

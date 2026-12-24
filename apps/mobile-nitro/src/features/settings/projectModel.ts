@@ -29,7 +29,8 @@ import {
   resolveMobileSettingsTargets,
 } from "./scopedServerSettings.ts";
 
-const settingsWritersAtom = Atom.make(
+/** Connected environments whose settings this session may change. */
+export const settingsWritersAtom = Atom.make(
   (get) =>
     new Set(
       get(settingsTargetsAtom).flatMap(({ environmentId }) =>

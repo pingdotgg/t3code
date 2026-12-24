@@ -1,7 +1,6 @@
+import { keybindingValueForCommand } from "@t3tools/client-runtime/project-actions";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
-
-import { keybindingValueForCommand } from "./projectScriptKeybindings";
 
 describe("keybindingValueForCommand", () => {
   it("ignores conditional rules the script editors cannot edit or remove", () => {
