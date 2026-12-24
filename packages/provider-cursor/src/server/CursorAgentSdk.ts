@@ -51,15 +51,22 @@ export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): strin
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
 const CURSOR_USAGE_LIMIT_CODE =
   /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
+// Cursor also sends this code when the plan leaves out only the chosen model, so the text decides.
+const CURSOR_PRICING_CODE = /^usage_pricing_required(?:_changeable)?$/i;
 
 export function isCursorUsageLimitError(cause: unknown): boolean {
   const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
   if (typeof error !== "object" || error === null) return false;
   const code = Reflect.get(error, "code");
+  const message = Reflect.get(error, "message");
   return (
     Reflect.get(error, "name") === "RateLimitError" ||
     Reflect.get(error, "status") === 429 ||
-    (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
+    (typeof code === "string" &&
+      (CURSOR_USAGE_LIMIT_CODE.test(code) ||
+        (CURSOR_PRICING_CODE.test(code) &&
+          typeof message === "string" &&
+          /\busage limit reached\b/i.test(message))))
   );
 }
 
