@@ -378,7 +378,9 @@ export function secretRequestAnswerInput(
   }
   const entries: Array<readonly [string, string]> = [];
   for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
+    const typed = secretRequestValue(answer.values, input.key);
+    // Android keeps the line break that ends a pasted secret; browsers drop it.
+    const value = input.secret ? typed.replace(/^[\r\n]+|[\r\n]+$/g, "") : typed.trim();
     if (value.length > 0) entries.push([input.key, value]);
     else if (!input.optional) return null;
   }

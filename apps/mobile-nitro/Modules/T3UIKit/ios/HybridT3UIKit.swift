@@ -351,8 +351,14 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         confirm.isEnabled = false
         let validate = UIAction { [weak alert, weak confirm] _ in
           confirm?.isEnabled =
-            alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            alert?.textFields.map { inputs in
+              zip(inputs, fields).allSatisfy { input, field in
+                let text = input.text ?? ""
+                let value =
+                  field.allowsBlank == true
+                  ? text : text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return !value.isEmpty
+              }
             } ?? false
         }
         for field in fields {

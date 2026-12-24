@@ -57,6 +57,8 @@ export interface SecretPromptField {
   readonly placeholder: string;
   /** Masked, with a button to show it. */
   readonly secure: boolean;
+  /** Spaces alone count as a value, so iOS lets them be confirmed. */
+  readonly allowsBlank?: boolean;
 }
 
 /** An SF Symbol as SymbolIconView draws it: its name, point size and CSS color. */
