@@ -235,6 +235,8 @@ interface SubagentCall {
   status: OrchestrationV2Subagent["status"];
   result: string | null;
   completedAt: DateTime.Utc | null;
+  /** The user pressed Stop while this call was open. */
+  stopped: boolean;
 }
 
 interface Wake {
@@ -3317,6 +3319,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeId,
         state,
         turn,
+        stopped: false,
         ordinal: ordinalOf(turn, nativeId),
         startedAt: yield* DateTime.now,
         prompt: "",
@@ -3813,6 +3816,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           outcome,
         },
       });
+      // A stopped run reports "cancelled", so any other report after a later call is that call's.
+      if (outcome !== "cancelled" && threads.get(childId)?.subagent?.call.stopped === false)
+        state.stoppedChildren.delete(childId);
       const status = state.stoppedChildren.has(childId)
         ? "interrupted"
         : outcome === "failed"
@@ -5637,6 +5643,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
       }
       const calls = runningCalls(state).filter((call) => call.background);
+      for (const call of calls) call.stopped = true;
       const callers = sessionsOf(state);
       for (const caller of callers) {
         if (caller.pendingScriptDiscovery !== undefined) yield* recoverScripts(caller);
