@@ -6,6 +6,7 @@
     "./access-matrix": "./src/accessMatrix.ts",
     "./access-settings": "./src/accessSettings.ts",
     "./scoped-switch": "./src/scopedSwitch.ts",
+    "./machine-symbols": "./src/machineSymbols.ts",
     "./created-pairing-links": "./src/createdPairingLinks.ts",
     "./cloud-link": "./src/cloudLink.ts",
     "./t3-connect-state": "./src/t3ConnectState.ts",
