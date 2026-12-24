@@ -9,7 +9,7 @@ import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { AppRoute } from "../../routes.ts";
 import { AgentSessionScanResult, AgentSessionSource } from "@t3tools/contracts/agentSessions";
-import { ServerProvider } from "@t3tools/contracts/server";
+import { ServerProvider, ServerTelemetryStatus } from "@t3tools/contracts/server";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProjectId, EnvironmentId, CommandId } from "@t3tools/contracts/baseSchemas";
 import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
@@ -27,6 +27,11 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { DeclineNavigation } from "../../lib/navigationBlocks.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
+import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as ServerConfig from "../../services/ServerConfig.ts";
+import * as TelemetryFleet from "../../services/TelemetryFleet.ts";
+import { hostNote } from "../settings/TelemetrySettings.ts";
+import { managedTelemetryOffMessage } from "@t3tools/client-runtime/contract-labels";
 import { FolderSearch } from "lucide";
 import { DesktopSignInStep } from "./DesktopSignInStep.ts";
 
@@ -77,6 +82,18 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
 };
 
 const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";
+
+const TelemetryOff = Schema.Struct({
+  /** The organization whose policy turns product usage data off. */
+  organization: Schema.NullOr(Schema.String),
+  /** This computer's lock while it holds telemetry at Off. */
+  lock: Schema.NullOr(
+    Schema.Struct({
+      state: Schema.Literals(["editable", "locked", "read_only", "offline", "unsupported"]),
+      status: ServerTelemetryStatus,
+    }),
+  ),
+});
 
 export const WelcomeModel = Schema.Struct({
   /** The computer this page sets up, once the resume link is read; null is the primary. */
@@ -130,10 +147,13 @@ export const WelcomeModel = Schema.Struct({
    * shown, or passed for a shortcut into one part of setup.
    */
   signInStep: Schema.Literals(["unknown", "show", "passed"]),
+  /** Why usage data is off, for the notice: the policy's organization, or this computer's lock. */
+  telemetryOff: TelemetryOff,
 });
 export type WelcomeModel = typeof WelcomeModel.Type;
 
 export const WelcomeMessage = UiSchema.TaggedEnum({
+  ReceivedTelemetryOff: { telemetryOff: TelemetryOff },
   /** The page's `#hash`: Settings and setup links resume it at a section of one computer. */
   ReadResumeHash: { hash: Schema.String, canGoBack: Schema.Boolean },
   PassedSignInStep: {},
@@ -535,6 +555,43 @@ export const WelcomeViewProps = Schema.Struct({
   setupInstanceId: Schema.NullOr(ProviderInstanceId),
 });
 
+/** apps/web's TelemetryNotice at the foot of the page. */
+const TelemetryNotice = <Msg>(
+  h: Html.H<Msg>,
+  telemetryOff: typeof TelemetryOff.Type,
+  m: Messages,
+) => {
+  const policyOff = managedTelemetryOffMessage(
+    telemetryOff.organization === null
+      ? undefined
+      : { organization: telemetryOff.organization, limits: { telemetry: false } },
+    m,
+  );
+  const lockedOff =
+    telemetryOff.lock === null
+      ? undefined
+      : `${m(msg("Telemetry is off on this computer."))} ${hostNote(telemetryOff.lock, m)}.`;
+  const off = policyOff ?? lockedOff;
+  const link = h.a
+    .class("underline decoration-current/40 underline-offset-2 hover:text-muted-foreground")
+    .attr("href", PRIVACY_POLICY_URL)
+    .attr("target", "_blank")
+    .attr("rel", "noreferrer noopener")
+    .children(m(msg("privacy policy")));
+  return h.p
+    .class("mt-auto pt-12 text-[0.6875rem] leading-relaxed text-muted-foreground/70")
+    .children(
+      off === undefined
+        ? interleave(
+            m(
+              msg`T3 Code collects pseudonymous product usage data to improve the app. To change the level or turn it off, open Settings. For details, see the ${{ link: part("link") }}.`,
+            ),
+            { link },
+          )
+        : [off, " ", ...interleave(m(msg`See the ${{ link: part("link") }}.`), { link })],
+    );
+};
+
 export const WelcomeView = Html.component({
   name: "WelcomeView",
   props: WelcomeViewProps,
@@ -571,8 +628,10 @@ export const WelcomeView = Html.component({
         lastImport: null,
         selection: null,
         signInStep: "unknown",
+        telemetryOff: { organization: null, lock: null },
       }).run(ReadResumeHash.make({})),
     update: {
+      ReceivedTelemetryOff: ($, { telemetryOff }) => $.evolve({ telemetryOff }),
       // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
       // the client knows it; a project review for an unknown one never falls back to another.
       ReadResumeHash: ($, { hash, canGoBack }) => {
@@ -829,6 +888,41 @@ export const WelcomeView = Html.component({
         ).run(DeclineNavigation.make({})),
     },
     subscriptions: ({ model }) => [
+      // apps/web's TelemetryNotice: the computer's policy, else a lock holding it at Off.
+      Subscription.make("welcome-telemetry-off", model.environmentId, (environmentId) =>
+        Stream.unwrap(
+          Effect.map(TelemetryFleet.TelemetryFleet, (fleet) =>
+            Stream.zipLatest(
+              fleet.state.pipe(
+                Stream.map(({ lock }) =>
+                  lock?.status.effectiveTier === "off"
+                    ? { state: lock.state, status: lock.status }
+                    : null,
+                ),
+              ),
+              environmentId === null
+                ? Stream.make(null)
+                : Stream.unwrap(
+                    Effect.map(ServerConfig.ServerConfig, (service) =>
+                      service.config.pipe(Stream.map((config) => config.managedPolicy ?? null)),
+                    ),
+                  ).pipe(
+                    EnvironmentServices.streamInEnvironment(environmentId),
+                    Stream.catchCause(() => Stream.make(null)),
+                  ),
+            ).pipe(
+              Stream.map(([lock, policy]) =>
+                WelcomeMessage.ReceivedTelemetryOff({
+                  telemetryOff: {
+                    organization: policy?.limits?.telemetry === false ? policy.organization : null,
+                    lock,
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
       // On the document, after popups and the sign-in terminal, which take Escape first.
       (model.reviewingProjects || model.backInHistory) &&
         HtmlSubscription.onDocument("keydown", (press) =>
@@ -1241,27 +1335,7 @@ export const WelcomeView = Html.component({
                       ),
                     ),
                   ),
-                  h.p
-                    .class(
-                      "mt-auto pt-12 text-[0.6875rem] leading-relaxed text-muted-foreground/70",
-                    )
-                    .children(
-                      interleave(
-                        m(
-                          msg`T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the ${{ link: part("link") }}.`,
-                        ),
-                        {
-                          link: h.a
-                            .class(
-                              "underline decoration-current/40 underline-offset-2 hover:text-muted-foreground",
-                            )
-                            .attr("href", PRIVACY_POLICY_URL)
-                            .attr("target", "_blank")
-                            .attr("rel", "noreferrer noopener")
-                            .children(m(msg("privacy policy"))),
-                        },
-                      ),
-                    ),
+                  TelemetryNotice(h, model.telemetryOff, m),
                 ),
             ),
           )
