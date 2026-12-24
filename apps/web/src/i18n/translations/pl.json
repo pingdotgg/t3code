@@ -7971,6 +7971,7 @@
   "12caa5f714eef2d1": "Dodaj projekt, a pull requesty z jego repozytorium pojawią się tutaj.",
   "89156df0382ac23d": ["Nie udało się dokończyć wyszukiwania „", { "i": 1, "v": "v" }, "”"],
   "f93c662f9f98d7b3": ["Nic nie pasuje do “", { "i": 1, "v": "v" }, "”"],
+  "9eed6b8050b41f7a": "Żaden z dotychczas wczytanych pull requestów nie pasuje. Wczytaj więcej pull requestów, aby przeszukać starsze, lub spróbuj mniejszej liczby słów.",
   "335f16c766b675f9": "Przeszukano hosty. Spróbuj mniejszej liczby słów albo wyszukaj po numerze, autorze lub gałęzi.",
   "3e2e4940c7332c07": "Wyczyść wyszukiwanie",
   "904ba7dd648e09c0": "Wszystkie",
