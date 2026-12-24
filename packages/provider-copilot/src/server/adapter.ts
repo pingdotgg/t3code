@@ -1368,10 +1368,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (event.agentId !== undefined) {
           return yield* handleAgentEvent(state, event.agentId, event);
         }
-        const clientTurnId = event.type === "user.message" ? event.data.clientTurnId : undefined;
+        const message = event.type === "user.message" ? event.data : undefined;
+        const clientTurnId = message?.clientTurnId;
         if (clientTurnId !== undefined && state.droppedSteers.delete(clientTurnId)) {
-          // T3 has already sent this message again, as a turn of its own.
-          if (state.turn?.prompted && !state.turn.compacting) return;
+          // A steer shares the active run's idle unless Copilot reports a separate delivery.
+          const separateRun = message?.delivery === "idle" || message?.delivery === "queued";
+          if (state.turn?.prompted && !state.turn.compacting && !separateRun) return;
           const { session } = state;
           state.discarding = true;
           if (session !== null && state.turn === null) {

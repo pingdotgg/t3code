@@ -565,50 +565,58 @@ describe("CopilotAdapter", () => {
         ),
     );
 
-    it.effect.each(["before send", "before acknowledgement", "after acknowledgement"])(
-      "finishes the next turn when Copilot echoes a cancelled steer %s",
-      (timing) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const { copilot, harness, thread } = yield* open({
-              onSend: (session, message) => {
-                if (message.prompt === "Work") session.readPrompt(message);
-              },
-            });
-            const turn = yield* thread.startTurn("Work");
-            const messageId = yield* turn.steer("Also this");
-            yield* turn.interrupt();
-            assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-            const steer = yield* harness.awaitEventOf(
-              "steer.updated",
-              (event) => event.messageId === messageId,
-            );
-            assert.equal(steer.status, "cancelled");
+    it.effect.each([
+      "before send",
+      "before acknowledgement",
+      "after acknowledgement",
+      "as a separate run after acknowledgement",
+    ])("finishes the next turn when Copilot echoes a cancelled steer %s", (timing) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              if (message.prompt === "Work") session.readPrompt(message);
+            },
+          });
+          const turn = yield* thread.startTurn("Work");
+          const messageId = yield* turn.steer("Also this");
+          yield* turn.interrupt();
+          assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+          const steer = yield* harness.awaitEventOf(
+            "steer.updated",
+            (event) => event.messageId === messageId,
+          );
+          assert.equal(steer.status, "cancelled");
 
-            const echo = { content: "Also this", clientTurnId: messageId };
-            if (timing === "before send") {
-              const aborted = Promise.withResolvers<void>();
-              copilot.onAbort = () => aborted.resolve();
-              copilot.session.emit("user.message", echo);
-              copilot.session.say("Late answer");
-              copilot.session.idle();
-              yield* Effect.promise(() => aborted.promise);
+          const echo = { content: "Also this", clientTurnId: messageId };
+          if (timing === "before send") {
+            const aborted = Promise.withResolvers<void>();
+            copilot.onAbort = () => aborted.resolve();
+            copilot.session.emit("user.message", echo);
+            copilot.session.say("Late answer");
+            copilot.session.idle();
+            yield* Effect.promise(() => aborted.promise);
+          }
+          copilot.onSend = (session, message) => {
+            if (timing === "before acknowledgement") {
+              session.emit("user.message", echo);
+              session.say("Late answer");
             }
-            copilot.onSend = (session, message) => {
-              if (timing === "before acknowledgement") {
-                session.emit("user.message", echo);
-                session.say("Late answer");
-              }
-              session.readPrompt(message);
-              if (timing === "after acknowledgement") session.emit("user.message", echo);
-              session.say("Real answer");
+            session.readPrompt(message);
+            if (timing === "after acknowledgement") session.emit("user.message", echo);
+            if (timing === "as a separate run after acknowledgement") {
+              session.emit("user.message", { ...echo, delivery: "idle" });
+              session.say("Late answer");
               session.idle();
-            };
-            const next = yield* thread.turn("Also this");
-            assert.equal(next.terminal.status, "completed");
-            assert.equal(harness.assistantText(), "Real answer");
-          }),
-        ),
+            }
+            session.say("Real answer");
+            session.idle();
+          };
+          const next = yield* thread.turn("Also this");
+          assert.equal(next.terminal.status, "completed");
+          assert.equal(harness.assistantText(), "Real answer");
+        }),
+      ),
     );
 
     it.effect(
