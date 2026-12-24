@@ -391,17 +391,9 @@ const make = Effect.gen(function* () {
               worktreePath,
               expectedWorktreePath: null,
               // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt !== undefined
-                ? {
-                    continuation: {
-                      messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
-                      ...(resumeRunId === null ? {} : { resumeRunId }),
-                    },
-                  }
-                : resumeRunId === null
-                  ? {}
-                  : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
+              ...(resumeRunId === null
+                ? {}
+                : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
             .pipe(
               Effect.catchCause((cause) => {
