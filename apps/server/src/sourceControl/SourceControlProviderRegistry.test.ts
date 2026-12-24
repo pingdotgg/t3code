@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -87,6 +88,7 @@ function makeRegistry(input: {
   readonly discovery?: ReadonlyArray<SourceControlProviderDiscoverySpec>;
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
+  readonly providers?: typeof PROVIDERS;
 }) {
   const vcsProcessLayer = Layer.succeed(
     VcsProcess.VcsProcess,
@@ -114,7 +116,7 @@ function makeRegistry(input: {
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
   return SourceControlProviderRegistry.makeWithProviders(
-    PROVIDERS.map((provider) => ({
+    (input.providers ?? PROVIDERS).map((provider) => ({
       kind: provider.kind,
       provider,
       discovery: discovery.find((spec) => spec.kind === provider.kind) ?? {
@@ -314,6 +316,61 @@ const resolveUnknown = (
       remoteUrl: `git@Git.Example.Internal:team/${repository}.git`,
     },
   });
+
+// Git status waits on this lookup, so an offline host must not hold each refresh.
+it.effect("bounds change request lookups on a host claimed offline until it answers", () =>
+  Effect.gen(function* () {
+    let online = false;
+    let lookups = 0;
+    const asked = yield* Deferred.make<void>();
+    const registry = yield* makeRegistry({
+      remotes: [{ name: "origin", url: "https://git.example.test/group/project.git" }],
+      providers: [
+        fakeSourceControlProvider("gitlab", {
+          createsChangeRequestsIn: () => (online ? Effect.succeed(false) : Effect.never),
+          listChangeRequests: () => {
+            lookups++;
+            return online
+              ? Effect.succeed([])
+              : Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never));
+          },
+        }),
+      ],
+      discovery: [
+        {
+          ...claimingCli("gitlab"),
+          refineUnknownRemote: () => undefined,
+          claimRemoteOffline: ({ provider }) =>
+            Effect.succeed({ ...provider, kind: kind("gitlab") }),
+        },
+      ],
+    });
+    const refresh = registry.resolve({ cwd: "/repo" }).pipe(
+      Effect.flatMap((provider) =>
+        provider.listChangeRequests({ cwd: "/repo", headSelector: "topic", state: "all" }),
+      ),
+      Effect.result,
+    );
+
+    const first = yield* Effect.forkChild(refresh);
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("3 seconds");
+    assert.isTrue(Result.isFailure(yield* Fiber.join(first)));
+    assert.isTrue(Result.isFailure(yield* refresh));
+    assert.strictEqual(lookups, 1);
+    // Status asks this before it lists, so it must not wait either.
+    const { provider, context } = yield* registry.resolveHandle({ cwd: "/repo" });
+    assert.ok(context && provider.createsChangeRequestsIn);
+    const target = { cwd: "/repo", context, repository: "group/project" };
+    assert.isTrue(yield* provider.createsChangeRequestsIn(target));
+
+    online = true;
+    yield* TestClock.adjust("30 seconds");
+    assert.isTrue(Result.isSuccess(yield* refresh));
+    assert.isTrue(Result.isSuccess(yield* refresh));
+    assert.strictEqual(lookups, 3);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
 
 it.effect("asks once for every checkout of a server no integration claims", () =>
   Effect.gen(function* () {

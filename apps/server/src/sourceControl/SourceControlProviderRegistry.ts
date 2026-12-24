@@ -4,6 +4,7 @@ import {
   type SourceControlProviderDiscoveryItem,
 } from "@t3tools/contracts/sourceControl";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,8 @@ const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
+const UNCONFIRMED_HOST_LOOKUP_TIMEOUT = Duration.seconds(3);
+const UNCONFIRMED_HOST_RETRY_INTERVAL = Duration.seconds(30);
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -292,6 +295,56 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     Effect.forkScoped,
   );
 
+  // Hosts, by base URL, claimed from a stored login that have not answered since, and when to ask
+  // each again. Git status waits on the lookup, so an unreachable host must not hold it.
+  const unconfirmedHosts = new Map<string, number>();
+  const boundUnconfirmedLookups = (
+    provider: SourceControlProvider.SourceControlProvider["Service"],
+    context: SourceControlProvider.SourceControlProviderContext | null,
+  ): SourceControlProvider.SourceControlProvider["Service"] => {
+    const host = context?.provider.baseUrl;
+    if (host === undefined || !unconfirmedHosts.has(host)) return provider;
+    const { createsChangeRequestsIn } = provider;
+    const askBriefly = Effect.fnUntraced(function* <A, E>(lookup: Effect.Effect<A, E>) {
+      if ((yield* Clock.currentTimeMillis) < (unconfirmedHosts.get(host) ?? 0)) {
+        return Option.none<A>();
+      }
+      const answer = yield* Effect.timeoutOption(lookup, UNCONFIRMED_HOST_LOOKUP_TIMEOUT);
+      if (Option.isNone(answer) && unconfirmedHosts.has(host)) {
+        const now = yield* Clock.currentTimeMillis;
+        unconfirmedHosts.set(host, now + Duration.toMillis(UNCONFIRMED_HOST_RETRY_INTERVAL));
+      }
+      return answer;
+    });
+    return SourceControlProvider.SourceControlProvider.of({
+      ...provider,
+      listChangeRequests: Effect.fnUntraced(function* (input) {
+        const lookup = provider
+          .listChangeRequests(input)
+          .pipe(Effect.tap(() => Effect.sync(() => unconfirmedHosts.delete(host))));
+        // Only the automatic lookup asks for every state; one a user started may take its time.
+        if (input.state !== "all" || !unconfirmedHosts.has(host)) return yield* lookup;
+        const answer = yield* askBriefly(lookup);
+        if (Option.isSome(answer)) return answer.value;
+        return yield* new SourceControlProviderError({
+          provider: provider.kind,
+          operation: "listChangeRequests",
+          cwd: input.cwd,
+          detail: "The host did not answer in time.",
+        });
+      }),
+      ...(createsChangeRequestsIn === undefined
+        ? {}
+        : {
+            // An unread target counts as this repository, as it does when the read fails.
+            createsChangeRequestsIn: (input) =>
+              askBriefly(createsChangeRequestsIn(input)).pipe(
+                Effect.map(Option.getOrElse(() => true)),
+              ),
+          }),
+    });
+  };
+
   let lastDiscovery: string | undefined;
 
   const refineContext = (
@@ -304,13 +357,19 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
           unknownRemoteCache,
           new UnknownRemoteLookup(
             context,
-            input
-              .discoverySpecs(claimingKind(context.remoteUrl))
-              .pipe(
-                Effect.flatMap((specs) =>
-                  refineUnknownRemoteProvider({ specs, process, cwd, context }),
-                ),
+            input.discoverySpecs(claimingKind(context.remoteUrl)).pipe(
+              Effect.flatMap((specs) =>
+                refineUnknownRemoteProvider({ specs, process, cwd, context }),
               ),
+              Effect.tap(({ provider, unconfirmed }) =>
+                Effect.sync(() => {
+                  if (provider === null) return;
+                  if (!unconfirmed) unconfirmedHosts.delete(provider.baseUrl);
+                  else if (!unconfirmedHosts.has(provider.baseUrl))
+                    unconfirmedHosts.set(provider.baseUrl, 0);
+                }),
+              ),
+            ),
           ),
         ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
 
@@ -364,7 +423,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
           Effect.map(
             (provider) =>
               ({
-                provider: bindProviderContext(provider, context),
+                provider: boundUnconfirmedLookups(bindProviderContext(provider, context), context),
                 context,
               }) satisfies SourceControlProviderHandle,
           ),

@@ -187,9 +187,15 @@ export const discovery = {
       : []),
   ],
   probeEnv: (args, environment) => {
-    // glab reads these, older releases `USER`, ahead of the login it stored for a host.
     if (args[0] === "config") {
-      return { ...GitLabCli.WITHOUT_ENVIRONMENT_TOKEN, GLAB_USER: "", USER: "" };
+      return {
+        ...GitLabCli.WITHOUT_ENVIRONMENT_TOKEN,
+        // glab reads these, older releases `USER`, ahead of the login it stored for a host.
+        GLAB_USER: "",
+        USER: "",
+        // glab reports usage to the checkout's host first, which waits on one that is offline.
+        GLAB_SEND_TELEMETRY: "false",
+      };
     }
     const named = args.indexOf("--hostname");
     return named !== -1 &&

@@ -15,6 +15,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
@@ -104,7 +106,7 @@ type SourceControlCliRemoteRefinementSpec = SourceControlCliDiscoverySpec & {
 
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
 /** Ample for a CLI that answers without the network, as it does for a host it has no login for. */
-const QUICK_REMOTE_PROBE_TIMEOUT_MS = 1_000;
+const QUICK_REMOTE_PROBE_TIMEOUT = "1 second";
 /** An API host that stalls must not hold the whole discovery answer behind it. */
 const API_PROBE_TIMEOUT = "3 seconds";
 
@@ -451,23 +453,30 @@ class UnknownRemoteUnanswered extends Schema.TaggedError<UnknownRemoteUnanswered
 export interface UnknownRemoteVerdict {
   readonly provider: SourceControlProviderInfo | null;
   readonly settled: boolean;
+  /** Claimed from a stored login because the host did not confirm it; its API may not answer. */
+  readonly unconfirmed?: boolean;
 }
+
+type RemoteClaim = Omit<UnknownRemoteVerdict, "settled">;
 
 function refineWithSpec(input: {
   readonly spec: SourceControlProviderDiscoverySpec;
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly cwd: string;
   readonly context: SourceControlProvider.SourceControlProviderContext;
-}): Effect.Effect<SourceControlProviderInfo | null, Cause.YieldableError> {
+}): Effect.Effect<RemoteClaim, Cause.YieldableError> {
   const { spec, context } = input;
+  const confirmed = (provider: SourceControlProviderInfo | null): RemoteClaim => ({ provider });
   if (spec.type === "managed-cli") {
-    return spec.refineUnknownRemote({ cwd: input.cwd, context });
+    return spec.refineUnknownRemote({ cwd: input.cwd, context }).pipe(Effect.map(confirmed));
   }
   if (spec.type === "api") {
-    return spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null);
+    return (spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null)).pipe(
+      Effect.map(confirmed),
+    );
   }
-  if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
-  const run = (args: ReadonlyArray<string>, timeoutMs: number) =>
+  if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(confirmed(null));
+  const run = (args: ReadonlyArray<string>) =>
     Effect.service(HostProcess.Environment).pipe(
       Effect.flatMap((environment) =>
         input.process.run({
@@ -477,45 +486,42 @@ function refineWithSpec(input: {
           cwd: input.cwd,
           ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
           allowNonZeroExit: true,
-          timeoutMs,
+          timeoutMs: probeTimeoutMs(spec),
           maxOutputBytes: 8_000,
           appendTruncationMarker: true,
         }),
       ),
     );
-  const probe = (timeoutMs: number) =>
-    run(spec.remoteRefinementArgs?.(context) ?? spec.authArgs, timeoutMs).pipe(
-      Effect.catchIf(isMissingExecutable, () => Effect.void),
-      Effect.flatMap((auth) => {
-        const provider =
-          auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
-        return provider === undefined
-          ? Effect.fail(new UnknownRemoteUnanswered())
-          : Effect.succeed(provider);
-      }),
-    );
-  const fullTimeoutMs = probeTimeoutMs(spec);
+  const probe = run(spec.remoteRefinementArgs?.(context) ?? spec.authArgs).pipe(
+    Effect.catchIf(isMissingExecutable, () => Effect.void),
+    Effect.flatMap((auth) => {
+      const provider =
+        auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
+      return provider === undefined
+        ? Effect.fail(new UnknownRemoteUnanswered())
+        : Effect.succeed(confirmed(provider));
+    }),
+  );
   const { claimRemoteOffline } = spec;
   const refined =
     claimRemoteOffline === undefined
-      ? probe(fullTimeoutMs)
-      : probe(QUICK_REMOTE_PROBE_TIMEOUT_MS).pipe(
-          Effect.catch((unanswered) =>
-            claimRemoteOffline(context, (args) => run(args, fullTimeoutMs)).pipe(
-              Effect.orElseSucceed(() => undefined),
-              Effect.filterOrElse(
-                (provider) => provider !== undefined,
-                () =>
-                  isVcsProcessTimeoutError(unanswered)
-                    ? probe(fullTimeoutMs)
-                    : Effect.fail(unanswered),
-              ),
-            ),
-          ),
-        );
+      ? probe
+      : Effect.gen(function* () {
+          const probing = yield* Effect.forkChild(probe);
+          const quick = yield* Fiber.await(probing).pipe(
+            Effect.timeoutOption(QUICK_REMOTE_PROBE_TIMEOUT),
+          );
+          if (Option.isSome(quick) && Exit.isSuccess(quick.value)) return quick.value.value;
+          const provider = yield* claimRemoteOffline(context, run).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          if (provider === undefined) return yield* Fiber.join(probing);
+          yield* Fiber.interrupt(probing);
+          return { provider, unconfirmed: true };
+        });
   return refined.pipe(
     Effect.when(isExecutableOnPath(spec.executable)),
-    Effect.map(Option.getOrNull),
+    Effect.map(Option.getOrElse(() => confirmed(null))),
   );
 }
 
@@ -533,7 +539,7 @@ export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvide
     let settled = true;
     for (const result of results) {
       if (Result.isFailure(result)) settled = false;
-      else if (result.success !== null) return { provider: result.success, settled };
+      else if (result.success.provider !== null) return { ...result.success, settled };
     }
     return { provider: null, settled };
   },
