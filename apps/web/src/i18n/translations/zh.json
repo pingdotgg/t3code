@@ -3118,6 +3118,7 @@
   "3a703b6967707a9a": "未知的 IndexedDB 写入错误",
   "95f022c48452dc26": "未知的 IndexedDB 移除错误",
   "209af684ae725118": "未知的 IndexedDB 游标错误",
+  "c7d3aa3db6bde220": "没有已解锁的密钥环。请解锁 GNOME Keyring 或 KWallet，然后重启 T3 Code。",
   "3d972ff4e82a7a4a": "此系统环境下无法使用桌面安全存储。",
   "fc37d0dc21caa8aa": ["已搞定 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],
   "7863022caf672849": ["稍后处理 ", ["count", "plural", { "other": [["count"], " 个会话"] }]],

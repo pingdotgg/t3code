@@ -313,9 +313,11 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         Connection.expectEntry(legacyHost, { enabled: true, unsupported: false }),
         Onboarding.expectRoutes(legacyHost, { serverUpdateRequiredCleared: true }),
 
-        // Pairing an ID owned by a platform-managed primary leaves it untouched.
+        // Pairing an ID owned by a platform-managed primary leaves it untouched and saves nothing,
+        // so storage that refuses saves does not block it.
         Story.Client.setPlatformPrimary(primaryHost),
         Story.Client.awaitConnected(primaryHost),
+        Connection.injectStorageFault({ hook: "register", message: "No unlocked keyring." }),
         Story.Client.pair(primaryHost, { pairingCode: "primary-code" }),
         Connection.expectEntry(primaryHost, {
           targetTag: "PrimaryConnectionTarget",

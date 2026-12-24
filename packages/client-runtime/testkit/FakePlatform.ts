@@ -101,6 +101,9 @@ export interface InMemoryStorage {
         routes: ReadonlyArray<PersistedConnectionTarget>,
       ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
     | undefined;
+  beforeAssertWritable?:
+    | (() => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
+    | undefined;
   beforeSetRoutes?:
     | ((
         environmentId: EnvironmentId,
@@ -222,6 +225,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
       const registrationStore = Layer.succeed(
         Persistence.ConnectionRegistrationStore,
         Persistence.ConnectionRegistrationStore.of({
+          assertWritable: Effect.suspend(() => storage.beforeAssertWritable?.() ?? Effect.void),
           register: Effect.fn("InMemoryRegistrationStore.register")(
             function* (registration, routes) {
               if (storage.beforeRegister !== undefined) {

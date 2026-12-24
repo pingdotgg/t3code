@@ -608,7 +608,11 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
               : catalogFailure(
                   "save",
                   null,
-                  msg("Desktop secure storage is unavailable in this system context."),
+                  navigator.platform.startsWith("Linux")
+                    ? msg(
+                        "No unlocked keyring. Unlock GNOME Keyring or KWallet, then restart T3 Code.",
+                      )
+                    : msg("Desktop secure storage is unavailable in this system context."),
                 ),
           ),
         ),
@@ -866,6 +870,9 @@ export const layer = Layer.effectContext(
       ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
+      assertWritable: catalog
+        .update((document) => document)
+        .pipe(Effect.mapError((cause) => persistenceError("register-connection", cause))),
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
         function (registration, routes, sshTunnelClaim) {
           return catalog

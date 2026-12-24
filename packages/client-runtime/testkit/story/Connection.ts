@@ -292,13 +292,15 @@ export const Connection = {
   ): StoryStep {
     return doStep(`configure storage fault (${fault.hook})`, (state) => {
       if (fault.hook === "register") {
-        state.storage.beforeRegister = () =>
+        const refuse = () =>
           Effect.fail(
             new Persistence.ConnectionPersistenceError({
               operation: "register-connection",
               message: fault.message,
             }),
           );
+        state.storage.beforeAssertWritable = refuse;
+        state.storage.beforeRegister = refuse;
         return;
       }
       if (fault.hook === "registrationRemove") {
