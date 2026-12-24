@@ -9051,7 +9051,7 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
-  "8c876bf61f962449": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
+  "6fa834881462f722": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop. No celular, toque na dica depois dela. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",

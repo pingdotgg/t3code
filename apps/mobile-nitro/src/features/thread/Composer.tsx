@@ -628,7 +628,7 @@ export const Composer = memo(function Composer(props: {
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
     readonly onResume: () => Promise<void>;
-    /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
+    /** The provider's predicted next prompt; tapping its hint, or typing a space into the empty composer, inserts it. */
     readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
   };
 }) {
@@ -841,9 +841,10 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current = replaceDraft;
   });
 
-  // A composer that opened before the saved drafts were read takes its own once they are.
+  // A composer that opened before the saved drafts were read takes its own once they are. A layout
+  // effect, so a suggestion can't be accepted over it first.
   const draftsReady = useComposerDraftsReady();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftsReady || draftRef.current !== "") return;
     const saved = readComposerDraft(draftKey).text;
     if (saved !== "") latestReplaceDraft.current(saved);
@@ -1550,7 +1551,9 @@ export const Composer = memo(function Composer(props: {
     (compatibility.status === "unsupported" || compatibility.status === "broken")
       ? { message: compatibility.message, broken: compatibility.status === "broken" }
       : null;
+  // Accepting one writes the draft, which would win over a saved draft that is still being read.
   const offeredPromptSuggestion =
+    draftsReady &&
     draft.length === 0 &&
     editable &&
     controls?.busy !== true &&
@@ -1561,7 +1564,7 @@ export const Composer = memo(function Composer(props: {
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
-  const suggestionHint = m(msg("Space to use"));
+  const suggestionHint = m(msg("Tap to accept"));
   // A new offer is sized from a native measure before it draws. The editor's own report lands
   // frames later, so the offer would wrap in the one-row composer, then grow and shrink.
   useLayoutEffect(() => {
@@ -2037,6 +2040,17 @@ export const Composer = memo(function Composer(props: {
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
                 placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
+                onPlaceholderHintPress={() => {
+                  // Swapping the draft mid-dictation would make its transcript stale. The editor's own
+                  // text can be ahead of this render, after a restore or a key typed since the tap.
+                  if (
+                    offeredPromptSuggestion !== null &&
+                    !dictating &&
+                    editor.current?.readDocument().text === ""
+                  ) {
+                    replaceDraft(offeredPromptSuggestion);
+                  }
+                }}
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}
                 fontSize={FONT_SIZE}

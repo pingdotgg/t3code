@@ -106,6 +106,7 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly onComposerSelectionChange?: (event: NativeEditorEvent) => void;
   readonly onComposerPasteImages?: (event: NativePasteImagesEvent) => void;
   readonly onComposerPasteImagesPending?: (event: NativePasteImagesPendingEvent) => void;
+  readonly onComposerPlaceholderHintPress?: () => void;
   readonly onComposerContextPress?: (
     event: NativeSyntheticEvent<{ source: string; start: number; end: number }>,
   ) => void;
@@ -424,6 +425,7 @@ export function ComposerEditor({
         if (delta) onPasteImagesPending?.(delta);
       }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
+      onComposerPlaceholderHintPress={props.onPlaceholderHintPress}
       onComposerPasteContext={(event) => {
         const paste = applyNativeChange(event.nativeEvent);
         if (paste) props.onPasteContext?.(paste);

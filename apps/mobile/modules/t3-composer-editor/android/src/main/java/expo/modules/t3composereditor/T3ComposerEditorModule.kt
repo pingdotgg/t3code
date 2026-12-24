@@ -228,6 +228,7 @@ class T3ComposerEditorModule : Module() {
         "onComposerPasteContext",
         "onComposerPasteText",
         "onComposerContentSizeChange",
+        "onComposerPlaceholderHintPress",
       )
 
       AsyncFunction("focus") { view: T3ComposerEditorView ->
