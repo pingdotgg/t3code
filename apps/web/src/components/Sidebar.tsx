@@ -204,7 +204,7 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
-import { canSplitWith, splitWith, useThreadSplit } from "../threadSplitStore";
+import { canOpenSplit, splitWith } from "../threadSplitStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -2223,7 +2223,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       groupDragThreads(dragKey)[0]?.group?.name ||
       (threadRef && readThreadShell(threadRef)?.title.trim()) ||
       gt`Thread`;
-    moveThreadContextDragGhost(point, { title, count: threads.length });
+    moveThreadContextDragGhost(point, { title, count: threads.length }, threads);
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
@@ -3455,11 +3455,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
                 canSplit:
-                  routeTarget?.kind === "server" &&
-                  !wasPoppedOut &&
-                  filterSearchableThreads([thread]).length > 0 &&
-                  !isThreadPoppedOut(routeTarget.threadRef) &&
-                  canSplitWith(useThreadSplit.getState(), routeTarget.threadRef, threadRef),
+                  routeTarget?.kind === "server" && canOpenSplit(routeTarget.threadRef, threadRef),
                 ...(threadKey === routeThreadKey
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),

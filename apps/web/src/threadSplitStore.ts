@@ -1,55 +1,53 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  addSplit,
+  canSplitWith,
+  removeSplit,
+  splitThreadsAtom,
+} from "@t3tools/client-runtime/state/thread-split";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { create } from "zustand";
+import * as Atom from "effect/reactivity/Atom";
 
-const MIN_CHAT_WIDTH = 440;
-const MAX_CHATS = 4;
+import { appAtomRegistry } from "./rpc/atomRegistry";
+import { readThreadShell } from "./state/entities";
+import { readEnvironment } from "./state/environments";
+import { isThreadPoppedOut } from "./threadPopoutStore";
 
-export function splitCapacity(width: number) {
-  return Math.max(1, Math.min(MAX_CHATS, Math.floor(width / MIN_CHAT_WIDTH)));
+export const splitCapacityAtom = Atom.make(1).pipe(Atom.keepAlive);
+const threadSplitAtom = Atom.make((get) => ({
+  capacity: get(splitCapacityAtom),
+  threads: get(splitThreadsAtom),
+}));
+
+export function useThreadSplit() {
+  return useAtomValue(threadSplitAtom);
 }
 
-interface ThreadSplit {
-  readonly capacity: number;
-  readonly threads: readonly ScopedThreadRef[];
-}
-
-// The route always owns the first column. Visiting another member promotes it without
-// changing the group, and visiting a thread outside the group shows it on its own.
-export const useThreadSplit = create<ThreadSplit>(() => ({ capacity: 1, threads: [] }));
-
-export function splitLayout(split: ThreadSplit, main: ScopedThreadRef) {
-  const key = scopedThreadKey(main);
-  const peers = split.threads.some((ref) => scopedThreadKey(ref) === key)
-    ? split.threads.filter((ref) => scopedThreadKey(ref) !== key)
-    : [];
-  return {
-    peers,
-    visible: peers.slice(0, split.capacity - 1),
-    canAdd: peers.length + 1 < split.capacity,
-  };
-}
-
-export function canSplitWith(split: ThreadSplit, main: ScopedThreadRef, other: ScopedThreadRef) {
-  const { peers, canAdd } = splitLayout(split, main);
-  const key = scopedThreadKey(other);
+export function canOpenSplit(main: ScopedThreadRef, other: ScopedThreadRef) {
+  if (!canSplitWith(appAtomRegistry.get(threadSplitAtom), main, other)) return false;
+  const shell = readThreadShell(other);
   return (
-    canAdd && scopedThreadKey(main) !== key && !peers.some((ref) => scopedThreadKey(ref) === key)
+    shell !== null &&
+    shell.deletedAt == null &&
+    filterSearchableThreads([shell]).length > 0 &&
+    readEnvironment(other.environmentId)?.connection.phase === "connected" &&
+    !isThreadPoppedOut(main) &&
+    !isThreadPoppedOut(other)
   );
 }
 
 export function splitWith(main: ScopedThreadRef, other: ScopedThreadRef) {
-  useThreadSplit.setState((split) =>
-    canSplitWith(split, main, other)
-      ? { threads: [main, ...splitLayout(split, main).peers, other] }
-      : split,
+  appAtomRegistry.set(
+    splitThreadsAtom,
+    addSplit(appAtomRegistry.get(threadSplitAtom), main, other),
   );
 }
 
 export function closeSplit(ref: ScopedThreadRef) {
-  const key = scopedThreadKey(ref);
-  useThreadSplit.setState(({ threads }) => {
-    const remaining = threads.filter((item) => scopedThreadKey(item) !== key);
-    return { threads: remaining.length > 1 ? remaining : [] };
-  });
+  appAtomRegistry.update(splitThreadsAtom, (threads) => removeSplit(threads, ref));
+}
+
+export function exitSplit() {
+  appAtomRegistry.set(splitThreadsAtom, []);
 }

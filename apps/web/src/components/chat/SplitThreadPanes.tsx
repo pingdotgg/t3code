@@ -1,14 +1,17 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { splitCapacity, splitLayout } from "@t3tools/client-runtime/state/thread-split";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
+import { Columns2Icon } from "lucide-react";
 
 import { observeResize } from "../../lib/observeResize";
 import { useHiddenThreadKeys, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentConnected } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { closeSplit, splitCapacity, splitLayout, useThreadSplit } from "../../threadSplitStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { closeSplit, splitCapacityAtom, useThreadSplit } from "../../threadSplitStore";
 import { EmbeddedThread } from "./EmbeddedThread";
 import { SubagentPaneHeader } from "./SideThreadPane";
 
@@ -17,18 +20,37 @@ export function observeSplitWidth(row: HTMLDivElement) {
   const stop = observeResize(row, ([entry]) => {
     if (!entry) return;
     const capacity = splitCapacity(entry.contentRect.width);
-    if (capacity !== useThreadSplit.getState().capacity) useThreadSplit.setState({ capacity });
+    appAtomRegistry.set(splitCapacityAtom, capacity);
   });
   return () => {
     stop();
-    useThreadSplit.setState({ capacity: 1 });
+    appAtomRegistry.set(splitCapacityAtom, 1);
   };
 }
 
 export function SplitThreadPanes({ main }: { main: ScopedThreadRef }) {
+  const gt = useGT();
   const split = useThreadSplit();
-  const { visible } = splitLayout(split, main);
-  return visible.map((ref) => <SplitThread key={scopedThreadKey(ref)} threadRef={ref} />);
+  const { visible, canAdd } = splitLayout(split, main);
+  return (
+    <>
+      {visible.map((ref) => (
+        <SplitThread key={scopedThreadKey(ref)} threadRef={ref} />
+      ))}
+      {canAdd ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-y-2 right-2 z-40 hidden items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-primary/10 group-data-[thread-context-over=split]/split:flex"
+          style={{ width: `calc(${100 / (visible.length + 2)}% - 1rem)` }}
+        >
+          <span className="flex items-center gap-2 rounded-full border border-primary/25 bg-background/95 px-4 py-2.5 text-sm font-medium shadow-lg">
+            <Columns2Icon aria-hidden className="size-4 text-primary" />
+            {gt`Open in split view`}
+          </span>
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function SplitThread({

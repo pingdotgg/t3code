@@ -4,8 +4,8 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { threadLinkMatcher } from "@t3tools/client-runtime/thread-link-picker";
+import { splitCandidates, splitLayout } from "@t3tools/client-runtime/state/thread-split";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { Columns2Icon, MessageSquareIcon } from "lucide-react";
@@ -16,7 +16,7 @@ import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../stat
 import { useThreadSearch } from "../../state/queries";
 import { textDirection } from "../../textDirection";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
-import { splitLayout, splitWith, useThreadSplit } from "../../threadSplitStore";
+import { exitSplit, splitWith, useThreadSplit } from "../../threadSplitStore";
 import { Button } from "../ui/button";
 import { Command, CommandInput, CommandItem, CommandList } from "../ui/command";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -66,7 +66,7 @@ export function SplitThreadButton({ main }: { main: ScopedThreadRef }) {
               variant="ghost-muted"
               size="xs"
               onClick={() => {
-                useThreadSplit.setState({ threads: [] });
+                exitSplit();
                 close();
               }}
             >
@@ -94,7 +94,6 @@ function SplitThreadPicker({
   const threads = usePaletteThreadShells();
   const projects = useProjects();
   const popouts = useThreadPopoutStore((state) => state.popouts);
-  const omit = new Set([...excluded.map(scopedThreadKey), ...popouts.map((item) => item.key)]);
   const names = new Map(
     projects.map((project) => [
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
@@ -102,9 +101,10 @@ function SplitThreadPicker({
     ]),
   );
   const matches = threadLinkMatcher(query);
-  const sorted = filterSearchableThreads(threads).toSorted((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
+  const sorted = splitCandidates(threads, environments, [
+    ...excluded,
+    ...popouts.map((item) => item.threadRef),
+  ]).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const candidates = sorted
     .flatMap((thread) => {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -112,17 +112,9 @@ function SplitThreadPicker({
       const project = names.get(
         scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
       );
-      const description =
-        environments.length > 1
-          ? [project, labels.get(thread.environmentId)].filter(Boolean).join(" · ")
-          : project;
-      if (
-        omit.has(key) ||
-        !environments.includes(thread.environmentId) ||
-        !matches(`${thread.title} ${description ?? ""}`)
-      )
-        return [];
-      return [{ key, ref, title: thread.title || gt`Untitled thread`, description }];
+      const machine = environments.length > 1 ? labels.get(thread.environmentId) : undefined;
+      if (!matches(`${thread.title} ${project ?? ""} ${machine ?? ""}`)) return [];
+      return [{ key, ref, title: thread.title || gt`Untitled thread`, project, machine }];
     })
     .slice(0, 50);
   return (
@@ -140,7 +132,7 @@ function SplitThreadPicker({
             )}
           </div>
         ) : (
-          candidates.map(({ key, ref, title, description }) => (
+          candidates.map(({ key, ref, title, project, machine }) => (
             <CommandItem key={key} value={key} onClick={() => onSelect(ref)}>
               <PickerRowContent
                 icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
@@ -150,12 +142,11 @@ function SplitThreadPicker({
                   </span>
                 }
                 description={
-                  description ? (
-                    <span
-                      className="truncate text-xs text-muted-foreground"
-                      dir={textDirection(description)}
-                    >
-                      {description}
+                  project || machine ? (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {project ? <bdi dir={textDirection(project)}>{project}</bdi> : null}
+                      {project && machine ? " · " : null}
+                      {machine ? <bdi dir={textDirection(machine)}>{machine}</bdi> : null}
                     </span>
                   ) : null
                 }
