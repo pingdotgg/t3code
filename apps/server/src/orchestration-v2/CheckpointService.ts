@@ -1024,6 +1024,7 @@ export const layer: Layer.Layer<
                 snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
                 // What this process knew of the folder no longer holds.
                 repositoryStates.delete(target.scope.id);
+                oversizedScopes.delete(target.scope.id);
                 const restored = yield* checkpointStore.restoreCheckpoint({
                   ...folder,
                   checkpointRef: target.checkpoint.ref,
@@ -1174,6 +1175,9 @@ export const layer: Layer.Layer<
     )(function* (input) {
       const { cwd, id } = input.scope;
       const baselineOrdinal = input.ordinalWithinScope - 1;
+      // This turn started without a snapshot, so it is always recorded: a rewind reads no record as
+      // no change, and would restore a later turn's files.
+      const unknownStart = oversizedScopes.has(id);
       const capturesBeforeLock = capturesSoFar(cwd);
       const start = yield* withWorkspaceLock(
         cwd,
@@ -1223,7 +1227,7 @@ export const layer: Layer.Layer<
                   seenAt: known.seenAt,
                 })
                 .pipe(Effect.ignore);
-            } else if (cleanHead !== null) {
+            } else if (cleanHead !== null && !unknownStart) {
               // How the turn started is unknown and nothing is uncommitted: nothing to show.
               return unchanged;
             }
@@ -1261,7 +1265,8 @@ export const layer: Layer.Layer<
       }
       yield* noteRepositoryState(id, settled);
       // A pull or a commit of what was already there moves the snapshot and lists no file.
-      return !summaryFailed &&
+      return !unknownStart &&
+        !summaryFailed &&
         checkpoint.files.length === 0 &&
         (baseline === null || baseline.status === "ready")
         ? Option.none()

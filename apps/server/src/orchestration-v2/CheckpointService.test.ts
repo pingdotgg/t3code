@@ -129,7 +129,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const scope = scopeFor("oversized", "/repo/oversized");
+      const repository = scopeFor("oversized-repository", "/repo/oversized/tracked", {
+        kind: "manual",
+        ordinalWithinParent: 1,
+        advancesAppRunCount: false,
+      });
       const oversized = yield* Ref.make(true);
+      const cleanHead = yield* Ref.make<string | null>(null);
       const captures = yield* Ref.make<ReadonlyArray<string>>([]);
       const layerTest = CheckpointService.layer.pipe(
         Layer.provide(
@@ -139,6 +145,9 @@ it.effect(
             checkpointStoreTestLayer({
               isGitRepository: () => Effect.succeed(true),
               hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef.endsWith("/0")),
+              resolveCleanHead: () => Ref.get(cleanHead),
+              copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+              captureHeadCheckpoint: () => Effect.void,
               saveIndex: () => Effect.succeed(Effect.void),
               restoreCheckpoint: () => Effect.succeed(true),
               deleteCheckpointRefs: () => Effect.void,
@@ -186,11 +195,30 @@ it.effect(
         yield* checkpoints.restore({ targets: [{ scope, checkpoint: start }], scopes: [scope] });
         assert.deepEqual(yield* Ref.get(captures), ["1", "pre-rewind"]);
 
+        // A tracked repository's next turn is recorded even when it ends clean, or a rewind past it
+        // would take a later turn's start for the state before it.
+        const endRepositoryTurn = (ordinalWithinScope: number) =>
+          checkpoints
+            .captureRepository({
+              scope: repository,
+              runId: repository.runId!,
+              nodeId: repository.nodeId!,
+              ordinalWithinScope,
+              capturedAt: repository.createdAt,
+              baselineCapturedAt: repository.createdAt,
+              baselineRecorded: true,
+            })
+            .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
+        assert.deepEqual(yield* endRepositoryTurn(2), Option.some("error"));
+        yield* Ref.set(cleanHead, "committed");
+        assert.deepEqual(yield* endRepositoryTurn(3), Option.some("ready"));
+        yield* Ref.set(captures, []);
+
         // Snapshots at turn start return once a turn fits again.
         yield* Ref.set(oversized, false);
         assert.strictEqual((yield* endTurn(2)).status, "ready");
         yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 3 });
-        assert.deepEqual(yield* Ref.get(captures), ["1", "pre-rewind", "2", "3"]);
+        assert.deepEqual(yield* Ref.get(captures), ["2", "3"]);
       }).pipe(Effect.provide(layerTest));
     }),
 );
