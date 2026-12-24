@@ -65,6 +65,8 @@ export interface ConnectorFacts {
   /** The local origin that remote config routes the public hostname to. */
   readonly origin: string | null;
   readonly protocol: string | null;
+  /** When this tunnel last connected, or was configured if later. Restarts alone keep it. */
+  readonly connectedOrConfiguredAt: Effect.Effect<number>;
 }
 
 export interface CloudManagedEndpointRecoveryRequest {
@@ -193,7 +195,7 @@ function classifyRelayClientOutput(
   }
   // cloudflared logs a browser closing its request mid-stream as ERR; the tunnel itself is fine.
   if (
-    /\bERR\s+(?:Request failed\s+)?error="Incoming request ended abruptly: context canceled"(?:\s|$)/u.test(
+    /\bERR\s+(?:Request failed\s+)?error="(?:Incoming request ended abruptly: context canceled|stream \d+ canceled by remote with error code 0)"(?:\s|$)/u.test(
       line,
     )
   ) {
@@ -277,6 +279,7 @@ export const make = Effect.gen(function* () {
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
+  const connectedOrConfiguredAtRef = yield* Ref.make(0);
   const tunnelWanted = yield* SubscriptionRef.make(false);
   const recoveryRequests = yield* Queue.sliding<CloudManagedEndpointRecoveryRequest>(1);
   let nextRejection = yield* Deferred.make<void>();
@@ -937,6 +940,12 @@ export const make = Effect.gen(function* () {
               ),
               Effect.andThen(Ref.set(quicStartupFailuresRef, 0)),
               Effect.andThen(Ref.set(connector.protocol, protocol)),
+              Effect.andThen(Effect.all([Ref.get(activeRef), Clock.currentTimeMillis])),
+              Effect.tap(([active, now]) =>
+                active === connector
+                  ? Ref.update(connectedOrConfiguredAtRef, (at) => Math.max(at, now))
+                  : Effect.void,
+              ),
               // Covers our forced HTTP/2 and cloudflared's own fallback under `auto`. A connector
               // detached during an upgrade still reports output but must not change the fallback.
               Effect.andThen(
@@ -1107,6 +1116,9 @@ export const make = Effect.gen(function* () {
                   // user's own value wins; reading it finds any spelling on Windows, where a second
                   // spelling of the name would lose to this one.
                   ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  // cloudflared exits at startup when GODEBUG names a setting its Go version removed.
+                  // Empty rather than absent: on Windows it also replaces any other spelling.
+                  GODEBUG: "",
                   TUNNEL_TOKEN: config.connectorToken,
                 },
                 shell: false,
@@ -1229,6 +1241,7 @@ export const make = Effect.gen(function* () {
             runtimeConfigKey(desired) === runtimeConfigKey(config);
           if (!unchanged) {
             yield* Ref.set(restartDelayRef, 0);
+            yield* Ref.set(connectedOrConfiguredAtRef, yield* Clock.currentTimeMillis);
           }
           yield* Ref.set(desiredConfigRef, config);
           yield* SubscriptionRef.set(tunnelWanted, config !== null);
@@ -1272,6 +1285,7 @@ export const make = Effect.gen(function* () {
     }
     const pid = Number(active.child.pid);
     const protocol = yield* Ref.get(active.protocol);
+    const connectedOrConfiguredAt = Ref.get(connectedOrConfiguredAtRef);
     if (!(yield* Deferred.isDone(active.metricsAddress))) {
       return {
         pid,
@@ -1279,6 +1293,7 @@ export const make = Effect.gen(function* () {
         hostname: null,
         origin: null,
         protocol,
+        connectedOrConfiguredAt,
       } satisfies ConnectorFacts;
     }
     const metricsUrl = `http://${yield* Deferred.await(active.metricsAddress)}`;
@@ -1296,6 +1311,7 @@ export const make = Effect.gen(function* () {
       hostname: hostnameRule?.hostname ?? null,
       origin: hostnameRule?.service ?? null,
       protocol,
+      connectedOrConfiguredAt,
     } satisfies ConnectorFacts;
   });
 
