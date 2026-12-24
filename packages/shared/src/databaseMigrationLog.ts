@@ -6,6 +6,9 @@ export const DATABASE_MIGRATIONS_STARTED_MESSAGE = "Running database migrations"
 export const DATABASE_MIGRATION_PROGRESS_MESSAGE = "Upgrading database";
 export const DATABASE_MIGRATIONS_FINISHED_MESSAGE = "Migrations ran successfully";
 
+/** Set on a server an SSH launch starts: the launch has a deadline, so it skips optional upgrades. */
+export const SSH_LAUNCH_ENV = "T3CODE_SSH_LAUNCH";
+
 const LONG_STEP_SUFFIX = ", long step";
 
 export function formatDatabaseMigrationProgress(progress: DatabaseMigrationProgress): string {

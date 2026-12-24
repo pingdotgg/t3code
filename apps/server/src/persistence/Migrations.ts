@@ -677,7 +677,7 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   },
 ) {
   const clientLayer = options?.sqliteClientLayer ?? NodeSqliteClient.layer;
-  return yield* checkMigrations().pipe(
+  yield* checkMigrations().pipe(
     Effect.provide(
       clientLayer({
         ...(options?.writerWorker === undefined ? {} : { writerWorker: options.writerWorker }),

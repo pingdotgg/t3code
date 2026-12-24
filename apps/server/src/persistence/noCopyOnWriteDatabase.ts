@@ -5,12 +5,15 @@ import * as NodeSqlite from "node:sqlite";
 import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   formatDatabaseMigrationProgress,
+  SSH_LAUNCH_ENV,
 } from "@t3tools/shared/databaseMigrationLog";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
@@ -22,11 +25,12 @@ import {
   setNoCopyOnWrite,
 } from "../noCopyOnWrite.ts";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
-import { BUILD_MIGRATION_HEAD, checkDatabaseFile } from "./Migrations.ts";
+import { checkDatabaseFile } from "./Migrations.ts";
 
 // Room for the WAL and the server's next writes beside both copies.
 const HEADROOM_BYTES = 1024 ** 3;
-// Outlasts the five-second busy timeout every T3 Code process sets on this database.
+// The write lock on the old file outlasts the five-second busy timeout T3 Code processes set, so one
+// that opened it before the rename fails to write instead of losing the write.
 const OLD_FILE_LOCK_HOLD = "6 seconds";
 const STEP = { current: 1, total: 1, long: true };
 
@@ -44,10 +48,9 @@ export class DatabaseRewriteError extends Schema.TaggedError<DatabaseRewriteErro
 }
 
 /**
- * Copies the database into `copyPath`, an existing empty file, and renames that over it. The
- * exclusive lock refuses while another process has the database in use. After the rename it stays on
- * the old file for a while, so a process that was waiting for it fails instead of writing there.
- */
+ * Copies the database into `copyPath`, an existing empty file, and renames that over it. Other
+ * processes keep using the database: an open read transaction keeps SQLite from changing the main
+ * file or resetting the WAL, so the copied file plus the WAL is the whole database. */
 export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (
   dbPath: string,
   copyPath: string,
@@ -55,40 +58,53 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.dirname(dbPath);
-  const close = (db: NodeSqlite.DatabaseSync) =>
-    Effect.sync(() => {
-      if (db.isOpen) db.close();
-    });
-  const lock = yield* Effect.acquireRelease(
+  const close = (db: NodeSqlite.DatabaseSync) => {
+    if (db.isOpen) db.close();
+  };
+  const attempt = <A>(stage: DatabaseRewriteError["stage"], run: () => A) =>
     Effect.try({
-      try: () => {
-        const db = new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 });
-        try {
-          // Leaving WAL folds it into the main file, so that file is the whole database. Exclusive
-          // locking mode would leave a journal at the new file's path and delete it on close.
-          db.exec("PRAGMA journal_mode = DELETE; BEGIN EXCLUSIVE;");
-          const mode = db.prepare("PRAGMA journal_mode").get()?.journal_mode;
-          if (mode !== "delete") throw new Error("The database is still in WAL mode.");
-          return db;
-        } catch (cause) {
-          db.close();
-          throw cause;
-        }
-      },
-      catch: (cause) => new DatabaseRewriteError({ stage: "lock", dbPath, cause }),
-    }),
-    close,
+      try: run,
+      catch: (cause) => new DatabaseRewriteError({ stage, dbPath, cause }),
+    });
+  // A CLI command that has the database open finishes soon.
+  const whenFree = <A>(effect: Effect.Effect<A, DatabaseRewriteError>) =>
+    Effect.retry(effect, { times: 20, schedule: Schedule.spaced("100 millis") });
+  const open = Effect.acquireRelease(
+    attempt("lock", () => new NodeSqlite.DatabaseSync(dbPath, { timeout: 0 })),
+    (db) => Effect.sync(() => close(db)),
   );
-  const sync = (target: string, flag: "r" | "r+") =>
-    Effect.scoped(Effect.flatMap(fs.open(target, { flag }), (file) => file.sync));
-  yield* Effect.gen(function* () {
-    // A crashed process can leave its WAL index, which would stay copy-on-write.
-    yield* fs.remove(`${dbPath}-shm`, { force: true });
-    yield* Effect.tryPromise({
-      try: (signal) => copyIntoFile(dbPath, copyPath, signal),
+  const copyFile = (source: string, destination: string) =>
+    Effect.tryPromise({
+      try: (signal) => copyIntoFile(source, destination, signal),
       catch: (cause) => new DatabaseRewriteError({ stage: "copy", dbPath, cause }),
     });
+  const sync = (target: string, flag: "r" | "r+") =>
+    Effect.scoped(Effect.flatMap(fs.open(target, { flag }), (file) => file.sync));
+  const lock = yield* open;
+  const snapshot = yield* open;
+  yield* Effect.gen(function* () {
+    yield* attempt("lock", () => {
+      lock.exec("PRAGMA journal_mode = WAL");
+      snapshot.exec("BEGIN");
+      snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
+    }).pipe(whenFree);
+    yield* copyFile(dbPath, copyPath);
     yield* sync(copyPath, "r+");
+
+    yield* attempt("lock", () => lock.exec("BEGIN IMMEDIATE")).pipe(whenFree);
+    yield* copyFile(`${dbPath}-wal`, `${copyPath}-wal`);
+    yield* attempt("copy", () => {
+      const copy = new NodeSqlite.DatabaseSync(copyPath);
+      try {
+        const result = copy.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+        if (result?.busy !== 0) throw new Error("Could not apply the WAL to the copy.");
+      } finally {
+        copy.close();
+      }
+    });
+    yield* sync(copyPath, "r+");
+    const dataVersion = () => lock.prepare("PRAGMA data_version").get()?.data_version;
+    const copied = yield* attempt("lock", dataVersion);
     yield* Effect.gen(function* () {
       yield* Effect.promise(() => markNoCopyOnWrite(directory));
       // The WAL takes the folder's flag, and an update backup cannot clone files whose flags differ.
@@ -96,6 +112,19 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (
         Promise.all([isNoCopyOnWrite(directory), isNoCopyOnWrite(copyPath)]),
       );
       if (folder !== copy) return yield* new DatabaseRewriteError({ stage: "flag", dbPath });
+      yield* attempt("lock", () => {
+        if (snapshot.isOpen) {
+          lock.exec("ROLLBACK");
+          snapshot.close();
+        }
+        // Keep these together. SQLite leaves WAL mode only when no other connection is open, so a
+        // write missing from the copy shows here or its connection makes the switch fail.
+        if (dataVersion() !== copied) throw new Error("The database changed after it was copied.");
+        const mode = lock.prepare("PRAGMA journal_mode = DELETE").get()?.journal_mode;
+        if (mode !== "delete") throw new Error("The database is still in WAL mode.");
+        // Blocks writes only. A command that already opened the old file can still read it.
+        lock.exec("BEGIN IMMEDIATE");
+      }).pipe(whenFree);
       yield* fs.rename(copyPath, dbPath);
     }).pipe(
       Effect.onError(() => Effect.promise(() => setNoCopyOnWrite(directory, false))),
@@ -109,9 +138,17 @@ export const replaceDatabaseFile = Effect.fn("replaceDatabaseFile")(function* (
       PlatformError: (cause) =>
         Effect.fail(new DatabaseRewriteError({ stage: "copy", dbPath, cause })),
     }),
-    Effect.onError(() => close(lock)),
+    Effect.onError(() =>
+      Effect.sync(() => {
+        close(snapshot);
+        close(lock);
+      }),
+    ),
   );
-  yield* Effect.sleep(OLD_FILE_LOCK_HOLD).pipe(Effect.andThen(close(lock)), Effect.forkScoped);
+  yield* Effect.sleep(OLD_FILE_LOCK_HOLD).pipe(
+    Effect.andThen(Effect.sync(() => close(lock))),
+    Effect.forkScoped,
+  );
 });
 
 const rewrite = Effect.fn("rewriteNoCopyOnWriteDatabase")(function* (
@@ -123,8 +160,13 @@ const rewrite = Effect.fn("rewriteNoCopyOnWriteDatabase")(function* (
   const path = yield* Path.Path;
   const directory = path.dirname(dbPath);
   const copyPath = `${dbPath}.no-cow`;
+  const removeCopy = Effect.forEach(
+    ["", "-wal", "-shm"],
+    (suffix) => fs.remove(copyPath + suffix, { force: true }),
+    { discard: true },
+  );
   // An earlier attempt that was killed can have left a partial copy.
-  yield* fs.remove(copyPath, { force: true });
+  yield* removeCopy;
   const { bavail, bsize } = yield* Effect.tryPromise({
     try: () => NodeFSP.statfs(directory),
     catch: (cause) => new DatabaseRewriteError({ stage: "space", dbPath, cause }),
@@ -145,7 +187,7 @@ const rewrite = Effect.fn("rewriteNoCopyOnWriteDatabase")(function* (
       return yield* new DatabaseRewriteError({ stage: "flag", dbPath });
     }
     yield* replaceDatabaseFile(dbPath, copyPath);
-  }).pipe(Effect.ensuring(fs.remove(copyPath, { force: true }).pipe(Effect.ignore({ log: true }))));
+  }).pipe(Effect.ensuring(removeCopy.pipe(Effect.ignore({ log: true }))));
 });
 
 /**
@@ -159,6 +201,8 @@ export const useNoCopyOnWriteDatabase = Effect.fn("useNoCopyOnWriteDatabase")(
       DatabaseMigrationProgress.DatabaseMigrationProgress,
     );
     if (Option.isNone(progress)) return;
+    // The launch stops waiting after minutes and fails the connection; the copy can take longer.
+    if ((yield* HostProcess.Environment)[SSH_LAUNCH_ENV] !== undefined) return;
     if (!(yield* Effect.promise(() => onBtrfs(dbPath)))) return;
     if (yield* Effect.promise(() => isNoCopyOnWrite(dbPath))) return;
     // Replacing a symlink would detach the database from where the user put it.
@@ -168,21 +212,16 @@ export const useNoCopyOnWriteDatabase = Effect.fn("useNoCopyOnWriteDatabase")(
     const { fixedTrialDeadline } = yield* resolveServiceLauncherMode();
     if (fixedTrialDeadline) return;
     // Taking the lock checkpoints the WAL, which a build that cannot open this database must not do.
-    const { latest } = yield* checkDatabaseFile(dbPath);
+    yield* checkDatabaseFile(dbPath);
     const { size, mode } = yield* fs.stat(dbPath);
     yield* Ref.set(progress.value.current, STEP);
-    // Remote launches, the desktop app and the service launcher wait longer while this shows.
+    // The desktop app and the service launcher wait longer while this shows.
     yield* Effect.log(formatDatabaseMigrationProgress(STEP)).pipe(
       Effect.annotateLogs({ step: "turn off btrfs copy-on-write for the database" }),
     );
     yield* rewrite(dbPath, Number(size), mode).pipe(
       Effect.ensuring(Ref.set(progress.value.current, null)),
-      Effect.ensuring(
-        // Pending migrations log this line themselves; SSH launches stop waiting at the first one.
-        latest < BUILD_MIGRATION_HEAD
-          ? Effect.void
-          : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE),
-      ),
+      Effect.ensuring(Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE)),
     );
   },
   Effect.catch((cause) => Effect.logWarning("Database stays copy-on-write", { cause })),

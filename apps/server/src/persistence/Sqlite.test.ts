@@ -4,9 +4,12 @@ import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -80,7 +83,46 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("replaces the database file whole, and never while another connection uses it", () =>
+// A second process: SQLite's POSIX locks do not conflict within one.
+const runSql = (dbPath: string, sql: string) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const script = `const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 0 });
+      console.log(JSON.stringify(db.prepare(process.argv[2]).all())); db.close();`;
+    return (yield* spawner.string(
+      ChildProcess.make(process.execPath, ["-e", script, dbPath, sql]),
+    )).trim();
+  });
+
+it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "lets another process read and write while the database file is copied",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-copying-" });
+      const dbPath = path.join(directory, "statev2.sqlite");
+      const pipePath = path.join(directory, "pipe");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`CREATE TABLE rows (body BLOB)`;
+        yield* sql`INSERT INTO rows VALUES (zeroblob(1000000))`;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+      // Opening the pipe returns once the copy has started, and a full pipe keeps it going.
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [pipePath]));
+      const copying = yield* replaceDatabaseFile(dbPath, pipePath).pipe(Effect.forkScoped);
+      yield* fs.open(pipePath, { flag: "r" });
+
+      yield* runSql(dbPath, "INSERT INTO rows VALUES ('written')");
+      assert.equal(yield* runSql(dbPath, "SELECT count(*) AS n FROM rows"), '[{"n":2}]');
+      yield* Fiber.interrupt(copying);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("replaces the database file whole, and never while another connection uses it", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -100,6 +142,7 @@ it.effect("replaces the database file whole, and never while another connection 
       const refused = yield* replaceDatabaseFile(dbPath, copyPath).pipe(Effect.flip);
       assert.include(refused.message, "(lock)");
       assert.deepEqual((yield* fs.stat(dbPath)).ino, ino);
+      yield* fs.writeFileString(copyPath, "");
       return { main: yield* fs.readFile(dbPath), wal: yield* fs.readFile(`${dbPath}-wal`) };
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
     yield* fs.writeFile(dbPath, crashed.main);
