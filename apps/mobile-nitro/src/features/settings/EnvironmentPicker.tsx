@@ -224,7 +224,7 @@ export function useSettingsEnvironmentMenu(): {
 
   return {
     noServerTargets: selectedTargets.length === 0,
-    // Rules are for the accounts profiles list, and profiles are set up on web.
+    // Rules only act on the accounts profiles list, and profiles are set up on web.
     hasPlacementRules: selectedTargets.some((target) =>
       hasPlacementRuleAccounts(target.serverConfig.settings),
     ),

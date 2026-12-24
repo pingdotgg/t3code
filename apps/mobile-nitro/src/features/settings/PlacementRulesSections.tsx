@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type PlacementRuleAccount,
   placementRuleAccounts,
+  placementRuleBlockCopy,
+  placementRuleChoices,
   type PlacementRuleChange,
   placementRulePatch,
 } from "@t3tools/client-runtime/state/placement-rules";
@@ -16,12 +18,20 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
-import { ControlRow, Note, SETTINGS_SECTION_GAP, StepperField, ToggleRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ControlRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  StepperField,
+  ToggleRow,
+} from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
-/** The rules of every account the profiles list. Each machine schedules on its own rules. */
+/** The accounts with a rule, and a menu to add one. Each machine schedules on its own rules. */
 export function PlacementRulesSections(props: {
   readonly targets: readonly ScopedMobileSettingsTarget<SettingsTarget>[];
   /** Whether a save is running. One at a time: each carries an account's whole rule as shown. */
@@ -29,56 +39,102 @@ export function PlacementRulesSections(props: {
   readonly onChange: (environmentId: EnvironmentId, patch: ServerSettingsPatch) => void;
 }) {
   const m = useMessages();
-  const now = useNowMinuteMs();
-  const providers = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-  const accounts = props.targets.flatMap((target) => {
-    const { environmentId, label, serverConfig } = target.environment;
-    const managed = managedSettingReason([target], ["placementRules"], m);
-    return placementRuleAccounts({
-      settings: serverConfig.settings,
-      providers: providers.get(environmentId) ?? [],
-      sources: serverConfig.usageLimitSources ?? [],
-      now,
-    }).map((account) => ({ account, environmentId, label, managed }));
-  });
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <Note>
-        {accounts.length === 0
-          ? m(msg("Add an account to a profile to set rules for it."))
-          : m(
-              msg(
-                "Keep part of an account's usage for yourself. Before an account falls below its minimum, threads in a profile move to the next account, or pause until the limit resets. A model you pick outside a profile ignores these rules.",
-              ),
-            )}
+        {m(
+          msg(
+            "Keep part of an account's usage for yourself. Before an account falls below its minimum, threads in a profile move to the next account, or pause until the limit resets. A model you pick outside a profile ignores these rules.",
+          ),
+        )}
       </Note>
-      {accounts.map(({ account, environmentId, label, managed }) => (
-        <AccountRuleSection
-          key={`${environmentId}:${account.key}`}
-          account={account}
-          environmentId={environmentId}
-          {...(props.targets.length > 1 ? { environmentLabel: label } : {})}
-          {...(managed === undefined ? {} : { managed })}
+      {props.targets.map((target) => (
+        <EnvironmentRules
+          key={target.environment.environmentId}
+          target={target}
+          named={props.targets.length > 1}
           pending={props.pending}
-          onChange={(change) => props.onChange(environmentId, placementRulePatch(account, change))}
+          onChange={(patch) => props.onChange(target.environment.environmentId, patch)}
         />
       ))}
     </View>
   );
 }
 
-function AccountRuleSection(props: {
-  readonly account: PlacementRuleAccount;
-  readonly environmentId: EnvironmentId;
-  readonly environmentLabel?: string;
-  readonly managed?: string;
+const accountTitle = (account: PlacementRuleAccount) =>
+  account.providerName === null ? account.name : `${account.name} · ${account.providerName}`;
+
+function EnvironmentRules(props: {
+  readonly target: ScopedMobileSettingsTarget<SettingsTarget>;
+  /** Whether to name the environment, when several are shown. */
+  readonly named: boolean;
   readonly pending: boolean;
-  readonly onChange: (change: PlacementRuleChange) => void;
+  readonly onChange: (patch: ServerSettingsPatch) => void;
 }) {
   const m = useMessages();
-  const { account } = props;
-  const writable = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const disabled = props.pending || !writable || props.managed !== undefined;
+  const now = useNowMinuteMs();
+  const providers = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const { environmentId, label, serverConfig } = props.target.environment;
+  const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const managed = managedSettingReason([props.target], ["placementRules"], m);
+  const disabled = props.pending || !writable || managed !== undefined;
+  const accounts = placementRuleAccounts({
+    settings: serverConfig.settings,
+    providers: providers.get(environmentId) ?? [],
+    sources: serverConfig.usageLimitSources ?? [],
+    now,
+  });
+  const choices = placementRuleChoices(accounts, m);
+  const addDisabled = disabled || choices.length === 0;
+  return (
+    <>
+      {accounts
+        .filter((account) => account.rule !== null)
+        .map((account) => (
+          <AccountRuleSection
+            key={account.key}
+            account={account}
+            {...(props.named ? { environmentLabel: label } : {})}
+            disabled={disabled}
+            onChange={(change) => props.onChange(placementRulePatch(account, change))}
+          />
+        ))}
+      <GroupedSection
+        {...(props.named ? { title: label } : {})}
+        {...(managed === undefined ? {} : { footer: managed })}
+      >
+        <View>
+          <ActionRow icon="plus" title={m(msg("Add account"))} disabled={addDisabled} />
+          {addDisabled ? null : (
+            <MenuOverlay
+              accessibilityTitle={m(msg("Add account"))}
+              items={choices.map(({ account, reason }) => ({
+                id: account.key,
+                title: accountTitle(account),
+                group: "",
+                on: false,
+                ...(reason === null ? {} : { subtitle: reason, disabled: true }),
+              }))}
+              onSelect={(id) => {
+                const choice = choices.find(({ account }) => account.key === id);
+                if (choice?.reason === null) props.onChange(placementRulePatch(choice.account, {}));
+              }}
+            />
+          )}
+        </View>
+      </GroupedSection>
+    </>
+  );
+}
+
+function AccountRuleSection(props: {
+  readonly account: PlacementRuleAccount;
+  readonly environmentLabel?: string;
+  readonly disabled: boolean;
+  readonly onChange: (change: PlacementRuleChange | null) => void;
+}) {
+  const m = useMessages();
+  const { account, disabled } = props;
   const minimum = (title: string, value: number, onValueChange: (percent: number) => void) => (
     <ControlRow title={title} disabled={disabled}>
       <StepperField
@@ -95,37 +151,52 @@ function AccountRuleSection(props: {
   );
   return (
     <GroupedSection
-      title={[account.name, account.providerName, props.environmentLabel]
-        .filter((part) => part != null)
+      title={[accountTitle(account), props.environmentLabel]
+        .filter((part) => part !== undefined)
         .join(" · ")}
-      {...(props.managed === undefined ? {} : { footer: props.managed })}
+      {...(account.block === null ? {} : { footer: placementRuleBlockCopy(account.block, m) })}
     >
       {account.hasSession
         ? minimum(
             m(msg("5-hour minimum")),
-            account.rule.minSessionPercent ?? 0,
+            account.rule?.minSessionPercent ?? 0,
             (minSessionPercent) => props.onChange({ minSessionPercent }),
           )
         : null}
       {account.hasWeekly
         ? minimum(
             m(msg("Weekly minimum")),
-            account.rule.minWeeklyPercent ?? 0,
+            account.rule?.minWeeklyPercent ?? 0,
             (minWeeklyPercent) => props.onChange({ minWeeklyPercent }),
           )
         : null}
       {account.bankedResets === null ? null : (
         <ToggleRow
-          title={m(msg("Use a banked reset at 0%"))}
-          description={m(msg`${{ count: account.bankedResets }} banked`)}
-          value={account.rule.useBankedResets === true}
+          title={m(msg("Schedule banked reset"))}
+          description={m(
+            msg`${{ count: account.bankedResets }} banked · used at 0% or 30 seconds before expiry`,
+          )}
+          value={account.rule?.useBankedResets === true}
           disabled={disabled}
           onChange={(useBankedResets) => props.onChange({ useBankedResets })}
         />
       )}
-      {!account.hasSession && !account.hasWeekly && account.bankedResets === null ? (
-        <ControlRow title={m(msg("Reports no usage limits"))} disabled />
+      {account.hasSession ? (
+        <ToggleRow
+          title={m(msg("Auto-start 5-hour window"))}
+          description={m(msg("Sends a tiny request after each reset"))}
+          value={account.rule?.autoStartSession === true}
+          disabled={disabled}
+          onChange={(autoStartSession) => props.onChange({ autoStartSession })}
+        />
       ) : null}
+      <ActionRow
+        icon="trash"
+        title={m(msg("Remove rule"))}
+        destructive
+        disabled={disabled}
+        onPress={() => props.onChange(null)}
+      />
     </GroupedSection>
   );
 }

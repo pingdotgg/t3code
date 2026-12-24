@@ -133,6 +133,9 @@ const grantKind = (grant: typeof Grant.Type): ResetKind => {
   return session && !other ? "session" : other && !session ? "weekly" : "full";
 };
 
+const endsAtMs = ({ ends_at }: typeof Grant.Type) =>
+  ends_at == null ? Number.MAX_SAFE_INTEGER : Date.parse(ends_at);
+
 export function claudeResetCreditsToContract(
   block: unknown,
   nowMs: number,
@@ -146,7 +149,8 @@ export function claudeResetCreditsToContract(
         !grant.paused &&
         grant.usable_now &&
         (grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs)),
-    );
+    )
+    .toSorted((a, b) => endsAtMs(a) - endsAtMs(b));
   const next = live.find((grant) => grant.id === parsed.value.next_grant_id);
   const expiresAt = (grant: typeof Grant.Type | undefined) => {
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();

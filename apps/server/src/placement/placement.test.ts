@@ -1,4 +1,5 @@
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PLACEMENT_POLICY,
@@ -13,6 +14,7 @@ import { placementEntryKey } from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -315,6 +317,8 @@ const harness = (input: {
   /** What the hub reports once it is read again, and once a banked reset was used. */
   readonly onRefresh?: (hub: Hub) => void;
   readonly onRedeem?: (hub: Hub) => void;
+  /** Runs when the worker sends an account the request that starts its 5-hour window. */
+  readonly onSessionStart?: (selection: ModelSelection) => void;
   readonly parentRecord?:
     | {
         readonly archivedAt?: DateTime.Utc | null;
@@ -350,7 +354,16 @@ const harness = (input: {
         getProviders: Effect.succeed(input.providers ?? [provider]),
       } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-        getInstance: () => Effect.undefined,
+        getInstance: () =>
+          Effect.succeed({
+            textGeneration: {
+              generateThreadTitle: (request: { readonly modelSelection: ModelSelection }) =>
+                Effect.sync(() => {
+                  input.onSessionStart?.(request.modelSelection);
+                  return { title: "Hi" };
+                }),
+            },
+          }),
       } as unknown as ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]),
       Layer.succeed(UsageLimitSources.UsageLimitSources, {
         current: Effect.sync(() => hub.sources),
@@ -1200,6 +1213,7 @@ describe("local placement worker", () => {
     checkedAt: string,
     used: ReadonlyArray<readonly [model: string, percent: number]>,
     banked = 0,
+    expiresAt?: string,
   ): ReadonlyArray<UsageLimitSourceSnapshot> => [
     {
       id: UsageLimitSourceId.make("hub"),
@@ -1231,6 +1245,7 @@ describe("local placement worker", () => {
                 description: "Refills your 5-hour limit.",
                 refills: "session",
                 availableCount: banked,
+                ...(expiresAt === undefined ? {} : { expiresAt }),
               },
             ],
           },
@@ -1533,6 +1548,109 @@ describe("local placement worker", () => {
       expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual(
         Array.from({ length: scenario.resumes }, () => david),
       );
+    }),
+  );
+
+  it.effect.each([
+    { rule: { useBankedResets: true }, unanswered: 0, secondsLeft: [30] },
+    { rule: { useBankedResets: true }, unanswered: 1, secondsLeft: [30, 20] },
+    { rule: { minSessionPercent: 5 }, unanswered: 0, secondsLeft: [] },
+  ])(
+    "uses a banked reset before it expires ($rule, $unanswered unanswered)",
+    ({ rule, unanswered, secondsLeft }) =>
+      Effect.gen(function* () {
+        const expiresAt = Date.parse("2026-11-21T18:02:00.000Z");
+        let now = expiresAt - 50_000;
+        const redeemedAt: number[] = [];
+        const { worker, redeemed } = yield* harness({
+          thread: profileThread({}),
+          settings: ruled(rule),
+          nowMs: () => now,
+          // The usage keeps listing the reset after it was used.
+          sources: hubAt(
+            "2026-11-21T12:00:00.000Z",
+            [[david.model, 40]],
+            1,
+            DateTime.formatIso(DateTime.makeUnsafe(expiresAt)),
+          ),
+          onRedeem: () => {
+            redeemedAt.push((expiresAt - now) / 1_000);
+            if (redeemedAt.length <= unanswered) throw new Error("no answer");
+          },
+        });
+        for (; now <= expiresAt + 5_000; now += 5_000) yield* worker.heartbeat;
+        expect(redeemedAt).toEqual(secondsLeft);
+        expect(redeemed).toEqual(
+          secondsLeft.map(() => ({
+            sourceId: "hub",
+            accountId: "claude-david",
+            creditId: "grant-session",
+          })),
+        );
+      }),
+  );
+
+  it.effect.each([
+    { window: "ended", rule: { autoStartSession: true }, otherHours: 0, shown: true, at: [0, 4] },
+    {
+      window: "ended and its successor never shows in the usage",
+      rule: { autoStartSession: true },
+      otherHours: 0,
+      shown: false,
+      at: [0, 5],
+    },
+    {
+      window: "ended and another machine started the next",
+      rule: { autoStartSession: true },
+      otherHours: 2,
+      shown: true,
+      at: [2],
+    },
+    { window: "ended without the rule", rule: {}, otherHours: 0, shown: true, at: [] },
+  ])("starts a 5-hour window once it $window", ({ rule, otherHours, shown, at }) =>
+    Effect.gen(function* () {
+      const hour = 3_600_000;
+      const start = Date.parse("2026-11-21T18:00:00.000Z");
+      let now = start;
+      let runsUntil = start + otherHours * hour;
+      const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+      const reading = (checkedAt: number, resetsAt: number | null) =>
+        hubAt(iso(checkedAt), [[david.model, 0]]).map((source) => ({
+          ...source,
+          accounts: source.accounts.map((account) => ({
+            ...account,
+            usageLimits: {
+              ...account.usageLimits,
+              windows: account.usageLimits.windows.map(({ resetsAt: _, ...window }) =>
+                resetsAt === null ? window : { ...window, resetsAt: iso(resetsAt) },
+              ),
+            },
+          })),
+        }));
+      const startedAt: Array<readonly [string, number]> = [];
+      const { worker } = yield* harness({
+        thread: profileThread({
+          status: "completed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+        }),
+        settings: ruled(rule),
+        nowMs: () => now,
+        sources: reading(start - hour, start),
+        onRefresh: (hub) => {
+          hub.sources = reading(now, runsUntil > now ? runsUntil : null);
+        },
+        onSessionStart: ({ model }) => {
+          startedAt.push([model, (now - start) / hour]);
+          // Claude counts a window from the full hour, so it can end sooner than five hours on.
+          if (shown) runsUntil = now + 4 * hour;
+        },
+      });
+      for (; now < start + 5.5 * hour; now += hour / 4) {
+        yield* worker.heartbeat;
+        yield* TestClock.adjust(0);
+      }
+      expect(startedAt).toEqual(at.map((hours) => [david.model, hours]));
     }),
   );
 

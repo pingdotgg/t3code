@@ -1,18 +1,23 @@
 import {
   type PlacementRuleAccount,
   placementRuleAccounts,
+  placementRuleBlockCopy,
+  placementRuleChoices,
   type PlacementRuleChange,
   placementRulePatch,
 } from "@t3tools/client-runtime/state/placement-rules";
 import { MAX_PLACEMENT_MINIMUM_PERCENT } from "@t3tools/contracts/placement";
+import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentProviders } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader } from "../ui/empty";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   NumberField,
   NumberFieldDecrement,
@@ -23,7 +28,7 @@ import {
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow, SettingsSection, useSettingsControlLock } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useScopedSettings,
@@ -37,14 +42,18 @@ const PERCENT: Intl.NumberFormatOptions = {
   maximumFractionDigits: 0,
 };
 
-/** What the placement profiles leave unused on each account they list. */
+const RULE_KEYS = ["placementRules"] as const;
+
+/** What the placement profiles leave unused on the accounts added here. */
 export function PlacementRulesSettings() {
   const gt = useGT();
+  const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const { target, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["placementRules"]);
+  const mixed = useScopedSettingsMixed(RULE_KEYS);
+  const lock = useSettingsControlLock({ serverScoped: true, settingKeys: RULE_KEYS });
   const providersByEnvironment = useEnvironmentProviders();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const accounts = placementRuleAccounts({
@@ -58,54 +67,121 @@ export function PlacementRulesSettings() {
       )?.serverConfig?.usageLimitSources ?? [],
     now,
   });
+  const ruled = accounts.filter((account) => account.rule !== null);
   return (
     <SettingsSection
       {...searchableSetting("placement-rules")}
+      headerAction={
+        <AddAccountMenu
+          accounts={accounts}
+          disabled={lock.reason !== undefined}
+          onAdd={(account) => updateSettings(placementRulePatch(account, {}))}
+        />
+      }
       description={
         mixed
           ? gt`The selected environments have different rules. Changing an account's rule changes it in all of them.`
           : gt`Keep part of an account's usage for yourself. Before an account falls below its minimum, threads in a profile move to the next account, or pause until the limit resets. A model you pick outside a profile ignores these rules.`
       }
     >
-      {accounts.length === 0 ? (
+      {ruled.length === 0 ? (
         <Empty size="compact">
           <EmptyHeader>
-            <EmptyDescription>
-              {gt`Add an account to a profile to set rules for it.`}
-            </EmptyDescription>
+            <EmptyDescription>{gt`No account has a rule yet.`}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
-        accounts.map((account) => (
+        ruled.map((account) => (
           <SettingsRow
             key={account.key}
             serverScoped
-            settingKeys={["placementRules"]}
+            settingKeys={RULE_KEYS}
             mixed={mixed}
             title={
               <span className="flex min-w-0 items-center gap-2">
-                {account.driver === null ? null : (
-                  <ProviderInstanceIcon
-                    driverKind={account.driver}
-                    displayName={account.name}
-                    size="compact"
-                    badgeContent="none"
-                  />
-                )}
+                <AccountIcon account={account} />
                 <span className="truncate">{account.name}</span>
               </span>
             }
-            description={account.providerName ?? undefined}
+            description={[
+              account.providerName,
+              account.block === null ? null : placementRuleBlockCopy(account.block, m),
+            ]
+              .filter((part) => part !== null)
+              .join(" · ")}
             control={
-              <AccountRule
-                account={account}
-                onChange={(change) => updateSettings(placementRulePatch(account, change))}
-              />
+              <div className="flex w-full items-start justify-between gap-4">
+                <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3">
+                  <AccountRule
+                    account={account}
+                    onChange={(change) => updateSettings(placementRulePatch(account, change))}
+                  />
+                </div>
+                <Button
+                  size="icon-xs"
+                  variant="ghost-destructive"
+                  aria-label={gt`Remove the rule for ${{ account: account.name }}`}
+                  onClick={() => updateSettings(placementRulePatch(account, null))}
+                >
+                  <Trash2Icon />
+                </Button>
+              </div>
             }
           />
         ))
       )}
     </SettingsSection>
+  );
+}
+
+function AccountIcon({ account }: { readonly account: PlacementRuleAccount }) {
+  return account.driver === null ? null : (
+    <ProviderInstanceIcon
+      driverKind={account.driver}
+      displayName={account.name}
+      size="compact"
+      badgeContent="none"
+    />
+  );
+}
+
+/** Lists every account, so one that can't have a rule says why instead of missing. */
+function AddAccountMenu({
+  accounts,
+  disabled,
+  onAdd,
+}: {
+  readonly accounts: ReadonlyArray<PlacementRuleAccount>;
+  readonly disabled: boolean;
+  readonly onAdd: (account: PlacementRuleAccount) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<Button size="sm" variant="outline" disabled={disabled || accounts.length === 0} />}
+      >
+        <PlusIcon className="size-3.5" />
+        {gt`Add account`}
+        <ChevronDownIcon className="size-3.5" />
+      </MenuTrigger>
+      <MenuPopup align="end" className="max-h-96 w-80">
+        {placementRuleChoices(accounts, m).map(({ account, reason }) => (
+          <MenuItem key={account.key} disabled={reason !== null} onClick={() => onAdd(account)}>
+            <AccountIcon account={account} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <MenuItemLabel>
+                {account.providerName === null
+                  ? account.name
+                  : `${account.name} · ${account.providerName}`}
+              </MenuItemLabel>
+              {reason === null ? null : <span className="text-xs">{reason}</span>}
+            </span>
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -117,16 +193,13 @@ function AccountRule({
   readonly onChange: (change: PlacementRuleChange) => void;
 }) {
   const gt = useGT();
-  if (!account.hasSession && !account.hasWeekly && account.bankedResets === null) {
-    return <span className="text-xs text-muted-foreground">{gt`Reports no usage limits`}</span>;
-  }
   return (
-    <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+    <>
       {account.hasSession ? (
         <MinimumField
           label={gt`5-hour minimum`}
           accountName={account.name}
-          value={account.rule.minSessionPercent ?? 0}
+          value={account.rule?.minSessionPercent ?? 0}
           onCommit={(minSessionPercent) => onChange({ minSessionPercent })}
         />
       ) : null}
@@ -134,24 +207,37 @@ function AccountRule({
         <MinimumField
           label={gt`Weekly minimum`}
           accountName={account.name}
-          value={account.rule.minWeeklyPercent ?? 0}
+          value={account.rule?.minWeeklyPercent ?? 0}
           onCommit={(minWeeklyPercent) => onChange({ minWeeklyPercent })}
         />
       ) : null}
       {account.bankedResets === null ? null : (
         <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-          {gt`Use a banked reset at 0%`}
+          {gt`Schedule banked reset`}
           <span className="flex h-7 items-center gap-2 tabular-nums">
             <Switch
-              aria-label={gt`Use a banked reset at 0% for ${{ account: account.name }}`}
-              checked={account.rule.useBankedResets === true}
+              aria-label={gt`Schedule banked reset for ${{ account: account.name }}`}
+              checked={account.rule?.useBankedResets === true}
               onCheckedChange={(useBankedResets) => onChange({ useBankedResets })}
             />
-            {gt`${{ count: account.bankedResets }} banked`}
+            {gt`${{ count: account.bankedResets }} banked · used at 0% or 30 seconds before expiry`}
           </span>
         </label>
       )}
-    </div>
+      {account.hasSession ? (
+        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+          {gt`Auto-start 5-hour window`}
+          <span className="flex h-7 items-center gap-2">
+            <Switch
+              aria-label={gt`Auto-start 5-hour window for ${{ account: account.name }}`}
+              checked={account.rule?.autoStartSession === true}
+              onCheckedChange={(autoStartSession) => onChange({ autoStartSession })}
+            />
+            {gt`Sends a tiny request after each reset`}
+          </span>
+        </label>
+      ) : null}
+    </>
   );
 }
 

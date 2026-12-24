@@ -375,6 +375,8 @@ export interface PlacementReading {
   /** The windows that limit the selection's model. */
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly checkedAt: number;
+  /** Whether a usage hub reported it, rather than the provider instance itself. */
+  readonly fromHub: boolean;
   readonly resetCredits: ServerProviderResetCredits | undefined;
   /** Redeems this account's reset credit with that id; null when it needs one and has none. */
   readonly resetInput: (creditId: string | undefined) => ProviderConsumeResetCreditInput | null;
@@ -401,6 +403,7 @@ function placementReadings(
         model,
       ),
       checkedAt: Date.parse(account.usageLimits.checkedAt),
+      fromHub: true,
       resetCredits: account.usageLimits.resetCredits,
       resetInput: (creditId) =>
         creditId === undefined ? null : { sourceId: source.id, accountId: account.id, creditId },
@@ -414,6 +417,7 @@ function placementReadings(
     {
       windows: modelUsageWindows(provider, selection.model),
       checkedAt: Date.parse(provider.usageLimits.checkedAt),
+      fromHub: false,
       resetCredits: provider.usageLimits.resetCredits,
       resetInput: (creditId) => ({
         instanceId: provider.instanceId,
@@ -431,6 +435,19 @@ export function placementReading(
   now: number,
 ): PlacementReading | null {
   return placementReadings(selection, providers, sources, now)[0] ?? null;
+}
+
+export const PLACEMENT_SESSION_MS = SESSION_HOURS * HOUR;
+
+/** Whether no session window runs as of the reading: the last one ended and nothing started another. */
+export function placementSessionIdle({ windows, checkedAt }: PlacementReading, now: number) {
+  const session = windows.find(isPlacementSession);
+  if (session === undefined) return false;
+  if (session.resetsAt === undefined) return session.usedPercent === 0;
+  const reset = Date.parse(session.resetsAt);
+  const duration = (session.windowDurationMins ?? SESSION_HOURS * 60) * 60_000;
+  // Codex reports an unstarted window as one that starts at each reading.
+  return reset <= now || (session.usedPercent === 0 && reset - checkedAt >= duration - 60_000);
 }
 
 type ResettableWindow = "session" | "weekly" | "fable";
@@ -542,6 +559,42 @@ export function placementBankedReset(
     }
   }
   return null;
+}
+
+export interface PlacementExpiringReset {
+  readonly input: ProviderConsumeResetCreditInput;
+  readonly expiresAt: number;
+}
+
+/**
+ * The banked resets of the selection's accounts that expire, whatever usage is left. One without an
+ * id is left out: redeeming it could spend a later one once it is gone.
+ */
+export function placementExpiringResets(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+): ReadonlyArray<PlacementExpiringReset> {
+  const hubs = redeemableHubs(selection, providers, sources);
+  return placementReadings(selection, providers, hubs, now).flatMap((reading) => {
+    const credits = reading.resetCredits;
+    if (!credits || credits.availableCount < 1) return [];
+    const banked = credits.options ?? [
+      {
+        creditId: credits.nextCreditId,
+        expiresAt: credits.nextExpiresAt,
+        availableCount: credits.availableCount,
+      },
+    ];
+    return banked.flatMap(({ creditId, expiresAt, availableCount }) => {
+      const input = creditId === undefined ? null : reading.resetInput(creditId);
+      const expiry = Date.parse(expiresAt ?? "");
+      return input !== null && availableCount > 0 && expiry > now
+        ? [{ input, expiresAt: expiry }]
+        : [];
+    });
+  });
 }
 
 /** Whether a window that limits this model is spent: a run on it fails at once. */
