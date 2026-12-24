@@ -2827,7 +2827,7 @@ it.layer(
         Effect.gen(function* () {
           const driver = ProviderDriverKind.make("antigravity");
           const instanceId = ProviderInstanceId.make("antigravity");
-          const make = (version: string, second: number, message: string): ServerProvider => ({
+          const make = (version: string, second: number): ServerProvider => ({
             instanceId,
             driver,
             status: "ready",
@@ -2836,12 +2836,11 @@ it.layer(
             auth: { status: "authenticated" },
             checkedAt: `2026-06-10T00:00:0${second}.000Z`,
             version,
-            message,
             models: [],
             slashCommands: [],
             skills: [],
           });
-          const snapshotRef = yield* Ref.make<ServerProvider>(make("1.6.2", 0, "boot"));
+          const snapshotRef = yield* Ref.make<ServerProvider>(make("1.6.2", 0));
           const changes = yield* PubSub.unbounded<ServerProvider>();
           const publish = (provider: ServerProvider) =>
             Ref.set(snapshotRef, provider).pipe(Effect.andThen(PubSub.publish(changes, provider)));
@@ -2861,7 +2860,7 @@ it.layer(
                 ),
               getSnapshot: Ref.get(snapshotRef),
               refresh: Effect.suspend(() => {
-                const fresh = make("1.6.3", 3, "post-update probe");
+                const fresh = make("1.6.3", 3);
                 return publish(fresh).pipe(Effect.as(fresh));
               }),
               streamChanges: Stream.fromPubSub(changes),
@@ -2891,16 +2890,16 @@ it.layer(
             })),
           ).pipe(Layer.provide(NodeServices.layer));
 
-          const streamLookups = yield* Ref.make(0);
+          const lookups = yield* Ref.make(0);
           const staleDrained = yield* Deferred.make<void>();
           yield* Effect.gen(function* () {
             const registry = yield* ProviderRegistry.ProviderRegistry;
             assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.2");
             yield* Ref.set(gated, true);
-            yield* publish(make("1.6.2", 1, "old session started"));
+            yield* publish(make("1.6.2", 1));
             const streamWrite = yield* Queue.take(writes);
             yield* publish({
-              ...make("1.6.2", 2, "old session options"),
+              ...make("1.6.2", 2),
               versionAdvisory: {
                 status: "current",
                 currentVersion: "1.6.2",
@@ -2930,16 +2929,15 @@ it.layer(
               state: failedUpdate,
             });
 
-            // Release the first cache write and wait until the queued stale snapshot and the
-            // subsequent probe stream entry have both passed through the stream consumer.
+            // Release the first cache write, then wait for the queued stale snapshot to be handled.
             yield* Ref.set(gated, false);
             yield* Deferred.succeed(streamWrite, undefined);
             yield* Deferred.await(staleDrained);
             yield* Deferred.succeed(probeWrite, undefined);
-            const verified = (yield* Fiber.join(update))[0];
-            assert.strictEqual(verified?.version, "1.6.3");
+            assert.strictEqual((yield* Fiber.join(update))[0]?.version, "1.6.3");
             const finalProvider = (yield* registry.getProviders)[0];
             assert.strictEqual(finalProvider?.version, "1.6.3");
+            // The dropped snapshot says "current", which would otherwise clear the failure.
             assert.deepStrictEqual(finalProvider?.updateState, failedUpdate);
           }).pipe(
             Effect.provide(
@@ -2950,9 +2948,11 @@ it.layer(
                     getInstance: (id) =>
                       Effect.gen(function* () {
                         if (id !== instanceId) return undefined;
-                        // 1: S1 stream, 2: refreshOneSource, 3: S2 stale stream, 4: S3 probe stream (after S2 finishes).
-                        if ((yield* Ref.updateAndGet(streamLookups, (n) => n + 1)) >= 4) {
+                        // Lookups: first stream entry, refresh, stale stream entry, streamed probe.
+                        // Hold the last one, or it would repair an overwritten version.
+                        if ((yield* Ref.updateAndGet(lookups, (n) => n + 1)) === 4) {
                           yield* Deferred.succeed(staleDrained, undefined);
+                          return yield* Effect.never;
                         }
                         return instance;
                       }),
