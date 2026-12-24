@@ -307,6 +307,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                             optionValue,
                           )
                         }
+                        // A long press selects the text, so its release must not also answer.
+                        onLongPress={() => undefined}
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text

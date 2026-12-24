@@ -475,27 +475,28 @@ export function PendingUserInputCard(props: {
                               <Icon name="checkmark" size={18} color={theme.primaryText} />
                             ) : null}
                           </View>
-                          {disabled ? null : (
-                            // nitro-ui-renderer's Text is a UILabel with no selection, so a long
-                            // press offers Copy; a tap still picks the option.
-                            <MenuOverlay
-                              items={[
-                                {
-                                  id: "copy",
-                                  title: m(msg({ context: "verb" })`Copy`),
-                                  group: "",
-                                  on: false,
-                                },
-                              ]}
-                              onSelect={() =>
-                                copyText([option.label, description].filter(Boolean).join("\n"))
-                              }
-                              accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
-                              onPress={() =>
-                                selectUserInputOption(props.threadRef, request, question, value)
-                              }
-                            />
-                          )}
+                          {/* Text here cannot be selected, so a long press offers Copy. A row that can
+                              no longer be answered opens the menu on tap too. */}
+                          <MenuOverlay
+                            items={[
+                              {
+                                id: "copy",
+                                title: m(msg({ context: "verb" })`Copy`),
+                                group: "",
+                                on: false,
+                              },
+                            ]}
+                            onSelect={() =>
+                              copyText([option.label, description].filter(Boolean).join("\n"))
+                            }
+                            accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
+                            onPress={
+                              disabled
+                                ? undefined
+                                : () =>
+                                    selectUserInputOption(props.threadRef, request, question, value)
+                            }
+                          />
                         </View>
                         {option.preview ? (
                           <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>

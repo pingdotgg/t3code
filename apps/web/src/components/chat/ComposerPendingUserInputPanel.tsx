@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
@@ -103,7 +104,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
-  const spacePressedOptionRef = useRef<HTMLElement | null>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
@@ -355,7 +355,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         <OptionRadio checked={isSelected} />
                       )}
                     </span>
-                    {/* Block-level label and description keep the column layout and copy on separate lines. */}
+                    {/* Blocks, not spans, so the label and description copy on separate lines. */}
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                       <div className="text-sm font-medium" dir={textDirection(option.label)}>
                         {option.label}
@@ -377,18 +377,17 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   </>
                 );
                 // The preview sits outside the option: it can hold links, and a click on a single-select option advances.
-                // Chromium cannot start a text selection inside a native <button>, and copied Markdown drops
-                // <button> subtrees, so the option is a button-role div whose label and description stay copyable.
+                // A native <button> cannot hold a text selection, and copied Markdown skips it.
                 return (
                   <div key={`${activeQuestion.id}:${optionValue}`}>
-                    <div
-                      role="button"
+                    <ButtonPrimitive
+                      nativeButton={false}
+                      render={<div />}
                       aria-pressed={isSelected}
-                      tabIndex={disabled || isResponding ? -1 : 0}
-                      aria-disabled={disabled || isResponding}
+                      disabled={disabled || isResponding}
                       onClick={(event) => {
-                        // A drag that selected text in the option ends in a click; it must not answer.
-                        // Assistive technology activates with detail 0 and still answers.
+                        // Dragging over the text ends in a click, which must not answer.
+                        // Keys and assistive technology click with detail 0.
                         const selection = ownerDocument.getSelection();
                         if (
                           event.detail > 0 &&
@@ -400,33 +399,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         }
                         handleOptionSelection(activeQuestion.id, optionValue);
                       }}
-                      // Native button keys: Enter answers on keydown, Space on keyup, and
-                      // blurring while Space is held cancels it. Command, Control and Alt
-                      // chords stay with global shortcuts such as Mod+Shift+Enter.
                       onKeyDown={(event) => {
-                        if (event.metaKey || event.ctrlKey || event.altKey) return;
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          handleOptionSelection(activeQuestion.id, optionValue);
-                        } else if (event.key === " ") {
-                          event.preventDefault();
-                          if (!event.repeat) spacePressedOptionRef.current = event.currentTarget;
+                        // Leaves chords such as Mod+Shift+Enter to the global shortcuts.
+                        if (event.metaKey || event.ctrlKey || event.altKey) {
+                          event.preventBaseUIHandler();
                         }
-                      }}
-                      onKeyUp={(event) => {
-                        if (event.key !== " ") return;
-                        const pressed = spacePressedOptionRef.current === event.currentTarget;
-                        spacePressedOptionRef.current = null;
-                        if (event.metaKey || event.ctrlKey || event.altKey) return;
-                        if (pressed) handleOptionSelection(activeQuestion.id, optionValue);
-                      }}
-                      onBlur={() => {
-                        spacePressedOptionRef.current = null;
                       }}
                       className={className}
                     >
                       {content}
-                    </div>
+                    </ButtonPrimitive>
                     {option.preview ? (
                       <ChatMarkdown
                         text={option.preview}
