@@ -16,6 +16,7 @@ import {
   type CopilotTask,
   type CopilotTodo,
   type CopilotSettingsDocument,
+  type CopilotSignInStep,
 } from "./sdk.ts";
 
 export const COPILOT_TEST_LAYER = ProviderContinuationRequests.layer.pipe(
@@ -170,6 +171,16 @@ export class FakeCopilotRuntime {
   agents: ReadonlyArray<string> = [];
   agentServers: ReadonlyArray<string> = [];
   settings: CopilotSettingsDocument = {};
+  login: Awaited<ReturnType<CopilotClientHandle["auth"]>> = {
+    isAuthenticated: true,
+    login: "octocat",
+    authType: "user",
+  };
+  /** What sign-in answers in turn; it waits for the user once these run out. */
+  signInSteps: Array<CopilotSignInStep> = [];
+  signOutError: Error | undefined;
+  /** Account calls in order, each with what it was given. */
+  readonly accountCalls: Array<readonly [name: string, input?: unknown]> = [];
   onSend: (session: FakeCopilotSession, message: CopilotMessageOptions) => void = (
     session,
     message,
@@ -195,7 +206,25 @@ export class FakeCopilotRuntime {
       if (this.dead) throw new Error("Connection is closed.");
     },
     version: async () => "1.0.129",
-    auth: async () => ({ isAuthenticated: true, login: "octocat" }),
+    auth: async () => this.login,
+    beginSignIn: async (request) => {
+      this.accountCalls.push(["begin", request]);
+      return "flow";
+    },
+    advanceSignIn: async (_flowId, allowPlaintext) => {
+      if (allowPlaintext !== undefined) this.accountCalls.push(["allowPlaintext", allowPlaintext]);
+      return this.signInSteps.shift() ?? new Promise<never>(() => {});
+    },
+    cancelSignIn: async (flowId) => {
+      this.accountCalls.push(["cancel", flowId]);
+    },
+    useAccount: async (accountId) => {
+      this.accountCalls.push(["useAccount", accountId]);
+    },
+    signOut: async () => {
+      this.accountCalls.push(["signOut"]);
+      if (this.signOutError) throw this.signOutError;
+    },
     account: async () => ({ plan: "individual", quotaReset: undefined }),
     settings: async () => this.settings,
     models: async () => [],

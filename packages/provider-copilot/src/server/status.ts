@@ -39,6 +39,7 @@ import {
   type CopilotClientHandle,
   type CopilotModel,
   type CopilotSkill,
+  hasGitHubToken,
 } from "./sdk.ts";
 import { copilotUsageLimits } from "./usageLimits.ts";
 
@@ -201,10 +202,16 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
       operation: error.operation,
       reason: error.reason,
     });
-    return failed(error.message, {
-      installed: error.reason !== "not_installed",
-      ...(error.reason === "not_signed_in" ? { auth: { status: "unauthenticated" } } : {}),
-    });
+    const signedOut = error.reason === "not_signed_in";
+    return failed(
+      signedOut && hasGitHubToken(environment)
+        ? "GitHub Copilot did not accept this provider's GitHub token. Check it under Environment variables."
+        : error.message,
+      {
+        installed: error.reason !== "not_installed",
+        ...(signedOut ? { auth: { status: "unauthenticated" } } : {}),
+      },
+    );
   }
   if (Option.isNone(result.success)) {
     return failed("GitHub Copilot CLI took too long to answer. Refresh its status to try again.");
@@ -222,6 +229,8 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
     status: models.length > 0 ? "ready" : "warning",
     auth: {
       status: "authenticated",
+      // The GitHub CLI's login and an instance's own token are not Copilot's to sign out of.
+      canLogout: auth.authType === "user",
       ...(label === undefined ? {} : { label }),
       // The account's name; clients hide this field until asked, as they do an address.
       ...(auth.login?.trim() ? { email: auth.login.trim() } : {}),
