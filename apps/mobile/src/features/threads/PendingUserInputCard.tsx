@@ -309,6 +309,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text
+                            selectable
                             textRole="body"
                             style={proseDirectionStyle(option.label, setDirection)}
                           >
@@ -316,6 +317,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                           </Text>
                           {description ? (
                             <Text
+                              selectable
                               textRole="footnote"
                               className="text-foreground-secondary"
                               style={proseDirectionStyle(description, setDirection)}

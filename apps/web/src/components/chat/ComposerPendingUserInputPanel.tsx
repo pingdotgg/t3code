@@ -103,6 +103,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
+  const spacePressedOptionRef = useRef<HTMLElement | null>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
@@ -168,7 +169,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (!hadFocus || !options || options.contains(ownerDocument.activeElement)) return;
       (
         options.querySelector<HTMLElement>('[aria-pressed="true"]') ??
-        options.querySelector<HTMLElement>("button")
+        options.querySelector<HTMLElement>('[role="button"]')
       )?.focus();
     }, 200);
   };
@@ -339,7 +340,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   isOptimisticallySelected || draftSelectedOptions?.[index] === true;
                 const className = cn(
                   questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
+                  "group flex w-full select-text items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
                   isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
                   (disabled || isResponding) && "opacity-50 cursor-not-allowed",
                   !disabled && !isResponding && "cursor-pointer",
@@ -354,17 +355,18 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         <OptionRadio checked={isSelected} />
                       )}
                     </span>
+                    {/* Block-level label and description keep the column layout and copy on separate lines. */}
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                      <div className="text-sm font-medium" dir={textDirection(option.label)}>
                         {option.label}
-                      </span>
+                      </div>
                       {option.description && option.description !== option.label ? (
-                        <span
+                        <div
                           className="text-secondary-label text-2xs"
                           dir={textDirection(option.description)}
                         >
                           {option.description}
-                        </span>
+                        </div>
                       ) : null}
                     </div>
                     {index < 9 ? (
@@ -374,20 +376,57 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     ) : null}
                   </>
                 );
-                // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
+                // The preview sits outside the option: it can hold links, and a click on a single-select option advances.
+                // Chromium cannot start a text selection inside a native <button>, and copied Markdown drops
+                // <button> subtrees, so the option is a button-role div whose label and description stay copyable.
                 return (
                   <div key={`${activeQuestion.id}:${optionValue}`}>
-                    <button
-                      type="button"
+                    <div
+                      role="button"
                       aria-pressed={isSelected}
-                      disabled={disabled || isResponding}
-                      onClick={() => {
+                      tabIndex={disabled || isResponding ? -1 : 0}
+                      aria-disabled={disabled || isResponding}
+                      onClick={(event) => {
+                        // A drag that selected text in the option ends in a click; it must not answer.
+                        // Assistive technology activates with detail 0 and still answers.
+                        const selection = ownerDocument.getSelection();
+                        if (
+                          event.detail > 0 &&
+                          selection &&
+                          !selection.isCollapsed &&
+                          selection.containsNode(event.currentTarget, true)
+                        ) {
+                          return;
+                        }
                         handleOptionSelection(activeQuestion.id, optionValue);
+                      }}
+                      // Native button keys: Enter answers on keydown, Space on keyup, and
+                      // blurring while Space is held cancels it. Command, Control and Alt
+                      // chords stay with global shortcuts such as Mod+Shift+Enter.
+                      onKeyDown={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.altKey) return;
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          handleOptionSelection(activeQuestion.id, optionValue);
+                        } else if (event.key === " ") {
+                          event.preventDefault();
+                          if (!event.repeat) spacePressedOptionRef.current = event.currentTarget;
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        if (event.key !== " ") return;
+                        const pressed = spacePressedOptionRef.current === event.currentTarget;
+                        spacePressedOptionRef.current = null;
+                        if (event.metaKey || event.ctrlKey || event.altKey) return;
+                        if (pressed) handleOptionSelection(activeQuestion.id, optionValue);
+                      }}
+                      onBlur={() => {
+                        spacePressedOptionRef.current = null;
                       }}
                       className={className}
                     >
                       {content}
-                    </button>
+                    </div>
                     {option.preview ? (
                       <ChatMarkdown
                         text={option.preview}

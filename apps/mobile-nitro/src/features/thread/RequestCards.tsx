@@ -40,6 +40,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { copyText } from "../../ui/uikit.ts";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -475,9 +476,20 @@ export function PendingUserInputCard(props: {
                             ) : null}
                           </View>
                           {disabled ? null : (
+                            // nitro-ui-renderer's Text is a UILabel with no selection, so a long
+                            // press offers Copy; a tap still picks the option.
                             <MenuOverlay
-                              items={[]}
-                              onSelect={NOOP_SELECT}
+                              items={[
+                                {
+                                  id: "copy",
+                                  title: m(msg({ context: "verb" })`Copy`),
+                                  group: "",
+                                  on: false,
+                                },
+                              ]}
+                              onSelect={() =>
+                                copyText([option.label, description].filter(Boolean).join("\n"))
+                              }
                               accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
                               onPress={() =>
                                 selectUserInputOption(props.threadRef, request, question, value)
