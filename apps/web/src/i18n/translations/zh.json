@@ -2517,6 +2517,8 @@
   "3efff3b6b29c2875": "{total, plural, other {{total} 个提供方更新中有 {failed} 个失败}}",
   "e5f1047a90575ef6": "提供方更新失败",
   "6fa975fd8dd3bd0e": "提供方更新失败",
+  "71899d17500bf047": "{count, plural, other {{environment} 上有 {count} 个更新。} one {{environment} 上有 {count} 个更新。}}",
+  "c061e5de9add8b4d": "{count, plural, one {{environments} 个环境中有 {count} 个更新。} other {{environments} 个环境中有 {count} 个更新。}}",
   "712c206d3f6171f8": "正在更新 {provider}",
   "f93141f776c37149": "{count, plural, other {正在更新 {count} 个提供方}}",
   "c187f440da4edb1b": "{providers} 正在更新。",

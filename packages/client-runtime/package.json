@@ -918,6 +918,10 @@
     "./chatgpt-accounts": {
       "types": "./src/chatGptAccounts.ts",
       "default": "./src/chatGptAccounts.ts"
+    },
+    "./provider-update-all": {
+      "types": "./src/providerUpdateAll.ts",
+      "default": "./src/providerUpdateAll.ts"
     }
   },
   "scripts": {

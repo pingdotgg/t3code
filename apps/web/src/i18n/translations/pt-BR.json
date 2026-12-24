@@ -2513,6 +2513,8 @@
   "3efff3b6b29c2875": "{total, plural, one {{failed} de {total} atualização de provedor falhou} other {{failed} de {total} atualizações de provedores falharam}}",
   "e5f1047a90575ef6": "Falha ao atualizar o provedor",
   "6fa975fd8dd3bd0e": "Falha ao atualizar os provedores",
+  "71899d17500bf047": "{count, plural, one {{count} atualização em {environment}.} other {{count} atualizações em {environment}.}}",
+  "c061e5de9add8b4d": "{count, plural, one {{count} atualização em {environments} ambientes.} other {{count} atualizações em {environments} ambientes.}}",
   "712c206d3f6171f8": "Atualizando {provider}",
   "f93141f776c37149": "{count, plural, one {Atualizando {count} provedor} other {Atualizando {count} provedores}}",
   "c187f440da4edb1b": "Atualização de {providers} em andamento.",

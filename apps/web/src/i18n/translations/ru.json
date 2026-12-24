@@ -2513,6 +2513,8 @@
   "3efff3b6b29c2875": "{total, plural, one {Не удалось обновить {failed} из {total} провайдера} few {Не удалось обновить {failed} из {total} провайдеров} many {Не удалось обновить {failed} из {total} провайдеров} other {Не удалось обновить {failed} из {total} провайдера}}",
   "e5f1047a90575ef6": "Не удалось обновить провайдера",
   "6fa975fd8dd3bd0e": "Не удалось обновить провайдеров",
+  "71899d17500bf047": "{count, plural, few {{count} обновления на {environment}.} many {{count} обновлений на {environment}.} one {{count} обновление на {environment}.} other {{count} обновления на {environment}.}}",
+  "c061e5de9add8b4d": "{count, plural, few {{count} обновления, сред: {environments}.} many {{count} обновлений, сред: {environments}.} one {{count} обновление, сред: {environments}.} other {{count} обновления, сред: {environments}.}}",
   "712c206d3f6171f8": "Обновление {provider}",
   "f93141f776c37149": "{count, plural, one {Обновление {count} провайдера} few {Обновление {count} провайдеров} many {Обновление {count} провайдеров} other {Обновление {count} провайдера}}",
   "c187f440da4edb1b": "Идёт обновление: {providers}.",

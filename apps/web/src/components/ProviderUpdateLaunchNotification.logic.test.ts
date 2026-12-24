@@ -12,11 +12,12 @@ import { AsyncResult } from "effect/reactivity";
 import {
   canOneClickUpdateProviderCandidate,
   getProviderUpdateRunToastView,
-  getProviderUpdateSidebarPillView,
-  hasOneClickUpdateProviderCandidate,
   isProviderUpdateCandidate,
-  reuseProviderUpdateCandidates,
   type ProviderUpdateCandidate,
+} from "@t3tools/client-runtime/provider-update-all";
+import {
+  getProviderUpdateSidebarPillView,
+  reuseProviderUpdateCandidates,
 } from "./ProviderUpdateLaunchNotification.logic";
 
 const checkedAt = "2026-04-23T10:00:00.000Z";
@@ -147,20 +148,6 @@ describe("provider update launch notification logic", () => {
     });
 
     expect(
-      hasOneClickUpdateProviderCandidate(candidate, [
-        candidate,
-        provider({
-          driver: driver("claudeAgent"),
-          instanceId: instanceId("claude_work"),
-          version: "2.1.123",
-          latestVersion: "2.1.123",
-          advisoryStatus: "current",
-          canUpdate: false,
-          updateCommand: null,
-        }),
-      ]),
-    ).toBe(true);
-    expect(
       canOneClickUpdateProviderCandidate(candidate, [
         candidate,
         provider({
@@ -176,7 +163,7 @@ describe("provider update launch notification logic", () => {
     ).toBe(true);
   });
 
-  it("keeps the inline update action available while a provider update is already running", () => {
+  it("does not offer a second update while one is already running", () => {
     const candidate = updateCandidate({
       driver: driver("codex"),
       updateState: {
@@ -188,7 +175,8 @@ describe("provider update launch notification logic", () => {
       },
     });
 
-    expect(hasOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(true);
+    const idle = updateCandidate({ driver: driver("codex") });
+    expect(canOneClickUpdateProviderCandidate(idle, [idle])).toBe(true);
     expect(canOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(false);
   });
 

@@ -2512,6 +2512,8 @@
   "3efff3b6b29c2875": "{total, plural, other {제공자 업데이트 {total}개 중 {failed}개 실패}}",
   "e5f1047a90575ef6": "제공자 업데이트 실패",
   "6fa975fd8dd3bd0e": "제공자 업데이트 실패",
+  "71899d17500bf047": "{count, plural, one {{environment}에 업데이트 {count}개가 있습니다.} other {{environment}에 업데이트 {count}개가 있습니다.}}",
+  "c061e5de9add8b4d": "{count, plural, one {{environments}개 환경에 업데이트 {count}개가 있습니다.} other {{environments}개 환경에 업데이트 {count}개가 있습니다.}}",
   "712c206d3f6171f8": "{provider} 업데이트 중",
   "f93141f776c37149": "{count, plural, other {제공자 {count}개 업데이트 중}}",
   "c187f440da4edb1b": "{providers} 업데이트가 진행 중입니다.",

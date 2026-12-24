@@ -2513,6 +2513,8 @@
   "3efff3b6b29c2875": "{total, plural, one {{failed} av {total} leverantörsuppdatering misslyckades} other {{failed} av {total} leverantörsuppdateringar misslyckades}}",
   "e5f1047a90575ef6": "Leverantörsuppdateringen misslyckades",
   "6fa975fd8dd3bd0e": "Leverantörsuppdateringarna misslyckades",
+  "71899d17500bf047": "{count, plural, one {{count} uppdatering på {environment}.} other {{count} uppdateringar på {environment}.}}",
+  "c061e5de9add8b4d": "{count, plural, one {{count} uppdatering i {environments} miljöer.} other {{count} uppdateringar i {environments} miljöer.}}",
   "712c206d3f6171f8": "Uppdaterar {provider}",
   "f93141f776c37149": "{count, plural, one {Uppdaterar {count} leverantör} other {Uppdaterar {count} leverantörer}}",
   "c187f440da4edb1b": "Uppdatering av {providers} pågår.",

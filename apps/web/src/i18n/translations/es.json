@@ -2513,6 +2513,8 @@
   "3efff3b6b29c2875": "{total, plural, one {Falló la actualización de {failed} de {total} proveedor} other {Fallaron {failed} de {total} actualizaciones de proveedores}}",
   "e5f1047a90575ef6": "Falló la actualización del proveedor",
   "6fa975fd8dd3bd0e": "Fallaron las actualizaciones de proveedores",
+  "71899d17500bf047": "{count, plural, one {{count} actualización en {environment}.} other {{count} actualizaciones en {environment}.}}",
+  "c061e5de9add8b4d": "{count, plural, one {{count} actualización en {environments} entornos.} other {{count} actualizaciones en {environments} entornos.}}",
   "712c206d3f6171f8": "Actualizando {provider}",
   "f93141f776c37149": "{count, plural, one {Actualizando {count} proveedor} other {Actualizando {count} proveedores}}",
   "c187f440da4edb1b": "Actualización de {providers} en curso.",

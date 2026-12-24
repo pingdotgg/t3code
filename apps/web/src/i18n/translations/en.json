@@ -2513,6 +2513,8 @@
   "3efff3b6b29c2875": "{total, plural, one {{failed} of {total} provider updates failed} other {{failed} of {total} provider updates failed}}",
   "e5f1047a90575ef6": "Provider update failed",
   "6fa975fd8dd3bd0e": "Provider updates failed",
+  "71899d17500bf047": "{count, plural, one {{count} update on {environment}.} other {{count} updates on {environment}.}}",
+  "c061e5de9add8b4d": "{count, plural, one {{count} update on {environments} environments.} other {{count} updates on {environments} environments.}}",
   "712c206d3f6171f8": "Updating {provider}",
   "f93141f776c37149": "{count, plural, one {Updating {count} providers} other {Updating {count} providers}}",
   "c187f440da4edb1b": "{providers} update in progress.",

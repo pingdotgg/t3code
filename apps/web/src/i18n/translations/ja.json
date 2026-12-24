@@ -2511,6 +2511,8 @@
   "3efff3b6b29c2875": "{total, plural, other {{total} 個中 {failed} 個のプロバイダーの更新に失敗しました}}",
   "e5f1047a90575ef6": "プロバイダーの更新に失敗しました",
   "6fa975fd8dd3bd0e": "プロバイダーの更新に失敗しました",
+  "71899d17500bf047": "{count, plural, one {{environment} に {count} 件の更新があります。} other {{environment} に {count} 件の更新があります。}}",
+  "c061e5de9add8b4d": "{count, plural, one {{environments} 個の環境に {count} 件の更新があります。} other {{environments} 個の環境に {count} 件の更新があります。}}",
   "712c206d3f6171f8": "{provider} を更新しています",
   "f93141f776c37149": "{count, plural, other {{count} 個のプロバイダーを更新しています}}",
   "c187f440da4edb1b": "{providers} を更新中です。",

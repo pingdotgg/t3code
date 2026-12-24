@@ -524,7 +524,7 @@ export function providerEnvironmentState(
 /** What an account needs on one environment, or how it is doing there. One line; its page says more. */
 export function providerCellNote(cell: ProviderCell, resolve: MFunctionType): ProviderNote | null {
   const { environment, instance, projectIds, state } = cell;
-  const { enablementNote, summary } = describeProviderInstance(
+  const { enablementNote } = describeProviderInstance(
     { config: environment.config, providers: environment.providers, row: instance, projectIds },
     resolve,
   );
@@ -536,7 +536,7 @@ export function providerCellNote(cell: ProviderCell, resolve: MFunctionType): Pr
     case "on":
       return {
         tone: "muted",
-        text: [saysStatus(cell) ? summary.headline : null, enablementNote]
+        text: [saysStatus(cell) ? resolve(matrixStateLabel(state)) : null, enablementNote]
           .filter(Boolean)
           .join(" · "),
       };

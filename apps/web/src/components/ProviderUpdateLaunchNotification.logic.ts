@@ -1,33 +1,23 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  dedupeProvidersByDriver,
+  getProviderUpdatedDescription,
+  type ProviderUpdateCandidate,
+  providerUpdateTargets,
+} from "@t3tools/client-runtime/provider-update-all";
 import {
   getProviderRestartNotice,
   isProviderUpdateActive,
 } from "@t3tools/client-runtime/provider-update";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import {
-  defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
   type ProviderDriverKind,
-  type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../i18n/messages";
 import { reuseProvidersIgnoringCheckedAt } from "../state/serverProviders.logic";
-
-export type ProviderUpdateCandidate = ServerProvider & {
-  readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
-    readonly status: "behind_latest";
-    readonly latestVersion: string;
-  };
-};
 
 export type ProviderUpdateSidebarPillTone = "loading" | "warning" | "error" | "success";
 
@@ -52,36 +42,6 @@ function formatVersion(value: string): string {
   return value.startsWith("v") ? value : `v${value}`;
 }
 
-function chooseRepresentativeProvider(
-  current: ServerProvider | undefined,
-  candidate: ServerProvider,
-): ServerProvider {
-  if (!current) {
-    return candidate;
-  }
-  const defaultInstanceId = defaultInstanceIdForDriver(candidate.driver);
-  if (candidate.instanceId === defaultInstanceId) {
-    return candidate;
-  }
-  if (current.instanceId === defaultInstanceId) {
-    return current;
-  }
-  return candidate.checkedAt.localeCompare(current.checkedAt) >= 0 ? candidate : current;
-}
-
-function dedupeProvidersByDriver<T extends ServerProvider>(providers: ReadonlyArray<T>): T[] {
-  const latestProviderByDriver = new Map<ProviderDriverKind, T>();
-
-  for (const provider of providers) {
-    latestProviderByDriver.set(
-      provider.driver,
-      chooseRepresentativeProvider(latestProviderByDriver.get(provider.driver), provider) as T,
-    );
-  }
-
-  return [...latestProviderByDriver.values()];
-}
-
 function getProviderUpdatedTitle(
   provider: Pick<ServerProvider, "driver" | "version" | "installedVersion">,
   resolve: MessageResolver,
@@ -96,12 +56,6 @@ function getProviderUpdatedTitle(
         }),
       )
     : resolve(msg("{provider} updated", { provider: providerName }));
-}
-
-function getProviderUpdatedDescription(providerCount: number, resolve: MessageResolver): string {
-  return providerCount === 1
-    ? resolve(msg("New sessions will use the updated provider."))
-    : resolve(msg("New sessions will use the updated providers."));
 }
 
 function getProviderFailedUpdateTitle(
@@ -120,73 +74,12 @@ function getProviderFailedUpdateTitle(
     : resolve(msg("{provider} update failed", { provider: providerName }));
 }
 
-export function isProviderUpdateCandidate(
-  provider: ServerProvider,
-): provider is ProviderUpdateCandidate {
-  return (
-    provider.enabled &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
-    provider.versionAdvisory?.status === "behind_latest" &&
-    provider.versionAdvisory.latestVersion !== null
-  );
-}
-
-function collectProviderUpdateCandidates(
-  providers: ReadonlyArray<ServerProvider>,
-): ProviderUpdateCandidate[] {
-  return dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
-}
-
-export function hasOneClickUpdateProviderCandidate(
-  candidate: ProviderUpdateCandidate,
-  providers: ReadonlyArray<ServerProvider>,
-): boolean {
-  if (
-    candidate.versionAdvisory.canUpdate !== true ||
-    candidate.versionAdvisory.updateCommand === null
-  ) {
-    return false;
-  }
-
-  const driverProviders = providers.filter((provider) => provider.driver === candidate.driver);
-  if (driverProviders.length === 0) {
-    return false;
-  }
-
-  const updateCommands = new Set<string>();
-  for (const provider of driverProviders) {
-    if (!isProviderUpdateCandidate(provider)) {
-      continue;
-    }
-    const advisory = provider.versionAdvisory;
-    if (!advisory || advisory.canUpdate !== true || advisory.updateCommand === null) {
-      return false;
-    }
-    updateCommands.add(advisory.updateCommand);
-  }
-
-  return updateCommands.size === 1;
-}
-
-export function canOneClickUpdateProviderCandidate(
-  candidate: ProviderUpdateCandidate,
-  providers: ReadonlyArray<ServerProvider>,
-): boolean {
-  return (
-    !isProviderUpdateActive(candidate) && hasOneClickUpdateProviderCandidate(candidate, providers)
-  );
-}
-
 /** Picks targets from fresh check times, then keeps `previous` while only check times change. */
 export function reuseProviderUpdateCandidates(
   previous: ReadonlyArray<ProviderUpdateCandidate> | null,
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<ProviderUpdateCandidate> {
-  const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
-    canOneClickUpdateProviderCandidate(candidate, providers),
-  );
-  return reuseProvidersIgnoringCheckedAt(previous, candidates);
+  return reuseProvidersIgnoringCheckedAt(previous, providerUpdateTargets(providers));
 }
 
 function formatProviderList(
@@ -197,122 +90,6 @@ function formatProviderList(
     (provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver,
   );
   return formatConjunctionList(names, getActiveLocale(), resolve);
-}
-
-export interface ProviderUpdateRun {
-  readonly environmentId: EnvironmentId;
-  readonly machineLabel: string;
-  readonly driver: ProviderDriverKind;
-  readonly instanceId: ProviderInstanceId;
-  readonly result: AtomCommandResult<
-    { readonly providers: ReadonlyArray<ServerProvider> },
-    unknown
-  >;
-}
-
-export type ProviderUpdateRunOutcome =
-  | { readonly status: "interrupted" }
-  | {
-      readonly status: "updated";
-      readonly driver: ProviderDriverKind;
-      readonly message: string | null;
-    }
-  | { readonly status: "failed"; readonly line: string };
-
-export function getProviderUpdateRunOutcome(
-  run: ProviderUpdateRun,
-  resolve: MessageResolver = m,
-): ProviderUpdateRunOutcome {
-  if (isAtomCommandInterrupted(run.result)) return { status: "interrupted" };
-  const label = `${run.machineLabel} · ${PROVIDER_DISPLAY_NAMES[run.driver] ?? run.driver}`;
-  if (run.result._tag === "Failure") {
-    const error = squashAtomCommandFailure(run.result);
-    return {
-      status: "failed",
-      line: `${label}: ${thrownErrorMessage(error, resolve) ?? resolve(msg("Provider update failed."))}`,
-    };
-  }
-  const provider = run.result.value.providers.find(
-    (candidate) => candidate.instanceId === run.instanceId,
-  );
-  const updateState = provider?.updateState;
-  const restartNotice = provider ? getProviderRestartNotice(provider) : null;
-  return updateState?.status === "succeeded"
-    ? {
-        status: "updated",
-        driver: run.driver,
-        message: restartNotice ? `${label}: ${restartNotice}` : null,
-      }
-    : {
-        status: "failed",
-        line: `${label}: ${updateState?.message ?? resolve(msg("Provider update did not finish."))}`,
-      };
-}
-
-export function countUpdatedProviders(outcomes: ReadonlyArray<ProviderUpdateRunOutcome>) {
-  return new Set(
-    outcomes.flatMap((outcome) => (outcome.status === "updated" ? [outcome.driver] : [])),
-  ).size;
-}
-
-export function getProviderUpdateRunToastView(
-  runs: ReadonlyArray<ProviderUpdateRun>,
-  resolve: MessageResolver = m,
-): {
-  readonly type: "success" | "error";
-  readonly title: string;
-  readonly description: string;
-} | null {
-  const settled = runs
-    .map((run) => getProviderUpdateRunOutcome(run, resolve))
-    .filter((outcome) => outcome.status !== "interrupted");
-  if (settled.length === 0) {
-    return null;
-  }
-  const failureLines = settled.flatMap((outcome) =>
-    outcome.status === "failed" ? [outcome.line] : [],
-  );
-  const successMessages = [
-    ...new Set(
-      settled.flatMap((outcome) =>
-        outcome.status === "updated" && outcome.message ? [outcome.message] : [],
-      ),
-    ),
-  ];
-  if (failureLines.length === 0) {
-    const count = countUpdatedProviders(settled);
-    return {
-      type: "success",
-      title:
-        count === 1
-          ? resolve(msg("Provider updated"))
-          : resolve(
-              msg(
-                "{count, plural, one {{count} providers updated} other {{count} providers updated}}",
-                { count },
-              ),
-            ),
-      description: successMessages.join("\n") || getProviderUpdatedDescription(count, resolve),
-    };
-  }
-  return {
-    type: "error",
-    title:
-      failureLines.length < settled.length
-        ? resolve(
-            msg(
-              "{total, plural, one {{failed} of {total} provider updates failed} other {{failed} of {total} provider updates failed}}",
-              {
-                failed: failureLines.length,
-                total: settled.length,
-              },
-            ),
-          )
-        : settled.length === 1
-          ? resolve(msg("Provider update failed"))
-          : resolve(msg("Provider updates failed")),
-    description: [...failureLines, ...successMessages].join("\n"),
-  };
 }
 
 function getUpdateFinishedAt(provider: ServerProvider): string | null {
