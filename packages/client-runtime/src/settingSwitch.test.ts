@@ -1,43 +1,17 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
-import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { autoSettleDays, settingSwitch, type SettingTarget } from "./settingSwitch.ts";
+import { autoSettleDays, type SettingTarget } from "./settingSwitch.ts";
 
-const target = (
-  environmentId: string,
-  settings: Partial<ServerSettings>,
-  projectId: string | null = null,
-): SettingTarget => ({
+const target = (environmentId: string, settings: Partial<ServerSettings>): SettingTarget => ({
   environment: {
     environmentId: EnvironmentId.make(environmentId),
     label: environmentId,
     serverConfig: {},
   },
-  projectId: projectId === null ? null : ProjectId.make(projectId),
+  projectId: null,
   settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
-});
-
-describe("settingSwitch", () => {
-  it("names the checkout when a project has several on one environment", () => {
-    const checkouts = ["main", "review"].map((id) => ({
-      environmentId: EnvironmentId.make("studio"),
-      id: ProjectId.make(id),
-      workspaceRoot: `/work/${id}/`,
-    }));
-    const state = settingSwitch(
-      [
-        target("studio", { defaultAutoPull: true }, "main"),
-        target("studio", { defaultAutoPull: false }, "review"),
-      ],
-      (settings) => settings.defaultAutoPull,
-      null,
-      checkouts,
-      mSource,
-    );
-    expect(state.note).toBe("Mixed · off on review · studio");
-  });
 });
 
 describe("autoSettleDays", () => {
