@@ -24,10 +24,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 const decodeLinkedThreads = Schema.decodeUnknownEffect(PullRequestLinkedThreadsResult);
 
 export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThreads")(
-  /** `otherHost` finds the pull request's other host. It runs only when a link could be on it. */
+  /** `isAlsoOn` says whether the pull request goes by `host` too. Asked only if a link does. */
   function* (
     input: ThreadPullRequestKey,
-    otherHost: Effect.Effect<string | null> = Effect.succeed(null),
+    isAlsoOn: (key: ThreadPullRequestKey, host: string) => Effect.Effect<boolean> = () =>
+      Effect.succeed(false),
   ) {
     const key = normalizeThreadPullRequestKey(input);
     const sql = yield* SqlClient.SqlClient;
@@ -65,19 +66,27 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
-    const elsewhere = rows.some(
-      (row) =>
-        !threadPullRequestKeysEqual(row, key) &&
-        threadPullRequestKeysEqual({ ...row, host: key.host }, key),
-    );
-    const host = elsewhere ? yield* otherHost : null;
-    const names = host === null ? [key] : [key, { ...key, host }];
+    const elsewhere = new Set<string>();
+    const isNamed = (row: (typeof rows)[number]) => {
+      if (threadPullRequestKeysEqual(row, key)) return true;
+      if (threadPullRequestKeysEqual({ ...row, host: key.host }, key)) elsewhere.add(row.host);
+      return false;
+    };
     // Links stored before a forge's key canonicalization widened can name one pull request twice.
-    const matching = new Map(
-      rows
-        .filter((row) => names.some((name) => threadPullRequestKeysEqual(row, name)))
-        .map((row) => [row.id, row]),
-    );
+    let matching = new Map(rows.filter(isNamed).map((row) => [row.id, row]));
+    if (elsewhere.size > 0) {
+      const aliases = new Set(yield* Effect.filter(elsewhere, (host) => isAlsoOn(key, host)));
+      matching = new Map(
+        rows
+          .filter(
+            (row) =>
+              matching.has(row.id) ||
+              (aliases.has(row.host) &&
+                threadPullRequestKeysEqual({ ...row, host: key.host }, key)),
+          )
+          .map((row) => [row.id, row]),
+      );
+    }
     const threads = [...matching.values()].map(({ id, projectId, title, archivedAt, settled }) => ({
       id,
       projectId,

@@ -198,6 +198,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
     providers: [
       fakePullRequestProvider("github", {
         readsPublicHostWithoutCheckout: true,
+        credentialScope: ({ host }) => Effect.succeed(host === "github.com" ? "" : host),
         getChangeRequestSummary: ({ host, number, repository }) =>
           Ref.update(readHosts, (hosts) => [...hosts, host]).pipe(
             Effect.andThen(

@@ -327,11 +327,13 @@ export class PullRequestService extends Context.Service<
       projectId: ProjectId,
       named: Pick<ThreadPullRequestKey, "host" | "repository">,
     ) => Effect.Effect<string | null>;
-    /** The reverse of `publicHost`: the project's proxy to a repository on a public host. */
-    readonly proxyHost: (
-      projectId: ProjectId,
+    /**
+     * The other host a GitHub proxy's repository goes by, either way round, once `publicHost` or a
+     * read has learned it. Never asks the host.
+     */
+    readonly knownOtherHost: (
       named: Pick<ThreadPullRequestKey, "host" | "repository">,
-    ) => Effect.Effect<string | null>;
+    ) => string | null;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
       mode?: "conversation",
@@ -1455,6 +1457,12 @@ const make = Effect.gen(function* () {
   });
 
   const scope = yield* Effect.scope;
+  // Holds only repositories found behind a proxy, under both of their hosts.
+  const otherHosts = new Map<string, string>();
+  const otherHostKey = ({ host, repository }: Pick<ThreadPullRequestKey, "host" | "repository">) =>
+    `${host}/${repository}`.toLowerCase();
+  const knownOtherHost = (named: Pick<ThreadPullRequestKey, "host" | "repository">) =>
+    otherHosts.get(otherHostKey(named)) ?? null;
   /**
    * The public host a repository's own pages are on, when it is not the one serving the API: a
    * GitHub proxy says github.com, while an Enterprise server names itself. Null for the latter.
@@ -1477,6 +1485,13 @@ const make = Effect.gen(function* () {
             ? named
             : null;
         }),
+        Effect.tap((named) =>
+          Effect.sync(() => {
+            if (named === null) return;
+            otherHosts.set(otherHostKey({ host, repository }), named);
+            otherHosts.set(otherHostKey({ host: named, repository }), host);
+          }),
+        ),
         Effect.tapError((error) =>
           Effect.logWarning("could not read a repository's public address", {
             host,
@@ -1493,22 +1508,15 @@ const make = Effect.gen(function* () {
   );
   // Asked on the first pull request call that needs it, never while projects are only listed.
   const askPublicHost = (project: SupportedProject) =>
-    project.api.readsPublicHostWithoutCheckout !== true ||
-    sourceControlDefinitions.findByPublicHost(project.host) !== undefined ||
-    isSshRemoteUrl(project.project.repositoryIdentity?.locator.remoteUrl ?? "")
-      ? Effect.succeed(null)
-      : Cache.get(
-          publicHosts,
-          JSON.stringify([
-            project.kind,
-            project.host,
-            project.repository,
-            project.project.workspaceRoot,
-          ]),
-        );
-  /** `askPublicHost` for a caller someone waits on. */
-  const readPublicHost = (project: SupportedProject) =>
-    askPublicHost(project).pipe(
+    Cache.get(
+      publicHosts,
+      JSON.stringify([
+        project.kind,
+        project.host,
+        project.repository,
+        project.project.workspaceRoot,
+      ]),
+    ).pipe(
       // The cache drops a lookup nobody awaits, and a slow proxy would then never be known.
       Effect.forkIn(scope),
       Effect.flatMap(Fiber.join),
@@ -1527,8 +1535,19 @@ const make = Effect.gen(function* () {
           ),
       }),
     );
-  const publicHostOf = (project: SupportedProject): Effect.Effect<string | null> =>
-    readPublicHost(project).pipe(Effect.orElseSucceed(() => null));
+  /** Null without asking when the server is signed in to the public host, and so needs no proxy. */
+  const readPublicHost = (project: SupportedProject) => {
+    const { credentialScope } = project.api;
+    const publicHost = sourceControlDefinitions.find(project.kind)?.publicHost ?? null;
+    return credentialScope === undefined ||
+      publicHost === null ||
+      publicHost === project.host ||
+      isSshRemoteUrl(project.project.repositoryIdentity?.locator.remoteUrl ?? "")
+      ? Effect.succeed(null)
+      : credentialScope({ host: publicHost, repository: project.repository }).pipe(
+          Effect.flatMap((held) => (held === "" ? askPublicHost(project) : Effect.succeed(null))),
+        );
+  };
 
   /** The project among `candidates` that is a proxy to `host`, if any. */
   const proxyTo = Effect.fn("PullRequestService.proxyTo")(function* (
@@ -1539,8 +1558,8 @@ const make = Effect.gen(function* () {
     for (const candidate of candidates) {
       const named = yield* readPublicHost(candidate).pipe(
         Effect.catch((error) => {
-          // Reading `host` during a proxy's outage could report a missing credential, which callers
-          // take as lasting. Any other failure must not keep an Enterprise project from `host`.
+          // Reading `host` during a proxy's outage would report a missing credential, which callers
+          // take as lasting. Any other failure is no sign of a proxy.
           if (error.reason !== undefined && TRANSIENT_LOOKUP_FAILURES.has(error.reason)) {
             unanswered ??= new PullRequestOperationError({
               operation: "resolveRepository",
@@ -1719,36 +1738,18 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const publicHostBy =
-    (ask: typeof askPublicHost): PullRequestService["Service"]["publicHost"] =>
-    (projectId, named) =>
-      sourceControlDefinitions.findByPublicHost(named.host) !== undefined
-        ? Effect.succeed(null)
-        : listWorkspaceProjects({ projectId }).pipe(
-            Effect.flatMap(({ supported }) => {
-              const own = supported.find(
-                (candidate) =>
-                  candidate.host === named.host &&
-                  candidate.repository.toLowerCase() === named.repository.toLowerCase(),
-              );
-              return own === undefined ? Effect.succeed(null) : ask(own);
-            }),
-            Effect.orElseSucceed(() => null),
-          );
-  const publicHost = publicHostBy(readPublicHost);
-  const proxyHost: PullRequestService["Service"]["proxyHost"] = (projectId, named) =>
-    sourceControlDefinitions.findByPublicHost(named.host) === undefined
+  const publicHost: PullRequestService["Service"]["publicHost"] = (projectId, named) =>
+    sourceControlDefinitions.findByPublicHost(named.host) !== undefined
       ? Effect.succeed(null)
       : listWorkspaceProjects({ projectId }).pipe(
-          Effect.flatMap(({ supported }) =>
-            proxyTo(
-              named.host,
-              supported.filter(
-                ({ repository }) => repository.toLowerCase() === named.repository.toLowerCase(),
-              ),
-            ),
-          ),
-          Effect.map((proxy) => proxy?.host ?? null),
+          Effect.flatMap(({ supported }) => {
+            const own = supported.find(
+              (candidate) =>
+                candidate.host === named.host &&
+                candidate.repository.toLowerCase() === named.repository.toLowerCase(),
+            );
+            return own === undefined ? Effect.succeed(null) : readPublicHost(own);
+          }),
           Effect.orElseSucceed(() => null),
         );
 
@@ -4423,16 +4424,9 @@ const make = Effect.gen(function* () {
   ) {
     const { repository, number } = ref;
     yield* PubSub.publish(stateChanges, { host: ref.host, repository, number });
-    // Links name a proxied pull request by its public host. A read does not wait to learn it.
-    runFork(
-      publicHostBy(askPublicHost)(ref.projectId, ref).pipe(
-        Effect.flatMap((host) =>
-          host === null
-            ? Effect.void
-            : PubSub.publish(stateChanges, { host, repository, number }).pipe(Effect.asVoid),
-        ),
-      ),
-    );
+    // Links may name a proxied pull request by its other host.
+    const host = knownOtherHost(ref);
+    if (host !== null) yield* PubSub.publish(stateChanges, { host, repository, number });
   });
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
@@ -4964,7 +4958,7 @@ const make = Effect.gen(function* () {
       invalidatedRepoRefScopes.add(primaryRepoRefScope);
     }
     // Links and direct checkouts name a proxied repository by its public host.
-    const linkedHost = project === undefined ? null : yield* publicHostOf(project);
+    const linkedHost = project === undefined ? null : knownOtherHost(project);
     if (linkedHost !== null) addRepository(linkedHost, ref.repository);
     for (const repo of repositories) {
       const aliasRef = { host: repo.host, repository: repo.repository, number: ref.number };
@@ -5579,7 +5573,7 @@ const make = Effect.gen(function* () {
     servesProject,
     addressedProject,
     publicHost,
-    proxyHost,
+    knownOtherHost,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

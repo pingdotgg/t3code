@@ -17,18 +17,20 @@ interface ChangeRequestProject {
   readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
 }
 
+function isChangeRequestInProject(project: ChangeRequestProject, link: ChangeRequestLink): boolean {
+  const identity = project.repositoryIdentity;
+  return (
+    identity?.provider !== undefined &&
+    sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link)
+  );
+}
+
 /** The project whose own repository holds the change request, not just one on its host. */
 export function findProjectForChangeRequest<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,
   link: ChangeRequestLink,
 ): Project | undefined {
-  return projects.find((project) => {
-    const identity = project.repositoryIdentity;
-    return (
-      identity?.provider !== undefined &&
-      sourceControlClients.get(identity.provider).isChangeRequestInRepository(identity, link)
-    );
-  });
+  return projects.find((project) => isChangeRequestInProject(project, link));
 }
 
 /**
@@ -37,12 +39,14 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
  */
 function mayProxyChangeRequest(project: ChangeRequestProject, link: ChangeRequestLink): boolean {
   const identity = project.repositoryIdentity;
-  if (identity?.provider === undefined || isSshRemoteUrl(identity.locator.remoteUrl)) return false;
+  if (identity?.provider === undefined) return false;
   const definition = sourceControlClients.get(identity.provider);
   const { host, repository, number } = link;
   return (
     definition.readsPublicHostWithoutCheckout === true &&
     definition.publicHost === (link.authority ?? host).toLowerCase() &&
+    !identity.canonicalKey.startsWith(`${definition.publicHost}/`) &&
+    !isSshRemoteUrl(identity.locator.remoteUrl) &&
     // Without the link's authority, which can't match a remote that names the proxy.
     isChangeRequestInProjectRepository(definition.publicHost, identity, {
       host,
@@ -52,14 +56,26 @@ function mayProxyChangeRequest(project: ChangeRequestProject, link: ChangeReques
   );
 }
 
+/** The project whose own repository holds the change request, else one that may be a proxy to it. */
+function findProjectReachingChangeRequest<Project extends ChangeRequestProject>(
+  projects: ReadonlyArray<Project>,
+  link: ChangeRequestLink,
+): { readonly project: Project; readonly isOwn: boolean } | undefined {
+  let proxied: Project | undefined;
+  for (const project of projects) {
+    if (isChangeRequestInProject(project, link)) return { project, isOwn: true };
+    if (proxied === undefined && mayProxyChangeRequest(project, link)) proxied = project;
+  }
+  return proxied === undefined ? undefined : { project: proxied, isOwn: false };
+}
+
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
 export function findProjectOnChangeRequestHost<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,
   link: ChangeRequestLink,
 ): Project | undefined {
   return (
-    findProjectForChangeRequest(projects, link) ??
-    projects.find((project) => mayProxyChangeRequest(project, link)) ??
+    findProjectReachingChangeRequest(projects, link)?.project ??
     projects.find((project) => {
       const identity = project.repositoryIdentity;
       return (
@@ -150,10 +166,10 @@ export function resolvePullRequestPreviewTarget({
   const candidates = projects
     .filter((candidate) => candidate.environmentId === environmentId)
     .sort((left, right) => Number(right.id === projectId) - Number(left.id === projectId));
-  const ownProject = findProjectForChangeRequest(candidates, parsed);
+  const reaching = findProjectReachingChangeRequest(candidates, parsed);
+  const ownProject = reaching?.isOwn === true ? reaching.project : undefined;
   const project =
-    ownProject ??
-    candidates.find((candidate) => mayProxyChangeRequest(candidate, parsed)) ??
+    reaching?.project ??
     (lendHostProject ? findProjectOnChangeRequestHost(candidates, parsed) : undefined) ??
     candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
   if (project === undefined) return null;

@@ -100,17 +100,6 @@ describe("resolveChangeRequestLinkTarget", () => {
     });
     // The server never takes an SSH remote for a proxy, so the browser is the better place.
     expect(target([overSsh])).toBeNull();
-    const onForgejo = {
-      ...proxied,
-      repositoryIdentity: {
-        ...proxied.repositoryIdentity,
-        provider: SourceControlProviderKind.make("forgejo"),
-      },
-    };
-    expect(target([onForgejo], "https://codeberg.org/acme/app/pulls/7")).toMatchObject({
-      project: onForgejo,
-      host: "codeberg.org",
-    });
   });
 
   it("finds the checked-out repository in any environment that reads change requests", () => {

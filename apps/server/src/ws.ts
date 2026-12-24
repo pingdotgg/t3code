@@ -3273,7 +3273,6 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
-        | PullRequestService.PullRequestService
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -3524,29 +3523,21 @@ const layerWsRpc = (
                 ),
                 Effect.orElseSucceed(() => null),
               );
-        // Pull request list rows and older thread links name a GitHub proxy, newer links github.com.
-        const otherPullRequestHost = Effect.fn("ws.otherPullRequestHost")(function* (
-          projectId: ProjectId,
-          key: ThreadPullRequestKey,
-        ) {
-          return (
-            (yield* pullRequests.publicHost(projectId, key)) ??
-            (yield* pullRequests.proxyHost(projectId, key))
-          );
-        });
+        // A thread can link a pull request by a GitHub proxy's host or by github.com.
+        const isPullRequestAlsoOn =
+          (projectId: ProjectId) => (key: ThreadPullRequestKey, host: string) =>
+            Effect.gen(function* () {
+              if ((yield* pullRequests.publicHost(projectId, key)) === host) return true;
+              return (yield* pullRequests.publicHost(projectId, { ...key, host })) === key.host;
+            });
         const requestPullRequestSync = Effect.fn("ws.requestPullRequestSync")(function* (
           reference: PullRequestRef,
         ) {
           const key = yield* resolvePullRequestSyncKey(reference);
           if (key === null) return;
           yield* pullRequestSync.requestSync(key);
-          // The caller does not wait to learn the other host.
-          yield* otherPullRequestHost(reference.projectId, key).pipe(
-            Effect.flatMap((host) =>
-              host === null ? Effect.void : pullRequestSync.requestSync({ ...key, host }),
-            ),
-            Effect.forkDetach,
-          );
+          const host = pullRequests.knownOtherHost(key);
+          if (host !== null) yield* pullRequestSync.requestSync({ ...key, host });
         });
         const usage = yield* UsageService.UsageService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -4557,10 +4548,9 @@ const layerWsRpc = (
               Effect.flatMap((key) =>
                 key === null
                   ? Effect.succeed({ threads: [] })
-                  : listLinkedPullRequestThreads(
-                      key,
-                      otherPullRequestHost(input.projectId, key),
-                    ).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+                  : listLinkedPullRequestThreads(key, isPullRequestAlsoOn(input.projectId)).pipe(
+                      Effect.provideService(SqlClient.SqlClient, sql),
+                    ),
               ),
             ),
           [WS_METHODS.pullRequestsDetail]: (input) =>
