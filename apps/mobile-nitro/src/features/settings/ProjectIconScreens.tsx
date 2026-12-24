@@ -129,7 +129,8 @@ export function ProjectIconScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const project = useProjectSettings(groupKey);
-  const [stored, setDraft] = useAtom(projectIconDraftAtom(groupKey));
+  const draftAtom = projectIconDraftAtom(groupKey);
+  const [stored, setDraft] = useAtom(draftAtom);
   const [saving, setSaving] = useState(false);
   if (project === null) return <MissingProject />;
   const { representative, members, displayName, canEdit } = project;
@@ -142,7 +143,10 @@ export function ProjectIconScreen() {
     const saved = await updateProjectMembers(members, input);
     setSaving(false);
     if (!saved) return;
-    setDraft(null);
+    // The editor stays usable while this saves; newer edits keep the page and the draft.
+    const current = appAtomRegistry.get(draftAtom);
+    if (current !== stored) return;
+    appAtomRegistry.set(draftAtom, null);
     if (navigation.isFocused()) navigation.goBack();
   };
   return (
@@ -258,7 +262,9 @@ export function ProjectIconFileScreen() {
       projectIcon: null,
     });
     setSaving(null);
-    if (saved && navigation.isFocused()) navigation.pop(2);
+    if (!saved) return;
+    appAtomRegistry.set(projectIconDraftAtom(groupKey), null);
+    if (navigation.isFocused()) navigation.pop(2);
   };
   const files = AsyncResult.getOrElse(result, () => null);
   return (
