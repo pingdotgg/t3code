@@ -136,6 +136,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -1907,6 +1908,8 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  /** The config's trust entries by folder. */
+  readonly projects?: unknown;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
@@ -1919,11 +1922,13 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
   readonly model_auto_compact_token_limit?: number | null;
+  readonly projects?: unknown;
 }): CodexMcpServerNames {
+  const { projects } = config;
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, projects };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1943,7 +1948,15 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    projects,
   };
+}
+
+/** Whether Codex has an entry that trusts exactly this folder. A trusted parent does not count. */
+function codexTrustsFolder(projects: unknown, cwd: string | null): boolean {
+  if (cwd === null || !Predicate.isObject(projects)) return false;
+  const entry = projects[cwd];
+  return Predicate.isObject(entry) && entry.trust_level === "trusted";
 }
 
 function codexThreadRuntimeParams(input: {
@@ -10331,6 +10344,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : "user",
                   })
                   .pipe(
+                    // thread/start can trust a new project, and only then does Codex list its hooks.
+                    Effect.tap((response) =>
+                      codexTrustsFolder(mcpServerNames.projects, threadInput.runtimePolicy.cwd)
+                        ? Effect.void
+                        : requireReviewedHooks(threadInput.runtimePolicy.cwd).pipe(
+                            Effect.catchTags({
+                              CodexHooksNeedReviewError: (error) =>
+                                unsubscribeNativeThread(response.thread.id).pipe(
+                                  Effect.ignore,
+                                  Effect.andThen(Effect.fail(error)),
+                                ),
+                            }),
+                          ),
+                    ),
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         recordLoad(

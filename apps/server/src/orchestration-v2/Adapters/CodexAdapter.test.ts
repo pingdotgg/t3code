@@ -2972,6 +2972,32 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const hooksWithTrust = (trustStatus: "untrusted" | "modified" | "trusted") => ({
+    data: [
+      {
+        cwd: "/workspace",
+        errors: [],
+        warnings: [],
+        hooks: [
+          {
+            key: "/home/me/.codex/hooks.json:user_prompt_submit:0:0",
+            eventName: "userPromptSubmit",
+            handlerType: "command",
+            command: "./audit.sh",
+            sourcePath: "/home/me/.codex/hooks.json",
+            source: "user",
+            enabled: true,
+            isManaged: false,
+            trustStatus,
+            currentHash: "sha256:0",
+            displayOrder: 0,
+            timeoutSec: 600,
+          },
+        ],
+      },
+    ],
+  });
+
   // regression: #5024 Codex skips hooks nobody has approved, and the thread ran without them
   it.effect.each(["untrusted", "modified"] as const)(
     "sends nothing to Codex until the user has reviewed an enabled %s hook",
@@ -2985,31 +3011,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           client: {
             onRequest: (method, _params, _controller, defaultHandle) =>
               method === "hooks/list"
-                ? Effect.sync(() => ({
-                    data: [
-                      {
-                        cwd: "/workspace",
-                        errors: [],
-                        warnings: [],
-                        hooks: [
-                          {
-                            key: "/home/me/.codex/hooks.json:user_prompt_submit:0:0",
-                            eventName: "userPromptSubmit",
-                            handlerType: "command",
-                            command: "./audit.sh",
-                            sourcePath: "/home/me/.codex/hooks.json",
-                            source: "user",
-                            enabled: true,
-                            isManaged: false,
-                            trustStatus,
-                            currentHash: "sha256:0",
-                            displayOrder: 0,
-                            timeoutSec: 600,
-                          },
-                        ],
-                      },
-                    ],
-                  }))
+                ? Effect.sync(() => hooksWithTrust(trustStatus))
                 : defaultHandle(),
           },
         });
@@ -3039,6 +3041,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         yield* Effect.flip(thread.fork());
         assert.equal(sent("thread/resume", "thread/fork"), 0);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #5024 Codex trusts a new project during thread/start and lists its hooks only then
+  it.effect("refuses a new project whose hooks appear once thread/start trusts it", () =>
+    Effect.gen(function* () {
+      const cwd = CODEX_TEST_RUNTIME_POLICY.cwd;
+      let started = false;
+      let trustStatus: "untrusted" | "trusted" = "untrusted";
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "codex-hook-review-new-project",
+        ensureThread: false,
+        client: {
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            Effect.suspend(() => {
+              if (method === "hooks/list") {
+                return Effect.succeed(started ? hooksWithTrust(trustStatus) : { data: [] });
+              }
+              if (method === "config/read" && started) {
+                const projects = { [String(cwd)]: { trust_level: "trusted" } };
+                return Effect.succeed({ config: { projects }, origins: {} });
+              }
+              if (method === "thread/start") started = true;
+              return defaultHandle();
+            }),
+        },
+      });
+      const sent = (method: string) =>
+        controller.requests().filter((request) => request.method === method).length;
+      const start = harness.ensureThread({ threadId: harness.defaultThreadId });
+
+      const refusal = yield* Effect.flip(start);
+      assert.include(makeProviderFailure({ cause: refusal }).message, "/hooks");
+      assert.equal(sent("thread/unsubscribe"), 1);
+
+      trustStatus = "trusted";
+      const checks = sent("hooks/list");
+      yield* (yield* start).turn("work");
+      assert.equal(sent("turn/start"), 1);
+      // Once Codex trusts the folder, thread/start cannot reveal more hooks.
+      assert.equal(sent("hooks/list"), checks + 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
