@@ -12992,5 +12992,10 @@
   "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
   "b647f53a6b1b9128": "Icon",
   "175993820f6c905c": "S’exécute à la création d’un worktree",
-  "dc4df3b83a0432c8": "S’exécute quand un fil est clos"
+  "dc4df3b83a0432c8": "S’exécute quand un fil est clos",
+  "000f723dab4e0e40": ["Import ", ["number"], " sur ", ["total"]],
+  "525603dc416d480d": [["number"], " non importés"],
+  "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " fil ajouté"], "other": [["count"], " fils ajoutés"] }]],
+  "b93f87aed0f7e667": [["number"], " sélectionnés"],
+  "a70db33352edefce": "Importer des projets"
 }

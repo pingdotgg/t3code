@@ -3,10 +3,12 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   IMPORT_PERMISSION_MESSAGE,
   IMPORT_SCAN_LIMIT_MESSAGE,
+  filterProjectImport,
   importSourceNames,
-  projectImportRows,
   type ProjectImportRow,
   projectImportRunAtom,
+  projectImportSections,
+  projectImportTitle,
   runProjectImport,
 } from "@t3tools/client-runtime/project-import";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
@@ -17,6 +19,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
+import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes } from "../../routes.ts";
@@ -36,17 +39,19 @@ import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage } from "../settings/controls.tsx";
 import { ProblemRow, showReason } from "../settings/ProblemRow.tsx";
 
+const NO_ROWS = { failed: [], repositories: [], folders: [] };
+
 const QUIET = { reportFailure: false } as const;
 
 function startImport(
   environmentId: EnvironmentId,
-  picked: ReadonlyArray<ProjectImportRow>,
+  rows: ReadonlyArray<ProjectImportRow>,
   refreshScan: () => void,
 ) {
   void runProjectImport({
     registry: appAtomRegistry,
     environmentId,
-    selection: picked.map((row) => row.candidate),
+    rows,
     readProjects: () => appAtomRegistry.get(environmentProjects.projectsAtom),
     newProjectId: () => ProjectId.make(randomUUID()),
     commands: {
@@ -79,44 +84,45 @@ export function ImportProjectsScreen() {
   const refreshScan = useAtomRefresh(scanAtom);
   const run = useAtomValue(projectImportRunAtom(environmentId));
   const data = AsyncResult.getOrElse(scan, () => null);
-  const { repositories, folders } =
-    data === null
-      ? { repositories: [], folders: [] }
-      : projectImportRows({ environmentId, scan: data, projects, picked: run.picked });
-  const rows = [...repositories, ...folders];
+  const [query, setQuery] = useState("");
+  const sections =
+    data === null ? NO_ROWS : projectImportSections({ environmentId, scan: data, projects, run });
+  const rows = [...sections.failed, ...sections.repositories, ...sections.folders];
+  const shown = filterProjectImport(sections, query);
+  const shownRows = [...shown.failed, ...shown.repositories, ...shown.folders];
   const picked = rows.filter((row) => row.picked);
+  const allShownPicked = shownRows.length > 0 && shownRows.every((row) => row.picked);
   const disabled = !canImport || run.running !== null;
-  const pick = (keys: Iterable<string>) =>
+  const pick = (changed: ReadonlyArray<ProjectImportRow>, value: boolean) => {
+    const keys = new Set(picked.map(({ candidate }) => candidate.key));
+    for (const { candidate } of changed) {
+      if (value) keys.add(candidate.key);
+      else keys.delete(candidate.key);
+    }
     appAtomRegistry.set(projectImportRunAtom(environmentId), {
       ...run,
-      picked: new Set(keys),
+      picked: keys,
+      known: new Set(rows.map(({ candidate }) => candidate.key)),
+      justRan: false,
     });
-  const toggle = (row: ProjectImportRow) => {
-    const keys = new Set(picked.map(({ candidate }) => candidate.key));
-    if (!keys.delete(row.candidate.key)) keys.add(row.candidate.key);
-    pick(keys);
   };
   const { result } = run;
-  const done =
-    result === null
-      ? null
-      : [
-          m(
-            msg`${plural({ count: result.threads }, { one: part`Imported ${{ count: result.threads }} thread.`, other: part`Imported ${{ count: result.threads }} threads.` })}`,
-          ),
-          ...(result.skippedThreads === 0
-            ? []
-            : [
-                m(
-                  msg`${plural({ count: result.skippedThreads }, { one: part`${{ count: result.skippedThreads }} thread could not be imported.`, other: part`${{ count: result.skippedThreads }} threads could not be imported.` })}`,
-                ),
-              ]),
-        ].join(" ");
-  const section = (key: string, title: string, entries: ReadonlyArray<ProjectImportRow>) =>
+  const skipped = result?.skippedThreads ?? 0;
+  const footer = !canImport
+    ? m(IMPORT_PERMISSION_MESSAGE)
+    : skipped > 0
+      ? m(
+          msg`${plural({ count: skipped }, { one: part`${{ count: skipped }} thread could not be imported.`, other: part`${{ count: skipped }} threads could not be imported.` })}`,
+        )
+      : data?.truncated === true
+        ? m(IMPORT_SCAN_LIMIT_MESSAGE)
+        : null;
+  const title = projectImportTitle(run, picked.length, m);
+  const section = (key: string, heading: string, entries: ReadonlyArray<ProjectImportRow>) =>
     entries.length === 0 ? null : (
-      <GroupedSection key={key} title={title}>
+      <GroupedSection key={key} title={heading}>
         {entries.map((row) => {
-          const { candidate } = row;
+          const { candidate, folder, isNew } = row;
           const age =
             candidate.lastActiveAt === null
               ? ""
@@ -128,14 +134,17 @@ export function ImportProjectsScreen() {
           return (
             <GroupedRow
               key={candidate.key}
-              icon={candidate.git === null ? "folder" : "arrow.triangle.branch"}
-              title={row.label}
-              subtitle={
-                failed ? m(msg("Not imported")) : age === "" ? threads : `${threads} · ${age}`
+              icon={
+                failed
+                  ? "exclamationmark.triangle"
+                  : candidate.git === null
+                    ? "folder"
+                    : "arrow.triangle.branch"
               }
+              title={row.label}
+              subtitle={[folder, threads, age].filter(Boolean).join(" · ")}
               subtitleLines={1}
-              {...(failed ? { subtitleColor: theme.danger } : {})}
-              {...(row.isNew ? {} : { detail: m(msg("Already added")) })}
+              {...(isNew ? {} : { detail: m(msg("Added")) })}
               accessory={
                 <View layout={{ width: 20, alignItems: "center" }}>
                   {row.picked ? (
@@ -144,7 +153,7 @@ export function ImportProjectsScreen() {
                 </View>
               }
               disabled={disabled}
-              onPress={() => toggle(row)}
+              onPress={() => pick([row], !row.picked)}
             />
           );
         })}
@@ -154,12 +163,13 @@ export function ImportProjectsScreen() {
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
-        title={{ text: m(msg("Import projects")) }}
+        title={{ text: title }}
+        search={{ placeholder: m(msg("Search projects")), onChange: setQuery }}
         confirm={{
           label: m(msg({ context: "verb, brings projects in" })`Import`),
           disabled: !canImport || picked.length === 0,
-          busyLabel: run.running === null ? undefined : m(msg("Importing…")),
-          onPress: () => startImport(environmentId, picked, refreshScan),
+          busyLabel: run.running === null ? undefined : title,
+          onPress: () => startImport(environmentId, rows, refreshScan),
         }}
       />
       <SettingsPage lazy>
@@ -195,47 +205,19 @@ export function ImportProjectsScreen() {
           </Note>
         ) : null}
         {rows.length === 0 ? null : (
-          <GroupedSection
-            key="summary"
-            footer={
-              canImport
-                ? (done ??
-                  (data?.truncated === true
-                    ? m(IMPORT_SCAN_LIMIT_MESSAGE)
-                    : m(
-                        msg(
-                          "Each project you pick is added with its threads. Files on disk are not touched.",
-                        ),
-                      )))
-                : m(IMPORT_PERMISSION_MESSAGE)
-            }
-          >
+          <GroupedSection key="summary" {...(footer === null ? {} : { footer })}>
             <GroupedRow
               key="all"
               icon="checkmark.circle"
-              title={
-                run.running !== null
-                  ? m(msg("Importing…"))
-                  : picked.length === rows.length
-                    ? m(msg("Select none"))
-                    : m(msg("Select all"))
-              }
-              detail={
-                run.running === null
-                  ? m(msg`${{ selected: picked.length }} of ${{ total: rows.length }}`)
-                  : m(msg`${{ selected: run.running.done + 1 }} of ${{ total: run.running.total }}`)
-              }
-              {...(run.running === null ? {} : { accessory: <ActivityIndicator /> })}
-              disabled={disabled}
-              onPress={() =>
-                pick(
-                  picked.length === rows.length ? [] : rows.map(({ candidate }) => candidate.key),
-                )
-              }
+              title={allShownPicked ? m(msg("Select none")) : m(msg("Select all"))}
+              detail={m(msg`${{ selected: picked.length }} of ${{ total: rows.length }}`)}
+              disabled={disabled || shownRows.length === 0}
+              onPress={() => pick(shownRows, !allShownPicked)}
             />
             {result === null || result.failures.size === 0 ? null : (
               <ProblemRow
                 key="failures"
+                icon="exclamationmark.triangle"
                 title={m(
                   msg`${plural({ count: result.failures.size }, { one: part`${{ count: result.failures.size }} project not imported`, other: part`${{ count: result.failures.size }} projects not imported` })}`,
                 )}
@@ -244,8 +226,12 @@ export function ImportProjectsScreen() {
             )}
           </GroupedSection>
         )}
-        {section("repositories", m(msg("Repositories")), repositories)}
-        {section("folders", m(msg("Other folders")), folders)}
+        {rows.length > 0 && shownRows.length === 0 ? (
+          <Note key="no-match">{m(msg("No projects match that search."))}</Note>
+        ) : null}
+        {section("failed", m(msg("Not imported")), shown.failed)}
+        {section("repositories", m(msg("Repositories")), shown.repositories)}
+        {section("folders", m(msg("Other folders")), shown.folders)}
       </SettingsPage>
     </View>
   );

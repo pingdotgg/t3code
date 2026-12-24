@@ -5,10 +5,12 @@ import {
   AgentSessionSource,
 } from "@t3tools/contracts/agentSessions";
 import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { foldSearchText } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { msg } from "gt-i18n";
+import { type M, mSource, msg, part, plural } from "gt-i18n";
 
+import { distinctFolderNames } from "./projectFolders.ts";
 import { findProjectByPath, normalizeProjectPathForComparison } from "./state/projects.ts";
 import {
   type AtomCommandResult,
@@ -294,8 +296,9 @@ export async function importProject(input: {
 }
 
 export interface ProjectImportRun {
-  /** The picked candidates, or null while the suggested ones are picked. */
-  readonly picked: ReadonlySet<string> | null;
+  readonly picked: ReadonlySet<string>;
+  /** The candidates `picked` speaks for; one found since starts out as suggested. */
+  readonly known: ReadonlySet<string>;
   readonly running: { readonly done: number; readonly total: number } | null;
   /** What the last run did, or null before one. */
   readonly result: {
@@ -304,14 +307,21 @@ export interface ProjectImportRun {
     /** Why a project was not imported, by candidate key. */
     readonly failures: ReadonlyMap<string, string>;
   } | null;
+  /** Nothing was picked since the last run ended. */
+  readonly justRan: boolean;
 }
+
+const NO_RUN: ProjectImportRun = {
+  picked: new Set(),
+  known: new Set(),
+  running: null,
+  result: null,
+  justRan: false,
+};
 
 /** An environment's import, kept while the app runs so leaving the page doesn't cut it off. */
 export const projectImportRunAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make<ProjectImportRun>({ picked: null, running: null, result: null }).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`project-import-run:${environmentId}`),
-  ),
+  Atom.make(NO_RUN).pipe(Atom.keepAlive, Atom.withLabel(`project-import-run:${environmentId}`)),
 );
 
 const attemptsAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -325,7 +335,8 @@ const attemptsAtom = Atom.family((environmentId: EnvironmentId) =>
 export async function runProjectImport(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly environmentId: EnvironmentId;
-  readonly selection: ReadonlyArray<ProjectImportCandidate>;
+  /** Every candidate on the page, so the ones not picked stay that way. */
+  readonly rows: ReadonlyArray<ProjectImportRow>;
   readonly readProjects: () => Parameters<typeof resolveOnboardingProjectId>[0];
   readonly newProjectId: () => ProjectId;
   readonly commands: ProjectImportCommands;
@@ -334,11 +345,13 @@ export async function runProjectImport(input: {
   readonly errorText: (error: unknown) => string;
   readonly refreshScan: () => void;
 }): Promise<void> {
-  const { registry, selection } = input;
+  const { registry, rows } = input;
+  const selection = rows.filter((row) => row.picked).map((row) => row.candidate);
   const runAtom = projectImportRunAtom(input.environmentId);
   if (registry.get(runAtom).running !== null || selection.length === 0) return;
   const update = (patch: Partial<ProjectImportRun>) =>
     registry.set(runAtom, { ...registry.get(runAtom), ...patch });
+  update({ known: new Set(rows.map((row) => row.candidate.key)) });
   const failures = new Map<string, string>();
   const unfinished = new Set<string>();
   let threads = 0;
@@ -372,61 +385,121 @@ export async function runProjectImport(input: {
     }
   }
   if (failures.size > 0) input.refreshScan();
-  update({ picked: unfinished, running: null, result: { threads, skippedThreads, failures } });
+  update({
+    picked: unfinished,
+    running: null,
+    result: { threads, skippedThreads, failures },
+    justRan: true,
+  });
 }
 
 export interface ProjectImportRow {
   readonly candidate: ProjectImportCandidate;
   readonly label: string;
+  /** The folder, shortened, where the label doesn't tell which one of several this is. */
+  readonly folder: string | null;
   readonly isNew: boolean;
   readonly picked: boolean;
 }
 
-/** What an environment's scan offers to import, newest repositories first, then plain folders. */
-export function projectImportRows(input: {
+export interface ProjectImportSections {
+  /** What the last run could not import, for another try. */
+  readonly failed: ReadonlyArray<ProjectImportRow>;
+  /** Newest first, a repository's folders together. */
+  readonly repositories: ReadonlyArray<ProjectImportRow>;
+  readonly folders: ReadonlyArray<ProjectImportRow>;
+}
+
+/** What an environment's scan offers to import. */
+export function projectImportSections(input: {
   readonly environmentId: EnvironmentId;
   readonly scan: AgentSessionScanResult;
   readonly projects: Parameters<typeof isNewOnboardingProject>[0];
-  readonly picked: ReadonlySet<string> | null;
-}): {
-  readonly repositories: ReadonlyArray<ProjectImportRow>;
-  readonly folders: ReadonlyArray<ProjectImportRow>;
-} {
+  readonly run: ProjectImportRun;
+}): ProjectImportSections {
+  const { environmentId, run, scan } = input;
   const isNew = isNewOnboardingProject(input.projects);
-  const candidates = input.scan.candidates.map((candidate) => ({
+  const candidates = scan.candidates.map((candidate) => ({
     ...candidate,
-    environmentId: input.environmentId,
-    key: onboardingProjectKey(input.environmentId, candidate.path),
+    environmentId,
+    key: onboardingProjectKey(environmentId, candidate.path),
   }));
   // Projects already in T3 Code are listed, but their history is only imported when picked.
-  const picked =
-    input.picked ??
-    new Set(
-      partitionOnboardingProjects(candidates, Date.parse(input.scan.scannedAt))
-        .recent.filter((candidate) => isNew(input.environmentId, candidate))
-        .map((candidate) => candidate.key),
-    );
-  const row = (candidate: ProjectImportCandidate, label: string): ProjectImportRow => ({
+  const suggested = new Set(
+    partitionOnboardingProjects(candidates, Date.parse(scan.scannedAt))
+      .recent.filter((candidate) => isNew(environmentId, candidate))
+      .map((candidate) => candidate.key),
+  );
+  const row = (
+    candidate: ProjectImportCandidate,
+    label: string,
+    folder: string | null,
+  ): ProjectImportRow => ({
     candidate,
     label,
-    isNew: isNew(input.environmentId, candidate),
-    picked: picked.has(candidate.key),
+    folder,
+    isNew: isNew(environmentId, candidate),
+    picked: (run.known.has(candidate.key) ? run.picked : suggested).has(candidate.key),
   });
   const { repositories, other } = groupOnboardingProjects(candidates);
+  const repositoryRows = repositories.flatMap((group) => {
+    const folders = distinctFolderNames(group.candidates.map(({ path }) => path));
+    return group.candidates.map((candidate, index) =>
+      row(candidate, group.label, group.candidates.length === 1 ? null : (folders[index] ?? null)),
+    );
+  });
+  const folderNames = distinctFolderNames(other.map(({ path }) => path));
+  const folderRows = other.map((candidate, index) => {
+    const { name } = splitOnboardingProjectPath(candidate.path);
+    const distinct = folderNames[index] ?? name;
+    return row(candidate, name, distinct === name ? null : distinct);
+  });
+  const hasFailed = ({ candidate }: ProjectImportRow) =>
+    run.result?.failures.has(candidate.key) === true;
   return {
-    // Several folders of one repository tell themselves apart by folder name.
-    repositories: repositories.flatMap((group) =>
-      group.candidates.map((candidate) =>
-        row(
-          candidate,
-          group.candidates.length === 1
-            ? group.label
-            : splitOnboardingProjectPath(candidate.path).name,
-        ),
-      ),
-    ),
-    folders: other.map((candidate) =>
-      row(candidate, splitOnboardingProjectPath(candidate.path).name),
-    ),
+    failed: [...repositoryRows, ...folderRows].filter(hasFailed),
+    repositories: repositoryRows.filter((entry) => !hasFailed(entry)),
+    folders: folderRows.filter((entry) => !hasFailed(entry)),
   };
+}
+
+/** The rows whose name or path holds every word of `query`. */
+export function filterProjectImport(
+  sections: ProjectImportSections,
+  query: string,
+): ProjectImportSections {
+  const words = foldSearchText(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return sections;
+  const matches = ({ candidate, label }: ProjectImportRow) => {
+    const text = foldSearchText(`${label} ${candidate.path}`);
+    return words.every((word) => text.includes(word));
+  };
+  return {
+    failed: sections.failed.filter(matches),
+    repositories: sections.repositories.filter(matches),
+    folders: sections.folders.filter(matches),
+  };
+}
+
+/** The page's title, which stays in view over a long list: what is picked, running or done. */
+export function projectImportTitle(
+  run: ProjectImportRun,
+  pickedCount: number,
+  resolve: M = mSource,
+): string {
+  if (run.running !== null) {
+    const { done, total } = run.running;
+    return resolve(msg`Importing ${{ number: done + 1 }} of ${{ total }}`);
+  }
+  if (run.justRan && run.result !== null) {
+    const { failures, threads } = run.result;
+    return failures.size > 0
+      ? resolve(msg`${{ number: failures.size }} not imported`)
+      : resolve(
+          msg`${plural({ count: threads }, { one: part`${{ count: threads }} thread added`, other: part`${{ count: threads }} threads added` })}`,
+        );
+  }
+  return pickedCount > 0
+    ? resolve(msg`${{ number: pickedCount }} selected`)
+    : resolve(msg("Import projects"));
 }

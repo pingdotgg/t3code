@@ -12399,5 +12399,10 @@
   "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
   "b647f53a6b1b9128": "Icon",
   "175993820f6c905c": "Runs when a worktree is created",
-  "dc4df3b83a0432c8": "Runs when a thread settles"
+  "dc4df3b83a0432c8": "Runs when a thread settles",
+  "000f723dab4e0e40": ["Importing ", ["number"], " of ", ["total"]],
+  "525603dc416d480d": [["number"], " not imported"],
+  "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " thread added"], "other": [["count"], " threads added"] }]],
+  "b93f87aed0f7e667": [["number"], " selected"],
+  "a70db33352edefce": "Import projects"
 }
