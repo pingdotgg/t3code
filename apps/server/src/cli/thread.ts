@@ -565,7 +565,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   }
   if (containingMatch?.absent) return containingMatch.project;
 
-  const resolveTrackedFolder = Effect.fnUntraced(function* () {
+  const findTrackedFolder = Effect.fnUntraced(function* () {
     const depths = yield* Effect.forEach(projects, (project) =>
       Effect.gen(function* () {
         const trackedRoots = yield* Effect.forEach(
@@ -581,7 +581,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       }),
     );
     const deepest = Math.max(0, ...depths.map(({ depth }) => depth));
-    if (deepest === 0) return yield* projectNotFound();
+    if (deepest === 0) return undefined;
     const [match, ...others] = depths
       .filter(({ depth }) => depth === deepest)
       .map(({ project }) => project);
@@ -618,7 +618,10 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       .filter((checkout) => contains(checkout, checkoutTarget))
       .toSorted((left, right) => right.length - left.length)[0];
   }
-  if (ownCheckout === undefined) return yield* resolveTrackedFolder();
+  if (ownCheckout === undefined) {
+    const directTracked = yield* findTrackedFolder();
+    return directTracked === undefined ? yield* projectNotFound() : directTracked;
+  }
   const trackedRoots = yield* Effect.forEach(
     projects.flatMap((project) =>
       (project.trackedFolders ?? [])
@@ -628,31 +631,57 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     ({ project, path: trackedPath }) =>
       Effect.map(realPath(trackedPath), (root) => ({ project, root })),
   );
-  const checkoutContainingRoots = (candidate: string) =>
-    [
-      ...containingRoots(candidate),
-      ...trackedRoots.filter(({ root }) => contains(root, candidate)),
-    ].toSorted((left, right) => right.root.length - left.root.length);
   const relative = path.relative(ownCheckout, checkoutTarget);
-  const matches = new Map<ProjectId, (typeof projects)[number]>();
+  const linkedRegistered = new Map<ProjectId, (typeof projects)[number]>();
   for (const checkout of listed) {
     if (checkout === ownCheckout) continue;
-    const checkoutMatches = checkoutContainingRoots(path.join(checkout, relative));
+    const checkoutMatches = containingRoots(path.join(checkout, relative));
     const deepestLength = checkoutMatches[0]?.root.length;
     for (const { project, root } of checkoutMatches) {
       if (root.length !== deepestLength) break;
-      matches.set(project.id, project);
+      linkedRegistered.set(project.id, project);
     }
   }
-  const [match, ...others] = matches.values();
-  if (match === undefined) return yield* resolveTrackedFolder();
+  const [match, ...others] = linkedRegistered.values();
+  if (match !== undefined && others.length === 0) return match;
   if (others.length > 0) {
-    const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
+    const names = [
+      ...(match === undefined ? [] : [`${match.title} (${match.id})`]),
+      ...others.map((project) => `${project.title} (${project.id})`),
+    ];
     return yield* new ThreadUsageError({
       detail: `'${identifier}' is in a git worktree shared by several projects: ${names.join(", ")}. Pass a project id instead.`,
     });
   }
-  return match;
+
+  const directTracked = yield* findTrackedFolder();
+  if (directTracked !== undefined) return directTracked;
+
+  const linkedTracked = new Map<ProjectId, (typeof projects)[number]>();
+  for (const checkout of listed) {
+    if (checkout === ownCheckout) continue;
+    const checkoutMatches = trackedRoots.filter(({ root }) =>
+      contains(root, path.join(checkout, relative)),
+    );
+    const deepestLength = checkoutMatches
+      .map(({ root }) => root.length)
+      .reduce((deepest, length) => Math.max(deepest, length), 0);
+    for (const { project, root } of checkoutMatches) {
+      if (root.length !== deepestLength) continue;
+      linkedTracked.set(project.id, project);
+    }
+  }
+  const [trackedMatch, ...trackedOthers] = linkedTracked.values();
+  if (trackedMatch === undefined) return yield* projectNotFound();
+  if (trackedOthers.length > 0) {
+    const names = [trackedMatch, ...trackedOthers].map(
+      (project) => `${project.title} (${project.id})`,
+    );
+    return yield* new ThreadUsageError({
+      detail: `'${identifier}' is in a git worktree shared by several projects: ${names.join(", ")}. Pass a project id instead.`,
+    });
+  }
+  return trackedMatch;
 });
 
 /** Every item on a timeline view, oldest first. */

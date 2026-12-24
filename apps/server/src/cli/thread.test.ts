@@ -1279,5 +1279,44 @@ it.live("resolves submodules and tracked folders inside git worktrees", () =>
       superprojectProject,
     );
     assert.deepStrictEqual(yield* resolveFrom([trackedProject], trackedWorktree), trackedProject);
+
+    const directRegisteredRoot = path.join(superWorktree, "vendor");
+    const directRegistered = project("direct-registered", directRegisteredRoot);
+    const directTrackedOverlap = project("direct-tracked-overlap", trackedProjectRoot, [
+      { path: path.join(superWorktree, "vendor/library"), name: "library" },
+    ]);
+    assert.deepStrictEqual(
+      yield* resolveFrom(
+        [directRegistered, directTrackedOverlap],
+        path.join(superWorktree, "vendor/library"),
+      ),
+      directRegistered,
+    );
+
+    const linkedRegistered = project("linked-registered", superproject);
+    const linkedTrackedOverlap = project("linked-tracked-overlap", trackedProjectRoot, [
+      { path: path.join(superproject, "vendor/library"), name: "library" },
+    ]);
+    assert.deepStrictEqual(
+      yield* resolveFrom(
+        [linkedRegistered, linkedTrackedOverlap],
+        path.join(superWorktree, "vendor/library"),
+      ),
+      linkedRegistered,
+    );
+
+    const linkedTracked = project("linked-tracked", trackedProjectRoot, [
+      { path: path.join(superproject, "vendor/library"), name: "library" },
+    ]);
+    const directTracked = project("direct-tracked", trackedProjectRoot, [
+      { path: path.join(superWorktree, "vendor"), name: "vendor" },
+    ]);
+    assert.deepStrictEqual(
+      yield* resolveFrom(
+        [directTracked, linkedTracked],
+        path.join(superWorktree, "vendor/library"),
+      ),
+      directTracked,
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
