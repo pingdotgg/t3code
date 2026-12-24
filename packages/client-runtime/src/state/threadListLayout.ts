@@ -591,6 +591,8 @@ export interface ThreadListGroupHeading {
   readonly sharedWakeAt: string | null;
   /** The machines of the threads under the heading, sorted. */
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** The machines of the threads Pin or Unpin changes, which the list may hide. */
+  readonly pinEnvironmentIds: ReadonlyArray<EnvironmentId>;
   /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
   readonly threadKeys: ReadonlyArray<string>;
 }
@@ -626,9 +628,9 @@ function snoozeBlockedReason(thread: EnvironmentThreadShell) {
   return msg("This thread is still starting a turn. Try again once it's running.");
 }
 
-/** Which of a group heading's menu items this connection may use on every machine under it. */
+/** Which of a group heading's menu items this connection may use on every machine they change. */
 export function threadGroupHeadingPermissions(input: {
-  readonly heading: Pick<ThreadListGroupHeading, "environmentIds">;
+  readonly heading: Pick<ThreadListGroupHeading, "environmentIds" | "pinEnvironmentIds">;
   readonly canOperate: (environmentId: EnvironmentId) => boolean;
   /** Settle, snooze and their undo, which a triage-only connection may also do. */
   readonly canTriage: (environmentId: EnvironmentId) => boolean;
@@ -640,7 +642,9 @@ export function threadGroupHeadingPermissions(input: {
     input.heading.environmentIds.every(allowed);
   return {
     canEdit: every(input.canOperate),
-    canPin: every((id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id)),
+    canPin: input.heading.pinEnvironmentIds.every(
+      (id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id),
+    ),
     canSettle: every((id) => input.canTriage(id) && input.settlementEnvironmentIds.has(id)),
     canSnooze: every((id) => input.canTriage(id) && input.snoozeEnvironmentIds.has(id)),
   };
@@ -708,8 +712,13 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
     a.pullRequestCount === b.pullRequestCount &&
     a.sharedWakeAt === b.sharedWakeAt &&
     a.environmentIds.join("\n") === b.environmentIds.join("\n") &&
+    a.pinEnvironmentIds.join("\n") === b.pinEnvironmentIds.join("\n") &&
     a.threadKeys.join("\n") === b.threadKeys.join("\n")
   );
+}
+
+function sortedEnvironmentIds(threads: ReadonlyArray<EnvironmentThreadShell>) {
+  return [...new Set(threads.map((thread) => thread.environmentId))].sort();
 }
 
 /**
@@ -719,6 +728,7 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
  */
 function layoutThreadGroupSection(input: {
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
+  readonly pinnedByGroup: ReturnType<typeof pinnedThreadsByGroup<EnvironmentThreadShell>>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
   readonly section: ThreadListSection;
@@ -774,7 +784,10 @@ function layoutThreadGroupSection(input: {
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
               ? wake
               : null,
-          environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
+          environmentIds: sortedEnvironmentIds(members),
+          pinEnvironmentIds: sortedEnvironmentIds(
+            threadGroupPinTargets({ section, groupId: group.id }, members, input.pinnedByGroup),
+          ),
           threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
         },
       });
@@ -1404,6 +1417,7 @@ export function buildThreadListItems(input: {
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
   const groupIcons = threadGroupIcons(input.threads);
+  const pinnedByGroup = pinnedThreadsByGroup(input.threads);
   const push = (
     section: ThreadListSection,
     listed: ReadonlyArray<EnvironmentThreadShell>,
@@ -1417,6 +1431,7 @@ export function buildThreadListItems(input: {
         : layoutThreadGroupSection({
             threads: listed,
             groupIcons,
+            pinnedByGroup,
             loaded,
             section,
             startIndex: items.length,

@@ -16,6 +16,7 @@ import {
   getThreadListOrderedSection,
   partitionThreadList,
   resolveThreadGroupHeadingAction,
+  threadGroupHeadingPermissions,
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadListRowsAreEqual,
@@ -305,6 +306,17 @@ it("runs a group heading's Pin and Snooze on the group's current threads", () =>
       resolveThreadGroupHeadingAction({ heading: pinnedHeading, action: "pin", threads, now: NOW }),
     ),
   ).toEqual(["unpin", [pinned!.id, settledOther!.id]]);
+  const canPinWith = (...allowed: string[]) =>
+    threadGroupHeadingPermissions({
+      heading: pinnedHeading,
+      canOperate: (id) => allowed.includes(id),
+      canTriage: () => true,
+      pinningEnvironmentIds: new Set(threads.map((thread) => thread.environmentId)),
+      settlementEnvironmentIds: new Set(),
+      snoozeEnvironmentIds: new Set(),
+    }).canPin;
+  expect(canPinWith(pinned!.environmentId)).toBe(false);
+  expect(canPinWith(pinned!.environmentId, "hidden")).toBe(true);
 
   const unpinned = threads.slice(0, 2).map((thread) => ({ ...thread, pinnedAt: null }));
   const activeHeading = headingIn(null, unpinned);
