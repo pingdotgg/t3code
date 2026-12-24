@@ -125,3 +125,18 @@ final class SecureTextFieldHostView: UIView, UITextFieldDelegate {
     return false
   }
 }
+
+/// UIKit pastes a line break into a one-line field as a space, which a masked secret would then
+/// carry unseen, so pasted text loses the line breaks at its ends.
+final class PastedLineBreakTrim: NSObject, UITextPasteDelegate {
+  static let shared = PastedLineBreakTrim()
+
+  func textPasteConfigurationSupporting(
+    _ textPasteConfigurationSupporting: UITextPasteConfigurationSupporting,
+    combineItemAttributedStrings itemStrings: [NSAttributedString],
+    for textRange: UITextRange
+  ) -> NSAttributedString {
+    NSAttributedString(
+      string: itemStrings.map(\.string).joined().trimmingCharacters(in: .newlines))
+  }
+}

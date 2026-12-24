@@ -3233,12 +3233,25 @@ it("fills a secret request field that holds only whitespace from a composer past
   await userEvent.type(input, "   ");
   expect(input.value).toBe("   ");
   const save = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')][0];
-  expect(save?.disabled).toBe(true);
+  // Spaces can be the secret, so they can be saved.
+  expect(save?.disabled).toBe(false);
 
-  // Save treats the field as empty, so a paste from the composer should fill it too.
+  // Nothing visible was typed, so a paste from the composer still fills the field.
   const filled = await act(() =>
     fillPendingSecretRequest(ENVIRONMENT_ID, threadId, "sk-test-dummy-value"),
   );
   expect(filled).toBe(true);
   expect(input.value).toBe("sk-test-dummy-value");
+
+  // Chromium would paste the leading line break as a space the masked field hides.
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "\nghp_abc\r\n");
+  input.select();
+  await act(() =>
+    input.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(input.value).toBe("ghp_abc");
+  expect(save?.disabled).toBe(false);
 });

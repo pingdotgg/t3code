@@ -10,6 +10,7 @@ import {
   secretRequestReference,
   configuredSecretSources,
   secretRequestValue,
+  withoutEdgeLineBreaks,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -462,6 +463,19 @@ function SecretRequestField(props: {
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
         onChange={(event) => props.onChange(event.currentTarget.value)}
+        // Browsers paste a line break at the start of a one-line field as a space, which a
+        // masked secret would then carry unseen.
+        onPaste={(event) => {
+          const pasted = event.clipboardData.getData("text/plain");
+          const text = withoutEdgeLineBreaks(pasted);
+          if (text === pasted) return;
+          event.preventDefault();
+          const field = event.currentTarget;
+          // Keeps the browser's undo history where it can.
+          if (field.ownerDocument.execCommand("insertText", false, text)) return;
+          field.setRangeText(text, field.selectionStart ?? 0, field.selectionEnd ?? 0, "end");
+          props.onChange(field.value);
+        }}
       />
       {input.secret ? (
         <InputGroupAddon align="inline-end">

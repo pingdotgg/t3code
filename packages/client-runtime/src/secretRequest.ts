@@ -362,6 +362,23 @@ export type SecretRequestReply =
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
   | { readonly type: "decline" };
 
+const isLineBreak = (text: string, index: number) => {
+  const code = text.charCodeAt(index);
+  return code === 10 || code === 13;
+};
+
+/**
+ * A one-line field cannot be typed a line break, so one at either end of its text came with a
+ * paste and is dropped. Spaces stay: a secret may be, start or end with them.
+ */
+export function withoutEdgeLineBreaks(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isLineBreak(text, start)) start += 1;
+  while (end > start && isLineBreak(text, end - 1)) end -= 1;
+  return text.slice(start, end);
+}
+
 /** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
@@ -378,7 +395,9 @@ export function secretRequestAnswerInput(
   }
   const entries: Array<readonly [string, string]> = [];
   for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
+    const typed = secretRequestValue(answer.values, input.key);
+    // A masked value is saved as typed; a visible one, such as an email, is trimmed.
+    const value = input.secret ? withoutEdgeLineBreaks(typed) : typed.trim();
     if (value.length > 0) entries.push([input.key, value]);
     else if (!input.optional) return null;
   }

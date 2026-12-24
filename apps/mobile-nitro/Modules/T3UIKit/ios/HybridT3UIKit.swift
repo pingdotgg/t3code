@@ -351,8 +351,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         confirm.isEnabled = false
         let validate = UIAction { [weak alert, weak confirm] _ in
           confirm?.isEnabled =
+            // A masked value is not trimmed: a secret may be nothing but spaces.
             alert?.textFields?.allSatisfy {
-              !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              let text = $0.text ?? ""
+              // Only a masked field has the reveal button; revealing clears isSecureTextEntry.
+              return $0.rightView != nil
+                ? !text.isEmpty : !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             } ?? false
         }
         for field in fields {
@@ -367,6 +371,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             textField.smartDashesType = .no
             textField.smartInsertDeleteType = .no
             textField.textContentType = UITextContentType(rawValue: "")
+            textField.pasteDelegate = PastedLineBreakTrim.shared
             textField.addAction(validate, for: .editingChanged)
             guard field.secure else { return }
             let reveal = UIButton(type: .system)

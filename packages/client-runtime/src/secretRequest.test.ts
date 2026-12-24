@@ -57,6 +57,18 @@ describe("secretRequestAnswerInput", () => {
     });
   });
 
+  it("drops the line breaks a paste left at a secret's ends, and nothing else", () => {
+    expect(
+      secretRequestAnswerInput(single as never, {
+        type: "save",
+        values: { "": "\r\n pw\n1 \n" },
+      })?.answer,
+    ).toEqual({ type: "save", secret: " pw\n1 " });
+    expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": "\n" } })).toBe(
+      null,
+    );
+  });
+
   it("does not answer a single request with an empty field", () => {
     expect(secretRequestAnswerInput(single as never, { type: "save", values: { "": "" } })).toBe(
       null,
