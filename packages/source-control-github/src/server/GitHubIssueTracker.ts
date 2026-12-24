@@ -52,19 +52,6 @@ const CAPABILITIES: IssueCapabilities = {
   search: true,
 };
 
-const TIMELINE = [
-  "CLOSED_EVENT",
-  "REOPENED_EVENT",
-  "LABELED_EVENT",
-  "UNLABELED_EVENT",
-  "ASSIGNED_EVENT",
-  "UNASSIGNED_EVENT",
-  "RENAMED_TITLE_EVENT",
-  "CROSS_REFERENCED_EVENT",
-] as const;
-/** The events that name linked pull requests. */
-const LINKS_ONLY = ["CROSS_REFERENCED_EVENT"] as const;
-
 /** Issue statuses are a github.com preview; Enterprise Server rejects a query that names them. */
 const asksStatuses = (host: string) => host.toLowerCase() === "github.com";
 
@@ -281,18 +268,36 @@ export const make = Effect.gen(function* () {
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
       const page = input.brief !== true;
-      const variables = { owner, name, number, page, timeline: page ? TIMELINE : LINKS_ONLY };
+      const variables = { owner, name, number, page };
       const legacy = client.IssueDetail(variables).pipe(
         graphql(input.host, "getIssue"),
         Effect.map((result) => ({ result, statusRead: null })),
       );
-      const { result, statusRead } = yield* asksStatuses(input.host)
+      const detailed = asksStatuses(input.host)
         ? client.IssueDetailWithStatus(variables).pipe(
             graphql(input.host, "getIssue"),
             Effect.map((result) => ({ result, statusRead: result.repository })),
             Effect.catchIf(statusesRefused, () => legacy),
           )
         : legacy;
+      const [{ result, statusRead }, mentions] = yield* Effect.all(
+        [
+          detailed,
+          page
+            ? Effect.succeed({})
+            : client.IssueMentions({ owner, name, number }).pipe(
+                graphql(input.host, "getIssue"),
+                Effect.map(({ repository }) => ({
+                  timelineItems: {
+                    nodes: (repository?.issue?.timelineItems.nodes ?? []).filter(
+                      (node) => node?.__typename === "CrossReferencedEvent",
+                    ),
+                  },
+                })),
+              ),
+        ],
+        { concurrency: "unbounded" },
+      );
       const repository = result.repository;
       const raw = repository?.issue;
       if (repository == null || raw == null) return yield* notFound("getIssue");
@@ -387,6 +392,7 @@ export const make = Effect.gen(function* () {
             ...repository,
             issue: {
               ...raw,
+              ...mentions,
               closedByPullRequestsReferences:
                 raw.closedByPullRequestsReferences === null
                   ? null

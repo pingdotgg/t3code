@@ -27,7 +27,9 @@ type Actor = {
 type Label = NonNullable<
   NonNullable<NonNullable<Issues.IssueSearchSearchNodesIssue["labels"]>["nodes"]>[number]
 >;
-type TimelineItem = NonNullable<NonNullable<DetailIssue["timelineItems"]["nodes"]>[number]>;
+type TimelineItem = NonNullable<
+  NonNullable<NonNullable<DetailIssue["timelineItems"]>["nodes"]>[number]
+>;
 type Comments = Omit<DetailIssue["comments"], "totalCount">;
 type Reference = NonNullable<
   NonNullable<NonNullable<DetailIssue["closedByPullRequestsReferences"]>["nodes"]>[number]

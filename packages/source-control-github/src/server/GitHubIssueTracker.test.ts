@@ -899,12 +899,11 @@ body:
         },
       });
 
-      // A brief read asks for no reactions, and only the events that link pull requests.
+      // A brief read asks for no reactions or timeline, and still finds what links to the issue.
       const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
-      yield* api.getIssue({ ...target, brief: true });
-      expect(seen).toContainEqual(
-        expect.objectContaining({ page: false, timeline: ["CROSS_REFERENCED_EVENT"] }),
-      );
+      const brief = yield* api.getIssue({ ...target, brief: true });
+      expect(seen).toContainEqual(expect.objectContaining({ page: false }));
+      expect(brief.events.map((event) => event.detail)).toEqual(["acme/web#50"]);
     }),
   );
 });

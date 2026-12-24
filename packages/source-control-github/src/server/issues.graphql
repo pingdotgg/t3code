@@ -46,6 +46,35 @@ query IssueSearch($q: String!, $cursor: String, $rows: Int!) {
   }
 }
 
+fragment IssueCrossReference on CrossReferencedEvent {
+  id
+  createdAt
+  actor {
+    login
+    avatarUrl
+  }
+  source {
+    __typename
+    ... on PullRequest {
+      number
+      title
+      url
+      state
+      isDraft
+      repository {
+        nameWithOwner
+      }
+    }
+    ... on Issue {
+      number
+      url
+      repository {
+        nameWithOwner
+      }
+    }
+  }
+}
+
 fragment PageReactionGroup on ReactionGroup {
   content
   viewerHasReacted
@@ -70,8 +99,8 @@ fragment PageReactionGroup on ReactionGroup {
   }
 }
 
-# Reactions, the viewer's permissions and the full timeline are about a quarter of a long issue's
-# wait, and only the issue page (`$page`) shows them.
+# Reactions, the viewer's permissions and the timeline are over a third of a long issue's wait, and
+# only the issue page (`$page`) shows them. Any other reader takes its links from `IssueMentions`.
 fragment IssueDetailFields on Issue {
   ...IssueRow
   assignees(first: 100) {
@@ -138,7 +167,19 @@ fragment IssueDetailFields on Issue {
       }
     }
   }
-  timelineItems(last: 100, itemTypes: $timeline) {
+  timelineItems(
+    last: 100
+    itemTypes: [
+      CLOSED_EVENT
+      REOPENED_EVENT
+      LABELED_EVENT
+      UNLABELED_EVENT
+      ASSIGNED_EVENT
+      UNASSIGNED_EVENT
+      RENAMED_TITLE_EVENT
+      CROSS_REFERENCED_EVENT
+    ]
+  ) @include(if: $page) {
     nodes {
       __typename
       ... on ClosedEvent {
@@ -222,45 +263,12 @@ fragment IssueDetailFields on Issue {
         }
         currentTitle
       }
-      ... on CrossReferencedEvent {
-        id
-        createdAt
-        actor {
-          login
-          avatarUrl
-        }
-        source {
-          __typename
-          ... on PullRequest {
-            number
-            title
-            url
-            state
-            isDraft
-            repository {
-              nameWithOwner
-            }
-          }
-          ... on Issue {
-            number
-            url
-            repository {
-              nameWithOwner
-            }
-          }
-        }
-      }
+      ...IssueCrossReference
     }
   }
 }
 
-query IssueDetail(
-  $owner: String!
-  $name: String!
-  $number: Int!
-  $page: Boolean!
-  $timeline: [IssueTimelineItemsItemType!]!
-) {
+query IssueDetail($owner: String!, $name: String!, $number: Int!, $page: Boolean!) {
   viewer {
     login
   }
@@ -268,6 +276,20 @@ query IssueDetail(
     viewerPermission @include(if: $page)
     issue(number: $number) {
       ...IssueDetailFields
+    }
+  }
+}
+
+# Read beside a brief detail: GitHub resolves one document's fields one after another.
+query IssueMentions($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
+        nodes {
+          __typename
+          ...IssueCrossReference
+        }
+      }
     }
   }
 }
@@ -505,13 +527,7 @@ query IssueSearchWithStatus($q: String!, $cursor: String, $rows: Int!) {
 }
 
 # One document so an issue read costs a single query against the viewer's GraphQL allowance.
-query IssueDetailWithStatus(
-  $owner: String!
-  $name: String!
-  $number: Int!
-  $page: Boolean!
-  $timeline: [IssueTimelineItemsItemType!]!
-) {
+query IssueDetailWithStatus($owner: String!, $name: String!, $number: Int!, $page: Boolean!) {
   viewer {
     login
   }
