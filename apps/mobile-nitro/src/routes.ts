@@ -409,6 +409,8 @@ export type SettingsRoutes = {
   };
   ScheduledTaskBranch: undefined;
   ScheduledTaskThread: undefined;
+  /** The signature check of the webhook task being edited. */
+  ScheduledTaskSignature: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };
   About: undefined;
