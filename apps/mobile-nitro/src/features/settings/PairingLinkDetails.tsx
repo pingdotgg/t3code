@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   accessFailureMessage,
@@ -41,7 +42,6 @@ import { useForgetEndedPairingLinks } from "./accessClients.ts";
 import { ActionRow } from "./controls.tsx";
 import { useEnvironmentAccess, usePairingShareOptions } from "./environmentAccess.ts";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { PermissionTable } from "./PermissionTable.tsx";
 
 /**
