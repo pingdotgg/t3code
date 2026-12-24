@@ -30,11 +30,17 @@ class T3KeyboardCommandsModule : Module() {
 /** One of the app's enabled shortcuts; `mod` is Ctrl or Meta. */
 class T3KeyboardShortcut : Record {
   @Field var command: String = ""
+
   @Field var title: String = ""
+
   @Field var key: String = ""
+
   @Field var mod: Boolean = false
+
   @Field var ctrl: Boolean = false
+
   @Field var shift: Boolean = false
+
   @Field var alt: Boolean = false
 }
 
@@ -101,7 +107,8 @@ class T3KeyboardCommandsView(
       return true
     }
     val shortcut = shortcuts.firstOrNull {
-      it.key == key && (it.mod || it.ctrl) == mod && it.shift == event.isShiftPressed && it.alt == event.isAltPressed
+      it.key == key && (it.mod || it.ctrl) == mod && it.shift == event.isShiftPressed &&
+        it.alt == event.isAltPressed
     } ?: return false
     onCommand(mapOf("command" to shortcut.command))
     return true
