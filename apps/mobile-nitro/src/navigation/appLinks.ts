@@ -119,6 +119,8 @@ export type SettingsLinkScreen =
         | "CustomModelCopy"
         | "ProviderSecret"
         | "ProviderVariable"
+        | "UsageSource"
+        | "AddUsageSource"
         | "AddProvider"
         | "AddProviderEnvironments"
         | "AddProviderAgent"

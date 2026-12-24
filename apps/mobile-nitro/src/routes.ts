@@ -371,6 +371,9 @@ export type SettingsRoutes = {
     /** Null adds one. */
     readonly name: string | null;
   };
+  /** One place quotas are read from, by its row's key. */
+  UsageSource: { readonly sourceKey: string };
+  AddUsageSource: undefined;
   /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
   AddProvider: undefined;
   AddProviderEnvironments: undefined;
