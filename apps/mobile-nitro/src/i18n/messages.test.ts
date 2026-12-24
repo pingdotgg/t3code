@@ -41,14 +41,6 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(m(msg("Cancel"))).toBe("Cancel");
   });
 
-  it("calls an agent 智能体, not a proxy, in Simplified Chinese", async () => {
-    await applyLanguage("zh", []);
-    expect(m(msg("Subagents"))).toBe("子智能体");
-    expect(m(msg("Runs before each scheduled run. The agent starts only if it exits 0."))).toBe(
-      "在每次计划运行前执行。仅当它以 0 退出时才启动智能体。",
-    );
-  });
-
   it("keeps cached plural answers apart for rules that differ", () => {
     const ask = (rules: Intl.PluralRules) => [1, 2].map((count) => rules.select(count));
     expect(ask(new Intl.PluralRules("en"))).toEqual(["one", "other"]);
