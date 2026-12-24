@@ -210,6 +210,7 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
+  onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
@@ -1104,21 +1105,23 @@ function EditableFileSurface({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    // Drop comments whose quoted lines moved or changed on disk so later edits keep their quote.
+    // The view can open on cached contents, so restored comments are checked again here.
     const isStale = (entry: FileCommentAnnotationEntry) => {
       if (entry.kind === "draft") return entry.endLine > lineCount;
+      if (!entry.restored) return false;
       const comment = reviewComments.find((candidate) => candidate.id === entry.id);
-      return (
-        !comment ||
-        entry.startLine !== comment.startIndex + 1 ||
-        entry.endLine !== comment.endIndex + 1 ||
-        !fileReviewCommentMatches(comment, contents)
-      );
+      return !comment || !fileReviewCommentMatches(comment, contents);
     };
-    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
+    if (lineAnnotations.length > 0) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
+          const entries = annotation.metadata.entries.flatMap((entry) => {
+            if (isStale(entry)) return [];
+            // Comments written here wait for the next edit: mid-send the composer lacks them.
+            return entry.kind === "comment" && !entry.restored
+              ? [{ ...entry, unverified: true as const }]
+              : [entry];
+          });
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
       );
@@ -1158,25 +1161,51 @@ function EditableFileSurface({
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
     if (!nextLineAnnotations) return;
-    const remapped = remapFileCommentAnnotations(nextLineAnnotations);
-    // The editor hands back the array it was given until an edit moves an annotation.
-    setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
-    for (const annotation of remapped) {
-      for (const entry of annotation.metadata.entries) {
-        if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
-        addReviewComment(
-          composerDraftTarget,
-          buildFileReviewComment({
+    const contentsBeforeEdit = editedContents ?? externalFile.contents;
+    let checkedReload = false;
+    const remapped = remapFileCommentAnnotations(nextLineAnnotations).flatMap(
+      (annotation, annotationIndex) => {
+        const entries = annotation.metadata.entries.flatMap((entry, entryIndex) => {
+          if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) return [entry];
+          const nextComment = buildFileReviewComment({
             id: entry.id,
             filePath: relativePath,
             startLine: entry.startLine,
             endLine: entry.endLine,
             text: entry.text,
             contents: nextContents,
-          }),
-        );
-      }
-    }
+          });
+          if (!entry.unverified) {
+            addReviewComment(composerDraftTarget, nextComment);
+            return [entry];
+          }
+          checkedReload = true;
+          const comment = reviewComments.find((candidate) => candidate.id === entry.id);
+          const before = nextLineAnnotations[annotationIndex]?.metadata.entries[entryIndex];
+          // A quote this edit did not change needs no second look at the file. Otherwise the
+          // reload replaced the quoted lines, unless they still matched before this edit.
+          if (
+            comment &&
+            before &&
+            comment.diff !== nextComment.diff &&
+            !fileReviewCommentMatches(
+              { ...comment, startIndex: before.startLine - 1, endIndex: before.endLine - 1 },
+              contentsBeforeEdit,
+            )
+          ) {
+            return [];
+          }
+          addReviewComment(composerDraftTarget, nextComment);
+          const { unverified: _, ...verified } = entry;
+          return [verified];
+        });
+        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+      },
+    );
+    // The editor hands back the array it was given until an edit moves an annotation.
+    setLineAnnotations((current) =>
+      current === nextLineAnnotations && !checkedReload ? current : remapped,
+    );
   };
 
   const removeAnnotationEntry = (entryId: string) => {
@@ -1583,6 +1612,7 @@ function FilePreviewPanelContent({
   openInShortcutEnabled,
   revealLine,
   revealRequestId,
+  onSettleReveal,
   onOpenFile,
   onNavigateFolder,
   folderTrail,
@@ -2052,10 +2082,14 @@ function FilePreviewPanelContent({
                     : null,
                 );
                 // The local flag resets on remount; settle the stored reveal so the choice sticks.
-                if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
-                  useRightPanelStore
-                    .getState()
-                    .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                if (pressed && requestedPath !== null && attachment === undefined) {
+                  if (onSettleReveal) {
+                    onSettleReveal(requestedPath, revealRequestId);
+                  } else if (!dialog) {
+                    useRightPanelStore
+                      .getState()
+                      .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                  }
                 }
               }}
             >
