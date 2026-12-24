@@ -249,6 +249,7 @@ export interface FakeThread {
   readonly deleted?: true;
   /** Makes the shell report the latest run as still going. */
   readonly running?: true;
+  readonly runningSubagentCount?: number;
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -325,6 +326,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     activeRunId: thread.running ? (latest?.id ?? null) : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
     status: thread.running ? "running" : latest ? "completed" : "idle",
+    ...(thread.runningSubagentCount ? { runningSubagentCount: thread.runningSubagentCount } : {}),
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,

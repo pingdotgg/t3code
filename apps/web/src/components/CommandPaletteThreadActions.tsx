@@ -1,4 +1,3 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import {
@@ -26,8 +25,6 @@ import {
   TimerIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
-import { msg, useMessages } from "gt-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
@@ -37,7 +34,6 @@ import {
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
 import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadActionMenu.logic";
-import { stackedThreadToast, toastManager } from "./ui/toast";
 
 const ICONS: Record<string, LucideIcon> = {
   "list-tree": ListTreeIcon,
@@ -74,60 +70,17 @@ const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> =
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 
-type ThreadMenuItem = ContextMenuItem<ThreadActionMenuId>;
-
-/** The action as the menu offers it now, disabled when a submenu above it is. */
-function findThreadMenuItem(
-  items: ReadonlyArray<ThreadMenuItem>,
-  id: ThreadActionMenuId,
-): ThreadMenuItem | null {
-  for (const item of items) {
-    if (item.id === id) return item;
-    const child = item.children ? findThreadMenuItem(item.children, id) : null;
-    if (child) return item.disabled ? { ...child, disabled: true } : child;
-  }
-  return null;
-}
-
-/**
- * The open thread's menu actions (settle, pin, snooze, archive...) as palette rows, kept as they
- * were when the palette opened on the thread. The list highlights by position, so a run starting
- * or ending would otherwise put another action under the highlight or the pointer.
- */
+/** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const m = useMessages();
   const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
-  const threadKey = input.threadRef && scopedThreadKey(input.threadRef);
-  const loaded = (menu: ReturnType<typeof readMenu>) =>
-    threadKey !== null && menu?.isLoaded ? { threadKey, items: menu.items } : null;
-  const [opened, setOpened] = useState(() => loaded(readMenu()));
-  let items = opened?.threadKey === threadKey ? opened.items : null;
-  if (items === null) {
-    // Only a palette opened before the thread's menu loaded, or kept open across threads.
-    const menu = readMenu();
-    const next = loaded(menu);
-    if (next || opened) setOpened(next);
-    items = menu?.items ?? null;
-  }
-  if (items === null) return [];
-
-  const run = async (held: ThreadMenuItem) => {
-    const menu = readMenu();
-    const live = menu && findThreadMenuItem(menu.items, held.id);
-    if (!menu || !live || live.disabled || live.label !== held.label) {
-      toastManager.add(
-        stackedThreadToast({ type: "error", title: m(msg("Thread action unavailable")) }),
-      );
-      return;
-    }
-    await menu.run(held.id);
-  };
+  const menu = readMenu();
+  if (!menu) return [];
 
   const toPaletteItem = (
-    item: ThreadMenuItem,
+    item: ContextMenuItem<ThreadActionMenuId>,
   ): CommandPaletteActionItem | CommandPaletteSubmenuItem | null => {
     if (SKIPPED.has(item.id)) return null;
     const Icon = item.icon ? ICONS[item.icon] : undefined;
@@ -165,9 +118,9 @@ export function useCommandPaletteThreadActions(input: {
             ),
           }
         : {}),
-      run: () => run(item),
+      run: () => menu.run(item.id),
     };
   };
 
-  return items.flatMap((item) => toPaletteItem(item) ?? []);
+  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
 }

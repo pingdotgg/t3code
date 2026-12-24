@@ -272,6 +272,11 @@ export function CommandPalette(props: {
   const [now] = useState(() => Date.now());
   const [selection, setSelection] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
+  // Actions that need an idle thread stay as they were for this search, so a run that starts or
+  // ends does not put another row under the selection or a tap. They run only while still idle.
+  const threadIdle = activeThread != null && threadRuntimeCanArchive(activeThread.runtime);
+  const [idleForSearch, setIdleForSearch] = useState(activeThread != null ? threadIdle : null);
+  const listsIdleActions = idleForSearch ?? threadIdle;
   const pendingAction = useRef<(() => void) | null>(null);
   const closing = useRef(false);
   const inputRef = useRef<TextInputInstance>(null);
@@ -503,29 +508,34 @@ export function CommandPalette(props: {
         canMoveWorkspace &&
         activeThread != null &&
         threadCanChangeProject(activeThread) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        listsIdleActions
       ) {
         actions.push({
           key: "moveWorkspace",
           kind: "action",
           title: gt`Move to project…`,
           searchTerms: ["move", "project", "workspace", "folder"],
-          run: () =>
-            navigation.navigate("ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
+          run: () => {
+            if (threadIdle) {
+              navigation.navigate("ThreadWorkspace", { ...activeThreadRef, mode: "project" });
+            }
+          },
         });
       }
       if (
         canMoveThreads &&
         activeThread != null &&
         threadCanStartHandoff(activeThread.handoff) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        listsIdleActions
       ) {
         actions.push({
           key: "continueElsewhere",
           kind: "action",
           title: gt`Continue on another machine`,
           searchTerms: ["continue", "move", "hand off", "handoff", "machine", "environment"],
-          run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
+          run: () => {
+            if (threadIdle) navigation.navigate("ThreadHandoff", activeThreadRef);
+          },
         });
       }
     }
@@ -602,6 +612,8 @@ export function CommandPalette(props: {
     canShareWithGuest,
     canMoveThreads,
     canMoveWorkspace,
+    listsIdleActions,
+    threadIdle,
     navigation,
     projects,
     sidebarOrderedProjects,
@@ -807,6 +819,7 @@ export function CommandPalette(props: {
                     onChangeText={(value) => {
                       setQuery(value);
                       setSelection(null);
+                      setIdleForSearch(activeThread != null ? threadIdle : null);
                       // The follow effect stays idle when the top row and its key are unchanged,
                       // so a touch-scrolled list would otherwise keep its old offset.
                       listRef.current?.scrollToOffset({ offset: 0, animated: false });

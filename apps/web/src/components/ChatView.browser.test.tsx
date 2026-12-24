@@ -1068,29 +1068,37 @@ it("opening the right panel keeps the chat on screen", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
-it("a run that starts leaves the command palette's thread actions where they were", async () => {
-  await page.viewport(1400, 900);
-  const thread = threadWithHistory("palette-run", 1);
-  using _idle = installFakeEnvironment([thread]);
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
-  // Listed above "Copy other" only until a run starts.
-  await expect.element(page.getByRole("option", { name: "Mark unread" })).toBeVisible();
-  await userEvent.hover(page.getByRole("option", { name: "Copy other" }));
+it.each([
+  // "Mark unread" is listed above "Copy other" only until a run starts.
+  ["a run starts", {}, { running: true }],
+  // "Show subagents" is above it and turns on with the first subagent.
+  ["the first subagent appears", { running: true }, { running: true, runningSubagentCount: 1 }],
+] as const)(
+  "the command palette keeps the highlighted action when %s",
+  async (_, before, after) => {
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory("palette-run", 1);
+    using _before = installFakeEnvironment([{ ...thread, ...before }]);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+    await userEvent.hover(page.getByRole("option", { name: "Copy other" }));
 
-  using _running = installFakeEnvironment([{ ...thread, running: true }]);
-  const shell = environmentThreadShells.threadShellAtom(scopeThreadRef(ENVIRONMENT_ID, thread.id));
-  await vi.waitFor(() => expect(appAtomRegistry.get(shell)?.runtime?.status).toBe("running"));
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("option", { name: "Thread ID" })).toBeVisible();
-
-  // Archive is refused during a run, also from the row kept from before it.
-  await userEvent.keyboard("{Backspace}");
-  await userEvent.click(page.getByRole("option", { name: "Archive thread" }));
-  await expect.element(page.getByText("Thread action unavailable")).toBeVisible();
-  expect(appAtomRegistry.get(shell)?.archivedAt ?? null).toBeNull();
-});
+    using _after = installFakeEnvironment([{ ...thread, ...after }]);
+    const shell = environmentThreadShells.threadShellAtom(
+      scopeThreadRef(ENVIRONMENT_ID, thread.id),
+    );
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(shell)).toMatchObject(
+        "runningSubagentCount" in after
+          ? { runningSubagentCount: 1 }
+          : { runtime: { status: "running" } },
+      ),
+    );
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option", { name: "Thread ID" })).toBeVisible();
+  },
+);
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };

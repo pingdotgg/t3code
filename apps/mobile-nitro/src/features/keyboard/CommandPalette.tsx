@@ -327,6 +327,11 @@ function OpenCommandPaletteContent() {
       ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
       : NO_THREAD_SHELL,
   );
+  // Actions that need an idle thread stay as they were for this search, so a run that starts or
+  // ends does not put another row under the selection or a tap. They run only while still idle.
+  const threadIdle = activeThread != null && threadRuntimeCanArchive(activeThread.runtime);
+  const [idleForSearch, setIdleForSearch] = useState(activeThread != null ? threadIdle : null);
+  const listsIdleActions = idleForSearch ?? threadIdle;
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
     [presentations],
@@ -588,15 +593,18 @@ function OpenCommandPaletteContent() {
         canMoveWorkspace &&
         activeThread != null &&
         threadCanChangeProject(activeThread) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        listsIdleActions
       ) {
         actions.push({
           key: "moveWorkspace",
           kind: "action",
           title: m(msg("Move to project…")),
           searchTerms: ["move", "project", "workspace", "folder"],
-          run: () =>
-            openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
+          run: () => {
+            if (threadIdle) {
+              openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" });
+            }
+          },
         });
       }
     }
@@ -664,6 +672,8 @@ function OpenCommandPaletteContent() {
     activeThreadRef,
     boringSidebarEnabled,
     canMoveWorkspace,
+    listsIdleActions,
+    threadIdle,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,
@@ -909,6 +919,7 @@ function OpenCommandPaletteContent() {
             onTextChanged={(change) => {
               appAtomRegistry.set(queryAtom, change.text);
               appAtomRegistry.set(selectionAtom, null);
+              setIdleForSearch(activeThread != null ? threadIdle : null);
             }}
             layout={{ flex: 1, height: 34 }}
           />

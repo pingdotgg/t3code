@@ -11,7 +11,9 @@ import {
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
+  type CommandPaletteActionItem,
   type CommandPaletteUiState,
+  holdCommandPaletteActions,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
@@ -414,4 +416,34 @@ describe("command palette search return", () => {
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
   });
+});
+
+it("held actions keep their selectable order when rows appear, go, or turn on or off", () => {
+  const row = (value: string, disabled = false): CommandPaletteActionItem => ({
+    kind: "action",
+    value,
+    searchTerms: [],
+    title: value,
+    icon: null,
+    ...(disabled ? { disabled } : {}),
+    run: async () => {},
+  });
+  const held = [row("subagents", true), row("unread"), row("copy"), row("archive")];
+  const unchanged = held.map((item) => ({ ...item }));
+  expect(holdCommandPaletteActions(held, unchanged)).toBe(unchanged);
+
+  const live = [row("subagents"), row("copy"), row("archive", true), row("new")];
+  expect(
+    holdCommandPaletteActions(held, live).map((item) => [
+      item.value,
+      item.disabled ?? false,
+      item.unavailable ?? false,
+    ]),
+  ).toEqual([
+    ["subagents", true, false],
+    ["unread", false, true],
+    ["copy", false, false],
+    ["archive", false, true],
+  ]);
+  expect(holdCommandPaletteActions(null, live)).toBe(live);
 });

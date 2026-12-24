@@ -106,7 +106,7 @@ import {
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
-import { useStore } from "zustand";
+import { createStore, useStore } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -225,6 +225,7 @@ import {
   enumerateCommandPaletteItems,
   newThreadNoProjectIndex,
   findHighlightedCommandPaletteItem,
+  holdCommandPaletteActions,
   type CommandPaletteActionItem,
   type CommandPaletteOpenIntent,
   type CommandPaletteProject,
@@ -535,6 +536,13 @@ function OpenCommandPaletteDialog(props: {
   const [highlight] = useState(createPaletteHighlight);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
+  // Read while rendering but never subscribed to: taking a hold changes no row.
+  const [actionHold] = useState(() =>
+    createStore(() => ({
+      threadKey: null as string | null,
+      items: null as ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem> | null,
+    })),
+  );
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
@@ -1222,6 +1230,7 @@ function OpenCommandPaletteDialog(props: {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     dispatchSearch({ type: "push", view });
+    actionHold.setState({ items: null });
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
   });
@@ -1240,6 +1249,7 @@ function OpenCommandPaletteDialog(props: {
       setAddProjectEnvironmentId(newProjectFlow.sourcesEnvironmentId);
     }
     dispatchSearch({ type: "back" });
+    actionHold.setState({ items: null });
     setHighlightedItemValue(null);
   });
 
@@ -2223,7 +2233,19 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  // A new search reads the actions again; moving the highlight keeps the ones it moves over.
+  const holdActions = (replace: boolean) => {
+    const hold = actionHold.getState();
+    if (replace || hold.items === null || hold.threadKey !== activeThreadKey) {
+      actionHold.setState({ threadKey: activeThreadKey, items: actionItems });
+    }
+  };
+  const actionsHeld = actionHold.getState();
+  const rootActionItems = holdCommandPaletteActions(
+    actionsHeld.threadKey === activeThreadKey ? actionsHeld.items : null,
+    actionItems,
+  );
+  const rootGroups = buildRootGroups({ actionItems: rootActionItems, recentThreadItems }, messages);
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2266,7 +2288,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(rootActionItems, deferredQuery),
             },
           }
         : {}),
@@ -3398,6 +3420,7 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       highlightClearedRef.current = false;
       highlightItem(firstItemValue);
+      holdActions(false);
       markSearchInteracted();
       scrollCommandPaletteRowIntoView(
         resultListRef.current,
@@ -3423,7 +3446,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
-    if (item.disabled) {
+    if (item.disabled || item.unavailable) {
       return;
     }
 
@@ -3746,6 +3769,7 @@ function OpenCommandPaletteDialog(props: {
         highlightClearedRef.current = false;
         highlightItem(typeof value === "string" ? value : null);
         if (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") {
+          holdActions(false);
           markSearchInteracted();
         }
         const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
@@ -3757,7 +3781,10 @@ function OpenCommandPaletteDialog(props: {
           );
         }
       }}
-      onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event.target)}
+      onValueChange={(nextQuery, { event }) => {
+        holdActions(true);
+        handleQueryChange(nextQuery, event.target);
+      }}
       pendingSelectionRef={remountSelectionRef}
       escapeLabel={isSubmenu ? gt`Back` : undefined}
       showBackHint={isSubmenu}
@@ -3807,6 +3834,7 @@ function OpenCommandPaletteDialog(props: {
             if (!highlightClearedRef.current) return;
             highlightClearedRef.current = false;
             highlightItem(value);
+            holdActions(false);
             markSearchInteracted();
           }}
           {...(addProjectCloneFlow?.step === "repository"

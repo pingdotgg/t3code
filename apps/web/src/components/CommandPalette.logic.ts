@@ -242,6 +242,8 @@ export interface CommandPaletteItem {
   readonly matchHint?: SearchMatchHint;
   readonly icon: ReactNode;
   readonly disabled?: boolean;
+  /** Keeps its place among the selectable rows, unlike `disabled`, but cannot run. */
+  readonly unavailable?: boolean;
   readonly titleLeadingContent?: ReactNode;
   readonly titleTrailingContent?: ReactNode;
   readonly shortcutCommand?: KeybindingCommand;
@@ -365,6 +367,32 @@ export function buildCommandPaletteRows(groups: ReadonlyArray<CommandPaletteGrou
     }
   }
   return { rows, itemValues, rowIndexByItemIndex };
+}
+
+/**
+ * The root actions in the selectable order they had in `held`. The list highlights by position
+ * and skips disabled rows, so a row that appears, goes, or turns on or off would otherwise move
+ * every action after it. One that has gone or turned off keeps its place and cannot run.
+ */
+export function holdCommandPaletteActions<
+  T extends CommandPaletteActionItem | CommandPaletteSubmenuItem,
+>(held: ReadonlyArray<T> | null, live: ReadonlyArray<T>): ReadonlyArray<T> {
+  if (
+    held === null ||
+    (held.length === live.length &&
+      held.every(
+        (item, index) =>
+          item.value === live[index]?.value && !item.disabled === !live[index]?.disabled,
+      ))
+  ) {
+    return live;
+  }
+  const liveByValue = new Map(live.map((item) => [item.value, item]));
+  return held.map((item) => {
+    if (item.disabled) return item;
+    const now = liveByValue.get(item.value);
+    return now && !now.disabled ? now : { ...item, unavailable: true };
+  });
 }
 
 export function findHighlightedCommandPaletteItem(
