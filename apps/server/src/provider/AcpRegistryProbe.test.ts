@@ -391,6 +391,7 @@ describe("ACP Registry probe", () => {
       const textGeneration = yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: localMockSettings,
+        resolveAttachmentPath: () => null,
         environment: {
           ...process.env,
           T3_ACP_SESSION_LIFECYCLE: "1",
@@ -410,6 +411,7 @@ describe("ACP Registry probe", () => {
       const brokenTextGeneration = yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: decodeSettings({ source: "local", commandPath: "/nonexistent/acp-mock-agent" }),
+        resolveAttachmentPath: () => null,
         environment: process.env,
       });
       const failure = yield* brokenTextGeneration
@@ -437,12 +439,82 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
+  it.live.each([{ audio: true }, { audio: false }])(
+    "sends a voice message to a title agent that advertises audio ($audio)",
+    ({ audio }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-audio-" });
+        const requestLogPath = NodePath.join(directory, "requests.ndjson");
+        // 16 kHz mono PCM16 with 16,000 silent samples.
+        const wav = Buffer.alloc(32_044);
+        wav.write("RIFF", 0, "latin1");
+        wav.writeUInt32LE(32_036, 4);
+        wav.write("WAVEfmt ", 8, "latin1");
+        wav.writeUInt32LE(16, 16);
+        wav.writeUInt16LE(1, 20);
+        wav.writeUInt16LE(1, 22);
+        wav.writeUInt32LE(16_000, 24);
+        wav.writeUInt32LE(32_000, 28);
+        wav.writeUInt16LE(2, 32);
+        wav.writeUInt16LE(16, 34);
+        wav.write("data", 36, "latin1");
+        wav.writeUInt32LE(32_000, 40);
+        const recordingPath = NodePath.join(directory, "recording.wav");
+        yield* fs.writeFile(recordingPath, wav);
+        const textGeneration = yield* makeAcpRegistryTextGeneration({
+          instanceId,
+          settings: localMockSettings,
+          resolveAttachmentPath: (attachment) =>
+            attachment.type === "file" ? recordingPath : null,
+          environment: {
+            ...process.env,
+            T3_ACP_SESSION_LIFECYCLE: "1",
+            T3_ACP_V2_MANAGEMENT: "1",
+            T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+            T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Fix duplicate invoice emails"}',
+            ...(audio ? { T3_ACP_PROMPT_AUDIO: "1" } : {}),
+          },
+        });
+        yield* textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "",
+          modelSelection: { instanceId, model: "default" },
+          attachments: [
+            {
+              type: "file",
+              id: "thread-1-00000000-0000-4000-8000-000000000001",
+              name: "recording-1734300000000.wav",
+              mimeType: "audio/wav",
+              sizeBytes: wav.length,
+            },
+            {
+              type: "image",
+              id: "thread-1-00000000-0000-4000-8000-000000000002",
+              name: "screenshot.png",
+              mimeType: "image/png",
+              sizeBytes: 4_018,
+            },
+          ],
+        });
+        const prompt = (yield* fs.readFileString(requestLogPath))
+          .split("\n")
+          .filter((line) => line.length > 0)
+          .map((line) => JSON.parse(line))
+          .find((request) => request.method === "session/prompt");
+        expect(prompt.params.prompt.slice(1)).toEqual(
+          audio ? [{ type: "audio", data: wav.toString("base64"), mimeType: "audio/wav" }] : [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
   it.live("times only the agent's answer, not its startup, against a response timeout", () =>
     Effect.gen(function* () {
       const generateBranchName = (env: Record<string, string>) =>
         makeAcpRegistryTextGeneration({
           instanceId,
           settings: localMockSettings,
+          resolveAttachmentPath: () => null,
           environment: {
             ...process.env,
             T3_ACP_SESSION_LIFECYCLE: "1",
