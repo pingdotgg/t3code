@@ -327,6 +327,8 @@ interface ThreadState {
     }
   >;
   readonly stoppedChildren: Set<string>;
+  /** Stops what a stopped turn left behind; the next turn waits for it. */
+  stopping?: Fiber.Fiber<void> | undefined;
   readonly strandedSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
@@ -5238,6 +5240,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       awaitingStart: boolean,
     ) {
+      if (state.stopping !== undefined) yield* Fiber.await(state.stopping);
       const startedAt = yield* DateTime.now;
       const nativeTurnId = `${state.sessionId}:attempt:${turnInput.attemptId}`;
       const providerTurn: OrchestrationV2ProviderTurn = {
@@ -6122,9 +6125,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.interruptConfirmed = true;
           }
           // The turn could still start a background command after the first pass.
-          if (interruptInput.requestRuntimeRestart === true) {
-            yield* waitUntil(() => state.active !== turn).pipe(
+          if (
+            interruptInput.requestRuntimeRestart === true &&
+            state.stopping === undefined &&
+            (state.active === undefined || state.active === turn)
+          ) {
+            state.stopping = yield* waitUntil(() => state.active !== turn).pipe(
               Effect.andThen(stopBackground(state)),
+              Effect.ensuring(Effect.sync(() => (state.stopping = undefined))),
               Effect.forkIn(sessionScope),
             );
           }
