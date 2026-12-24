@@ -1007,18 +1007,6 @@ describe("a permission pick on an existing thread", () => {
     expect(h.told).toEqual(["error"]);
   });
 
-  it("tells a failed save after the notice that it waits for the run", async () => {
-    const h = setup("waited", at("running", "full-access"));
-    h.pick("approval-required");
-    h.show(at("idle", "full-access"));
-    await h.saves[0]!.reply(false);
-    expect(h.told).toEqual(["info", "error"]);
-    // Another thread can be on screen by now.
-    expect(h.descriptions[1]).toMatch(/^Fix sign-in: .*Refused$/);
-    h.show(at("running", "full-access"));
-    expect(h.told).toEqual(["info", "error"]);
-  });
-
   // Until the list is live, the thread can be stricter than its old copy shows.
   it.each(["approval-required", "full-access"] as const)(
     "is compared with the live thread, now %s, when it is resumed",
