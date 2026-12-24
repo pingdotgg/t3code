@@ -1712,6 +1712,68 @@ it.effect("routes Azure reads and writes through the requested organization's ch
   }),
 );
 
+it.effect("opens and merges the listed pull request when a project tracks same-named repos", () =>
+  Effect.gen(function* () {
+    const azure = SourceControlProviderKind.make("azure-devops");
+    const identities = new Map(
+      ["org-a", "org-b"].map((organization) => [
+        `/ws/${organization}`,
+        project({
+          id: organization,
+          title: organization,
+          workspaceRoot: `/ws/${organization}`,
+          repository: `${organization}/project/_git/web`,
+          provider: azure,
+          host: "dev.azure.com",
+        }).repositoryIdentity!,
+      ]),
+    );
+    const merged: string[] = [];
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "workspace", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "a", path: "/ws/org-a", discovered: true },
+            { name: "b", path: "/ws/org-b", discovered: true },
+          ],
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(azure, {
+          ...keyedByCanonicalKey,
+          listChangeRequests: ({ cwd }) =>
+            Effect.succeed({
+              items: [{ ...changeRequest(7, "2026-07-02T00:00:00Z"), title: cwd }],
+              truncated: false,
+              continues: false,
+            }),
+          getChangeRequestSummary: ({ cwd }) =>
+            Effect.succeed({ ...changeRequest(7, "2026-07-02T00:00:00Z"), title: cwd }),
+          getChangeRequest: ({ cwd }) =>
+            Effect.succeed({ ...hostedChangeRequest("Body"), title: cwd }),
+          runAction: ({ cwd }) => Effect.sync(() => void merged.push(cwd)),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities.get(cwd) ?? null),
+    });
+    const { entries } = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(entries.map((entry) => entry.title).toSorted(), [
+      "/ws/org-a",
+      "/ws/org-b",
+    ]);
+    for (const { projectId, host, repository, number, title } of entries) {
+      const ref = { projectId, host, repository, number };
+      const summary = yield* service.summary(ref, { recoverTransientFailure: false });
+      assert.strictEqual(summary?.title, title);
+      const detail = yield* service.detail(ref);
+      assert.deepStrictEqual([detail.title, detail.repository], [title, repository]);
+      yield* service.runAction({ ...ref, action: "merge" });
+      assert.strictEqual(merged.at(-1), title);
+    }
+  }),
+);
+
 it.effect("retries a replacement list read that joins a canceled lookup", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
