@@ -1865,6 +1865,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const repository = { nameWithOwner: "acme/web" };
       const tied = rows(20, 1, () => ({ repository }));
       const older = rows(100, 21, () => ({ updatedAt: "2026-07-01T00:00:00Z", repository }));
+      let offsetOf = (cursor: string) => Number(atob(cursor).slice("cursor:".length));
       mockedExecute.mockImplementation((call) => {
         const variables = call.kind === "graphql" ? (call.variables ?? {}) : {};
         const q = String(variables["q"] ?? "");
@@ -1872,7 +1873,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const matching = [...tied, ...older].filter(
           (row) => bound === undefined || String(row["updatedAt"]) <= bound,
         );
-        const start = variables["after"] == null ? 0 : Number(variables["after"]);
+        const start = variables["after"] == null ? 0 : offsetOf(String(variables["after"]));
         const end = start + Number(variables["first"]);
         const hasNextPage = end < matching.length;
         return Effect.succeed(
@@ -1880,7 +1881,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             encodeJson({
               data: {
                 search: {
-                  pageInfo: { hasNextPage, endCursor: hasNextPage ? String(end) : null },
+                  pageInfo: { hasNextPage, endCursor: hasNextPage ? btoa(`cursor:${end}`) : null },
                   nodes: matching.slice(start, end),
                 },
               },
@@ -1993,6 +1994,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect([...shortNumbers, ...rest.items.map((item) => item.number)]).toEqual(
         Array.from({ length: 110 }, (_, index) => index + 11),
       );
+
+      // A large brief page is read in slices, and read whole once they do not meet end to end.
+      const briefPage = cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 100,
+        brief: true,
+      });
+      const firstHundred = Array.from({ length: 100 }, (_, index) => index + 1);
+      for (const requests of [4, 5]) {
+        mockedExecute.mockClear();
+        const page = yield* briefPage;
+        expect(mockedExecute).toHaveBeenCalledTimes(requests);
+        expect(page.truncated).toBe(true);
+        expect(page.items.map((item) => item.number)).toEqual(firstHundred);
+        offsetOf = () => 3;
+      }
     }),
   );
 
