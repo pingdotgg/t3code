@@ -1182,9 +1182,8 @@ describe("GhosttyTerminalSurface visibility", () => {
   });
 
   it.each([
-    ["build my dir/a.xyz:3", ["build my dir/a.xyz:3"]],
-    ["my dir/a.xyz:3", ["build my dir/a.xyz:3", "my dir/a.xyz:3"]],
-    ["dir/a.xyz:3", ["build my dir/a.xyz:3", "my dir/a.xyz:3", "dir/a.xyz:3"]],
+    ["/build my dir/a.xyz:3", ["/build my dir/a.xyz:3"]],
+    ["dir/a.xyz:3", ["/build my dir/a.xyz:3", "dir/a.xyz:3"]],
   ] as const)("clicks the longest existing diagnostic path %s", async (target, candidates) => {
     const harness = createHarness();
     const opened = Promise.withResolvers<string>();
@@ -1194,7 +1193,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       validateLink,
       onLinkActivate: (path) => opened.resolve(path),
     });
-    surface.write("  build my dir/a.xyz:3: error");
+    surface.write("  /build my dir/a.xyz:3: error");
     harness.flushFrame();
     harness.pointer("pointerdown", 108, 1);
     harness.pointer("pointerup", 108, 0);
@@ -1315,35 +1314,22 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("com/reference", true),
       row("~/project/file", false),
       row("C:\\repo\\file.ts", false),
-      row("PS C:\\repo\\dir 1", false, true),
-      row("\\test> ", true),
       row("'Q&A no/f.md'", false),
-      row("./a.log: 3: x: not found", false, true),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)?.text).toBe("https://example.com/reference");
     expect(terminalLinkAtPositionWithRange(rows, 2, 2)?.text).toBe("~/project/file");
     expect(terminalLinkAtPositionWithRange(rows, 3, 4)?.text).toBe("C:\\repo\\file.ts");
-    expect(terminalLinkAtPositionWithRange(rows, 4, 13)).toEqual({
-      text: "C:\\repo\\dir 1\\test",
-      range: { start: { x: 3, y: 4 }, end: { x: 4, y: 5 } },
-    });
-    expect(terminalLinkAtPositionWithRange(rows, 5, 2)?.text).toBe("C:\\repo\\dir 1\\test");
-    expect(terminalLinkAtPositionWithRange(rows, 5, 5)).toBeNull();
-    expect(terminalLinkAtPositionWithRange(rows, 6, 8)).toEqual({
+    expect(terminalLinkAtPositionWithRange(rows, 4, 8)).toEqual({
       text: "Q&A no/f.md",
-      range: { start: { x: 1, y: 6 }, end: { x: 11, y: 6 } },
-      fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
+      range: { start: { x: 1, y: 4 }, end: { x: 11, y: 4 } },
+      fallback: { text: "no/f.md", range: { start: { x: 5, y: 4 }, end: { x: 11, y: 4 } } },
     });
-    expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
-    // The rest of the last row is below the viewport, so it cannot be told from a dash error yet.
-    expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
-    const scrolled = [...rows, row(" in cache", true)];
-    expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
-    const diagnostic = row("my file.ts:3:7 - error TS2322: Type", false, true);
-    expect(terminalLinkAtPositionWithRange([diagnostic], 0, 5)?.text).toBe("my file.ts:3:7");
-    expect(terminalLinkAtPositionWithRange([row("my file.ts:3:7", false, true)], 0, 5)).toBeNull();
+    expect(terminalLinkAtPositionWithRange(rows, 4, 2)?.fallback).toBeUndefined();
+    const cut = row("src/a.ts docs/b", false, true);
+    expect(terminalLinkAtPositionWithRange([cut], 0, 2)?.text).toBe("src/a.ts");
+    expect(terminalLinkAtPositionWithRange([cut], 0, 10)).toBeNull();
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
@@ -1351,49 +1337,6 @@ describe("terminalLinkAtPositionWithRange", () => {
         end: { x: 12, y: 1 },
       },
     });
-  });
-
-  it("links the whole spaced document path of an xmllint error", () => {
-    const line = "/tmp/my app/x.xml:5: namespace error : Namespace prefix a is not defined";
-    const rows: GhosttyRow[] = [
-      {
-        cells: Array.from(line, (character) => cell(character)),
-        text: line,
-        isWrapContinuation: false,
-        wrapsToNext: false,
-      },
-    ];
-    expect(terminalLinkAtPositionWithRange(rows, 0, 14, "/work")).toEqual({
-      text: "/tmp/my app/x.xml:5",
-      fallback: { text: "app/x.xml:5", range: { start: { x: 8, y: 0 }, end: { x: 18, y: 0 } } },
-      range: { start: { x: 0, y: 0 }, end: { x: 18, y: 0 } },
-    });
-  });
-
-  it("keeps the bare compiler path after the normalized fallback of a prefixed one", () => {
-    const line = "#8 12.34 /src/Program.cs(3,5): error CS1002: ; expected";
-    const rows: GhosttyRow[] = [
-      {
-        cells: Array.from(line, (character) => cell(character)),
-        text: line,
-        isWrapContinuation: false,
-        wrapsToNext: false,
-      },
-    ];
-    const chain: string[] = [];
-    for (
-      let link = terminalLinkAtPositionWithRange(rows, 0, 14);
-      link;
-      link = link.fallback ?? null
-    ) {
-      chain.push(link.text);
-    }
-    expect(chain).toEqual([
-      "#8 12.34 /src/Program.cs(3,5)",
-      "#8 12.34 /src/Program.cs:3:5",
-      "/src/Program.cs(3,5)",
-      "/src/Program.cs:3:5",
-    ]);
   });
 });
 

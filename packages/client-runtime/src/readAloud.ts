@@ -1,15 +1,15 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   SPEECH_SYNTHESIS_MAX_TEXT,
   speechSpeedAppliedByProvider,
-  type EnvironmentId,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisLevel,
   type SpeechSynthesisTimings,
   type SpeechSynthesisWord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import type * as Effect from "effect/Effect";
-import type { HttpClient } from "effect/http";
+import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,
@@ -371,6 +371,8 @@ function spokenWordStart(speech: ReadAloudSpeech, from: number, resumeAt?: numbe
 export interface ReadAloudHost {
   /** The host's `windowsDrivePaths` capability; on `false` a `C:\x` in prose is read as written. */
   readonly windowsDrivePaths?: boolean | undefined;
+  /** Origins whose thread routes the reply shows as the thread's title, not as an address. */
+  readonly appOrigins?: ReadonlyArray<string> | undefined;
 }
 
 /** Whether a reading is idle, making speech, playing, paused, or failed, and for which message. */
@@ -472,6 +474,7 @@ export function createReadAloudController(
     readonly markdown: string;
     readonly settings: ReadAloudSettings;
     readonly words: ReadAloudWords;
+    readonly speech: ReadAloudSpeech;
   } | null = null;
   // Counts starts and user stops, so a start still waiting for its words knows it was superseded.
   let requests = 0;
@@ -515,6 +518,7 @@ export function createReadAloudController(
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
       windowsDrivePaths: host.windowsDrivePaths,
+      appOrigins: host.appOrigins,
     };
     if (request !== requests) return;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
@@ -530,7 +534,7 @@ export function createReadAloudController(
     const startPaused = resumeAt !== undefined && paused;
     release();
     if (settings.provider === "off") return;
-    reading = { id, markdown, settings, words };
+    reading = { id, markdown, settings, words, speech };
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
     // Platform engines cannot start partway into their audio, so they start at the word.
     const leadIn =
@@ -694,12 +698,7 @@ export function createReadAloudController(
      */
     seek(id: string, from: number) {
       if (!reading || !isReading(id)) return null;
-      const speech = readAloudSpeech(
-        reading.markdown,
-        reading.settings.skipCodeBlocks,
-        reading.words,
-      );
-      const at = spokenWordStart(speech, from);
+      const at = spokenWordStart(reading.speech, from);
       if (at === undefined) return null;
       if (at >= chunkFrom && at < chunkEnd && playback?.seek?.(at - chunkStart))
         return Promise.resolve();
@@ -714,12 +713,7 @@ export function createReadAloudController(
         playback.setSpeed(speed);
         return Promise.resolve();
       }
-      const speech = readAloudSpeech(
-        current.markdown,
-        current.settings.skipCodeBlocks,
-        current.words,
-      );
-      const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
+      const from = current.speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
         : start(

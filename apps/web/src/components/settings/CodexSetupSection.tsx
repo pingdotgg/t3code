@@ -2,20 +2,21 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AuthProvidersManageScope } from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ChatGptHandoffInput,
+  ChatGptTransferredProfile,
+} from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  ChatGptHandoffInput,
-  ChatGptTransferredProfile,
-  EnvironmentId,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+import { isProviderInstallActive } from "@t3tools/client-runtime/provider-install";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
@@ -242,10 +243,7 @@ function ManagedCodexSetup({
     auth?.phase === "starting" ||
     auth?.phase === "waiting" ||
     auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
+  const installActive = isProviderInstallActive(installation);
   const authActive = startingAutomatically || authInProgress || (pending && !installActive);
   const unavailable =
     readOnly || !enabled || pending || authQuery.error !== null || installQuery.error !== null;
@@ -855,6 +853,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={gt`Codex binary path`}
+              dir="ltr"
               value={executablePath}
               title={executablePath}
               placeholder={installation.error ? gt`Could not read runtime path` : gt`Not installed`}
@@ -870,6 +869,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={gt`Codex home path`}
+              dir="ltr"
               value={provider?.runtimePaths?.homePath ?? ""}
               title={provider?.runtimePaths?.homePath}
               placeholder={gt({ context: "path cannot be read" })`Unavailable`}
@@ -889,6 +889,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={gt`Codex shadow home path`}
+              dir="ltr"
               value={provider?.runtimePaths?.shadowHomePath ?? ""}
               title={provider?.runtimePaths?.shadowHomePath ?? undefined}
               placeholder={

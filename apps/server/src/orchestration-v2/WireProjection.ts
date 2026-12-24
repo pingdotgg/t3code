@@ -1,20 +1,18 @@
-import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
-import type {
-  CheckpointId,
-  MessageId,
-  NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
-  OrchestrationV2TurnItem,
-  OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts";
+import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
+import {
+  isIntermediateCheckpointBaseline,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2TurnItemStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
@@ -485,7 +483,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       return projected;
     }
     case "command_execution": {
-      const { output, ...projected } = item;
+      const { output, savedOutputPath: _savedOutputPath, ...projected } = item;
       // A successful search can print "ENOENT" or "exit code 2", so output text
       // decides only when the provider reported no exit code.
       const failed = commandIndicatesFailure(item);
@@ -494,8 +492,13 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ...(failed ? { outputIndicatesFailure: true } : {}),
         // A count-mode search prints a lone "0" when nothing matches. Keep that
         // bounded evidence so clients can still tell it apart from a failure;
-        // any other non-blank output, including diagnostics, stays omitted.
-        ...(output?.trim() === "0" ? { output } : output?.trim() ? { outputOmitted: true } : {}),
+        // any other non-blank output, including diagnostics, stays omitted, and
+        // so does output the provider replaced with a preview.
+        ...(output?.trim() === "0" && item.savedOutputPath === undefined
+          ? { output }
+          : output?.trim() || item.savedOutputPath !== undefined
+            ? { outputOmitted: true }
+            : {}),
       };
     }
     case "file_change": {
@@ -518,7 +521,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ...projected,
         input: summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
-        ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
+        ...(hasDynamicValue(rawOutput) || item.outputExpired ? { outputOmitted: true } : {}),
       };
     }
     default:
@@ -632,6 +635,10 @@ function boundMcpAppResult(result: unknown): unknown {
   return { ...rest, content: bounded };
 }
 
+/** A detail request for one of these gets no item, which clients show as no longer available. */
+export const isToolOutputExpired = (item: OrchestrationV2TurnItem): boolean =>
+  item.type === "dynamic_tool" && item.outputExpired === true;
+
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification":
@@ -693,7 +700,7 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery, ...projected } = handoff;
+  const { history: _history, bodyOmitted: _bodyOmitted, delivery, ...projected } = handoff;
   // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
   return {
     ...projected,
