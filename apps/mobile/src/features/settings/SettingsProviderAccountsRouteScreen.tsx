@@ -20,6 +20,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { AddProviderSheet } from "./AddProviderSheet";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection";
 import { UpdateAllProviders } from "./UpdateAllProviders";
+import { UsageSourcesSection } from "./UsageSourcesSection";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useProviderAccounts } from "./providers";
 import { pushSettingsPage } from "./settings-navigation";
@@ -103,6 +104,11 @@ export function SettingsProviderAccountsRouteScreen() {
             </EnvironmentMatrix>
           </>
         )}
+        <UsageSourcesSection
+          environments={environments}
+          online={online}
+          hidden={online.length === 0 || projectSelected}
+        />
         {projectSelected ? null : <ProvidersAdvancedSection online={online} />}
       </ScreenScrollView>
       {adding ? (
