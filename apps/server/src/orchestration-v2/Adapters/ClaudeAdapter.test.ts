@@ -5488,10 +5488,12 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         (e) => e.turnItem.type === "approval_request",
       );
       assert.deepInclude(card.turnItem, { runId: null, prompt: "Refresh now?" });
+      assert.isTrue(yield* h.runtime.hasPendingBackgroundWork!);
       yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
       assert.deepEqual(yield* Fiber.join(asked), { action: "accept", content: {} });
       yield* Deferred.succeed(finishCall, undefined);
       yield* Fiber.join(call);
+      assert.isFalse(yield* h.runtime.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
