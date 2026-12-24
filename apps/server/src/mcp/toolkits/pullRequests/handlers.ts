@@ -98,9 +98,12 @@ import {
   snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
+import { shortenStatusComment } from "./shortenStatusComment.ts";
 
 const ReadCursor = Schema.Union([
   Schema.Struct({ diff: TrimmedNonEmptyString }),
+  Schema.Struct({ checks: Schema.Literal("all") }),
+  Schema.Struct({ fullComment: TrimmedNonEmptyString }),
   Schema.Struct({
     artifacts: PositiveInt,
     artifact: Schema.optional(PullRequestArtifactSelector),
@@ -154,6 +157,30 @@ const THREAD_COMMENT_PAGES = 4;
 /** Diff pages searched for review comment lines; a PR past this is too big to review by line. */
 const REVIEW_DIFF_PAGES = 10;
 
+function readComment(comment: PullRequestActivity["comments"][number], full: boolean) {
+  // Only a bot's comment on the PR itself is a status report. Its reviews and threads hold findings.
+  const body =
+    full || comment.kind !== "issue-comment" || comment.author?.isBot !== true
+      ? comment.body
+      : shortenStatusComment(comment.body);
+  return {
+    id: comment.id,
+    kind: comment.kind,
+    author: comment.author?.login ?? null,
+    body,
+    ...(body === comment.body
+      ? {}
+      : { fullTextCursor: readCursors.encode({ fullComment: comment.id }) }),
+    createdAt: comment.createdAt,
+    ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
+    path: comment.path,
+    reviewState: comment.reviewState,
+    ...(comment.approvalConfirmed === undefined
+      ? {}
+      : { approvalConfirmed: comment.approvalConfirmed }),
+  };
+}
+
 function conversationPage(
   activity: PullRequestActivity,
   start: { readonly threads: number | null; readonly comments: number | null },
@@ -162,7 +189,7 @@ function conversationPage(
   // Offsets index the unfiltered lists, whose order resolving a thread does not change.
   const { reviewThreads, comments } = activity;
   const pageThreads: Array<PullRequestReviewThread> = [];
-  const pageComments: Array<PullRequestActivity["comments"][number]> = [];
+  const pageComments: Array<ReturnType<typeof readComment>> = [];
   let size = 0;
   let thread = start.threads === null ? null : Math.min(start.threads, reviewThreads.length);
   let comment = start.comments === null ? null : Math.min(start.comments, comments.length);
@@ -185,8 +212,11 @@ function conversationPage(
   }
   const threadsDone = thread === null || thread === reviewThreads.length;
   if (threadsDone) {
-    while (comment !== null && comment < comments.length && fits(comments[comment])) {
-      pageComments.push(comments[comment++]!);
+    while (comment !== null && comment < comments.length) {
+      const next = readComment(comments[comment]!, false);
+      if (!fits(next)) break;
+      pageComments.push(next);
+      comment += 1;
     }
   }
   const done = threadsDone && (comment === null || comment === comments.length);
@@ -196,6 +226,11 @@ function conversationPage(
     next: done ? null : { threads: thread, comments: comment, includeResolved },
   };
 }
+
+/** The check runs an agent may have to act on or wait for; `checks` counts the others. */
+const isOpenCheck = (check: PullRequestCheck) =>
+  check.placeholder === true ||
+  (check.status !== "success" && check.status !== "skipped" && check.status !== "neutral");
 
 function checksSummary(checks: ReadonlyArray<PullRequestCheck>) {
   let passed = 0;
@@ -935,23 +970,37 @@ const make = Effect.gen(function* () {
         : undefined;
     const wantsThreads = wants("threads");
     const wantsComments = wants("comments");
+    const fullComment =
+      cursor !== undefined && "fullComment" in cursor ? cursor.fullComment : undefined;
     const page =
-      wantsThreads || wantsComments
-        ? Option.some(
-            conversationPage(
-              activity,
-              cursor !== undefined && "threads" in cursor
-                ? cursor
-                : { threads: wantsThreads ? 0 : null, comments: wantsComments ? 0 : null },
-              includeResolved,
-            ),
-          )
-        : Option.none();
+      fullComment !== undefined
+        ? Option.some({
+            threads: [],
+            comments: activity.comments
+              .filter((comment) => comment.id === fullComment)
+              .map((comment) => readComment(comment, true)),
+            next: null,
+          })
+        : wantsThreads || wantsComments
+          ? Option.some(
+              conversationPage(
+                activity,
+                cursor !== undefined && "threads" in cursor
+                  ? cursor
+                  : { threads: wantsThreads ? 0 : null, comments: wantsComments ? 0 : null },
+                includeResolved,
+              ),
+            )
+          : Option.none();
     const threadRests = Option.isSome(page)
       ? yield* Effect.forEach(page.value.threads, (thread) => restOfThread(ref, thread), {
           concurrency: 4,
         })
       : [];
+    const checkRuns =
+      cursor !== undefined && "checks" in cursor
+        ? detail.checks
+        : detail.checks.filter(isOpenCheck);
     const result: Omit<ReadPullRequestResult, "host" | "repository" | "number" | "url"> = {
       title: detail.title,
       state: detail.state,
@@ -968,7 +1017,16 @@ const make = Effect.gen(function* () {
       unresolvedThreads: activity.reviewThreads.filter((thread) => !thread.isResolved).length,
       ...(activity.reviewThreadsTruncated === true ? { unresolvedThreadsTruncated: true } : {}),
       ...(wants("body") ? { body: detail.body } : {}),
-      ...(wants("checks") ? { checkRuns: detail.checks } : {}),
+      ...(wants("checks")
+        ? {
+            checkRuns: checkRuns.map(({ description, ...check }) =>
+              description === null ? check : { ...check, description },
+            ),
+            ...(checkRuns.length === detail.checks.length
+              ? {}
+              : { passedAndSkippedRunsCursor: readCursors.encode({ checks: "all" }) }),
+          }
+        : {}),
       ...(artifacts === undefined ? {} : { artifacts }),
       ...(Option.isSome(page)
         ? {
@@ -1000,19 +1058,7 @@ const make = Effect.gen(function* () {
                       : {
                           currentApprovers: activity.currentApprovers.map((actor) => actor.login),
                         }),
-                    comments: page.value.comments.map((comment) => ({
-                      id: comment.id,
-                      kind: comment.kind,
-                      author: comment.author?.login ?? null,
-                      body: comment.body,
-                      createdAt: comment.createdAt,
-                      ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
-                      path: comment.path,
-                      reviewState: comment.reviewState,
-                      ...(comment.approvalConfirmed === undefined
-                        ? {}
-                        : { approvalConfirmed: comment.approvalConfirmed }),
-                    })),
+                    comments: page.value.comments,
                   }
                 : {}),
               truncated:
@@ -1345,10 +1391,14 @@ const make = Effect.gen(function* () {
               ? ["diff"]
               : "artifacts" in cursor
                 ? ["artifacts"]
-                : [
-                    ...(cursor.threads === null ? [] : (["threads"] as const)),
-                    ...(cursor.comments === null ? [] : (["comments"] as const)),
-                  ];
+                : "checks" in cursor
+                  ? ["checks"]
+                  : "fullComment" in cursor
+                    ? ["comments"]
+                    : [
+                        ...(cursor.threads === null ? [] : (["threads"] as const)),
+                        ...(cursor.comments === null ? [] : (["comments"] as const)),
+                      ];
         const includeResolved =
           cursor !== undefined && "includeResolved" in cursor
             ? cursor.includeResolved
@@ -1376,6 +1426,7 @@ const make = Effect.gen(function* () {
             involvement: input.involvement ?? "all",
             limit: input.limit ?? 30,
             cutToLimit: true,
+            brief: true,
             ...(input.query === undefined ? {} : { query: input.query }),
             ...(input.cursor === undefined
               ? {}
@@ -1539,8 +1590,10 @@ const make = Effect.gen(function* () {
         const target = yield* resolveTarget({ url: created.url }, project);
         yield* linkToThread(thread, target);
         // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
+        // A PR just opened into the default branch has nothing below it to stack on.
         const stacked =
-          input.stack === false
+          input.stack === false ||
+          (created.status === "created" && created.intoDefaultBranch === true)
             ? null
             : yield* pullRequests
                 .linkStack({
