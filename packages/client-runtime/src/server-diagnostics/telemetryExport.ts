@@ -70,13 +70,18 @@ export interface TelemetryEndpointCheck {
   readonly result: OtlpEndpointCheckResult | null;
 }
 
-export const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
+export const isHttpUrl = (url: string) => /^https?:\/\/[^\s/?#]/i.test(url);
 
 export function telemetryEndpointStatus(
   url: string,
   check: TelemetryEndpointCheck | undefined,
   resolve: M = mSource,
-): { readonly label: string; readonly tone: "neutral" | "pending" | "connected" | "failed" } {
+): {
+  readonly label: string;
+  /** Without what only the details need, for a narrow row. */
+  readonly short?: string;
+  readonly tone: "neutral" | "pending" | "connected" | "failed";
+} {
   if (url === "") {
     return { label: resolve(msg({ context: "export disabled" })`Off`), tone: "neutral" };
   }
@@ -87,11 +92,13 @@ export function telemetryEndpointStatus(
     case "Accepted":
       return {
         label: resolve(msg`Connected · ${{ ms: Math.round(result.latencyMs) }} ms`),
+        short: resolve(msg("Connected")),
         tone: "connected",
       };
     case "Rejected":
       return {
         label: resolve(msg`Rejected · HTTP ${{ status: result.status }}`),
+        short: resolve(msg({ context: "a receiver refused the data" })`Rejected`),
         tone: "failed",
       };
     case "Unreachable":
@@ -210,7 +217,7 @@ export function telemetryStatusRows(
       const differs = settings.observability[signal.key] !== runningUrl;
       return {
         label,
-        text,
+        text: canCheck && status.short !== undefined ? status.short : text,
         failed: status.tone === "failed",
         override,
         detail: detailLines([

@@ -10427,6 +10427,7 @@
   "af08214326726066": "Off",
   "c27287920a7628e6": ["Connected · ", ["ms"], " ms"],
   "a93110dedc086b1c": ["Rejected · HTTP ", ["status"]],
+  "2258d5142b86d4a0": "Rejected",
   "1471c1a627424816": "Timed out",
   "ae8232a856c7a755": "OpenTelemetry export",
   "56658a30ce5e5c0a": "Choose one environment to configure its telemetry exports.",

@@ -11607,6 +11607,7 @@
   "af08214326726066": "Wył.",
   "c27287920a7628e6": ["Połączono · ", ["ms"], " ms"],
   "a93110dedc086b1c": ["Odrzucono · HTTP ", ["status"]],
+  "2258d5142b86d4a0": "Odrzucono",
   "1471c1a627424816": "Przekroczono limit czasu",
   "ae8232a856c7a755": "Eksport OpenTelemetry",
   "56658a30ce5e5c0a": "Wybierz jedno środowisko, aby skonfigurować jego eksporty telemetrii.",

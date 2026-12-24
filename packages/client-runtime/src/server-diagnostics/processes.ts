@@ -20,9 +20,10 @@ export function formatProcessName({
   readonly name?: string;
 }): string {
   if (name?.trim()) return name;
-  const firstToken = command.trim().split(/\s+/)[0];
-  if (!firstToken) return command;
-  const normalized = firstToken.replace(/^['"]|['"]$/g, "");
+  // A quoted path can hold spaces.
+  const [, , quoted, bare] = /^(?:(['"])(.+?)\1|(\S+))/.exec(command.trim()) ?? [];
+  const normalized = (quoted ?? bare)?.replace(/^['"]|['"]$/g, "");
+  if (!normalized) return command;
   return normalized.split(/[\\/]/).filter(Boolean).at(-1) ?? normalized;
 }
 

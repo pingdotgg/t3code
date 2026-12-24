@@ -11205,6 +11205,7 @@
   "af08214326726066": "Aus",
   "c27287920a7628e6": ["Verbunden · ", ["ms"], " ms"],
   "a93110dedc086b1c": ["Abgelehnt · HTTP ", ["status"]],
+  "2258d5142b86d4a0": "Abgelehnt",
   "1471c1a627424816": "Zeitüberschreitung",
   "ae8232a856c7a755": "OpenTelemetry-Export",
   "56658a30ce5e5c0a": "Wähle eine Umgebung, um ihre Telemetrie-Exporte zu konfigurieren.",

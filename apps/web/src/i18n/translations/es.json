@@ -10957,6 +10957,7 @@
   "af08214326726066": "Desactivado",
   "c27287920a7628e6": ["Conectado · ", ["ms"], " ms"],
   "a93110dedc086b1c": ["Rechazado · HTTP ", ["status"]],
+  "2258d5142b86d4a0": "Rechazado",
   "1471c1a627424816": "Tiempo de espera agotado",
   "ae8232a856c7a755": "Exportación de OpenTelemetry",
   "56658a30ce5e5c0a": "Elige un entorno para configurar sus exportaciones de telemetría.",

@@ -1,18 +1,22 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import { type SettingsTarget, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import {
@@ -25,6 +29,27 @@ import {
 const targetKey = (target: ScopedMobileSettingsTarget<SettingsTarget>) =>
   `${target.environment.environmentId}:${target.projectId ?? ""}`;
 
+const writableEnvironmentsAtom = Atom.family((key: string) =>
+  Atom.make(
+    (get): ReadonlySet<EnvironmentId> =>
+      new Set(
+        (JSON.parse(key) as EnvironmentId[]).filter((environmentId) =>
+          sessionHasScope(
+            get(environmentSession.sessionStateAtom(environmentId)),
+            AuthSettingsWriteScope,
+          ),
+        ),
+      ),
+  ).pipe(Atom.withLabel(`nitro:settings-writable:${key}`)),
+);
+
+interface PendingWrite {
+  readonly write: number;
+  readonly patch: ServerSettingsPatch;
+  /** The settings held when the environment confirmed the write, which can be before its update. */
+  readonly confirmedOver?: ServerSettings | undefined;
+}
+
 /**
  * Server settings of everything the Settings filter selects. A write goes to every target and
  * shows at once; `write` resolves false, after saying why, when an environment didn't save it.
@@ -33,9 +58,10 @@ export function useScopedServerSettings() {
   const m = useMessages();
   const { selectedTargets, projectGroups, selectedProjectKey, scopeConfigPending } =
     useSettingsScopeFilter();
-  const [unsaved, setUnsaved] = useState<
-    ReadonlyMap<string, { readonly write: number; readonly patch: ServerSettingsPatch }>
-  >(new Map());
+  const writable = useAtomValue(
+    writableEnvironmentsAtom(JSON.stringify(selectedTargets.map((target) => target.environmentId))),
+  );
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<string, PendingWrite>>(new Map());
   const writes = useRef(0);
   const projectSelected = selectedProjectKey !== null;
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -45,8 +71,9 @@ export function useScopedServerSettings() {
   );
   const targets = saved.map((target) => {
     const pending = unsaved.get(targetKey(target));
-    return pending
-      ? { ...target, settings: { ...target.settings, ...pending.patch } as ServerSettings }
+    return (pending && pending.confirmedOver === undefined) ||
+      pending?.confirmedOver === target.environment.serverConfig.settings
+      ? { ...target, settings: { ...target.settings, ...pending?.patch } as ServerSettings }
       : target;
   });
 
@@ -55,15 +82,17 @@ export function useScopedServerSettings() {
     (projectSelected &&
     !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
       ? m(msg("Environment-wide setting. Select All projects to change it."))
-      : targets.every(({ environment }) =>
-            readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope),
-          )
+      : targets.every(({ environment }) => writable.has(environment.environmentId))
         ? undefined
         : m(msg("This connection can’t change these settings.")));
 
   const write = async (
     change: (settings: ServerSettings) => ServerSettingsPatch | null,
   ): Promise<boolean> => {
+    if (targets.length === 0) {
+      alert(m(msg("Could not save settings")), m(msg("This environment is not connected.")));
+      return false;
+    }
     const changes = targets.flatMap((target) => {
       const patch = change(target.settings);
       return patch ? [{ target, patch }] : [];
@@ -102,7 +131,22 @@ export function useScopedServerSettings() {
           return [`${label}: ${reason}`];
         }),
     );
-    setUnsaved((current) => new Map([...current].filter(([, pending]) => pending.write !== id)));
+    const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+    setUnsaved((current) => {
+      const next = new Map(current);
+      for (const { target } of changes) {
+        const key = targetKey(target);
+        const pending = next.get(key);
+        if (pending?.write !== id) continue;
+        const confirmedOver =
+          failures.flat().length === 0
+            ? presentations.get(target.environment.environmentId)?.serverConfig?.settings
+            : undefined;
+        if (confirmedOver === undefined) next.delete(key);
+        else next.set(key, { ...pending, confirmedOver });
+      }
+      return next;
+    });
     const failed = failures.flat();
     if (failed.length > 0) alert(m(msg("Could not save settings")), failed.join("\n\n"));
     return failed.length === 0;
@@ -112,6 +156,8 @@ export function useScopedServerSettings() {
     targets,
     projectLabel: projectSelected ? (project?.label ?? m(msg("Unavailable project"))) : null,
     pending: scopeConfigPending,
+    /** The environments this client may change. */
+    writable,
     lockedReason,
     write,
   };

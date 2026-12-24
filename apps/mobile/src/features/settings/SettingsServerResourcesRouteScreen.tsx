@@ -100,6 +100,11 @@ export function SettingsServerResourcesRouteScreen({ route }: StaticScreenProps<
     error: problem,
   });
 
+  const retryRow =
+    needsRetry && canRetry ? (
+      <ListActionRow label={gt`Retry monitor`} loading={retrying} onPress={() => void retry()} />
+    ) : null;
+
   return (
     <DiagnosticsPage
       title={title}
@@ -114,7 +119,8 @@ export function SettingsServerResourcesRouteScreen({ route }: StaticScreenProps<
       ) : null}
       {problem === null ? null : (
         <SettingsSection>
-          <ProblemRow title={gt`Could not read resources`} reason={problem} />
+          <ProblemRow title={gt`Failed`} reason={problem} />
+          {snapshot === null ? retryRow : null}
         </SettingsSection>
       )}
       {reading === undefined || reading.denied !== null ? null : (
@@ -176,14 +182,7 @@ export function SettingsServerResourcesRouteScreen({ route }: StaticScreenProps<
       {history === null ? null : <DiagnosticsListSection section={historySection(history, text)} />}
       {sections.slice(2).map((section) => (
         <DiagnosticsListSection key={section.key} section={section}>
-          {section.key === "monitor" && needsRetry && canRetry ? (
-            <ListActionRow
-              icon="arrow.clockwise"
-              label={gt`Retry monitor`}
-              loading={retrying}
-              onPress={() => void retry()}
-            />
-          ) : null}
+          {section.key === "monitor" ? retryRow : null}
         </DiagnosticsListSection>
       ))}
     </DiagnosticsPage>

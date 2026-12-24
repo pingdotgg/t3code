@@ -103,6 +103,17 @@ export function ServerResourcesScreen() {
   });
   const show = m(msg({ context: "which measurement a chart shows" })`Show`);
 
+  const retryRow =
+    needsRetry && canRetry ? (
+      <ActionRow
+        key="retry"
+        title={m(msg("Retry monitor"))}
+        busy={retrying}
+        spinner
+        onPress={() => void retry()}
+      />
+    ) : null;
+
   return (
     <DiagnosticsPage
       title={title}
@@ -117,7 +128,8 @@ export function ServerResourcesScreen() {
       ) : null}
       {problem === null ? null : (
         <GroupedSection key="problem">
-          <ProblemRow title={m(msg("Could not read resources"))} reason={problem} />
+          <ProblemRow title={m(msg("Failed"))} reason={problem} />
+          {snapshot === null ? retryRow : null}
         </GroupedSection>
       )}
       {allowed ? (
@@ -205,16 +217,7 @@ export function ServerResourcesScreen() {
       )}
       {sections.slice(2).map((section) => (
         <DiagnosticsListSection key={section.key} section={section}>
-          {section.key === "monitor" && needsRetry && canRetry ? (
-            <ActionRow
-              key="retry"
-              icon="arrow.clockwise"
-              title={m(msg("Retry monitor"))}
-              busy={retrying}
-              spinner
-              onPress={() => void retry()}
-            />
-          ) : null}
+          {section.key === "monitor" ? retryRow : null}
         </DiagnosticsListSection>
       ))}
     </DiagnosticsPage>

@@ -12,7 +12,6 @@ import {
   type TelemetryExportMember,
   telemetryStatusRows,
 } from "@t3tools/client-runtime/server-diagnostics";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { Keyboard } from "react-native";
@@ -23,13 +22,11 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { DiagnosticsListRow, DiagnosticsNote } from "./components/DiagnosticsPage";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useScopedServerSettings } from "./useScopedServerSettings";
 
 /** Where the selected environments send their traces, metrics and logs. */
@@ -39,9 +36,7 @@ export function SettingsTelemetryExportRouteScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const { targets, pending, lockedReason, write } = useScopedServerSettings();
+  const { targets, pending, writable, lockedReason, write } = useScopedServerSettings();
   const checkEndpoint = useAtomCommand(serverEnvironment.checkOtlpEndpoint, {
     reportFailure: false,
   });
@@ -135,7 +130,7 @@ export function SettingsTelemetryExportRouteScreen() {
       menus={[environmentMenu]}
       guardBack={changed || saving}
       confirm={
-        locked === undefined && changed
+        locked === undefined && changed && members.length > 0
           ? { label: gt`Save`, loading: saving, onPress: () => void save() }
           : undefined
       }
@@ -194,7 +189,6 @@ export function SettingsTelemetryExportRouteScreen() {
               {checkable === "" ? null : (
                 <ListActionRow
                   key="test"
-                  icon="arrow.clockwise"
                   label={gt`Test endpoints`}
                   loading={testing}
                   disabled={saving || telemetryChecksToRun(members, draft).length === 0}
