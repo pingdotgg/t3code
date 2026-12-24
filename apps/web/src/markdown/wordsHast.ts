@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
   GITHUB_ALERT_MARKER,
@@ -952,16 +953,16 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let parts: ElementContent[] = [];
   let offset = 0;
   const paths = walk.options.localFileLinks === false ? [] : absoluteFilePathMatches(value);
-  for (const { index, path } of paths) {
+  for (const { index, path, href, isDrivePath } of paths) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
-    // A path in prose holds no escapes: `%20` in it is part of the file's name.
-    const href = path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
-      isWindowsDrivePath(path)
-        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
-        : link(href, path),
+      link(
+        isWindowsDrivePath(path) ? driveFileUrl(href) : href,
+        path,
+        isDrivePath ? { dataBareDrivePath: "" } : {},
+      ),
     );
     offset = index + path.length;
   }
@@ -1594,7 +1595,7 @@ interface InsightSource {
  */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
-  const code: Array<readonly [number, number]> = [];
+  const code: Array<MarkdownRange> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
@@ -1604,6 +1605,8 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     }
   };
   findCode(parse(text, options));
+  // Footnotes are the last elements, wherever the message defines them.
+  code.sort((a, b) => a[0] - b[0]);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -1616,12 +1619,13 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     let original = 0;
     let rewritten = 0;
     let opened = 0;
+    const isCode = ascendingRangeLookup(code);
     let indent: string | undefined;
     const source = lines
       .map((line, lineIndex) => {
         const value = line.replace(/[\r\n]+$/u, "");
         const ending = line.slice(value.length);
-        const inCode = code.some(([start, end]) => original >= start && original < end);
+        const inCode = isCode(original);
         let output = line;
         if (indent === undefined) {
           const opening = inCode
