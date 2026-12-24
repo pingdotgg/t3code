@@ -376,10 +376,14 @@ export type SettingsRoutes = {
   ServerSettings: { readonly page: ServerSettingsPage };
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };
+  /** One forge for every environment the Settings filter selects. */
+  SourceControlHost: { readonly kind: SourceControlProviderKind };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;
   };
+  /** One tracker for every environment the Settings filter selects. */
+  IssueTrackerOverview: { readonly tracker: string; readonly name: string };
   IssueTracker: {
     readonly environmentId: EnvironmentId;
     readonly tracker: string;
