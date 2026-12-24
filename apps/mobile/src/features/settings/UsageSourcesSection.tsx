@@ -38,6 +38,8 @@ import { updateUsageSources } from "./usageSources";
 export function UsageSourcesSection(props: {
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
   readonly online: ReadonlyArray<ProvidersEnvironment>;
+  /** Hides the list. An open sheet stays, with what was typed in it. */
+  readonly hidden: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -47,36 +49,42 @@ export function UsageSourcesSection(props: {
   const [adding, setAdding] = useState(false);
   return (
     <>
-      <EnvironmentMatrix
-        title={gt`Usage providers`}
-        rows={rows}
-        environments={online}
-        renderIcon={() => (
-          <View className="size-[22px] items-center justify-center">
-            <SymbolView
-              name="chart.bar.xaxis"
-              size={18}
-              tintColorClassName="accent-icon-muted"
-              type="monochrome"
+      {props.hidden ? null : (
+        <EnvironmentMatrix
+          title={gt`Usage providers`}
+          rows={rows}
+          environments={online}
+          renderIcon={() => (
+            <View className="size-[22px] items-center justify-center">
+              <SymbolView
+                name="chart.bar.xaxis"
+                size={18}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </View>
+          )}
+          note={({ kind }) => ({ tone: "muted", text: usageSourceKindLabel(kind, m) })}
+          onOpen={({ key }) =>
+            pushSettingsPage(navigation, "SettingsUsageSource", { sourceKey: key })
+          }
+        >
+          {rows.length > 0 ? null : (
+            <Text textRole="body" className="px-4 py-3 text-foreground-muted">
+              {online.some(({ config }) => config === null)
+                ? gt`Loading…`
+                : gt`No usage sources configured.`}
+            </Text>
+          )}
+          {online.some((environment) => usageSourceLock(environment) === null) ? (
+            <ListActionRow
+              icon="plus"
+              label={gt`Add usage source`}
+              onPress={() => setAdding(true)}
             />
-          </View>
-        )}
-        note={({ kind }) => ({ tone: "muted", text: usageSourceKindLabel(kind, m) })}
-        onOpen={({ key }) =>
-          pushSettingsPage(navigation, "SettingsUsageSource", { sourceKey: key })
-        }
-      >
-        {rows.length > 0 ? null : (
-          <Text textRole="body" className="px-4 py-3 text-foreground-muted">
-            {online.some(({ config }) => config === null)
-              ? gt`Loading…`
-              : gt`No usage sources configured.`}
-          </Text>
-        )}
-        {online.some((environment) => usageSourceLock(environment) === null) ? (
-          <ListActionRow icon="plus" label={gt`Add usage source`} onPress={() => setAdding(true)} />
-        ) : null}
-      </EnvironmentMatrix>
+          ) : null}
+        </EnvironmentMatrix>
+      )}
       {adding ? (
         <AddUsageSourceSheet environments={environments} onClose={() => setAdding(false)} />
       ) : null}
@@ -126,6 +134,7 @@ function AddUsageSourceSheet(props: {
       (environmentId) =>
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.usageLimitSources,
       updateUsageSources,
+      form.choice.attempt?.draft,
     );
     setForm((current) => ({
       ...current,
