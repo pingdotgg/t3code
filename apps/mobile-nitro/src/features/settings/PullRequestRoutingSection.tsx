@@ -31,9 +31,7 @@ export function PullRequestRoutingSection() {
       <GroupedSection
         title={m(msg("Pull request routing"))}
         footer={m(
-          msg(
-            "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
-          ),
+          msg("Only turn on environments you trust: they share PRs and source control access."),
         )}
       >
         {[...catalog.entries.values()].map((entry) => {

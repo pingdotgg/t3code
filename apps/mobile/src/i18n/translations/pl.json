@@ -6438,7 +6438,6 @@
   "e91d7f236678f00d": ["Routing pull requestów ", ["environment"]],
   "db1e3734340dd332": "Nie udało się zapisać uprawnienia routingu pull requestów",
   "f7b7925a1f069786": "Spróbuj ponownie przed opuszczeniem tego ekranu.",
-  "126e9cbfa92cec84": "Wybieraj środowiska, którym ufasz, aby udostępniać dane PR i korzystać z dostępu do kontroli wersji drugiej strony. Włącz oba środowiska. Dotyczy to tylko tego klienta.",
   "98ea6718b81be04d": ["Uprawnienia dla ", ["environment"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre akcje mogą już być niedostępne. Sparuj ponownie nowym łączem z potrzebnymi Ci uprawnieniami.",
   "c3aeaa45820bf6e8": "Rozumiem",
@@ -8666,5 +8665,6 @@
     ["days", "plural", { "few": ["Wygasa za ", ["days"], " dni. Powiąż ponownie, aby odnowić."], "many": ["Wygasa za ", ["days"], " dni. Powiąż ponownie, aby odnowić."], "one": ["Wygasa za ", ["days"], " dzień. Powiąż ponownie, aby odnowić."], "other": ["Wygasa za ", ["days"], " dni. Powiąż ponownie, aby odnowić."] }]
   ],
   "250ca362b79e9b25": "Utwórz link parowania na tej maszynie w Ustawienia → Udostępnianie i dostęp, a potem wklej tu jego kod.",
-  "cd16c8239db25fae": ["Utwórz link parowania na ", ["label"], " w Ustawienia → Udostępnianie i dostęp, a potem wklej tu jego kod."]
+  "cd16c8239db25fae": ["Utwórz link parowania na ", ["label"], " w Ustawienia → Udostępnianie i dostęp, a potem wklej tu jego kod."],
+  "45d4f0d764bf8e6b": "Włączaj tylko zaufane środowiska: współdzielą PR-y i dostęp do repozytoriów."
 }

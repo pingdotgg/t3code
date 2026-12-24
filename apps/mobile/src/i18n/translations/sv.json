@@ -5778,7 +5778,6 @@
   "e91d7f236678f00d": ["Routning av pull requests för ", ["environment"]],
   "db1e3734340dd332": "Kunde inte spara behörigheten för routning av pull requests",
   "f7b7925a1f069786": "Försök igen innan du lämnar den här skärmen.",
-  "126e9cbfa92cec84": "Välj miljöer du litar på för att dela PR-data och använda varandras åtkomst till versionshantering. Aktivera båda miljöerna. Gäller bara den här klienten.",
   "98ea6718b81be04d": ["Behörigheterna har ändrats för ", ["environment"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",
   "c3aeaa45820bf6e8": "Uppfattat",
@@ -7812,5 +7811,6 @@
   "ee59134e76452b6e": "Redan länkad. Om du länkar igen förnyas länken med den åtkomst du väljer.",
   "8814083b2c0276ea": [["days", "plural", { "one": ["Går ut om ", ["days"], " dag. Länka den igen för att förnya."], "other": ["Går ut om ", ["days"], " dagar. Länka den igen för att förnya."] }]],
   "250ca362b79e9b25": "Skapa en parkopplingslänk på den datorn i Inställningar → Delning och åtkomst och klistra in koden här.",
-  "cd16c8239db25fae": ["Skapa en parkopplingslänk på ", ["label"], " i Inställningar → Delning och åtkomst och klistra in koden här."]
+  "cd16c8239db25fae": ["Skapa en parkopplingslänk på ", ["label"], " i Inställningar → Delning och åtkomst och klistra in koden här."],
+  "45d4f0d764bf8e6b": "Slå bara på miljöer du litar på: de delar PR:er och åtkomst till versionshantering."
 }

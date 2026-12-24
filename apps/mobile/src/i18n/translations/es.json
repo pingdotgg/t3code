@@ -6008,7 +6008,6 @@
   "e91d7f236678f00d": ["Enrutamiento de pull requests de ", ["environment"]],
   "db1e3734340dd332": "No se pudo guardar el permiso de enrutamiento de pull requests",
   "f7b7925a1f069786": "Vuelve a intentarlo antes de salir de esta pantalla.",
-  "126e9cbfa92cec84": "Elige los entornos en los que confías para compartir datos de PR y usar el acceso al control de versiones de los demás. Activa ambos entornos. Solo se aplica a este cliente.",
   "98ea6718b81be04d": ["Los permisos de ", ["environment"], " han cambiado"],
   "84e3d9146dd3e79f": "Esta conexión aún usa los permisos anteriores, así que puede que algunas acciones ya no estén disponibles. Vuelve a emparejar con un enlace nuevo que tenga los permisos que necesitas.",
   "c3aeaa45820bf6e8": "Entendido",
@@ -8052,5 +8051,6 @@
   "ee59134e76452b6e": "Ya está vinculado. Volver a vincularlo lo renueva con el acceso que elijas.",
   "8814083b2c0276ea": [["days", "plural", { "one": ["Caduca en ", ["days"], " día. Vuelve a vincularlo para renovarlo."], "other": ["Caduca en ", ["days"], " días. Vuelve a vincularlo para renovarlo."] }]],
   "250ca362b79e9b25": "Crea un enlace de emparejamiento en esa máquina en Ajustes → Compartir y acceso y pega aquí su código.",
-  "cd16c8239db25fae": ["Crea un enlace de emparejamiento en ", ["label"], " en Ajustes → Compartir y acceso y pega aquí su código."]
+  "cd16c8239db25fae": ["Crea un enlace de emparejamiento en ", ["label"], " en Ajustes → Compartir y acceso y pega aquí su código."],
+  "45d4f0d764bf8e6b": "Activa solo entornos de confianza: comparten PR y acceso al control de código."
 }

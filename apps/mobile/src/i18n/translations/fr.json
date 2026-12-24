@@ -6036,7 +6036,6 @@
   "e91d7f236678f00d": ["Routage des pull requests de ", ["environment"]],
   "db1e3734340dd332": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "f7b7925a1f069786": "Réessayez avant de quitter cet écran.",
-  "126e9cbfa92cec84": "Choisissez les environnements auxquels vous faites confiance pour partager les données des PR et utiliser l’accès à la gestion de versions des uns et des autres. Activez les deux environnements. Ne s’applique qu’à ce client.",
   "98ea6718b81be04d": ["Les autorisations ont changé pour ", ["environment"]],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",
   "c3aeaa45820bf6e8": "Compris",
@@ -8072,5 +8071,6 @@
   "ee59134e76452b6e": "Déjà associé. L’associer à nouveau le renouvelle avec l’accès choisi.",
   "8814083b2c0276ea": [["days", "plural", { "one": ["Expire dans ", ["days"], " jour. Associez-la à nouveau pour la renouveler."], "other": ["Expire dans ", ["days"], " jours. Associez-la à nouveau pour la renouveler."] }]],
   "250ca362b79e9b25": "Créez un lien d’appairage sur cette machine dans Réglages → Partage et accès, puis collez son code ici.",
-  "cd16c8239db25fae": ["Créez un lien d’appairage sur ", ["label"], " dans Réglages → Partage et accès, puis collez son code ici."]
+  "cd16c8239db25fae": ["Créez un lien d’appairage sur ", ["label"], " dans Réglages → Partage et accès, puis collez son code ici."],
+  "45d4f0d764bf8e6b": "N’activez que des environnements fiables : ils partagent PR et accès Git."
 }
