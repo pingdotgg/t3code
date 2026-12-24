@@ -3922,6 +3922,8 @@
   "50f167ba2a9765f4": "Przekazanie kontekstu",
   "5ba1a795e4ccbb92": "Nie udało się przenieść wątku.",
   "f3ea92a83471df49": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
+  "378f789d43adaa4f": "Utwórz nowy worktree",
+  "2101195b1ea3a9eb": "Bez nowego drzewa roboczego obie kopie muszą być czyste i wskazywać ten sam commit.",
   "1c0a01f61338cfd9": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "0470729a34dd357e": [
     "Zajmuje ",

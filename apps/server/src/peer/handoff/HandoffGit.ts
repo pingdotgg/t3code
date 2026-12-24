@@ -179,11 +179,13 @@ export class HandoffGit extends Context.Service<
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Applies a package in `repoRoot`: a new worktree at `worktreePath` on its
-     * branch, with the working tree as it was. Nothing is left behind on failure.
+     * branch, with the working tree as it was. reuseCheckout only accepts a matching,
+     * clean project checkout and leaves it untouched. Nothing is left behind on failure.
      */
     readonly apply: (input: {
       readonly repoRoot: string;
       readonly worktreePath: string;
+      readonly reuseCheckout?: boolean;
       readonly handoffId: string;
       readonly bundlePath: string;
       readonly branch: string | null;
@@ -2026,6 +2028,42 @@ const make = Effect.gen(function* () {
           step: "fetch",
           detail: "The staged changes were not made on the commit they were sent with.",
         });
+      }
+      if (input.reuseCheckout === true) {
+        const head = yield* out(repoRoot, ["rev-parse", "HEAD"]);
+        const tree = yield* out(repoRoot, ["rev-parse", "HEAD^{tree}"]);
+        const snapshotTree = yield* out(repoRoot, ["rev-parse", `${input.snapshot}^{tree}`]);
+        const indexTree =
+          stagedCommit === null
+            ? tree
+            : yield* out(repoRoot, ["rev-parse", `${stagedCommit}^{tree}`]);
+        const status = yield* out(repoRoot, [
+          "status",
+          "--porcelain",
+          "--untracked-files=all",
+          "--ignore-submodules=none",
+        ]);
+        if (
+          head !== input.tip ||
+          tree !== snapshotTree ||
+          tree !== indexTree ||
+          status !== "" ||
+          extras.length > 0
+        ) {
+          return yield* new HandoffGitStepError({
+            step: "checkout",
+            detail:
+              "The destination checkout does not match the moved code. Select Create a new worktree when moving the thread, or synchronize the checkouts first.",
+          });
+        }
+        const currentBranch = yield* git(repoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+          allowNonZeroExit: true,
+        });
+        yield* rollback;
+        return {
+          branch: currentBranch.exitCode === 0 ? currentBranch.stdout.trim() : null,
+          undo: Effect.void,
+        };
       }
       if (extras.length > 0) {
         const parents = yield* out(repoRoot, ["rev-list", "--parents", "-n", "1", fetchedBranches]);

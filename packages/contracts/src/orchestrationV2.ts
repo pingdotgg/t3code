@@ -198,6 +198,7 @@ const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
 export const OrchestrationV2ThreadHandoff = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("pending"),
+    createWorktree: Schema.optionalKey(Schema.Boolean),
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,
@@ -208,6 +209,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
+    createWorktree: Schema.optionalKey(Schema.Boolean),
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,

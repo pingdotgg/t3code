@@ -48,6 +48,7 @@ export function ThreadHandoffSheet() {
       ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
+  const [createWorktree, setCreateWorktree] = useState(false);
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +67,7 @@ export function ThreadHandoffSheet() {
         environmentId,
         input: {
           threadId,
+          createWorktree,
           environmentId: target,
           ...(projectId === undefined ? {} : { projectId }),
         },
@@ -107,6 +109,16 @@ export function ThreadHandoffSheet() {
             "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
           ),
         )}
+      </Text>
+      <Button
+        label={m(msg("Create a new worktree"))}
+        icon={createWorktree ? "checkmark.circle.fill" : "circle"}
+        tone="secondary"
+        onPress={() => setCreateWorktree(!createWorktree)}
+        disabled={starting !== null}
+      />
+      <Text fontSize={13} lineHeight={18} color={theme.secondary}>
+        {m(msg("Without a new worktree, both checkouts must be clean and at the same commit."))}
       </Text>
       {outboxWaiting ? (
         <Text fontSize={14} color={theme.danger}>

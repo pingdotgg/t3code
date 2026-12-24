@@ -3816,6 +3816,8 @@
   "50f167ba2a9765f4": "Transfert de contexte",
   "5ba1a795e4ccbb92": "Impossible de déplacer le fil.",
   "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
+  "378f789d43adaa4f": "Créer un nouveau worktree",
+  "2101195b1ea3a9eb": "Sans nouveau worktree, les deux copies de travail doivent être propres et sur le même commit.",
   "1c0a01f61338cfd9": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
   "0470729a34dd357e": [
     "Utilise ",

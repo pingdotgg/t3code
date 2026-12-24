@@ -3737,6 +3737,8 @@
   "50f167ba2a9765f4": "Context handoff",
   "5ba1a795e4ccbb92": "Could not move the thread.",
   "f3ea92a83471df49": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
+  "378f789d43adaa4f": "Create a new worktree",
+  "2101195b1ea3a9eb": "Without a new worktree, both checkouts must be clean and at the same commit.",
   "1c0a01f61338cfd9": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "0470729a34dd357e": [
     "Using ",

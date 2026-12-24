@@ -94,6 +94,7 @@ export class ThreadHandoff extends Context.Service<
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
+      readonly createWorktree?: boolean | undefined;
       readonly turnItemId?: TurnItemId | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
@@ -730,6 +731,7 @@ const make = Effect.gen(function* () {
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
       const importArgs = {
+        createWorktree: handoff.createWorktree === true,
         source: {
           environmentId: hereId,
           threadId,
@@ -1110,6 +1112,7 @@ const make = Effect.gen(function* () {
       );
       const base = {
         handoffId,
+        createWorktree: input.createWorktree === true,
         environmentId: input.environmentId,
         label: link.label,
         projectId,

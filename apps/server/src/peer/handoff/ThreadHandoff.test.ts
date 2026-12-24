@@ -541,6 +541,13 @@ it.live("finishes the original thread move after disconnecting during packaging"
         ({ thread }) => thread.handoff?.state === "departed",
       );
       expect(after.thread.handoff?.handoffId).toBe(source.thread.handoff?.handoffId);
+      const imported = (yield* b.orchestrator.getShellSnapshot()).threads.find(
+        (thread) => thread.id !== threadId,
+      );
+      expect(imported?.worktreePath).toBeNull();
+      expect(
+        (yield* git(boxRepo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
+      ).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -586,7 +593,11 @@ it.live.each([
             reason: null,
           },
         ]);
-        const start = a.handoff.start({ threadId, environmentId: box.environmentId });
+        const start = a.handoff.start({
+          createWorktree: true,
+          threadId,
+          environmentId: box.environmentId,
+        });
         if (lost > 0) {
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
@@ -678,7 +689,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       yield* Queue.offer(releases, undefined);
       yield* Fiber.join(seeding);
       const refused = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
+        .start({ createWorktree: true, threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);
       expect(refused.message).toContain("subagents are still working");
 
@@ -767,7 +778,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
           })),
         ],
       });
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      yield* a.handoff.start({ createWorktree: true, threadId, environmentId: box.environmentId });
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
       const there = yield* idle(b.orchestrator, moved.threadId);
@@ -828,6 +839,7 @@ it.live("a thread outside git does not arrive without its files", () =>
       ]);
       const started = yield* Effect.result(
         a.handoff.start({
+          createWorktree: true,
           threadId,
           environmentId: box.environmentId,
           projectId: ProjectId.make("project:box"),
@@ -896,6 +908,7 @@ it.live("a thread does not arrive without the edits in its project's tracked rep
 
       const started = yield* Effect.result(
         a.handoff.start({
+          createWorktree: true,
           threadId,
           environmentId: box.environmentId,
           projectId: ProjectId.make("project:box"),
@@ -964,6 +977,7 @@ it.live("a worktree thread is held to its own task folder's repositories", () =>
         "export const lib = 'SIBLING_EDIT';\n",
       );
       const move = a.handoff.start({
+        createWorktree: true,
         threadId,
         environmentId: box.environmentId,
         projectId: ProjectId.make("project:box"),
@@ -1001,7 +1015,11 @@ it.live("a thread moved over a limited link stays fenced until its user there ad
       yield* seedThread(a, laptopRepo);
       yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
 
-      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = yield* a.handoff.start({
+        createWorktree: true,
+        threadId,
+        environmentId: box.environmentId,
+      });
       if (moved.state !== "departed") return yield* Effect.die("not departed");
       const origin = b.orchestrator
         .getThreadProjection(moved.threadId)
@@ -1055,7 +1073,7 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       });
 
       const refused = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
+        .start({ createWorktree: true, threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);
       expect(refused.message).toContain("limited link");
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
@@ -1065,7 +1083,11 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
         commandId: CommandId.make("command:adopt:fenced"),
         threadId,
       });
-      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = yield* a.handoff.start({
+        createWorktree: true,
+        threadId,
+        environmentId: box.environmentId,
+      });
       expect(moved.state).toBe("departed");
     }),
   ).pipe(Effect.provide(layerTestHost)),
@@ -1096,7 +1118,7 @@ it.live("a move refused because the branch diverged releases the source thread",
       yield* git(boxRepo, ["checkout", "--quiet", "main"]);
 
       const failed = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
+        .start({ createWorktree: true, threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);
       expect(failed.message).toContain("commits the handed-off work lacks");
       const here = yield* a.orchestrator.getThreadProjection(threadId);
@@ -1255,6 +1277,7 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
           const card = turnItems.find((item) => item.type === "handoff_request");
           if (card === undefined) return yield* Effect.die("No move card");
           const move = yield* a.handoff.start({
+            createWorktree: true,
             threadId: id,
             environmentId,
             projectId: ProjectId.make("project:box"),
@@ -1354,6 +1377,7 @@ it.live(
         );
         const accept = Effect.flatMap(openCard, (turnItemId) =>
           a.handoff.start({
+            createWorktree: true,
             threadId,
             environmentId: box.environmentId,
             projectId: ProjectId.make("project:box"),
@@ -1583,6 +1607,7 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
       );
       if (card === undefined) return yield* Effect.die("no card");
       const accepted = yield* a.handoff.start({
+        createWorktree: true,
         threadId,
         environmentId: box.environmentId,
         projectId: ProjectId.make("project:box"),
@@ -1678,6 +1703,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       );
       expect(
         (yield* a.handoff.start({
+          createWorktree: true,
           threadId,
           environmentId: box.environmentId,
           projectId: ProjectId.make("project:box"),

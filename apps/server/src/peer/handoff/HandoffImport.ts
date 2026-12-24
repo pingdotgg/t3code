@@ -25,8 +25,8 @@ import * as HandoffGit from "./HandoffGit.ts";
 
 /**
  * The checkout a handed-off thread works in here: its bundle, uploaded as a
- * pending attachment, applied in a new worktree of the project. The upload is
- * spent either way; the worktree and branch are undone if the import fails.
+ * pending attachment, reused in a matching checkout or applied in an explicitly requested
+ * worktree. The upload is spent either way; a failed import undoes its new worktree and branch.
  */
 export class HandoffImport extends Context.Service<
   HandoffImport,
@@ -37,6 +37,7 @@ export class HandoffImport extends Context.Service<
       readonly handoffId: string;
       readonly uploadOwner: string;
       readonly fenced: boolean;
+      readonly createWorktree?: boolean;
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
@@ -83,6 +84,31 @@ const make = Effect.gen(function* () {
       Effect.andThen(uploadOwners.forget(input.bundle.attachmentId)),
     );
     return yield* Effect.gen(function* () {
+      if (input.createWorktree !== true) {
+        const applied = yield* git
+          .apply({
+            repoRoot: input.repoRoot,
+            worktreePath: input.repoRoot,
+            reuseCheckout: true,
+            handoffId: input.handoffId,
+            bundlePath,
+            branch: input.bundle.branch,
+            tip: input.bundle.tip,
+            snapshot: input.bundle.snapshot,
+            fenced: input.fenced,
+            extras: input.subagentBranches,
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: error.message,
+                }),
+            ),
+          );
+        return { worktreePath: null, branch: applied.branch, undo: applied.undo };
+      }
       const currentSettings = yield* settings.getSettings.pipe(
         Effect.mapError(
           () =>

@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Button } from "../../components/ui/Button";
 import { useHandoffProject } from "./useHandoffProject";
 import { AppBar } from "../../components/ui/AppBar";
@@ -41,6 +42,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const [createWorktree, setCreateWorktree] = useState(false);
   const [picked, setPicked] = useState<EnvironmentId>();
   const [starting, setStarting] = useState<EnvironmentId | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +56,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(null);
     const result = await start({
       environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
+      input: {
+        threadId,
+        createWorktree,
+        environmentId: target,
+        ...(projectId === undefined ? {} : { projectId }),
+      },
     });
     setStarting(null);
     if (result._tag === "Success") {
@@ -90,6 +97,13 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           and uncommitted changes. This copy becomes read-only.
         </T>
       </Text>
+      <ListToggleRow
+        label={gt`Create a new worktree`}
+        description={gt`Without a new worktree, both checkouts must be clean and at the same commit.`}
+        value={createWorktree}
+        onValueChange={setCreateWorktree}
+        disabled={starting !== null}
+      />
       {outboxWaiting ? (
         <Text accessibilityRole="alert" className="pt-2 text-sm text-danger-foreground">
           <T>A message is still waiting to send from this device. Send or discard it first.</T>

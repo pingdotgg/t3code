@@ -3799,6 +3799,8 @@
   "50f167ba2a9765f4": "Traspaso de contexto",
   "5ba1a795e4ccbb92": "No se pudo mover el hilo.",
   "f3ea92a83471df49": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
+  "378f789d43adaa4f": "Crear un worktree nuevo",
+  "2101195b1ea3a9eb": "Sin un nuevo worktree, ambos checkouts deben estar limpios y en el mismo commit.",
   "1c0a01f61338cfd9": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
   "0470729a34dd357e": [
     "Usa ",

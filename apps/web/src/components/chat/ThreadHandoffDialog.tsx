@@ -17,6 +17,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -59,6 +60,7 @@ function ThreadHandoffDialog({
     }),
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
+  const [createWorktree, setCreateWorktree] = useState(false);
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const options = targets.data?.options ?? [];
   const chosen = defaultHandoffTarget(options, picked);
@@ -79,6 +81,7 @@ function ThreadHandoffDialog({
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
+        createWorktree,
         environmentId: chosen.environmentId,
         ...(projectId === undefined ? {} : { projectId }),
       },
@@ -115,6 +118,13 @@ function ThreadHandoffDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          <label className="mb-4 flex items-center gap-2 text-sm">
+            <Checkbox checked={createWorktree} onCheckedChange={setCreateWorktree} />
+            <T>Create a new worktree</T>
+          </label>
+          <p className="mb-4 text-muted-foreground text-sm">
+            <T>Without a new worktree, both checkouts must be clean and at the same commit.</T>
+          </p>
           {targets.data === null && targets.error === null ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />

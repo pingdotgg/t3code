@@ -170,6 +170,54 @@ const makeHttpSubmodule = (
   });
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
+  it.effect(
+    "reuses a matching checkout and refuses implicit isolation when either copy differs",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { laptop, box, outDir } = yield* repos;
+          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "reuse", outDir });
+          const input = {
+            repoRoot: box,
+            worktreePath: box,
+            reuseCheckout: true,
+            handoffId: "reuse",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          };
+          const before = yield* sh(box, ["worktree", "list", "--porcelain"]);
+          const result = yield* handoff.apply(input);
+          assert.equal(result.branch, "main");
+          yield* result.undo;
+          assert.equal(yield* sh(box, ["worktree", "list", "--porcelain"]), before);
+          yield* fs.writeFileString(path.join(box, "app.ts"), "destination edits\n");
+          assert.equal((yield* handoff.apply(input).pipe(Effect.flip))._tag, "HandoffGitStepError");
+          assert.equal(yield* fs.readFileString(path.join(box, "app.ts")), "destination edits\n");
+          yield* sh(box, ["restore", "app.ts"]);
+          yield* fs.writeFileString(path.join(laptop, "app.ts"), "source edits\n");
+          const dirty = yield* handoff.pack({ cwd: laptop, handoffId: "dirty", outDir });
+          assert.equal(
+            (yield* handoff
+              .apply({
+                ...input,
+                handoffId: "dirty",
+                bundlePath: dirty.bundlePath,
+                tip: dirty.tip,
+                snapshot: dirty.snapshot,
+              })
+              .pipe(Effect.flip))._tag,
+            "HandoffGitStepError",
+          );
+          assert.equal(yield* sh(box, ["worktree", "list", "--porcelain"]), before);
+          assert.deepEqual(yield* status(box), []);
+        }),
+      ),
+  );
   it.effect("moves a sparse checkout containing orphaned gitlinks without .gitmodules", () =>
     Effect.scoped(
       Effect.gen(function* () {

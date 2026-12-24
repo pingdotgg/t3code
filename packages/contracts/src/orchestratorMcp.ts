@@ -807,10 +807,11 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   /** The checkout the thread works in here, already prepared. Omit for the project root. */
   worktreePath: Schema.optional(TrimmedNonEmptyString),
   branch: Schema.optional(GitRefName),
+  createWorktree: Schema.optional(Schema.Boolean),
   /**
    * The thread's git work, uploaded with t3_attachment_prepare_upload: a
-   * bundle of its branch and working tree. It lands in a new worktree here,
-   * which the thread then works in; worktreePath must then be omitted.
+   * bundle of its branch and working tree. Reuses a matching project checkout unless
+   * createWorktree is true; worktreePath must then be omitted.
    */
   bundle: Schema.optional(
     Schema.Struct({

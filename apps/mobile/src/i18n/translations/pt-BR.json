@@ -3797,6 +3797,8 @@
   "50f167ba2a9765f4": "Transferência de contexto",
   "5ba1a795e4ccbb92": "Não foi possível mover a thread.",
   "f3ea92a83471df49": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
+  "378f789d43adaa4f": "Criar um novo worktree",
+  "2101195b1ea3a9eb": "Sem um novo worktree, ambos os checkouts devem estar limpos e no mesmo commit.",
   "1c0a01f61338cfd9": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
   "0470729a34dd357e": [
     "Usando ",
