@@ -1791,6 +1791,40 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("background fetches do not each start a hook file the OS has never seen", () =>
+    Effect.gen(function* () {
+      const clones = [yield* cloneBehindRemote, yield* cloneBehindRemote];
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const hookFiles = new Set<string>();
+      let fetches = 0;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("--no-write-fetch-head")
+        ) {
+          fetches++;
+          for (const arg of command.args.map(String)) {
+            if (!arg.startsWith("core.hooksPath=")) continue;
+            const hook = `${arg.slice("core.hooksPath=".length)}/reference-transaction`;
+            if (NodeFS.existsSync(hook)) {
+              hookFiles.add(`${hook}\n${NodeFS.readFileSync(hook, "utf8")}`);
+            }
+          }
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
+      for (const { cwd } of clones) yield* driver.statusDetailsRemote(cwd);
+
+      assert.isAtLeast(fetches, clones.length);
+      // macOS Gatekeeper scans every script it has not seen at that path with those contents.
+      assert.isAtMost(hookFiles.size, 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
