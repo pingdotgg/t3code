@@ -192,6 +192,9 @@ export interface ClaudeAgentSdkQueryOpenInput {
 
 export interface ClaudeAgentSdkQuerySession {
   readonly messages: Stream.Stream<SDKMessage, ClaudeAgentSdkQueryRunnerError>;
+  readonly settingsBaseUrl?:
+    | Effect.Effect<string | undefined, ClaudeAgentSdkQueryRunnerError>
+    | undefined;
   readonly offer: (
     message: SDKUserMessage,
     onQueued?: () => void,

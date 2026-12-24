@@ -2202,6 +2202,10 @@ export const makeClaudeQueryRunner = (
         ),
       );
 
+      // The SDK exposes getSettings at runtime but omits it from the Query type.
+      const { getSettings } = queryRuntime as {
+        getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
+      };
       const failedStdio = () =>
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
       return {
@@ -2462,14 +2466,17 @@ export const makeClaudeQueryRunner = (
               }),
             catch: (cause) => queryRunnerError(cause, "callMcpTool"),
           }),
-        // getSettings exists at runtime but is missing from the SDK's Query type. Only let
-        // T3 prepare a paid summary after disabling Claude's own precompute for this query.
+        settingsBaseUrl: getSettings
+          ? Effect.tryPromise({
+              try: async () =>
+                (await getSettings.call(queryRuntime)).effective.env?.ANTHROPIC_BASE_URL,
+              catch: (cause) => queryRunnerError(cause, "getSettings"),
+            })
+          : undefined,
+        // Only let T3 prepare a paid summary after disabling Claude's own precompute for this query.
         claimBackgroundCompaction: yield* Effect.cached(
           Effect.tryPromise({
             try: async () => {
-              const { getSettings } = queryRuntime as {
-                getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
-              };
               if (!getSettings) return false;
               const { effective } = await getSettings.call(queryRuntime);
               if (effective.precomputeCompactionEnabled === false) return false;
@@ -6338,6 +6345,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   nativeThreadId: string;
   readonly settingsCwd: string | null;
+  readonly usesCustomEndpoint: Effect.Effect<boolean>;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
@@ -6999,26 +7007,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         : undefined;
       return resolved?.effective.subagentPromptCacheTtl ?? home?.subagentPromptCacheTtl;
     },
-  );
-
-  const resolveEndpointHost = Effect.fn("ClaudeAdapter.resolveEndpointHost")(
-    function* (cwd: string | null, query?: ClaudeLiveQueryContext) {
-      const environment = query?.options.env ?? adapterOptions.environment;
-      const settings = yield* readClaudeSettingsEnv(
-        adapterOptions.settings,
-        cwd ?? undefined,
-        environment,
-        query && {
-          localDirectory: cwd === null ? undefined : yield* claudeLocalSettingsDirectory(cwd),
-          launchBaseUrl: query.launchArgSettings?.env?.ANTHROPIC_BASE_URL,
-        },
-      );
-      return customClaudeApiEndpointHost(
-        settings.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
-      );
-    },
-    Effect.provideService(FileSystem.FileSystem, fileSystem),
-    Effect.provideService(Path.Path, path),
   );
 
   const settingsFilesByPrecedence = Effect.fn("ClaudeAdapter.settingsFilesByPrecedence")(function* (
@@ -15029,7 +15017,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const endpointHost =
               rewrittenVersion === undefined
                 ? undefined
-                : yield* resolveEndpointHost(liveQuery.settingsCwd);
+                : customClaudeApiEndpointHost(
+                    (yield* readClaudeSettingsEnv(
+                      adapterOptions.settings,
+                      context.input.runtimePolicy.cwd ?? undefined,
+                      adapterOptions.environment,
+                    ).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fileSystem),
+                      Effect.provideService(Path.Path, path),
+                    )).ANTHROPIC_BASE_URL ?? adapterOptions.environment.ANTHROPIC_BASE_URL,
+                  );
             const rewrittenVersionError =
               endpointHost === undefined
                 ? undefined
@@ -15080,7 +15077,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   message.result.startsWith(
                     "API Error: Request rejected (429) · All credentials for model ",
                   )) ||
-                (yield* resolveEndpointHost(liveQuery.settingsCwd, liveQuery)) !== undefined;
+                (yield* liveQuery.usesCustomEndpoint);
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             // Keep the turn's latest reset for resumption, but don't park other
@@ -16736,6 +16733,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               closedExistingNativeThreadId === nativeThreadId && (yield* hasUnhandledExit),
           });
           const closed = yield* Deferred.make<void, never>();
+          // Only the CLI knows which settings it accepted. Ask before the first prompt, so
+          // an edit while the request is in flight cannot change the scope of its reset.
+          const endpointCheck = querySession.settingsBaseUrl
+            ? yield* querySession.settingsBaseUrl.pipe(
+                Effect.map((url) => {
+                  const baseUrl = url ?? queryOptions.env?.ANTHROPIC_BASE_URL;
+                  return (
+                    typeof baseUrl === "string" &&
+                    customClaudeApiEndpointHost(baseUrl) !== undefined
+                  );
+                }),
+                Effect.orElseSucceed(() => false),
+                Effect.forkIn(sessionScope, { startImmediately: true }),
+              )
+            : undefined;
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
@@ -16744,6 +16756,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             queryPolicy,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
+            // Older CLIs can ignore get_settings. Only wait on a reset, keeping it account-wide
+            // if Claude cannot confirm the endpoint.
+            usesCustomEndpoint: endpointCheck
+              ? Fiber.join(endpointCheck).pipe(
+                  Effect.timeoutOrElse({
+                    duration: "1 second",
+                    orElse: () => Effect.succeed(false),
+                  }),
+                )
+              : Effect.succeed(false),
             launchArgSettings,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,

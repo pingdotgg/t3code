@@ -141,8 +141,8 @@ export function claudeManagedSettingsPaths(
   ];
 }
 
-/** Claude Code settings sources, lowest precedence first. */
-function claudeSettingsSources(
+/** Claude Code settings files, lowest precedence first. `--settings` ranks just below the managed ones. */
+function claudeSettingsPaths(
   path: Path.Path,
   configDirPath: string,
   cwd: string | undefined,
@@ -160,7 +160,6 @@ function claudeSettingsSources(
         ]
       : []),
     ...(root ? [path.join(root, ".claude", "settings.local.json")] : []),
-    "--settings",
     ...claudeManagedSettingsPaths(path, platform, environment),
   ];
 }
@@ -326,7 +325,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
     Effect.flatMap((settings) => decodeLaunchArgSkillSettings(settings ?? {})),
     Effect.orElseSucceed(() => undefined),
   );
-  const settingsPaths = claudeSettingsSources(
+  const settingsPaths = claudeSettingsPaths(
     path,
     configDirPath,
     cwd,
@@ -335,7 +334,11 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
     repositoryRoot,
   );
 
-  for (const settingsPath of settingsPaths) {
+  for (const settingsPath of [
+    ...settingsPaths.filter((candidate) => !managedPaths.has(candidate)),
+    "--settings",
+    ...managedPaths,
+  ]) {
     const parsed =
       settingsPath === "--settings" ? launchArgSettings : yield* readSettingsFile(settingsPath);
     if (parsed !== undefined && managedPaths.has(settingsPath) && blocksSkillsDirPlugins(parsed)) {
@@ -902,35 +905,24 @@ const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
 );
 
-/** Only a running query uses project and local settings. Probes read user and managed settings. */
+/** The `env` values T3 Code reads from Claude's user and managed settings; later files win. */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-  query?: {
-    readonly localDirectory: string | undefined;
-    readonly launchBaseUrl: string | undefined;
-  },
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  for (const settingsPath of claudeSettingsSources(
+  for (const settingsPath of claudeSettingsPaths(
     path,
     configDirPath,
-    query ? cwd : undefined,
+    undefined,
     platform,
     environment,
-    query?.localDirectory,
   )) {
-    if (settingsPath === "--settings") {
-      if (typeof query?.launchBaseUrl === "string") {
-        Object.assign(settingsEnv, { ANTHROPIC_BASE_URL: query.launchBaseUrl });
-      }
-      continue;
-    }
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));

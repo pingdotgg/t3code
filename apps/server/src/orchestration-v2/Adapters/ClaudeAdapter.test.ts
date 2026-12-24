@@ -6874,16 +6874,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
-      name: "a local gateway's generic 429 outlasts the account window for just one model",
+      name: "a gateway's 429 outlasts the account window even if settings change mid-request",
       status: 429,
       cooldown: "30m0s",
       seconds: 1800,
       proxy: true,
       sdkResetSeconds: 60,
-      endpoints: {
-        ".claude/settings.json": "https://api.anthropic.com",
-        ".claude/settings.local.json": "https://gateway.example.test/v1",
-      },
+      settingsBaseUrl: "https://gateway.example.test/v1",
       result:
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
     },
@@ -6898,14 +6895,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         'API Error: Request rejected (429) · usage limit reached: every account that serves "codex/gpt-6.3-astra" has used up its allowance\nmagpie: (reset after 3h33m25s)',
     },
     {
-      name: "429 retry stays account-wide when --settings points back to Anthropic",
+      name: "429 retry stays account-wide when Claude's effective settings override a gateway",
       status: 429,
       cooldown: "short retry after",
       seconds: 256,
       proxy: true,
       modelScoped: false,
       baseUrl: "https://gateway.example.test/v1",
-      launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}'`,
+      settingsBaseUrl: "https://api.anthropic.com",
       result:
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
     },
@@ -6975,27 +6972,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     },
   ])("recovers wrapped & direct gateway limits: $name", (row) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      if (row.endpoints) {
-        yield* fs.makeDirectory(NodePath.join(cwd, ".claude"));
-        for (const [file, baseUrl] of Object.entries(row.endpoints)) {
-          yield* fs.writeFileString(
-            NodePath.join(cwd, file),
-            encodeJsonString({ env: { ANTHROPIC_BASE_URL: baseUrl } }),
-          );
-        }
-      }
+      let settingsBaseUrl = row.settingsBaseUrl;
       const h = yield* makeClaudeHarness({
-        runtimePolicy: { cwd },
-        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: row.launchArgs ?? "" },
-        environment: {
-          CLAUDE_CONFIG_DIR: cwd,
-          ...("baseUrl" in row ? { ANTHROPIC_BASE_URL: row.baseUrl } : {}),
-        },
+        query: { settingsBaseUrl: Effect.sync(() => settingsBaseUrl) },
+        environment: { ANTHROPIC_BASE_URL: row.baseUrl },
       });
       const now = yield* DateTime.now;
       yield* h.startTurn("Continue.");
+      settingsBaseUrl = undefined;
       const resultText =
         "result" in row && row.result !== undefined
           ? row.result
