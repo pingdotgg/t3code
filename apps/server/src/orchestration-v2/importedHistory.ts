@@ -2,6 +2,7 @@ import { EventId, MessageId, TurnItemId, type ThreadId } from "@t3tools/contract
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
+  OrchestrationV2LinkedSender,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -11,6 +12,9 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
+  readonly phase?: "final_answer" | undefined;
+  /** An agent on a linked environment sent it, not the user. */
+  readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
 }
 
 /**
@@ -22,10 +26,11 @@ export function importedMessageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
   readonly message: ImportedHistoryMessage;
+  readonly messageId?: MessageId | undefined;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
-  const messageId = MessageId.make(`${input.threadId}:${suffix}`);
+  const messageId = input.messageId ?? MessageId.make(`${input.threadId}:${suffix}`);
   const turnItemId = TurnItemId.make(`${input.prefix}:turn-item:${input.threadId}:${suffix}`);
   const at = DateTime.makeUnsafe(input.message.createdAt);
   const common = {
@@ -56,9 +61,16 @@ export function importedMessageEvents(input: {
       turnItemEvent({ ...common, type: "reasoning", text: input.message.text, streaming: false }),
     ];
   }
+  const { linkedSender } = input.message;
+  const creation =
+    linkedSender !== undefined
+      ? ({ createdBy: "agent", creationSource: "mcp", linkedSender } as const)
+      : ({
+          createdBy: input.message.role === "user" ? "user" : "agent",
+          creationSource: "server",
+        } as const);
   const message: OrchestrationV2ConversationMessage = {
-    createdBy: input.message.role === "user" ? "user" : "agent",
-    creationSource: "server",
+    ...creation,
     id: messageId,
     threadId: input.threadId,
     runId: null,
@@ -74,8 +86,7 @@ export function importedMessageEvents(input: {
     input.message.role === "user"
       ? {
           ...common,
-          createdBy: "user",
-          creationSource: "server",
+          ...creation,
           type: "user_message",
           messageId,
           inputIntent: "turn_start",
@@ -88,6 +99,7 @@ export function importedMessageEvents(input: {
           messageId,
           text: input.message.text,
           streaming: false,
+          ...(input.message.phase === undefined ? {} : { phase: input.message.phase }),
         };
   return [
     {

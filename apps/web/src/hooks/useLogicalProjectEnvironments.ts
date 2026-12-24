@@ -58,7 +58,8 @@ export function useLogicalProjectEnvironments(
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
     const seen = new Set<string>();
-    for (const p of allProjects) {
+    // A machine can hold several checkouts of the project; the active one stands for its machine.
+    for (const p of [activeProject, ...allProjects]) {
       if (seen.has(p.environmentId)) continue;
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
       seen.add(p.environmentId);

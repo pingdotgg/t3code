@@ -45,6 +45,14 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import {
+  DEFAULT_PLACEMENT_POLICY,
+  PlacementPolicy,
+  PlacementRule,
+  PlacementRules,
+  PlacementProfiles,
+  PlacementProfilesUpdate,
+} from "./placement.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -364,6 +372,15 @@ export const LoadBalancingWeights = Schema.Record(
   TrimmedNonEmptyString,
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
 );
+
+/** Auto machine selection as the user's app has it, which a server follows for subagents. */
+export const AutoPlacement = Schema.Struct({
+  enabled: Schema.Boolean,
+  weights: LoadBalancingWeights,
+  /** When the user last changed it, in epoch milliseconds, so the newest of several apps wins; 0 before any app wrote it. */
+  changedAt: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+});
+export type AutoPlacement = typeof AutoPlacement.Type;
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
@@ -1578,6 +1595,11 @@ export const ServerSettings = Schema.Struct({
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Lets clients reach this machine's loopback ports over `/api/preview/tunnel`. */
   enablePreviewTunnel: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * A custom domain of the NetBird account; a shared server gets `a-<random>.<domain>`. Empty
+   * uses NetBird's own domain.
+   */
+  publicShareDomain: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(
       Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
@@ -1615,6 +1637,20 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Copied here by the user's web or desktop app, so it holds while no app is open. */
+  autoPlacement: AutoPlacement.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ enabled: false, weights: {}, changedAt: 0 })),
+  ),
+  /** Ordered model lists a thread tagged `placement:<id>` is scheduled across. */
+  placementProfiles: PlacementProfiles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Per account, the minimum limits profiles keep and whether banked resets are used. */
+  placementRules: PlacementRules.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  autoFavoritePlacementProfiles: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  placementPolicy: PlacementPolicy.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PLACEMENT_POLICY)),
+  ),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -1638,6 +1674,8 @@ export const ServerSettings = Schema.Struct({
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   easDeviceHosts: EasDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   simlockDeviceHosts: SimlockDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Off, this machine is not a device host: no local hub, simulators or emulators; remote hosts still work. */
+  localDeviceHostEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
@@ -2390,6 +2428,7 @@ export const ServerSettingsPatch = Schema.Struct({
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),
+  publicShareDomain: Schema.optionalKey(TrimmedString),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({
       openai: Schema.optionalKey(SettingsSecretValue),
@@ -2417,6 +2456,14 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  autoPlacement: Schema.optionalKey(AutoPlacement),
+  placementProfiles: Schema.optionalKey(PlacementProfilesUpdate),
+  // Merges per account, so clients editing different accounts keep each other's rules; null removes one.
+  placementRules: Schema.optionalKey(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(PlacementRule)),
+  ),
+  autoFavoritePlacementProfiles: Schema.optionalKey(Schema.Boolean),
+  placementPolicy: Schema.optionalKey(PlacementPolicy),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(
@@ -2438,6 +2485,7 @@ export const ServerSettingsPatch = Schema.Struct({
   deviceHosts: Schema.optionalKey(SshDeviceHostConfigs),
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
   simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),
+  localDeviceHostEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),

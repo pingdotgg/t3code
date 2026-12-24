@@ -1,0 +1,65 @@
+name: Fork nightly retry
+
+# GitHub gives up on a job no macOS runner took within 15 minutes, which fails
+# Fork nightly without a fault in the code, and the machines keep the old build.
+# This runs the missing jobs again. A build that really failed stays failed.
+# Fork nightly starts this when a job of it is missing. The schedule is only a
+# fallback: GitHub skips most of its runs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The Fork nightly run that starts this, to wait for its end.
+        required: false
+        type: string
+  schedule:
+    - cron: "13,43 * * * *"
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: fork-nightly-retry
+
+jobs:
+  retry:
+    name: Run jobs again that found no runner
+    if: github.repository == 'BierDav/t3code' && github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Run the missing jobs again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STARTED_BY: ${{ inputs.run }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          # Only a finished run can run its jobs again.
+          if [[ -n "$STARTED_BY" ]]; then
+            for _ in {1..20}; do
+              [[ "$(gh api "$repo/actions/runs/$STARTED_BY" --jq .status)" == completed ]] && break
+              sleep 6
+            done
+          fi
+          # Only the build of the newest main: an older one must not replace it.
+          sha=$(gh api "$repo/commits/main" --jq .sha)
+          run=$(gh api "$repo/actions/workflows/fork-nightly.yml/runs?event=workflow_run&head_sha=$sha&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion != "skipped")][0]
+              | select(.conclusion == "failure" and .run_attempt < 24) | .id')
+          [[ -n "$run" ]] || { echo "::notice::No failed build of $sha."; exit 0; }
+          jobs=$(gh api "$repo/actions/runs/$run/jobs" --paginate \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          [[ -n "$jobs" ]] || { echo "::notice::No job of run $run failed."; exit 0; }
+          for job in $jobs; do
+            if ! gh api "$repo/check-runs/$job/annotations" --jq '.[].message' \
+              | grep -F "was not acquired by Runner" >/dev/null; then
+              echo "::notice::Job $job ran and failed, so running it again would not help."
+              exit 0
+            fi
+          done
+          gh run rerun "$run" --repo "$GITHUB_REPOSITORY" --failed
+          echo "::notice::Run $run found no runner; started it again."

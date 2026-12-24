@@ -130,3 +130,10 @@ export function removeThreadDetailsExpanded(ref: ScopedThreadRef): void {
     writeKey(storageKey(ref, section), false);
   }
 }
+
+export function moveThreadDetailsExpanded(from: ScopedThreadRef, to: ScopedThreadRef): void {
+  for (const section of SECTIONS) {
+    if (readThreadDetailsExpanded(from, section)) setThreadDetailsExpanded(to, section, true);
+  }
+  removeThreadDetailsExpanded(from);
+}

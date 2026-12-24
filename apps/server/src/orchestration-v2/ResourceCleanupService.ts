@@ -31,7 +31,10 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupScheduledTasks: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
   readonly cleanupTerminals: (threadId: string) => Effect.Effect<void, ResourceCleanupError>;
   readonly cleanupPreviews: (threadId: string) => Effect.Effect<void, ResourceCleanupError>;
-  /** Releases the thread's device claims, as `device_close` does; the devices stay booted. */
+  /**
+   * Releases the thread's device claims and shuts down the devices its opens booted that no other
+   * thread holds. Devices that were already running, and leased or cloud devices, stay as they are.
+   */
   readonly cleanupDevices: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
@@ -98,7 +101,12 @@ export const layer = Layer.effect(
         const [, failures] = yield* Effect.partition(
           sessions,
           (session) =>
-            devices.close({ threadId, hostId: session.hostId, deviceId: session.deviceId }),
+            devices.close({
+              threadId,
+              hostId: session.hostId,
+              deviceId: session.deviceId,
+              shutdown: "booted-by-thread",
+            }),
           { concurrency: 1 },
         );
         const [failure] = failures;

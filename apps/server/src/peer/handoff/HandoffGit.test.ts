@@ -1512,6 +1512,80 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("sends a subagent the commit alone, and its work comes back as a branch", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { root, laptop, box, outDir } = yield* repos;
+        yield* workOnLaptop(laptop);
+        const before = yield* status(laptop);
+        const parentTip = yield* sh(laptop, ["rev-parse", "HEAD"]);
+        const sent = yield* handoff.pack({
+          cwd: laptop,
+          handoffId: "out",
+          outDir,
+          committedOnly: true,
+        });
+        const child = path.join(root, "child");
+        yield* handoff.apply({
+          ...sent,
+          extras: [],
+          repoRoot: box,
+          worktreePath: child,
+          handoffId: "out",
+          branch: "t3code/delegated/child",
+        });
+        assert.strictEqual(yield* sh(child, ["rev-parse", "HEAD"]), parentTip);
+        assert.deepStrictEqual(yield* status(child), []);
+
+        yield* fileSystem.writeFileString(path.join(child, "fix.ts"), "export const fix = 1;\n");
+        yield* sh(child, ["add", "."]);
+        yield* sh(child, ["commit", "--quiet", "-m", "fix"]);
+        // What is staged and what is on disk differ, and neither is committed.
+        yield* fileSystem.writeFileString(path.join(child, "left.ts"), "staged\n");
+        yield* sh(child, ["add", "."]);
+        yield* fileSystem.writeFileString(path.join(child, "left.ts"), "on disk\n");
+        const repack = handoff.pack({ cwd: child, handoffId: "back", outDir, asCommits: true });
+        const packed = yield* repack;
+        const nothing = { ...sent, repoRoot: laptop, handoffId: "out", branch: "t3code/none" };
+        assert.isNull((yield* handoff.importBranch(nothing)).branch);
+        const back = {
+          ...packed,
+          repoRoot: laptop,
+          handoffId: "back",
+          branch: "t3code/delegated/child",
+        };
+        const imported = yield* handoff.importBranch(back);
+        assert.deepStrictEqual(imported, {
+          branch: back.branch,
+          commit: packed.snapshot,
+          uncommitted: true,
+        });
+        assert.strictEqual(
+          yield* sh(laptop, ["log", "--format=%s", `${parentTip}..${back.branch}^^`]),
+          "fix",
+        );
+        assert.strictEqual(yield* sh(laptop, ["show", `${back.branch}^:left.ts`]), "staged");
+        assert.strictEqual(yield* sh(laptop, ["show", `${back.branch}:left.ts`]), "on disk");
+        assert.strictEqual(
+          yield* sh(laptop, ["diff", "--name-only", parentTip, back.branch]),
+          "fix.ts\nleft.ts",
+        );
+        // The parent's own checkout is as it was, and a repeat changes nothing.
+        assert.deepStrictEqual(yield* status(laptop), before);
+        assert.strictEqual(yield* sh(laptop, ["rev-parse", "HEAD"]), parentTip);
+        assert.deepStrictEqual(
+          yield* handoff.importBranch({ ...back, snapshot: (yield* repack).snapshot }),
+          {
+            ...imported,
+          },
+        );
+      }),
+    ),
+  );
+
   it.effect("carries an unpushed commit, edits, deletes and new files exactly", () =>
     Effect.scoped(
       Effect.gen(function* () {

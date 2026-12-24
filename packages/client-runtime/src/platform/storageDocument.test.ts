@@ -20,6 +20,8 @@ import {
 } from "../connection/model.ts";
 import { makePullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
 import {
+  knownEnvironmentIds,
+  forgetRemovedConnectionsInCatalog,
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   catalogRoutes,
@@ -219,8 +221,21 @@ describe("ConnectionCatalogDocument", () => {
     expect(removed).toEqual({
       ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
       removedEnvironmentIds: [ENVIRONMENT_ID],
+      dismissedEnvironmentIds: [ENVIRONMENT_ID],
     });
     expect(registerConnectionInCatalog(removed, registration).removedEnvironmentIds).toEqual([]);
+    // A T3 Connect sign-out forgets what it removed itself, never what the user did.
+    const dismissed = forgetRemovedConnectionsInCatalog(removed);
+    expect(knownEnvironmentIds(dismissed)).toEqual([ENVIRONMENT_ID]);
+    expect(registerConnectionInCatalog(dismissed, registration, undefined, "linked")).toBe(
+      dismissed,
+    );
+    // The account adding it back is not the user doing so.
+    const adopted = registerConnectionInCatalog(dismissed, registration, undefined, "account");
+    const left = removeConnectionFromCatalog(adopted, ENVIRONMENT_ID, { signedOut: true });
+    expect(knownEnvironmentIds(left)).toEqual([ENVIRONMENT_ID]);
+    const signedOut = removeConnectionFromCatalog(registered, ENVIRONMENT_ID, { signedOut: true });
+    expect(knownEnvironmentIds(forgetRemovedConnectionsInCatalog(signedOut))).toEqual([]);
   });
 
   it("stores a DPoP token for a registered relay environment", () => {

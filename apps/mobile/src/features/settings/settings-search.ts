@@ -228,6 +228,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`API key`,
     msg({ context: "settings search keyword" })`binary path`,
   ],
+  SettingsProfileRules: [
+    msg({ context: "settings search keyword" })`placement profile`,
+    msg({ context: "settings search keyword" })`usage limits`,
+    msg({ context: "settings search keyword" })`account minimum`,
+    msg({ context: "settings search keyword" })`weekly limit`,
+    msg({ context: "settings search keyword" })`banked reset`,
+  ],
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
