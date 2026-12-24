@@ -10,7 +10,7 @@ import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
-import { parse, SvgAst, type JsxAST, type Middleware } from "react-native-svg";
+import { SvgAst, type JsxAST, type Middleware } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -25,6 +25,7 @@ import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
+import { parseSvg } from "../../lib/parseSvg";
 import {
   decodeDataUriComponent,
   INLINE_SVG_DATA_URL,
@@ -68,12 +69,12 @@ type SvgDocument = { readonly ast: JsxAST; readonly size: ImageSize | null };
 function parseSvgXml(xml: string, applyStylesheet: Middleware | undefined): JsxAST | null {
   if (applyStylesheet) {
     try {
-      return parse(xml, applyStylesheet);
+      return parseSvg(xml, applyStylesheet);
     } catch {
       // css-select rejects some valid CSS (e.g. namespace selectors); render without the stylesheet.
     }
   }
-  return parse(xml);
+  return parseSvg(xml);
 }
 
 // Feed rows unmount as they scroll away. Only parsed documents outlive their
