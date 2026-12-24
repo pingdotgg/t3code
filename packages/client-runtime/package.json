@@ -6,6 +6,7 @@
     "./access-matrix": "./src/accessMatrix.ts",
     "./access-settings": "./src/accessSettings.ts",
     "./scoped-switch": "./src/scopedSwitch.ts",
+    "./setting-switch": "./src/settingSwitch.ts",
     "./cloud-link": "./src/cloudLink.ts",
     "./t3-connect-state": "./src/t3ConnectState.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",

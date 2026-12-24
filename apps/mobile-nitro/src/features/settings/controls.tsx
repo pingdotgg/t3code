@@ -1,6 +1,5 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
-import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -233,7 +232,7 @@ export function ScopedToggleRow(props: {
    * the section's footer.
    */
   readonly description?: string;
-  readonly state: ScopedSwitch<MatrixEnvironment>;
+  readonly state: ScopedSwitch;
   /** The value being saved, or saved and not reported back yet. */
   readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
   readonly onChange: (on: boolean) => void;

@@ -101,26 +101,35 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
-vi.mock("./components/SettingsSwitchRow", () => ({
-  SettingsSwitchRow: ({
-    label,
+vi.mock("../../components/ui/ListActionRow", () => ({ ListActionRow: () => null }));
+vi.mock("./components/SettingsSwitchRow", () => ({ SettingsSwitchRow: () => null }));
+vi.mock("../../components/ui/ListRowLayout", () => ({
+  ListRowLayout: ({ description, accessory }: { description?: string; accessory: ReactNode }) => (
+    <div>
+      {accessory}
+      <p>{description}</p>
+    </div>
+  ),
+}));
+vi.mock("../../components/ui/ThemedSwitch", () => ({
+  ThemedSwitch: ({
+    accessibilityLabel,
     value,
     disabled,
     onValueChange,
   }: {
-    label: string;
-    value: boolean | null;
+    accessibilityLabel: string;
+    value: boolean;
     disabled?: boolean;
     onValueChange: (value: boolean) => void;
   }) => (
     <button
       role="switch"
-      aria-checked={value ?? "mixed"}
+      aria-label={accessibilityLabel}
+      aria-checked={value}
       disabled={disabled}
       onClick={() => onValueChange(!value)}
-    >
-      {label}
-    </button>
+    />
   ),
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
@@ -174,6 +183,9 @@ function environment(environmentId: string, label: string) {
 let root: Root;
 let container: HTMLDivElement;
 
+const settingSwitch = (label: string) =>
+  container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
+
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
@@ -211,6 +223,34 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
   });
 
+  it("turns a mixed switch on everywhere, and back when one environment refuses", async () => {
+    const local = environment("local", "Local");
+    const remote = environment("remote", "Remote");
+    local.serverConfig.settings.newWorktreesStartFromOrigin = true;
+    remote.serverConfig.settings.newWorktreesStartFromOrigin = false;
+    mocks.targets = [local, remote];
+    const refusal = Promise.withResolvers<AsyncResult.Failure<void, Error>>();
+    mocks.updateSettings.mockResolvedValueOnce(AsyncResult.success(undefined));
+    mocks.updateSettings.mockReturnValueOnce(refusal.promise);
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    const row = settingSwitch("Start from remote");
+    expect(row.getAttribute("aria-checked")).toBe("false");
+    expect(container.textContent).toContain("Mixed · off on Remote");
+
+    await act(async () => row.click());
+    expect(row.getAttribute("aria-checked")).toBe("true");
+    expect(mocks.updateSettings.mock.calls.map(([input]) => input)).toEqual(
+      ["local", "remote"].map((environmentId) => ({
+        environmentId,
+        input: { patch: { newWorktreesStartFromOrigin: true } },
+      })),
+    );
+
+    await act(async () => refusal.resolve(AsyncResult.fail(new Error("Disk full"))));
+    expect(row.getAttribute("aria-checked")).toBe("false");
+    expect(container.textContent).toContain("Mixed · off on Remote");
+  });
+
   it("disables auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");
     // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.
@@ -219,9 +259,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.readOnly = new Set(["remote"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
-    const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
-      (button) => button.textContent === "Auto-settle merged threads",
-    )!;
+    const autoSettle = settingSwitch("Merged threads");
     expect(autoSettle.disabled).toBe(true);
   });
 

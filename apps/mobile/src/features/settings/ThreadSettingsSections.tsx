@@ -1,11 +1,11 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { T, useGT, useMessages } from "gt-react-native";
-import { Button } from "../../components/ui/Button";
+import { part, plural, T, useGT, useMessages } from "gt-react-native";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { SettingSwitch, type SettingsPageWrites } from "./components/SettingSwitch";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
@@ -14,22 +14,19 @@ import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { autoSettleDays, settingBlockedReason } from "@t3tools/client-runtime/setting-switch";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import {
-  managedSettingReason,
-  resolveMobileSettingsTargets,
-  uniformMobileSetting,
-} from "./settings-scoped-server";
+import { resolveMobileSettingsTargets } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -120,140 +117,104 @@ export function SettingsLabsRouteScreen() {
   );
 }
 
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
-
 /**
  * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
  * with the page's other project overrides, and their project override reset.
  */
-export function AutoSettleSettingsRows(props: {
-  readonly write: (patch: ServerSettingsPatch) => void;
-  readonly pending: boolean;
-}) {
-  const m = useMessages();
+export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWrites }) {
   const gt = useGT();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
-  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const projectSelected = selectedProjectKey !== null;
-
-  const projectMembers = projectSelected
-    ? (selectedProject?.members.map((member) => member.project) ?? [])
-    : null;
-  const displayTargets = resolveMobileSettingsTargets(
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const targets = resolveMobileSettingsTargets(
     selectedTargets.filter(supportsSharedSettingsSync),
-    projectMembers,
+    page.checkouts,
   );
-  // The page saves to all its targets, so any read-only one blocks the save.
-  const canWriteSettings =
-    displayTargets.length > 0 &&
-    resolveMobileSettingsTargets(selectedTargets, projectMembers).every((target) =>
-      writableEnvironments.has(target.environment.environmentId),
-    );
-  const reference = displayTargets[0] ?? null;
-  const referenceSettings = reference?.settings ?? null;
+  if (targets.length === 0) return null;
 
-  if (reference === null || referenceSettings === null) {
-    return null;
-  }
-
-  const writeToAll = (
-    patch: Partial<AutoSettleSettings> & {
-      autoResumeLimitedThreads?: boolean;
-      snoozeLimitedThreads?: boolean;
-    },
-  ) => props.write(patch);
-
-  const { patch: autoSettlePatch, mismatches } = planAutoSettleSettingsSync(
-    {
-      environmentId: reference.environment.environmentId,
-      projectId: reference.projectId,
-      settings: referenceSettings,
-    },
-    displayTargets.map((target) => ({
-      environmentId: target.environment.environmentId,
-      projectId: target.projectId,
-      label: target.environment.label,
-      settings: target.settings,
-    })),
-  );
-
-  const disabled = !canWriteSettings || props.pending;
-  const disabledFor = (...keys: string[]) =>
-    disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
-  const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
+  const { days, onEverywhere, differing } = autoSettleDays(targets, page.checkouts);
+  const differs = differing.length > 0 && !page.saving;
+  const daysDisabled =
+    page.saving || settingBlockedReason(page.targets, "sidebarAutoSettleAfterDays", page) !== null;
 
   return (
     <View className="gap-6">
-      {!projectSelected ? (
-        <SettingsSection title={gt`Usage limits`}>
-          <SettingsSwitchRow
+      {page.projectSelected ? null : (
+        <SettingsSection
+          separated
+          title={gt`Usage limits`}
+          footer={gt`Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.`}
+        >
+          <SettingSwitch
+            page={page}
+            targets={targets}
+            setting="autoResumeLimitedThreads"
             icon="clock"
-            label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
-            value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
-            disabled={disabledFor("autoResumeLimitedThreads")}
-            onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
+            label={gt`Resume threads`}
+            description={gt`When their limits reset`}
           />
-          <SettingsSwitchRow
-            icon="clock"
-            label={gt`Snooze until limits reset`}
-            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
-            value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
-            disabled={disabledFor("snoozeLimitedThreads")}
-            onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
+          <SettingSwitch
+            page={page}
+            targets={targets}
+            setting="snoozeLimitedThreads"
+            icon="alarm"
+            label={gt`Snooze threads`}
+            description={gt`Until their limits reset`}
           />
         </SettingsSection>
-      ) : null}
-      <SettingsSection title={gt`Auto-settle`}>
-        <SettingsSwitchRow
-          icon="arrow.triangle.branch"
-          label={gt`Auto-settle merged threads`}
-          value={referenceSettings.sidebarAutoSettleOnMerge}
-          disabled={disabledFor("sidebarAutoSettleOnMerge")}
-          onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
+      )}
+      <SettingsSection separated title={gt`Auto-settle`}>
+        <SettingSwitch
+          page={page}
+          targets={targets}
+          setting="sidebarAutoSettleOnMerge"
+          icon={PullRequestGlyph.merged}
+          label={gt`Merged threads`}
+          description={gt`When the pull request merges`}
         />
-        <SettingsSwitchRow
+        <SettingSwitch
+          page={page}
+          targets={targets}
+          setting="sidebarAutoSettleAfterDays"
+          isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
+          patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
           icon="clock"
-          label={gt`Auto-settle inactive threads`}
-          value={afterDays !== null}
-          disabled={disabledFor("sidebarAutoSettleAfterDays")}
-          onValueChange={(value) =>
-            writeToAll({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-          }
+          label={gt`Inactive threads`}
+          description={gt`After days without activity`}
         />
-        {afterDays !== null ? (
-          <View className="flex-row items-center gap-4 px-4 py-4 android:min-h-14 android:py-3">
-            <View className="w-[22px] android:w-6" />
-            <Text className="flex-1 text-foreground text-lg android:text-base">
-              <T>Inactive days</T>
-            </Text>
+        {onEverywhere ? (
+          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+            <View className="size-6" />
+            <View className="min-w-0 flex-1 gap-1">
+              <Text textRole="body" className="text-foreground">
+                <T>Inactive days</T>
+              </Text>
+              {differs ? (
+                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+                  {gt`Differs on ${{ environments: differing.join(", ") }}`}
+                </Text>
+              ) : null}
+            </View>
             <AutoSettleDaysField
-              value={afterDays}
-              disabled={disabledFor("sidebarAutoSettleAfterDays")}
-              onValueChange={(value) => writeToAll({ sidebarAutoSettleAfterDays: value })}
+              value={days}
+              disabled={daysDisabled}
+              onValueChange={(value) => page.write({ sidebarAutoSettleAfterDays: value })}
             />
           </View>
         ) : null}
+        {onEverywhere && differs ? (
+          <ListActionRow
+            icon="checkmark.circle"
+            label={gt`${plural(
+              { count: days },
+              {
+                one: part`Use ${{ count: days }} day everywhere`,
+                other: part`Use ${{ count: days }} days everywhere`,
+              },
+            )}`}
+            disabled={daysDisabled}
+            onPress={() => page.write({ sidebarAutoSettleAfterDays: days })}
+          />
+        ) : null}
       </SettingsSection>
-      {!props.pending && mismatches.length > 0 ? (
-        <SettingsSection title={gt`Across environments`}>
-          <View className="gap-3 p-4">
-            <Text className="text-base text-foreground">
-              <T>Auto-settle defaults differ</T>
-            </Text>
-            <Text className="text-sm text-foreground-muted">
-              {mismatches.map((mismatch) => mismatch.label).join(", ")}
-            </Text>
-            <Button
-              label={gt`Apply auto-settle defaults`}
-              tone="secondary"
-              disabled={disabledFor("sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays")}
-              onPress={() => writeToAll(autoSettlePatch)}
-            />
-          </View>
-        </SettingsSection>
-      ) : null}
     </View>
   );
 }

@@ -5,6 +5,7 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { autoSettleDays, settingBlockedReason } from "@t3tools/client-runtime/setting-switch";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -19,13 +20,12 @@ import {
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
   BranchNamingMode,
-  DEFAULT_SERVER_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -43,8 +43,8 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { alert, prompt } from "../../ui/uikit.ts";
+import { ActionRow, ChoiceRow, Note, SettingsPage } from "./controls.tsx";
 import {
   type SettingsTarget,
   SettingsFilterBar,
@@ -53,13 +53,13 @@ import {
 import {
   clampAutoSettleDays,
   managedSettingReason,
-  planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planServerSettingsWrites,
   resolveMobileSettingsTargets,
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -188,12 +188,6 @@ const BRANCH_NAMING_MODES: Readonly<
     description: msg("Generate the complete name with no added prefix or suffix."),
   },
 };
-
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
-
-type BooleanSettingKey = {
-  [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
-}[keyof ServerSettings];
 
 function AutoSettleDaysField(props: {
   readonly value: number;
@@ -458,7 +452,7 @@ export function ServerSettingsScreen() {
   const [pendingTargets, setPendingTargets] = useState<
     readonly ScopedMobileSettingsTarget<SettingsTarget>[] | null
   >(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failedWrites, setFailedWrites] = useState(0);
   const writeInFlight = useRef(false);
   const queuedPatch = useRef<{ readonly key: string; readonly patch: ServerSettingsPatch } | null>(
     null,
@@ -486,7 +480,6 @@ export function ServerSettingsScreen() {
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    setError(null);
     void Promise.all(
       writes.map((entry) =>
         runAtomCommand(
@@ -498,11 +491,18 @@ export function ServerSettingsScreen() {
       ),
     )
       .then((results) => {
-        const failed = results.find((result) => result._tag === "Failure");
-        if (failed?._tag === "Failure") {
-          const cause = squashAtomCommandFailure(failed);
-          setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
-        }
+        const failures = results.flatMap((result, index) => {
+          if (result._tag !== "Failure") return [];
+          const { environmentId } = writes[index]!;
+          const label =
+            targets.find(({ environment }) => environment.environmentId === environmentId)
+              ?.environment.label ?? environmentId;
+          const cause = squashAtomCommandFailure(result);
+          return [`${label}: ${cause instanceof Error ? cause.message : String(cause)}`];
+        });
+        if (failures.length === 0) return;
+        setFailedWrites((count) => count + 1);
+        alert(mNow(msg("Could not save settings")), failures.join("\n\n"));
       })
       .finally(() => {
         writeInFlight.current = false;
@@ -512,14 +512,14 @@ export function ServerSettingsScreen() {
       });
   };
 
-  const write = (patch: ServerSettingsPatch) => {
+  const write = (patch: ServerSettingsPatch): boolean => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
       queuedPatch.current = {
         key: targetsKey,
         patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
       };
-      return;
+      return true;
     }
     if (
       targets.length === 0 ||
@@ -527,14 +527,16 @@ export function ServerSettingsScreen() {
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     ) {
-      return;
+      return false;
     }
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    if (writes.length === 0) return false;
     executeWrites(writes, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
     });
+    return true;
   };
 
   const clearProjectOverrides = () => {
@@ -598,24 +600,6 @@ export function ServerSettingsScreen() {
     selectedTargets.filter(supportsSharedSettingsSync),
     projectMembers,
   );
-  const autoSettleRef = autoSettleTargets[0] ?? null;
-  const autoSettleSync =
-    autoSettleRef === null
-      ? null
-      : planAutoSettleSettingsSync(
-          {
-            environmentId: autoSettleRef.environment.environmentId,
-            projectId: autoSettleRef.projectId,
-            settings: autoSettleRef.settings,
-          },
-          autoSettleTargets.map((target) => ({
-            environmentId: target.environment.environmentId,
-            projectId: target.projectId,
-            label: target.environment.label,
-            settings: target.settings,
-          })),
-        );
-
   const choices = <K extends keyof ServerSettings>(
     key: K,
     title: string,
@@ -644,26 +628,17 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
-    const lockedReason = managed(key);
-    const envOnlyNote =
-      projectSelected &&
-      !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
-        ? m(msg("Environment-wide setting. Select All projects to change it."))
-        : description;
-    return (
-      <ToggleRow
-        title={title}
-        description={lockedReason ?? envOnlyNote}
-        value={uniform(key)}
-        disabled={disabledFor(key)}
-        onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
-      />
-    );
+  const settingsPage: SettingsPageWrites = {
+    scope: targetsKey,
+    targets,
+    checkouts: projectMembers,
+    projectSelected,
+    canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    saving: pending,
+    failures: failedWrites,
+    write,
   };
-
   const firstTarget = selectedTargets[0] ?? null;
-  const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
 
   return (
     <View layout={{ flex: 1 }}>
@@ -718,109 +693,32 @@ export function ServerSettingsScreen() {
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}
             {projectSelected ? null : (
-              <GroupedSection>
-                {toggle(
-                  "promptSuggestionsEnabled",
-                  m(msg("Suggest next prompt")),
-                  m(
-                    msg(
-                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
-                    ),
+              <GroupedSection
+                footer={m(
+                  msg(
+                    "Space accepts a suggestion. Each one is an extra cached request on your plan. Open threads may need a restart.",
                   ),
                 )}
+              >
+                <SettingSwitch
+                  page={settingsPage}
+                  setting="promptSuggestionsEnabled"
+                  icon="text.bubble"
+                  title={m(msg("Suggest next prompt"))}
+                  description={m(msg("After each turn"))}
+                />
               </GroupedSection>
             )}
             <GroupedSection title={m(msg("Preview browser"))}>
-              {toggle(
-                "enableAgentBrowserAccess",
-                m(msg("Agent browser access")),
-                m(msg("Allow agents to use the in-app preview browser.")),
-              )}
+              <SettingSwitch
+                page={settingsPage}
+                setting="enableAgentBrowserAccess"
+                icon="globe"
+                title={m(msg("Agent browser access"))}
+                description={m(msg("Let agents use the browser"))}
+              />
             </GroupedSection>
-            {!projectSelected && autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Usage limits"))}>
-                {toggle(
-                  "autoResumeLimitedThreads",
-                  m(msg("Resume after usage limits")),
-                  m(
-                    msg(
-                      "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
-                    ),
-                  ),
-                )}
-                {toggle(
-                  "snoozeLimitedThreads",
-                  m(msg("Snooze until limits reset")),
-                  m(
-                    msg(
-                      "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-                    ),
-                  ),
-                )}
-              </GroupedSection>
-            ) : null}
-            {autoSettleRef !== null ? (
-              <GroupedSection title={m(msg("Auto-settle"))}>
-                <ToggleRow
-                  title={m(msg("Auto-settle merged threads"))}
-                  value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
-                  disabled={disabledFor("sidebarAutoSettleOnMerge")}
-                  onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
-                />
-                <ToggleRow
-                  title={m(msg("Auto-settle inactive threads"))}
-                  value={afterDays !== null}
-                  disabled={disabledFor("sidebarAutoSettleAfterDays")}
-                  onChange={(value) =>
-                    write({ sidebarAutoSettleAfterDays: value ? AUTO_SETTLE_DEFAULT_DAYS : null })
-                  }
-                />
-                {afterDays !== null ? (
-                  <View
-                    layout={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      minHeight: 52,
-                      paddingLeft: 18,
-                      paddingRight: 18,
-                      paddingTop: 8,
-                      paddingBottom: 8,
-                    }}
-                  >
-                    <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
-                      {m(msg("Inactive days"))}
-                    </Text>
-                    <AutoSettleDaysField
-                      value={afterDays}
-                      disabled={disabledFor("sidebarAutoSettleAfterDays")}
-                      onValueChange={(value) => write({ sidebarAutoSettleAfterDays: value })}
-                    />
-                  </View>
-                ) : null}
-              </GroupedSection>
-            ) : null}
-            {!pending && autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (
-              <GroupedSection title={m(msg("Across environments"))}>
-                <View layout={{ gap: 10, padding: 18 }}>
-                  <Text fontSize={16} color={theme.foreground}>
-                    {m(msg("Auto-settle defaults differ"))}
-                  </Text>
-                  <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                    {autoSettleSync.mismatches.map((mismatch) => mismatch.label).join(", ")}
-                  </Text>
-                  <Button
-                    label={m(msg("Apply auto-settle defaults"))}
-                    tone="secondary"
-                    disabled={
-                      disabledFor("sidebarAutoSettleOnMerge") ||
-                      disabledFor("sidebarAutoSettleAfterDays")
-                    }
-                    onPress={() => write(autoSettleSync.patch)}
-                  />
-                </View>
-              </GroupedSection>
-            ) : null}
+            <AutoSettleSections page={settingsPage} targets={autoSettleTargets} />
           </>
         ) : null}
 
@@ -882,48 +780,54 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
-            <GroupedSection title={m(msg("Pull requests"))}>
-              {toggle(
-                "removeAgentCreditsOnMerge",
-                m(msg("Remove agent credits when merging")),
-                m(
-                  msg(
-                    "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
-                  ),
-                ),
+            <GroupedSection
+              title={m(msg("Pull requests"))}
+              footer={m(
+                msg("Human co-authors stay. Merge queues and stack merges keep the credits."),
               )}
+            >
+              <SettingSwitch
+                page={settingsPage}
+                setting="removeAgentCreditsOnMerge"
+                icon="arrow.triangle.merge"
+                title={m(msg("Remove agent credits"))}
+                description={m(msg("When merging pull requests"))}
+              />
             </GroupedSection>
             <GroupedSection title={m(msg("Default branch"))}>
-              {toggle(
-                "defaultAutoPull",
-                m(msg("Automatically pull")),
-                m(msg("Keep the default branch current when there are no local changes.")),
-              )}
+              <SettingSwitch
+                page={settingsPage}
+                setting="defaultAutoPull"
+                icon="arrow.down.circle"
+                title={m(msg("Automatically pull"))}
+                description={m(msg("Only without local changes"))}
+              />
             </GroupedSection>
             <GroupedSection title={m(msg("Clones"))}>
-              {toggle(
-                "ghqCloneLayout",
-                m(msg("Clone into host folders")),
-                m(
-                  msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
-                ),
-              )}
+              <SettingSwitch
+                page={settingsPage}
+                setting="ghqCloneLayout"
+                icon="folder"
+                title={m(msg("Clone into host folders"))}
+                description={m(msg`Like ${{ path: "github.com/owner/repo" }}`)}
+              />
             </GroupedSection>
           </>
         ) : null}
 
         {page === "worktrees" ? (
           <>
-            <GroupedSection title={m(msg("New worktrees"))}>
-              {toggle(
-                "newWorktreesStartFromOrigin",
-                m(msg("Start from remote")),
-                m(
-                  msg(
-                    "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
-                  ),
-                ),
-              )}
+            <GroupedSection
+              title={m(msg("New worktrees"))}
+              footer={m(msg("Uses your local branch if the remote one is missing."))}
+            >
+              <SettingSwitch
+                page={settingsPage}
+                setting="newWorktreesStartFromOrigin"
+                icon="arrow.triangle.branch"
+                title={m(msg("Start from remote"))}
+                description={m(msg("Use the latest remote commit"))}
+              />
             </GroupedSection>
             {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
             <BranchNamingSettings
@@ -946,14 +850,11 @@ export function ServerSettingsScreen() {
 
         {page === "maintenance" ? (
           <MaintenanceSections
-            projectSelected={projectSelected}
-            toggle={toggle}
+            page={settingsPage}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
           />
         ) : null}
-
-        {error === null ? null : <Note tone="danger">{error}</Note>}
       </SettingsPage>
     </View>
   );
@@ -961,28 +862,135 @@ export function ServerSettingsScreen() {
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
+/** Usage-limit and auto-settle switches, on the environments that settle threads on their own. */
+function AutoSettleSections({
+  page,
+  targets,
+}: {
+  readonly page: SettingsPageWrites;
+  readonly targets: SettingsPageWrites["targets"];
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  if (targets.length === 0) return null;
+  const { days, onEverywhere, differing } = autoSettleDays(targets, page.checkouts);
+  const differs = differing.length > 0 && !page.saving;
+  const daysDisabled =
+    page.saving || settingBlockedReason(page.targets, "sidebarAutoSettleAfterDays", page) !== null;
+  return (
+    <>
+      {page.projectSelected ? null : (
+        <GroupedSection
+          separated
+          title={m(msg("Usage limits"))}
+          footer={m(
+            msg(
+              "Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.",
+            ),
+          )}
+        >
+          <SettingSwitch
+            page={page}
+            targets={targets}
+            setting="autoResumeLimitedThreads"
+            icon="clock"
+            title={m(msg("Resume threads"))}
+            description={m(msg("When their limits reset"))}
+          />
+          <SettingSwitch
+            page={page}
+            targets={targets}
+            setting="snoozeLimitedThreads"
+            icon="alarm"
+            title={m(msg("Snooze threads"))}
+            description={m(msg("Until their limits reset"))}
+          />
+        </GroupedSection>
+      )}
+      <GroupedSection separated title={m(msg("Auto-settle"))}>
+        <SettingSwitch
+          page={page}
+          targets={targets}
+          setting="sidebarAutoSettleOnMerge"
+          icon="arrow.triangle.merge"
+          title={m(msg("Merged threads"))}
+          description={m(msg("When the pull request merges"))}
+        />
+        <SettingSwitch
+          page={page}
+          targets={targets}
+          setting="sidebarAutoSettleAfterDays"
+          icon="clock"
+          title={m(msg("Inactive threads"))}
+          description={m(msg("After days without activity"))}
+          isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
+          patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
+        />
+        {onEverywhere ? (
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              minHeight: 52,
+              paddingLeft: 54,
+              paddingRight: 18,
+              paddingTop: 8,
+              paddingBottom: 8,
+            }}
+          >
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+                {m(msg("Inactive days"))}
+              </Text>
+              {differs ? (
+                <Text fontSize={14} color={theme.muted} numberOfLines={1}>
+                  {m(msg`Differs on ${{ environments: differing.join(", ") }}`)}
+                </Text>
+              ) : null}
+            </View>
+            <AutoSettleDaysField
+              value={days}
+              disabled={daysDisabled}
+              onValueChange={(value) => page.write({ sidebarAutoSettleAfterDays: value })}
+            />
+          </View>
+        ) : null}
+        {onEverywhere && differs ? (
+          <ActionRow
+            icon="checkmark.circle"
+            title={m(
+              msg`${plural(
+                { count: days },
+                {
+                  one: part`Use ${{ count: days }} day everywhere`,
+                  other: part`Use ${{ count: days }} days everywhere`,
+                },
+              )}`,
+            )}
+            disabled={daysDisabled}
+            onPress={() => page.write({ sidebarAutoSettleAfterDays: days })}
+          />
+        ) : null}
+      </GroupedSection>
+    </>
+  );
+}
+
 function MaintenanceSections(props: {
-  readonly projectSelected: boolean;
+  readonly page: SettingsPageWrites;
   readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly toggle: (
-    key:
-      | "enableProviderUpdateChecks"
-      | "continueThreadsAfterServerUpdate"
-      | "keepAwakeWhileAgentsWork",
-    title: string,
-    description: string,
-  ) => ReactNode;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
-  const feedback = props.projectSelected
+  const feedback = props.page.projectSelected
     ? []
     : props.targets.filter(
         (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
       );
   return (
     <>
-      {props.projectSelected ? null : (
+      {props.page.projectSelected ? null : (
         <GroupedSection title={m(msg("Manage environments"))}>
           {props.targets.map((target) => (
             <GroupedRow
@@ -996,30 +1004,36 @@ function MaintenanceSections(props: {
           ))}
         </GroupedSection>
       )}
-      <GroupedSection title={m(msg("Updates"))}>
-        {props.toggle(
-          "enableProviderUpdateChecks",
-          m(msg("Check provider updates")),
-          m(
-            msg(
-              "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
-            ),
+      <GroupedSection
+        separated
+        title={m(msg("Updates"))}
+        footer={m(
+          msg(
+            "Without update checks, new models may not appear. Closing a laptop lid still puts it to sleep.",
           ),
         )}
-        {props.toggle(
-          "continueThreadsAfterServerUpdate",
-          m(msg("Continue after restart")),
-          m(msg("Resume interrupted threads after an update or restart.")),
-        )}
-        {props.toggle(
-          "keepAwakeWhileAgentsWork",
-          m(msg("Keep awake while agents work")),
-          m(
-            msg(
-              "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
-            ),
-          ),
-        )}
+      >
+        <SettingSwitch
+          page={props.page}
+          setting="enableProviderUpdateChecks"
+          icon="arrow.clockwise"
+          title={m(msg("Check provider updates"))}
+          description={m(msg("Also updates model lists"))}
+        />
+        <SettingSwitch
+          page={props.page}
+          setting="continueThreadsAfterServerUpdate"
+          icon="arrow.uturn.forward"
+          title={m(msg("Continue after restart"))}
+          description={m(msg("Resume interrupted threads"))}
+        />
+        <SettingSwitch
+          page={props.page}
+          setting="keepAwakeWhileAgentsWork"
+          icon="bolt.circle"
+          title={m(msg("Keep awake"))}
+          description={m(msg("While agents work"))}
+        />
       </GroupedSection>
       {feedback.map((entry) => (
         <AgentFeedbackSection
