@@ -33,6 +33,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { catalogMaxAgeMs } from "../../mcp/StdioCatalog.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -331,9 +332,6 @@ export type ClaudeAdapterDriverEnv =
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
   | ServerConfig.ServerConfig;
-
-// Claude Code’s MCP_DISCOVERY_CACHE_MAX_STALE_S default.
-export const catalogMaxAgeMs = 4 * 60 * 60_000;
 
 const cleanClaudeCatalogs = Effect.fn("ClaudeAdapter.cleanCatalogs")(
   function* (directory: string) {

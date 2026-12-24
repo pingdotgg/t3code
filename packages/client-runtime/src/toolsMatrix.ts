@@ -59,7 +59,7 @@ import {
   type McpServerFailure,
   mcpServerNote,
   mcpServerNoteCopy,
-  mcpStartupChoice,
+  canSetMcpStartup,
   offersMcpSignIn,
   projectMcpServerConfigs,
   removeMcpServer,
@@ -1187,17 +1187,13 @@ export function toolFormTargets(
     },
   });
   const { listed } = targets;
-  const startups = (
+  const canSetStartup = (
     listed.some((entry) => entry.picked) ? listed.filter((entry) => entry.picked) : listed
-  ).map(({ environment }) => mcpStartupChoice(environment.policy));
+  ).every(({ environment }) => canSetMcpStartup(environment.policy));
   return {
     ...targets,
-    /** Null while no picked environment lets the user choose how a command starts. */
-    startup: startups.every((startup) => startup === null)
-      ? null
-      : startups.includes("locked")
-        ? ("locked" as const)
-        : ("editable" as const),
+    /** Whether no policy on a picked environment decides how a command starts. */
+    canSetStartup,
     // An environment that is only disconnected may still have the server.
     removed:
       mode.kind === "edit" &&
@@ -1251,7 +1247,7 @@ export function saveServerDraftTo(
       {
         ...commandsFor(environmentId),
         hasServer: (name) => current(name) !== undefined,
-        canSetStartup: mcpStartupChoice(policy) === "editable",
+        canSetStartup: canSetMcpStartup(policy),
       },
     );
     return result ?? GONE;
