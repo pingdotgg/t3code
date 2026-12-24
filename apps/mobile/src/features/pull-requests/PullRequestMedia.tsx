@@ -141,6 +141,7 @@ export function PullRequestMedia(props: {
           name={name}
           sourceIdentifier={props.url}
           thumbnailSource={visible ? media.uri : null}
+          contentKey={media.cacheKey}
           actionsSource={{ ...videoActionsSource, sourceIdentifier: props.url }}
           style={{ width: 176, height: 112, borderRadius: 16 }}
           onPress={() => setVideo(videoPreviewSource)}
@@ -151,6 +152,7 @@ export function PullRequestMedia(props: {
           unavailable={media.unavailable}
           name={name}
           thumbnailKey={props.url}
+          contentKey={media.cacheKey}
           thumbnailVisible={visible}
           visible={visible}
           resolvePlaybackUri={media.resolvePlaybackUri}

@@ -2,12 +2,12 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
-import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { useVideoPosterLoader, type VideoAsset } from "../../ui/assetImages.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -15,7 +15,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { mediaLibraryKind, videoPoster } from "../../ui/uikit.ts";
+import { mediaLibraryKind } from "../../ui/uikit.ts";
 import { VideoPlayerView } from "../../ui/VideoPlayerView.tsx";
 import {
   inferMediaMimeType,
@@ -27,21 +27,8 @@ import {
 } from "./FilePreviews.tsx";
 
 const SAVED_STATE_MS = 2_000;
-// Enough for a full-width inline frame at 3x.
-const POSTER_EDGE = 960;
 const ON_MEDIA = "#ffffff";
 const MEDIA_SCRIM = "rgba(0, 0, 0, 0.6)";
-
-// One loader per video, so a row that scrolls back in keeps its decoded poster.
-const posterLoaders = new Map<string, ImageLoader>();
-function posterLoader(url: string): ImageLoader {
-  const cached = posterLoaders.get(url);
-  if (cached !== undefined) return cached;
-  if (posterLoaders.size >= 20) posterLoaders.delete(posterLoaders.keys().next().value!);
-  const loader = new ImageLoader(() => videoPoster(url, POSTER_EDGE), { allowCaching: true });
-  posterLoaders.set(url, loader);
-  return loader;
-}
 
 /**
  * apps/mobile's MediaVideoPlayer before playback: the first frame, a play button and the name.
@@ -49,32 +36,32 @@ function posterLoader(url: string): ImageLoader {
  */
 function VideoPoster(props: {
   readonly url: string;
+  readonly asset: VideoAsset | undefined;
   readonly name: string | undefined;
   readonly onAspect: (aspect: number) => void;
   readonly onPlay: () => void;
 }) {
   const { url, onAspect } = props;
+  const loader = useVideoPosterLoader(url, props.asset);
   useEffect(() => {
     let live = true;
-    posterLoader(url)
-      .loadImage()
-      .then(
-        (frame) => {
-          if (live && frame.width > 0 && frame.height > 0) onAspect(frame.width / frame.height);
-        },
-        () => undefined,
-      );
+    loader.loadImage().then(
+      (frame) => {
+        if (live && frame.width > 0 && frame.height > 0) onAspect(frame.width / frame.height);
+      },
+      () => undefined,
+    );
     return () => {
       live = false;
     };
-  }, [onAspect, url]);
+  }, [loader, onAspect]);
   return (
     <Pressable
       onPress={props.onPlay}
       layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}
     >
       <Image
-        image={posterLoader(url)}
+        image={loader}
         resizeMode="contain"
         layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
       />
@@ -295,6 +282,8 @@ export function VideoPreviewScreen() {
 
 interface VideoFilePreviewProps {
   readonly url: string | null;
+  /** The environment's file behind `url`, so the inline poster can stay on the phone. */
+  readonly asset?: VideoAsset | undefined;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
@@ -390,6 +379,7 @@ function VideoFile(
               ) : (
                 <VideoPoster
                   url={props.url}
+                  asset={props.asset}
                   name={props.media?.name}
                   onAspect={setAspect}
                   onPlay={() => setPlaying(true)}

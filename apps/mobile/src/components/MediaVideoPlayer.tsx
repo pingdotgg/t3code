@@ -142,6 +142,8 @@ interface MediaVideoPlayerProps {
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly name: string;
   readonly thumbnailKey: string;
+  /** Names the video's bytes, so its poster can stay on the phone. */
+  readonly contentKey?: string | undefined;
   readonly thumbnailVisible?: boolean;
   readonly visible?: boolean;
   readonly unavailable?: boolean;
@@ -327,13 +329,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       props.thumbnailKey,
       async () => ({ uri: sizeSource, dispose: () => undefined }),
       controller.signal,
+      props.contentKey,
     ).then((thumbnail) => {
       if (thumbnail && !controller.signal.aborted) {
         setVideoSize({ width: thumbnail.width, height: thumbnail.height });
       }
     });
     return () => controller.abort();
-  }, [props.thumbnailKey, sizeSource]);
+  }, [props.contentKey, props.thumbnailKey, sizeSource]);
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
 
@@ -382,6 +385,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             {!props.unavailable ? (
               <VideoThumbnailImage
                 cacheKey={props.thumbnailKey}
+                contentKey={props.contentKey}
                 source={props.thumbnailVisible === false ? null : props.uri}
                 contentFit="contain"
               />
