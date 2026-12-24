@@ -630,6 +630,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assertFailure(result, "expected JSON array");
 
       const persistedRaw = yield* fs.readFileString(keybindingsConfigPath);
+      assert.isString(persistedRaw);
       assert.equal(persistedRaw, "{ not-json");
     }).pipe(Effect.provide(layerKeybindings())),
   );
