@@ -1,8 +1,11 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 
+import { testWorkerLimit } from "../shared/src/testing/workerLimit.ts";
+
 export default defineConfig({
   test: {
+    ...testWorkerLimit(),
     environment: "node",
     include: ["src/**/*.test.ts"],
     // This config does not inherit the root one, so it repeats the project timeout. The 5s default
