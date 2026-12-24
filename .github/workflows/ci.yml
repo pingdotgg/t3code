@@ -933,14 +933,18 @@ jobs:
           if [ "$SERVER_RAN" != "false" ]; then required+=(thread-transfer-results wire-transfer-benchmark-results); fi
           if [ "$CLIENT_RAN" != "false" ]; then required+=(client-wire-benchmark-results); fi
           if [ "${#required[@]}" -eq 0 ]; then exit 0; fi
-          for delay in 1 2 4 0; do
-            missing="${required[*]}"
-            if found="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
-              --jq '.artifacts[] | select(.expired == false) | .name')"; then
-              missing="$(comm -23 <(printf '%s\n' "${required[@]}" | sort) <(sort <<< "$found"))"
-              if [ -z "$missing" ]; then exit 0; fi
-            fi
-            sleep "$delay"
+          # A name alone would accept an empty or corrupt upload, so unpack the newest of each.
+          readable() {
+            local id
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$1&per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | .id' | sort -n | tail -1)" &&
+              [ -n "$id" ] &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip" &&
+              unzip -tq "$RUNNER_TEMP/$1.zip"
+          }
+          for name in "${required[@]}"; do
+            readable "$name" || { sleep 2 && readable "$name"; } || { sleep 5 && readable "$name"; } || {
+              echo "::error::Measurement artifact $name is missing or unreadable."
+              exit 1
+            }
           done
-          echo "::error::Missing measurement artifacts: ${missing//$'\n'/ }"
-          exit 1

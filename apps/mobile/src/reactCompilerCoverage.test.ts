@@ -33,19 +33,31 @@ const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recur
 // Workers start on demand: check:changed filters this file down to a few cases.
 const workerCount = Math.min(NodeOS.availableParallelism(), 8);
 vi.setConfig({ maxConcurrency: workerCount });
+const workers: NodeWorkerThreads.Worker[] = [];
 const idleWorkers: NodeWorkerThreads.Worker[] = [];
-afterAll(() => Promise.all(idleWorkers.map((worker) => worker.terminate())));
+afterAll(() => Promise.all(workers.map((worker) => worker.terminate())));
+
+function startWorker(): NodeWorkerThreads.Worker {
+  const worker = new NodeWorkerThreads.Worker(
+    NodePath.join(__dirname, "reactCompilerCoverage.worker.mts"),
+    { workerData: COMPILER_WORKER },
+  );
+  workers.push(worker);
+  return worker;
+}
 
 async function compilerBailouts(file: string): Promise<string[]> {
-  const worker =
-    idleWorkers.pop() ??
-    new NodeWorkerThreads.Worker(NodePath.join(__dirname, "reactCompilerCoverage.worker.mts"), {
-      workerData: COMPILER_WORKER,
-    });
+  const worker = idleWorkers.pop() ?? startWorker();
+  const exited = new AbortController();
+  const onExit = () => exited.abort(new Error(`The compiler worker exited on ${file}`));
+  worker.once("exit", onExit);
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
   worker.postMessage(file);
   // Rejects when the file throws, which also ends that worker.
-  const [bailouts] = await NodeEvents.EventEmitter.once(worker, "message");
+  const [bailouts] = await NodeEvents.EventEmitter.once(worker, "message", {
+    signal: exited.signal,
+  });
+  worker.off("exit", onExit);
   idleWorkers.push(worker);
   return bailouts;
 }
