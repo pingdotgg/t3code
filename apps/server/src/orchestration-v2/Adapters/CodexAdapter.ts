@@ -10826,6 +10826,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...(activeTurn === undefined ? [] : [activeTurn]),
                   ...(startingRetry === undefined ? [] : [startingRetry.context]),
                   ...goalTurns,
+                  // Subagents whose root turn ended have no other turn to confirm Stop for them.
+                  ...(requestedInput.requestRuntimeRestart === true
+                    ? activeTurnContexts.filter(
+                        (context) =>
+                          isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
+                          !activeTurnContexts.includes(rootCodexTurn(context).owner),
+                      )
+                    : []),
                 ]),
               );
               const inLineage = (context: ActiveCodexTurnContext) =>
