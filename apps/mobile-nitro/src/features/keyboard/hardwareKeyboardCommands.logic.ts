@@ -87,12 +87,3 @@ export function dispatchHardwareKeyboardCommand(command: HardwareKeyboardCommand
 export function threadJumpIndex(command: HardwareKeyboardCommand): number {
   return THREAD_JUMP_KEYBINDING_COMMANDS.findIndex((candidate) => candidate === command);
 }
-
-export function nextEnvironmentId<T extends { readonly environmentId: string }>(
-  environments: ReadonlyArray<T>,
-  currentId: string | null,
-): T["environmentId"] | null {
-  if (environments.length < 2) return null;
-  const index = environments.findIndex((environment) => environment.environmentId === currentId);
-  return environments[(index + 1) % environments.length]?.environmentId ?? null;
-}

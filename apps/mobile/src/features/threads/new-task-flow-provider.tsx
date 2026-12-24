@@ -905,19 +905,6 @@ export function NewTaskFlowProvider(
     };
   };
 
-  const scratchEnvironments = connectedEnvironments.flatMap((environment) => {
-    const serverConfig = serverConfigs.get(environment.environmentId);
-    const unavailableReason = scratchUnavailableReason(
-      environment.connectionState,
-      serverConfig,
-      messages,
-    );
-    return unavailableReason !== null ||
-      availableScratchWorkspaceRoot(environment.connectionState, serverConfig) !== null
-      ? [{ ...environment, unavailableReason }]
-      : [];
-  });
-
   const selectedRepositoryKey = selectedProject?.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
@@ -927,12 +914,25 @@ export function NewTaskFlowProvider(
   const selectedProjectTitle = selectedProject?.title ?? null;
   const environments = (() => {
     if (isScratchDraft) {
-      return scratchEnvironments.map((environment) => ({
-        environmentId: environment.environmentId,
-        environmentLabel: environment.environmentLabel,
-        isPinned: environment.isPinned,
-        unavailableReason: environment.unavailableReason,
-      }));
+      return connectedEnvironments.flatMap((environment) => {
+        const serverConfig = serverConfigs.get(environment.environmentId);
+        const unavailableReason = scratchUnavailableReason(
+          environment.connectionState,
+          serverConfig,
+          messages,
+        );
+        return unavailableReason !== null ||
+          availableScratchWorkspaceRoot(environment.connectionState, serverConfig) !== null
+          ? [
+              {
+                environmentId: environment.environmentId,
+                environmentLabel: environment.environmentLabel,
+                isPinned: environment.isPinned,
+                unavailableReason,
+              },
+            ]
+          : [];
+      });
     }
     const pinnedById = new Map(
       connectedEnvironments.map((environment) => [environment.environmentId, environment.isPinned]),

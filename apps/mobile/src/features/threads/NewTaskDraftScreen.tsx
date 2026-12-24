@@ -80,10 +80,8 @@ import {
   useRemoteEnvironmentRuntime,
 } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
-import {
-  nextEnvironmentId,
-  useHardwareKeyboardCommand,
-} from "../keyboard/hardwareKeyboardCommands";
+import { nextEnvironmentId } from "@t3tools/client-runtime/environment";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
 import { resolveDraftProjectSelection } from "./new-task-project-selection";
 import {
@@ -392,16 +390,18 @@ export function NewTaskDraftScreen(props: {
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
   const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
-  const nextEnvironment = nextEnvironmentId(
-    environments,
-    switchingToEnvironmentId ?? selectedEnvironmentId,
-  );
+  const readNextEnvironment = () =>
+    nextEnvironmentId(environments, switchingToEnvironmentId ?? selectedEnvironmentId);
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
-    if (nextEnvironment !== null) void switchEnvironment(nextEnvironment);
+    const next = readNextEnvironment();
+    if (next !== null) void switchEnvironment(next);
     return true;
   };
-  const cycleEnvironmentCommands = nextEnvironment !== null ? (["cycleHost"] as const) : [];
+  // Only a draft without a project lists machines that cannot be picked.
+  const canCycleEnvironment =
+    environments.length > 1 && (!flow.isScratchDraft || readNextEnvironment() !== null);
+  const cycleEnvironmentCommands = canCycleEnvironment ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
   const preventRemove =
     (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;

@@ -169,6 +169,7 @@ import {
   resolveLatestForkTarget,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  nextEnvironmentId,
   parseScopedThreadKey,
   scopedThreadKey,
   scopeProjectRef,
@@ -3416,12 +3417,8 @@ export default function ChatView(props: ChatViewProps) {
         if (!canChangeEnvironment) return false;
         if (event.repeat) return;
         const currentId = readPendingEnvironmentChange()?.environmentId ?? environmentId;
-        const hosts = logicalProjectEnvironments.filter(
-          (env) => !env.unavailableReason || env.environmentId === currentId,
-        );
-        const index = hosts.findIndex((env) => env.environmentId === currentId);
-        const next = hosts[(index + 1) % hosts.length];
-        if (next && next.environmentId !== currentId) onEnvironmentChangeStable(next.environmentId);
+        const nextId = nextEnvironmentId(logicalProjectEnvironments, currentId);
+        if (nextId !== null) onEnvironmentChangeStable(nextId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;

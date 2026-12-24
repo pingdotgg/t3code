@@ -11,7 +11,6 @@ export {
   dispatchHardwareKeyboardCommand,
   getHardwareKeyboardCommandRegistrationVersion,
   getRegisteredHardwareKeyboardCommands,
-  nextEnvironmentId,
   subscribeToHardwareKeyboardCommandRegistrations,
   threadJumpHints,
   threadJumpIndex,

@@ -1,5 +1,6 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
+import { nextEnvironmentId } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -171,7 +172,6 @@ import {
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import {
   type HardwareKeyboardCommand,
-  nextEnvironmentId,
   threadJumpHints,
   threadJumpIndex,
   useHardwareKeyboardCommand,
