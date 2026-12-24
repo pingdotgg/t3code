@@ -288,6 +288,8 @@ it.effect(
         rangeLabel: "L1 to L2",
         diff: "const a = 1;\nconst b = 2;",
       });
+      // A file opened over the chat closes, so the quote is not typed behind it (apps/web).
+      s.emitted(FilePreviewEvents.QuotedSelection());
       s.resolve(AddReviewComment, Component.noop);
       s.expect(toolbar).toBeAbsent();
 

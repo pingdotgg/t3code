@@ -4655,6 +4655,9 @@ const ThreadViewBase = Html.component({
                       return ThreadViewMessage.RequestedComposerInsert({
                         text: serializeComposerFileLink(event.path),
                       });
+                    // apps/web: the quote lands in the message box, so the dialog over it closes.
+                    case "QuotedSelection":
+                      return ThreadViewMessage.ClosedFileDialog();
                   }
                   return undefined;
                 },

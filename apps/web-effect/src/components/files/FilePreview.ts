@@ -279,6 +279,8 @@ export const FilePreviewEvents = UiSchema.TaggedEnum({
   RequestedMention: { path: Schema.String },
   /** A breadcrumb folder pressed; "" is the workspace root. */
   RequestedRevealFolder: { path: Schema.String },
+  /** Selected lines went to the composer, which an overlay over the chat must not hide. */
+  QuotedSelection: {},
   /** apps/web's tab dirty dot: the file has edits not yet written. */
   ChangedPendingSave: { pending: Schema.Boolean },
   /** The rendered view was picked over `line`'s reveal, so the tab stays rendered when it remounts. */
@@ -1174,7 +1176,9 @@ export const FilePreviewNoDeps = Html.component({
         : $.evolve({
             textSelection: null,
             clearTextSelection: (request) => request + 1,
-          }).run(AddReviewComment.make({ key: reviewKeyOf($.props), comment }));
+          })
+            .run(AddReviewComment.make({ key: reviewKeyOf($.props), comment }))
+            .emit(FilePreviewEvents.QuotedSelection());
     },
     // apps/web's commentSelectedRange: a draft opens on the selected lines.
     PressedCommentSelection: ($) => {
