@@ -56,7 +56,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
-import { Composer } from "../thread/Composer.tsx";
+import { Composer, titleLine } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
@@ -354,7 +354,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         navigation.replace("Thread", {
           environmentId,
           threadId: draft.threadId,
-          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          title: truncate(titleLine(text, attachments), 60) || mNow(msg("New thread")),
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
         });
       }

@@ -10,6 +10,7 @@ import {
   mapCapturedTextRange,
   recordingStartInsertion,
   settleDraftFileReferences,
+  withoutInlineFileReferences,
 } from "./inlineContextReferences.ts";
 
 const recording = (id: string): FileContextRecord => ({
@@ -65,4 +66,11 @@ it("keeps a recording at the caret it started from", () => {
   expect(
     recordingStartInsertion({ text: "please fix it", selection: { start: 7, end: 13 } }),
   ).toMatchObject({ start: 13, end: 13 });
+});
+
+it("titles a line without its recording chips, keeping other references", () => {
+  const chip = formatComposerContextReference;
+  expect(withoutInlineFileReferences(`${chip(recording("first"))} Fix login`)).toBe("Fix login");
+  expect(withoutInlineFileReferences(chip(recording("first")))).toBe("");
+  expect(withoutInlineFileReferences(`See ${chip(mention)}`)).toBe(`See ${chip(mention)}`);
 });

@@ -2411,13 +2411,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     acceptsAudio,
     attachAudio: async (wav, started) => {
       const file = recordingFile(wav);
-      // The reference goes where recording started, after anything typed since; the live cursor
-      // takes it when an edit touched that place.
-      const selection =
+      // The reference goes where recording started, ahead of anything typed since, and typing
+      // goes on where it was; the live cursor takes it when an edit touched that place.
+      const at =
         (started &&
           mapCapturedTextRange(recordingStartInsertion(started), readComposerSnapshot().value)) ??
         undefined;
-      const { staged } = await stageComposerAttachments([file], selection ? { selection } : {});
+      const { staged } = await stageComposerAttachments(
+        [file],
+        at ? { selection: { ...at, keepCaret: true } } : {},
+      );
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
       saveVoiceRecording(file);
     },
@@ -3715,7 +3718,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    selection?: { start: number; end: number; keepCaret?: boolean },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
   ): boolean => {
@@ -3731,8 +3734,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (pendingInsertion?.insert(references)) return true;
         if (selection) {
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
+          const caret = selection.keepCaret
+            ? composerEditorRef.current?.readSelectionRange()?.end
+            : undefined;
+          const inserted = edit.start + edit.text.length;
           return applyPromptReplacementStable(edit.start, edit.end, edit.text, {
             focusEditorAfterReplace: focus,
+            ...(caret === undefined
+              ? {}
+              : {
+                  expandedCursorAfterReplace:
+                    caret >= selection.start
+                      ? Math.max(inserted, caret + edit.text.length - (edit.end - edit.start))
+                      : caret,
+                }),
           });
         }
         const text = references.map(formatInlineContextReference).join(" ");

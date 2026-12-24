@@ -44,6 +44,13 @@ export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }
 
+/** A message line as a title: a recording's chip is its player, not words. */
+export function withoutInlineFileReferences(prompt: string): string {
+  return replaceComposerContextReferences(prompt, (reference) =>
+    reference.kind === "file" ? "" : reference.source,
+  ).trim();
+}
+
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
 const STYLED_DELIMITER = /[*~`]/;
 

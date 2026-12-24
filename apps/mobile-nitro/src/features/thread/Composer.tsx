@@ -6,6 +6,7 @@ import {
   recordingStartInsertion,
   removeInlineContextReference,
   settleDraftFileReferences,
+  withoutInlineFileReferences,
   uploadedComposerContext,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
@@ -593,6 +594,17 @@ function insertRecordingChip(
     next.prompt,
     caret >= at ? Math.max(next.cursor, caret + next.prompt.length - text.length) : caret,
   );
+}
+
+/** A message's first line as a provisional title, without the chips of its recordings. */
+export function titleLine(
+  text: string,
+  attachments: ReadonlyArray<Parameters<typeof voiceMessageDuration>[0]>,
+): string {
+  const line = text.split("\n")[0] ?? "";
+  return attachments.some((attachment) => voiceMessageDuration(attachment) !== null)
+    ? withoutInlineFileReferences(line)
+    : line;
 }
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -1523,7 +1535,7 @@ export const Composer = memo(function Composer(props: {
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
-        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+        titleLine(reviewComments.text, references).slice(0, 60),
       );
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);

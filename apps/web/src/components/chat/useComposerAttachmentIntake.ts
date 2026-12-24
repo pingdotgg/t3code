@@ -117,7 +117,8 @@ export function useComposerAttachmentIntake(input: {
   readonly removeComposerImageFromDraft: (imageId: string) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
-    selection?: { start: number; end: number },
+    /** `keepCaret` leaves the live caret where it is, moved along by what is inserted before it. */
+    selection?: { start: number; end: number; keepCaret?: boolean },
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
@@ -176,7 +177,7 @@ export function useComposerAttachmentIntake(input: {
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
-      readonly selection?: { start: number; end: number };
+      readonly selection?: { start: number; end: number; keepCaret?: boolean };
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
     },
@@ -343,7 +344,7 @@ export function useComposerAttachmentIntake(input: {
     let stagedCount = 0;
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
-      selection: { start: number; end: number } | undefined,
+      selection: { start: number; end: number; keepCaret?: boolean } | undefined,
       addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
       const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
