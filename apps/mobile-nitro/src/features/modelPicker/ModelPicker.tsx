@@ -68,8 +68,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -172,6 +172,7 @@ export function useModelSummary(ref: ThreadRef) {
 type RailRowMap = {
   rail: {
     readonly id: Rail;
+    readonly title: string;
     readonly driver: string | null;
     readonly iconUrl: string | null;
     readonly selected: boolean;
@@ -237,6 +238,7 @@ function RailItemView(props: RailRowMap["rail"]) {
     <View layout={{ alignItems: "center", paddingBottom: 6 }}>
       <Pressable
         onPress={() => actions?.current.selectRail(props.id)}
+        accessibilityTitle={props.title}
         layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
@@ -379,6 +381,15 @@ function ModelRowView(props: MainRowMap["model"]) {
         </Pressable>
         <Pressable
           onPress={() => actions?.current.toggleFavorite(props.option)}
+          accessibilityTitle={
+            props.favorite
+              ? m(
+                  msg`Remove from favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`,
+                )
+              : m(
+                  msg`Add to favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`,
+                )
+          }
           layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         >
           <Icon
@@ -492,7 +503,13 @@ function OptionToggleRow(props: {
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
-      <SwitchGlyph classic on={props.value} disabled={false} />
+      <Switch
+        inRow
+        value={props.value}
+        trackColor={theme.online}
+        accessibilityTitle={props.label}
+        onChange={props.onChange}
+      />
     </Pressable>
   );
 }
@@ -789,6 +806,7 @@ function ModelPickerContent() {
         isContentEqualByType: {
           rail: (left, right) =>
             left.data.id === right.data.id &&
+            left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
             left.data.iconUrl === right.data.iconUrl &&
             left.data.selected === right.data.selected,
@@ -808,6 +826,7 @@ function ModelPickerContent() {
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
+            left.data.option.providerLabel === right.data.option.providerLabel &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
@@ -855,6 +874,7 @@ function ModelPickerContent() {
       key: "favorites",
       data: {
         id: "favorites" as Rail,
+        title: m(msg({ context: "section heading for favorite models" })`Favorites`),
         driver: null,
         iconUrl: null,
         selected: rail === "favorites",
@@ -865,6 +885,7 @@ function ModelPickerContent() {
       key: `provider:${group.providerKey}`,
       data: {
         id: group.providerKey as Rail,
+        title: group.providerLabel,
         driver: group.driver as string | null,
         iconUrl: group.providerIconUrl,
         selected: rail === group.providerKey,
