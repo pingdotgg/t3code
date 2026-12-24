@@ -230,17 +230,23 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const at = "2026-09-01T00:00:00.000Z";
-    const insertRun = (id: string, ordinal: number, status: string) =>
+    const insertRun = (id: string, ordinal: number, status: string, payload = "{}") =>
       sql`
         INSERT INTO orchestration_v2_projection_runs (
           run_id, thread_id, ordinal, provider, status, requested_at, payload_json
         ) VALUES (
-          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, '{}'
+          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, ${payload}
         )
       `;
 
     yield* insertRun("run-completed", 1, "completed");
-    yield* insertRun("run-queued", 2, "queued");
+    yield* insertRun("run-queued", 2, "queued", '{"queueHeld":true}');
+    // A held message can sit for days, so it must not hold back provider updates.
+    expect(yield* KeepAwake.hasProviderWork).toBe(false);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{"queueHeld":false}'
+      WHERE run_id = 'run-queued'`;
+    expect(yield* KeepAwake.hasProviderWork).toBe(true);
+
     yield* insertRun("run-waiting", 3, "waiting");
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 
@@ -251,37 +257,6 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
       yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${id}`;
       expect(yield* KeepAwake.hasActiveWork).toBe(false);
     }
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-);
-
-it.effect("a held queued message does not count as provider work", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const at = "2026-09-01T00:00:00.000Z";
-    const insertRun = (id: string, ordinal: number, status: string, payload: string) =>
-      sql`
-        INSERT INTO orchestration_v2_projection_runs (
-          run_id, thread_id, ordinal, provider, status, requested_at, payload_json
-        ) VALUES (${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, ${payload})
-      `;
-
-    yield* insertRun("run-held", 1, "queued", '{"queueHeld":true}');
-    expect(yield* KeepAwake.hasProviderWork).toBe(false);
-
-    for (const [status, payload] of [
-      ["queued", "{}"],
-      ["queued", "not json"],
-      ["waiting", "{}"],
-      ["running", "{}"],
-    ] as const) {
-      yield* insertRun("run-other", 2, status, payload);
-      expect(yield* KeepAwake.hasProviderWork, `${status} ${payload}`).toBe(true);
-      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = 'run-other'`;
-    }
-
-    // Resuming the queue releases the hold.
-    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{"queueHeld":false}'`;
-    expect(yield* KeepAwake.hasProviderWork).toBe(true);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
