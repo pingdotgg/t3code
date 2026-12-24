@@ -1,7 +1,6 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
-import { getMessages, msg } from "gt-react-native";
+import { getMessages, mSource, msg } from "gt-react-native";
 
 import {
   EnvironmentId as EnvironmentIdSchema,
@@ -752,7 +751,10 @@ function attachmentContextRecord(
   const common = {
     version: 1 as const,
     contextId,
-    label: sanitizeComposerContextLabel(attachment.name, attachment.type),
+    label:
+      voiceMessageDuration(attachment) === null
+        ? sanitizeComposerContextLabel(attachment.name, attachment.type)
+        : mSource(msg("Voice")),
     attachmentId: attachment.id,
     name: attachment.name,
     mimeType: attachment.mimeType,
@@ -768,10 +770,9 @@ function restoreMissingComposerFileReferences(
   draft: ComposerDraft,
   attachments = draft.attachments,
 ): ComposerDraft {
-  let text = withoutVoiceReferences(draft.text, draft.context, draft.attachments);
-  let changed = text !== draft.text;
-  const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
-  const records = [...(context?.records ?? [])];
+  let text = draft.text;
+  let changed = false;
+  const records = [...(draft.context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
   const referenced = new Set(
     collectComposerContextReferences(text).map(
@@ -1690,9 +1691,11 @@ export function appendComposerDraftAttachments(
     const skipImageReferences =
       options?.skipImageReferencesWithoutText === true &&
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    const contextFull = (existing.context?.records.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
-      voiceMessageDuration(attachment) === null &&
+      // A recording cannot be picked again, so a full context costs it its chip, not its audio.
+      !(contextFull && voiceMessageDuration(attachment) !== null) &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];

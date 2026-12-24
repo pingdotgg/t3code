@@ -38,13 +38,15 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
+import type { FileContextRecord } from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
-import { msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -577,6 +579,21 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
+/** The record behind a recording's Voice chip, which marks its place in the text as on web. */
+export function voiceRecordingRecord(attachment: DraftAttachment): FileContextRecord {
+  return {
+    version: 1,
+    kind: "file",
+    contextId: toKindScopedComposerContextId("file", attachment.id),
+    label: mSource(msg("Voice")),
+    attachmentId: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+}
+
+/** Resolves the attached recording, or nothing when the recording was cancelled. */
 export async function addVoiceRecording(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
@@ -589,7 +606,7 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
-}): Promise<void> {
+}): Promise<DraftAttachment | undefined> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   const name = m4aRecordingName(
@@ -616,6 +633,7 @@ export async function addVoiceRecording(input: {
     });
   }
   setDraft(input.key, input.environmentId, [...existing, attachment]);
+  return attachment;
 }
 
 async function copyM4aRecording(

@@ -1,6 +1,7 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -354,7 +355,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         navigation.replace("Thread", {
           environmentId,
           threadId: draft.threadId,
-          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          // A recording's chip is a reference in the text, which reads as its label here.
+          title:
+            truncate(
+              attachments.length > 0
+                ? threadTitleTextFromPrompt(text.split("\n")[0]!, mNow)
+                : text.split("\n")[0]!,
+              60,
+            ) || mNow(msg("New thread")),
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
         });
       }

@@ -1,4 +1,9 @@
-import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
+import type {
+  ComposerContextId,
+  ComposerContextKind,
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -148,4 +153,56 @@ export function ensureInlineContextReferences(
     result = appendInlineContextReference(result, reference);
   }
   return result;
+}
+
+/** Uploads change attachment ids; keep context bindings attached to the same ordered file. */
+export function uploadedComposerContext(
+  context: OrchestrationMessageContext | undefined,
+  drafts: readonly { readonly id: string }[],
+  uploaded: readonly { readonly id?: string }[],
+): OrchestrationMessageContext | undefined {
+  if (!context) return undefined;
+  const ids = new Map(drafts.map((draft, index) => [draft.id, uploaded[index]?.id]));
+  return {
+    version: 1,
+    records: context.records.map((record) =>
+      "attachmentId" in record
+        ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
+        : record,
+    ),
+  };
+}
+
+/**
+ * A draft file's chip only marks its place in the text. The chip goes when its file left the
+ * draft or the message has no record to spare, and a file still attached is sent without one.
+ */
+export function settleDraftFileReferences(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  attachments: ReadonlyArray<{ readonly id: string }>,
+  maxRecords: number,
+): { readonly text: string; readonly records: ReadonlyArray<ComposerContextRecord> } {
+  if (!records.some((record) => "attachmentId" in record)) return { text, records };
+  const attached = new Set(attachments.map((attachment) => attachment.id));
+  const dropped = new Set<string>();
+  for (const record of records) {
+    if ("attachmentId" in record && !attached.has(record.attachmentId)) {
+      dropped.add(record.contextId);
+    }
+  }
+  // The newest chips give way first.
+  for (
+    let index = records.length - 1;
+    index >= 0 && records.length - dropped.size > maxRecords;
+    index -= 1
+  ) {
+    const record = records[index]!;
+    if ("attachmentId" in record) dropped.add(record.contextId);
+  }
+  if (dropped.size === 0) return { text, records };
+  let settled = text;
+  for (const contextId of dropped)
+    settled = removeInlineContextReference(settled, contextId).prompt;
+  return { text: settled, records: records.filter((record) => !dropped.has(record.contextId)) };
 }

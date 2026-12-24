@@ -10,7 +10,10 @@ import {
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -28,6 +31,7 @@ import {
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
+  addComposerDraftRecord,
   composerDraftContext,
   readComposerDraft,
   setComposerDraftText,
@@ -399,4 +403,31 @@ it("saves without the queued file after deleting its last inline chip", async ()
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("saves a queued edit without the record of a mention deleted from its text", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
+    await import("./threadRun.ts");
+  const { environmentId } = environment("mentions", "connected", {});
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  const mention = (id: string) =>
+    threadContextRecord({ environmentId, threadId: ThreadId.make(id) }, id);
+  const [deleted, kept, added] = [mention("deleted"), mention("kept"), mention("added")];
+  const chip = formatComposerContextReference;
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: `${chip(deleted)} ${chip(kept)}`,
+    existingAttachments: [],
+    context: { version: 1, records: [deleted, kept] },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const key = composerDraftKey(ref);
+  // A recording's record is one more, so a stale one would push a full message over the limit.
+  expect(addComposerDraftRecord(key, added)).toBe(true);
+  const text = `${chip(kept)} ${chip(added)}`;
+  setComposerDraftText(key, text);
+  expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
+  expect(saved?.edit?.context?.records).toEqual([kept, added]);
 });

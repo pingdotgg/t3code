@@ -26,9 +26,10 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -37,6 +38,10 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
+import {
+  settleDraftFileReferences,
+  uploadedComposerContext,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -529,12 +534,30 @@ export async function saveQueuedRunEdit(
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
   const attachments = [...keptAttachments, ...uploaded.references];
-  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
-  const keptRecords = (edit.context?.records ?? []).filter(
-    (record) =>
-      !("attachmentId" in record) ||
-      attachments.some((attachment) => attachment.id === record.attachmentId),
+  const seeded = new Set(
+    collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
   );
+  const live = new Set(addedRecords.map((record) => record.contextId));
+  // The composer draft holds the mentions, so one deleted there goes; the message's attachment
+  // records stay on edit.context.
+  const keptRecords = (edit.context?.records ?? []).filter((record) =>
+    "attachmentId" in record
+      ? attachments.some((attachment) => attachment.id === record.attachmentId)
+      : !seeded.has(record.contextId) || live.has(record.contextId),
+  );
+  const settled = settleDraftFileReferences(
+    text,
+    addedRecords,
+    added,
+    COMPOSER_CONTEXT_MAX_RECORDS -
+      keptRecords.filter((record) => !live.has(record.contextId)).length,
+  );
+  const draftRecords =
+    uploadedComposerContext(
+      { version: 1, records: [...settled.records] },
+      added,
+      uploaded.references,
+    )?.records ?? [];
   const recordsChanged =
     addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
@@ -542,7 +565,10 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
+      text: restoreAttachmentOnlyBootstrapPrompt(
+        trimMessageText(settled.text),
+        attachments.length > 0,
+      ),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {
         messageId: edit.messageId,
@@ -553,7 +579,7 @@ export async function saveQueuedRunEdit(
                 version: 1,
                 records: [
                   ...new Map(
-                    [...keptRecords, ...addedRecords].map(
+                    [...keptRecords, ...draftRecords].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),

@@ -1,4 +1,3 @@
-import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
@@ -165,8 +164,7 @@ export function beginQueuedRunEdit(
   abortComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
   const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
-  const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
-  const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
+  const originalText = restoreTrailingTokenSpace(draftText, (text) => [
     ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
     ...collectComposerModelMentions(text).filter((mention) => /\s/u.test(text[mention.end] ?? "")),
   ]);
@@ -174,12 +172,7 @@ export function beginQueuedRunEdit(
   setComposerDraftText(draftKey, originalText);
   if (edit.modelSelection && !edit.followsThreadSelection)
     updateComposerDraftSettings(draftKey, { modelSelection: edit.modelSelection });
-  setComposerDraftContext(
-    draftKey,
-    withoutVoice === draftText
-      ? edit.context
-      : referencedComposerContext(originalText, edit.context),
-  );
+  setComposerDraftContext(draftKey, edit.context);
   queuedRunEdits.begin(
     threadKey,
     { ...edit, originalText },

@@ -1,0 +1,49 @@
+import { ComposerContextId, type FileContextRecord } from "@t3tools/contracts/composerContext";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { expect, it } from "vite-plus/test";
+
+import { settleDraftFileReferences } from "./inlineContextReferences.ts";
+
+const recording = (id: string): FileContextRecord => ({
+  version: 1,
+  kind: "file",
+  contextId: ComposerContextId.make(`file_${id}`),
+  label: "Voice",
+  attachmentId: id,
+  name: "recording-1700000000000.wav",
+  mimeType: "audio/wav",
+  sizeBytes: 32_044,
+});
+const mention = threadContextRecord(
+  { environmentId: EnvironmentId.make("environment"), threadId: ThreadId.make("thread") },
+  "Mentioned",
+);
+
+it("drops a draft file's chip when the file is gone or the message is full", () => {
+  const first = recording("first");
+  const second = recording("second");
+  const chip = formatComposerContextReference;
+  const text = `${chip(first)} intro ${chip(mention)} ${chip(second)} outro`;
+  const records = [first, mention, second];
+  const attached = [{ id: "first" }, { id: "second" }];
+
+  const kept = settleDraftFileReferences(text, records, attached, 3);
+  expect(kept.text).toBe(text);
+  expect(kept.records).toBe(records);
+
+  // The first recording left the draft, e.g. with a relaunch.
+  expect(settleDraftFileReferences(text, records, [{ id: "second" }], 3)).toEqual({
+    text: `intro ${chip(mention)} ${chip(second)} outro`,
+    records: [mention, second],
+  });
+
+  // One record must go: the newest recording stays attached, without its chip.
+  expect(settleDraftFileReferences(text, records, attached, 2)).toEqual({
+    text: `${chip(first)} intro ${chip(mention)} outro`,
+    records: [first, mention],
+  });
+});

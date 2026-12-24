@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  insertInlineContextReference,
+  removeInlineContextReference,
+  settleDraftFileReferences,
+  uploadedComposerContext,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
+import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
@@ -31,9 +38,10 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
@@ -99,6 +107,7 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addVoiceRecording,
+  voiceRecordingRecord,
   attachmentSendBlockReason,
   type DraftAttachment,
   draftImportsPending,
@@ -122,6 +131,7 @@ import {
   freshSessionAtom,
   keepUnsentMessage,
   queuedEditDraftKey,
+  addComposerDraftRecord,
   readComposerDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
@@ -551,6 +561,23 @@ const draftLoaders = new Map<
 >();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
+/**
+ * Marks a recording's place in its draft with a Voice chip, as web does. A draft with no record
+ * to spare keeps the recording as a plain attachment.
+ */
+function insertRecordingChip(composerKey: string, draftKey: string, recording: DraftAttachment) {
+  const record = voiceRecordingRecord(recording);
+  if (!addComposerDraftRecord(draftKey, record)) return;
+  const loader = draftLoaders.get(composerKey);
+  const live = loader?.draftKey === draftKey ? loader : undefined;
+  const document = live?.editor.current?.readDocument();
+  const text = document?.text ?? readComposerDraft(draftKey).text;
+  const caret = document?.selectionEnd ?? live?.selection.current?.end ?? text.length;
+  const next = insertInlineContextReference(text, caret, record);
+  if (live) live.replace(next.prompt, next.cursor);
+  else setComposerDraftText(draftKey, next.prompt);
+}
+
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 /** Puts `text` in the thread's composer if that shows the draft now, else in the saved draft. */
@@ -738,6 +765,7 @@ export const Composer = memo(function Composer(props: {
     const result = composerChips({
       text,
       records: readComposerDraft(draftKey).records,
+      queuedRecords: queuedEdit?.context?.records,
       skillLabels,
       modelLabels,
       theme,
@@ -808,6 +836,17 @@ export const Composer = memo(function Composer(props: {
       restoreReviewComments?.();
     });
     replaceDraft(readComposerDraft(draftKey).text);
+  };
+
+  const removeAttachment = (id: string) => {
+    removeDraftAttachment(draftKey, environmentId, id);
+    // A recording's chip goes with it, or the text keeps a reference to a file it no longer has.
+    const record = readComposerDraft(draftKey).records.find(
+      (entry) => "attachmentId" in entry && entry.attachmentId === id,
+    );
+    if (record === undefined) return;
+    const next = removeInlineContextReference(draftRef.current, record.contextId);
+    if (next.prompt !== draftRef.current) replaceDraft(next.prompt, next.cursor);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
@@ -986,9 +1025,10 @@ export const Composer = memo(function Composer(props: {
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
-        ? (path, { signal, durationMillis }) =>
-            addVoiceRecording({
-              key: composerDraftKey(props.threadRef),
+        ? async (path, { signal, durationMillis }) => {
+            const key = composerDraftKey(props.threadRef);
+            const recording = await addVoiceRecording({
+              key,
               environmentId,
               path,
               driver: audioModel?.driver,
@@ -999,7 +1039,9 @@ export const Composer = memo(function Composer(props: {
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
-            })
+            });
+            if (recording !== undefined) insertRecordingChip(composerKey, key, recording);
+          }
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
@@ -1313,6 +1355,12 @@ export const Composer = memo(function Composer(props: {
       }
       references = uploaded.references;
     }
+    // Uploads change attachment ids, so a recording's record follows its file to the server's.
+    const sentRecords =
+      references.length > 0
+        ? (uploadedComposerContext({ version: 1, records: [...records] }, sending, references)
+            ?.records ?? records)
+        : records;
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
     let messageSent =
@@ -1366,7 +1414,7 @@ export const Composer = memo(function Composer(props: {
         sendingReviewCommentIds,
         records.length,
       );
-      const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const sideRecords = [...sentRecords, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
         source: props.threadRef,
         prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
@@ -1390,7 +1438,9 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     if (approvals.length > 0) {
-      const declined = await declineForSend(props.threadRef, approvals, text);
+      // Feedback is text alone, so it names no recording.
+      const feedback = settleDraftFileReferences(text, records, [], COMPOSER_CONTEXT_MAX_RECORDS);
+      const declined = await declineForSend(props.threadRef, approvals, feedback.text);
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
@@ -1410,7 +1460,7 @@ export const Composer = memo(function Composer(props: {
       sendingReviewCommentIds,
       records.length,
     );
-    const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+    const mergedRecords = [...sentRecords, ...(reviewComments.context?.records ?? [])];
     // The comments just left their own file, so the saved message carries them from here.
     messageSent();
     messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
@@ -1456,7 +1506,10 @@ export const Composer = memo(function Composer(props: {
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
-        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+        (references.length > 0
+          ? threadTitleTextFromPrompt(reviewComments.text.split("\n")[0] ?? "", m)
+          : (reviewComments.text.split("\n")[0] ?? "")
+        ).slice(0, 60),
       );
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
@@ -1465,12 +1518,18 @@ export const Composer = memo(function Composer(props: {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     const typed = draftRef.current;
-    const text = trimMessageText(typed);
-    const records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
       appAtomRegistry
         .get(pendingReviewCommentsAtom(props.threadRef))
         .map((comment) => comment.record.contextId),
+    );
+    const trimmed = trimMessageText(typed);
+    // A recording's chip never costs a review comment its place; a queued edit carries none.
+    const { text, records } = settleDraftFileReferences(
+      trimmed,
+      composerDraftContext(draftKey, trimmed),
+      sending,
+      COMPOSER_CONTEXT_MAX_RECORDS - (queuedEdit === null ? sendingReviewCommentIds.size : 0),
     );
     if (
       text.length === 0 &&
@@ -2014,7 +2073,7 @@ export const Composer = memo(function Composer(props: {
               attachments={attachments}
               queued={keptAttachments}
               enabled={editable}
-              onRemove={(id) => removeDraftAttachment(draftKey, environmentId, id)}
+              onRemove={removeAttachment}
               onRemoveQueued={(id) => {
                 removeQueuedRunEditAttachment(props.threadRef, id);
                 // The native editor holds its own text, so it takes the draft without that chip.
@@ -2147,7 +2206,7 @@ export const Composer = memo(function Composer(props: {
                     limit={splitExpanded ? 3 : 1}
                     {...(editable
                       ? {
-                          onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),
+                          onRemove: removeAttachment,
                         }
                       : {})}
                     onPreview={(id) => {
