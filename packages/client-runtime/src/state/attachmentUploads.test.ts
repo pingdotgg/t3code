@@ -205,9 +205,12 @@ describe("attachment upload registry", () => {
       // The old route still carries the bytes, so the transfer goes on.
       yield* pass(9_000);
       runs[0]!.report(0.5);
-      yield* pass(9_000);
+      // A drop does not cut it off either, and there is nothing to start over on until it ends.
+      queue.sync([local], new Set([environmentId]));
+      yield* pass(20_000);
       expect(runs).toHaveLength(1);
-      yield* pass(11_000);
+      queue.sync([local]);
+      yield* pass(10_000);
       expect(runs).toHaveLength(2);
       // The old route can also fail the transfer before it counts as stalled.
       address = "http://relay";

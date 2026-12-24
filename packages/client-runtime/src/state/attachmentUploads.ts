@@ -137,13 +137,14 @@ export function createAttachmentUploadRegistry<Request>(options: {
   };
 
   /** Ends once the transfer has to start over at the environment's new address. */
-  const stranded = Effect.fnUntraced(function* (owner: Owner) {
+  const stranded = Effect.fnUntraced(function* (owner: Owner, isLost: () => boolean) {
     yield* Deferred.await(owner.moved);
-    while (!owner.lostConnection) {
-      const reports = owner.reports;
+    if (owner.lostConnection) return;
+    let reports: number;
+    do {
+      reports = owner.reports;
       yield* Effect.sleep(MOVED_UPLOAD_STALL);
-      if (owner.reports === reports) return;
-    }
+    } while (owner.reports !== reports || isLost());
   });
 
   // Whoever waits for the entry, a send included, gets the result of the transfer that lands.
@@ -165,7 +166,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
             uploading(Math.floor(Math.max(0, Math.min(1, progress)) * 20) / 20, key.retry),
           );
         }),
-        Effect.as(stranded(owner), null),
+        Effect.as(stranded(owner, isLost), null),
       );
     }).pipe(
       // It broke with its connection or address, and there is a new one to start over on.
