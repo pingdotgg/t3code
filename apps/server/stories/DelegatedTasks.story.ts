@@ -278,7 +278,7 @@ describe("Spec: Delegated Completion Delivery", () => {
   it.effect.each([
     { action: "interrupting a later turn keeps", stop: false, rows: ["running"] },
     { action: "Stop on a later turn ends", stop: true, rows: ["interrupted"] },
-  ])("$action the row of a task an earlier turn delegated", ({ stop, rows }) => {
+  ])("[#64706] $action the row of a task an earlier turn delegated", ({ stop, rows }) => {
     const parent = Thread.ref(`interrupt-later-parent-${stop}`);
     const child = Thread.ref(`interrupt-later-child-${stop}`);
     return story(
