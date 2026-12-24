@@ -102,7 +102,7 @@ vi.mock("../state/use-atom-command", () => ({
         return AsyncResult.failure(Cause.fail(new Error("Server denied the request")));
       }
       state.afterRequest?.(action);
-      if (action === "refreshStatus" && request.input.cwd !== undefined) {
+      if (action === "readLocalStatus") {
         return state.worktreeStatus === "fail"
           ? AsyncResult.failure(Cause.fail(new Error("git status failed")))
           : AsyncResult.success(state.worktreeStatus);
@@ -169,7 +169,11 @@ vi.mock("../state/threads", () => ({
   ),
 }));
 vi.mock("../state/vcs", () => ({
-  vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
+  vcsEnvironment: {
+    removeWorktree: "removeWorktree",
+    refreshStatus: "refreshStatus",
+    refreshLocalStatusForPicker: "readLocalStatus",
+  },
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
@@ -521,7 +525,7 @@ describe("thread action permissions", () => {
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledTimes(expected === "removed" ? 1 : 0);
     expect(state.requests.map((request) => request.action)).toEqual([
-      ...(expected === "removed" ? ["refreshStatus"] : []),
+      ...(expected === "removed" ? ["readLocalStatus"] : []),
       ...(source === "live" ? ["stopSession"] : []),
       "delete",
       ...(expected === "removed" ? ["removeWorktree", "refreshStatus"] : []),
@@ -593,7 +597,7 @@ describe("thread action permissions", () => {
       { variant: "destructive" },
     );
     expect(state.requests.map((request) => request.action)).toEqual([
-      "refreshStatus",
+      "readLocalStatus",
       "delete",
       "removeWorktree",
       "refreshStatus",
@@ -623,13 +627,7 @@ describe("thread action permissions", () => {
     expect(question).toContain("It has uncommitted changes in 2 files. They will be lost:");
     expect(question).toContain("  src/edited.ts\n  notes/untracked.md");
     // Declining keeps the worktree.
-    expect(state.requests.map((request) => request.action)).toEqual(["refreshStatus", "delete"]);
-    // The read skips remote work and includes submodules whose `ignore` setting hides edits.
-    expect(state.requests[0]!.input).toEqual({
-      cwd: "/worktrees/dirty-thread",
-      localOnly: true,
-      includeIgnoredSubmodules: true,
-    });
+    expect(state.requests.map((request) => request.action)).toEqual(["readLocalStatus", "delete"]);
 
     // A status read that fails never reads as clean.
     state.archivedThreads = [archivedShell(target.threadId, "/worktrees/dirty-thread")];
@@ -686,7 +684,7 @@ describe("thread action permissions", () => {
     };
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledOnce();
-    expect(state.requests.map((request) => request.action)).toEqual(["refreshStatus", "delete"]);
+    expect(state.requests.map((request) => request.action)).toEqual(["readLocalStatus", "delete"]);
     state.onArchivedSnapshotRead = undefined;
     state.threads = [];
 

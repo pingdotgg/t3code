@@ -439,11 +439,16 @@ export function createVcsEnvironmentAtoms<R, E>(
     refreshLocalStatusForPicker: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:refresh-local-status-for-picker",
       tag: WS_METHODS.vcsRefreshStatus,
-      execute: (input: { readonly cwd: string; readonly omitResult?: boolean }) =>
+      execute: (input: {
+        readonly cwd: string;
+        readonly omitResult?: boolean;
+        readonly includeIgnoredSubmodules?: boolean;
+      }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, {
           cwd: input.cwd,
           localOnly: true,
           omitResult: input.omitResult ?? true,
+          ...(input.includeIgnoredSubmodules ? { includeIgnoredSubmodules: true } : {}),
         }),
       ...refreshStatusChangedRefs,
     }),

@@ -59,6 +59,7 @@ import {
   type GitManagerServiceError,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
+  type VcsRefreshStatusResult,
 } from "@t3tools/contracts/git";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
@@ -354,7 +355,6 @@ import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts"
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
-import { withChangedSubmodules } from "./vcs/changedSubmodules.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
@@ -380,6 +380,32 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
+
+// A submodule's `ignore` setting hides its edits from status, but a forced removal deletes them.
+function withChangedSubmodules(
+  status: VcsRefreshStatusResult,
+  submodulePaths: ReadonlyArray<string>,
+): VcsRefreshStatusResult {
+  const listed = new Set(status.workingTree.files.map((file) => file.path));
+  const added = submodulePaths.filter((path) => !listed.has(path));
+  if (added.length === 0) return status;
+  // The digest no longer matches the file list, so drop it.
+  const { filesDigest: _filesDigest, ...workingTree } = status.workingTree;
+  return {
+    ...status,
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      ...workingTree,
+      files: [
+        ...added.map((path) => ({ path, insertions: 0, deletions: 0 })),
+        ...workingTree.files,
+      ],
+      ...(workingTree.fileCount === undefined
+        ? {}
+        : { fileCount: workingTree.fileCount + added.length }),
+    },
+  };
+}
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,

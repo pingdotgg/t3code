@@ -465,11 +465,15 @@ export function useThreadActions() {
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
+  // Outside the serial VCS queue, so the question never waits behind a remote refresh.
+  const readLocalVcsStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
+    reportFailure: false,
+  });
   const readWorktreeLocalChanges = async (environmentId: EnvironmentId, worktreePath: string) => {
-    const result = await refreshVcsStatus({
+    const result = await readLocalVcsStatus({
       environmentId,
       // A forced removal also deletes edits that a submodule's `ignore` setting hides.
-      input: { cwd: worktreePath, localOnly: true, includeIgnoredSubmodules: true },
+      input: { cwd: worktreePath, omitResult: false, includeIgnoredSubmodules: true },
     });
     // An omitted status carries no file list, so it is as unknown as a failed read.
     const status = result._tag === "Success" && !("omitted" in result.value) ? result.value : null;
