@@ -2340,6 +2340,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         limit: "50",
       });
       const inboxReads = yield* Queue.unbounded<void>();
+      const retryDelays = [2, 4, 8, 16, 30, 30, 30];
+      let reads = 0;
       const cancelled = scenario === "missing cancellation";
       const pending = scenario === "pending steer";
       const delayed = scenario === "stalled prompt reply";
@@ -2372,9 +2374,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...(cancelled
             ? [
                 inboxRequest,
-                reply("session.inbox.list", { status: 503, body: {} }),
-                inboxRequest,
                 reply("session.inbox.list", { data: [steer] }),
+                ...retryDelays.flatMap(() => [
+                  inboxRequest,
+                  reply("session.inbox.list", { data: [] }),
+                  ev("server.heartbeat", {}),
+                ]),
               ]
             : []),
           ...(failed
@@ -2423,7 +2428,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               return Effect.never;
             }
             if (cancelled && path === `/api/session/${SESSION}/inbox`) {
-              return Queue.offer(inboxReads, undefined).pipe(Effect.asVoid);
+              reads += 1;
+              const stalled = reads > 1 && reads <= 1 + retryDelays.length;
+              const respond = stalled ? Effect.never : Effect.void;
+              return Queue.offer(inboxReads, undefined).pipe(Effect.andThen(respond));
             }
             return Effect.void;
           },
@@ -2434,10 +2442,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const steering = yield* turn.steer("steered").pipe(Effect.result, Effect.forkScoped);
       if (cancelled) {
         yield* Queue.take(inboxReads);
-        yield* TestClock.adjust("2 seconds");
-        yield* Queue.take(inboxReads);
         assert.deepInclude(yield* Fiber.join(steering), { _tag: "Success" });
         yield* TestClock.adjust("2 seconds");
+        for (const delay of retryDelays) {
+          yield* Queue.take(inboxReads);
+          // The stalled read times out after five seconds, then the backoff runs.
+          yield* TestClock.adjust(`${5 + delay} seconds`);
+        }
       } else if (continues) {
         yield* Effect.promise(() => gate.waitForReached("next-execution"));
         yield* TestClock.adjust(0);

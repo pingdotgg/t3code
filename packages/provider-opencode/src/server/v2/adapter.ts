@@ -3922,8 +3922,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.annotateLogs({ errorTag: error._tag }),
           );
         }),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- a new execution, Stop, or the turn's end interrupts this fiber
         Effect.retry({
-          times: RECONNECT_ATTEMPTS,
           schedule: RECOVERY_BACKOFF,
           while: (error) =>
             error._tag !== "SessionNotFoundError" && !isPermanentRecoveryError(error),
@@ -3939,7 +3939,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
         ),
         Effect.repeat({
-          times: RECONNECT_ATTEMPTS,
           schedule: RECOVERY_BACKOFF,
           until: (result) => result.status !== "pending",
         }),
