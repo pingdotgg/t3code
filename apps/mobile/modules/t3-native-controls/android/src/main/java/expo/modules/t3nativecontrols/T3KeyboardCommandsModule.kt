@@ -93,11 +93,10 @@ class T3KeyboardCommandsView(
     jumpModifier.onKeyEvent(event)
     val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
     val key = (if (pressed) keyName(event) else null) ?: return false
-    if (recording) recordKey(key, event) else return runShortcut(key, event)
-    return true
+    return if (recording) recordKey(key, event) else runShortcut(key, event)
   }
 
-  private fun recordKey(key: String, event: KeyEvent) {
+  private fun recordKey(key: String, event: KeyEvent): Boolean {
     onRecordKey(
       mapOf(
         "key" to key,
@@ -107,6 +106,7 @@ class T3KeyboardCommandsView(
         "alt" to event.isAltPressed
       )
     )
+    return true
   }
 
   private fun runShortcut(key: String, event: KeyEvent): Boolean {
