@@ -228,8 +228,8 @@ export interface GitCommitProgress {
 export interface GitCommitOptions {
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
-  /** Fails, committing and staging nothing, when the checkout is on another branch. */
-  readonly expectedBranch?: string;
+  /** Fails, committing and staging nothing, when the checkout is on another branch; null is detached. */
+  readonly expectedBranch?: string | null;
   readonly stage?: {
     readonly filePaths?: readonly string[];
     /** The caller has not run `prepareCommitContext`, so an empty result must keep the index. */

@@ -6309,7 +6309,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ) {
         return yield* new GitCommandError({
           ...gitCommandContext({ operation: "GitVcsDriver.commit", cwd, args: ["commit"] }),
-          detail: `${options.expectedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
+          detail: `${options.expectedBranch ?? "Detached HEAD"} is no longer checked out at ${cwd}. Nothing was committed. Switch back to it, or try again to commit to the current branch.`,
         });
       }
     });
