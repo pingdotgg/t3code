@@ -770,12 +770,37 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
   );
 }
 
+/**
+ * Whether an agent wrote this prompt to a thread already under way, so nothing in it may run a
+ * skill or command the way the user's typing does. A thread's opening brief and a scheduled
+ * task's prompt were written to be run, so they keep theirs. `/compact` and `/goal` control the
+ * recipient thread, and agents may use them.
+ */
+export function isAgentRelayedPrompt(
+  message: {
+    readonly createdBy: OrchestrationV2Actor;
+    readonly text: string;
+    readonly attachments?: ReadonlyArray<unknown> | undefined;
+    readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  },
+  opensThread: boolean,
+): boolean {
+  return (
+    !opensThread &&
+    message.createdBy === "agent" &&
+    message.scheduledTaskId === undefined &&
+    !isCompactionCommandMessage({ ...message, role: "user" }) &&
+    parseGoalCommand(message) === null
+  );
+}
+
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
  * person typed it. Providers parse slash commands and skill mentions such as `$deploy` from the
- * start of a prompt, so those stay as sent.
+ * start of a prompt, so those stay as sent, except in a message an agent relayed (see
+ * {@link isAgentRelayedPrompt}): there the line goes first, so nothing runs.
  */
 export function withMessageSenderNote(
   message: {
@@ -786,6 +811,7 @@ export function withMessageSenderNote(
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
   },
   text: string,
+  opensThread = false,
 ): string {
   const agent = message.createdBy === "agent";
   const note =
@@ -798,7 +824,12 @@ export function withMessageSenderNote(
           : agent && message.creationSource === "mcp"
             ? "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
             : undefined;
-  if (note === undefined || LEADING_COMMAND.test(text)) return text;
+  if (
+    note === undefined ||
+    (LEADING_COMMAND.test(text) && !isAgentRelayedPrompt({ ...message, text }, opensThread))
+  ) {
+    return text;
+  }
   return text === "" ? note : `${note}\n\n${text}`;
 }
 

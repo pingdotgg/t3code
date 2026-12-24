@@ -1,5 +1,6 @@
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
+  isAgentRelayedPrompt,
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type OrchestrationV2ConversationMessage,
@@ -46,6 +47,10 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   );
 }
 
+// Codex loads a skill for `$name` anywhere in its input. The composer also accepts other currency
+// signs, which the adapter rewrites to `$`.
+const SKILL_SIGIL = /\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z]/u;
+
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
@@ -55,9 +60,15 @@ export function withMessageReferences<Message extends PromptMessage>(
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
-  if (!isThreadMessage(message, opensThread)) return message;
+  // A relayed mention goes only as a reference, however short: the tool result loads no skill.
+  // `t3_thread_read` omits composer records, so a message carrying them is sent in full.
+  const mentionsSkill =
+    !message.context?.records.length &&
+    isAgentRelayedPrompt(message, opensThread) &&
+    SKILL_SIGIL.test(message.text);
+  if (!mentionsSkill && !isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
-  return text.length < message.text.length ? { ...message, text } : message;
+  return mentionsSkill || text.length < message.text.length ? { ...message, text } : message;
 }
 
 export function isLaunchCompletion(

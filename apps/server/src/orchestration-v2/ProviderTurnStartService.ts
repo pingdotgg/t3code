@@ -18,6 +18,7 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
+  isAgentRelayedPrompt,
   parseGoalCommand,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -1833,6 +1834,13 @@ export const layer: Layer.Layer<
           ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
           : Effect.succeed(projection),
       );
+      const followUp = resumeSource ?? run;
+      const opensThread =
+        followUp.ordinal === 1 &&
+        !projection.attempts.some(
+          (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
+        );
+      const agentRelayed = isAgentRelayedPrompt(providerMessage, opensThread);
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -1864,7 +1872,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage)
+            : isSlashCommandMessage(providerMessage) && !agentRelayed
               ? "other_slash"
               : "normal",
           run,
@@ -1897,18 +1905,12 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
+      const slashCommand = isSlashCommandMessage(providerMessage) && !agentRelayed;
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      const followUp = resumeSource ?? run;
-      const opensThread =
-        followUp.ordinal === 1 &&
-        !projection.attempts.some(
-          (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
-        );
       const promptMessage = withMessageReferences(providerMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
@@ -1928,6 +1930,7 @@ export const layer: Layer.Layer<
         attempts: projection.attempts,
         providerMessage: promptMessage,
         manualResume,
+        opensThread,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
@@ -3741,6 +3744,7 @@ export const layer: Layer.Layer<
           ...(message.senderThreadId === undefined
             ? {}
             : { senderThreadId: message.senderThreadId }),
+          ...(agentRelayed ? { agentRelayed: true } : {}),
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,

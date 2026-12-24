@@ -137,6 +137,11 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   delegatedCompletion: OrchestrationV2ConversationMessage.fields.delegatedCompletion,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /**
+   * An agent wrote this to a thread already under way (`isAgentRelayedPrompt`), so the adapter
+   * expands no skill it names.
+   */
+  agentRelayed: Schema.optional(Schema.Boolean),
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
