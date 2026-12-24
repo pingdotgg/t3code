@@ -1,12 +1,15 @@
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { mSource } from "gt-react";
+import { createElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
-import { fakeTimers, stubGlobal } from "../../test/render";
+import { fakeTimers, render, stubGlobal } from "../../test/render";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -35,12 +38,14 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 vi.mock(import("../state/shell"), async (original) => {
   const actual = await original();
+  const { make } = await import("effect/reactivity/Atom");
   return {
     ...actual,
     environmentShell: {
       ...actual.environmentShell,
       stateValueAtom: ((id: string) => shellAtom(id)) as never,
     },
+    liveShellEnvironmentIdsAtom: make((get) => new Set(get(environmentIdsAtom))) as never,
   };
 });
 vi.mock(import("../state/presentation"), async (original) => {
@@ -63,6 +68,9 @@ vi.mock(import("../state/threads"), async (original) => {
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
+      get quietThreadShellsAtom() {
+        return rowsAtom as never;
+      },
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
@@ -103,12 +111,17 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 }));
 
 import { useUiStateStore } from "../uiStateStore";
+import {
+  BackgroundThreadAnnouncer,
+  startBackgroundThreadAnnouncements,
+} from "./BackgroundThreadAnnouncer";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
-const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
+const noRequestsAtom = Atom.make<ReadonlyMap<string, object>>(new Map());
+const rowsAtom = Atom.make<ReadonlyArray<object>>([]);
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -263,6 +276,7 @@ function setup() {
   return {
     start: () => {
       stack.defer(startThreadNotifications(testRegistry, router));
+      stack.defer(startBackgroundThreadAnnouncements(testRegistry, router, mSource));
     },
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
     openThread: (environmentId: string, threadId: string) => {
@@ -276,20 +290,39 @@ function setup() {
   };
 }
 
-it("notifies for a request added while a cursor-only snapshot keeps the thread list", async () => {
+it("alerts for a request added while a cursor-only snapshot keeps the thread list", async () => {
+  await using screen = await render(createElement(BackgroundThreadAnnouncer));
   await using app = setup();
   const initial = shell();
-  app.setEnvironmentIds(["one"]);
+  app.setEnvironmentIds([]);
   state.shells.set("one", initial);
+  const row = (request: "approval" | null) =>
+    registry.set(rowsAtom, [
+      presentThreadShell(EnvironmentId.make("one"), toV2ThreadShell(thread) as never, request),
+    ]);
+  row(null);
   app.start();
+  // Environments can connect after the start.
+  app.setEnvironmentIds(["one"]);
 
   state.shells.set("one", {
     ...initial,
     snapshot: Option.map(initial.snapshot, (value) => ({ ...value, snapshotSequence: 1 })),
   });
-  registry.set(noRequestsAtom, new Map([["thread", "approval"]]));
+  const ask = (ids: object) =>
+    registry.set(noRequestsAtom, new Map([["thread", { kind: "approval", ids }]]));
+  const spoken = () => screen.container.textContent;
+  ask({ first: true });
+  row("approval");
+  expect(spoken()).toBe("Needs approval: Test thread");
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Approval needed");
+
+  // A second subagent asks while the first still waits, so the parent's row stays the same.
+  ask({ first: true, second: true });
+  // The live region marks a repeat with a trailing space.
+  expect(spoken()).toBe("Needs approval: Test thread\u00A0");
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
 });
 
 it.each(["hasPendingApprovals"] as const)(

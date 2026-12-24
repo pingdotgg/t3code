@@ -400,6 +400,66 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("carries the ids of exactly the requests behind a flag, and leaves the parent's row alone", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const root = {
+      ...v2ThreadShell,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+    };
+    const child = (id: string, kind?: "command" | "user_input") => ({
+      ...root,
+      id: ThreadId.make(id),
+      creationSource: "mcp" as const,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent" as const,
+      },
+      pendingRuntimeRequest:
+        kind === undefined
+          ? null
+          : { id: RuntimeRequestId.make(`${id}-asks`), kind, createdAt: v2Now },
+    });
+    const ref = { environmentId, threadId: root.id };
+    const dispose = registry.mount(threads.threadShellAtom(ref));
+    const show = (...children: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [root, ...children],
+      });
+      return registry.get(threads.pendingSubagentRequestsAtom(environmentId));
+    };
+    const flagged = (...ids: ReadonlyArray<string>) =>
+      new Map([
+        [root.id, { kind: "approval", ids: Object.fromEntries(ids.map((id) => [id, true])) }],
+      ]);
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [] });
+
+    const first = show(child("a", "command"));
+    expect(first).toEqual(flagged("a-asks"));
+    const row = registry.get(threads.threadShellAtom(ref));
+    // A quiet subagent asks nothing, and the live coordinator can answer a question.
+    expect(show(child("a", "command"), child("b"), child("c", "user_input"))).toBe(first);
+    expect(show(child("a", "command"), child("b", "command"))).toEqual(flagged("a-asks", "b-asks"));
+    expect(registry.get(threads.threadShellAtom(ref))).toBe(row);
+
+    // A linked machine's task brings its own request's id.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...child("remote", "command"),
+          lineage: root.lineage,
+          delegatedFrom: { environmentId, threadId: root.id, title: root.title },
+        },
+      ],
+    });
+    expect(show(child("b", "command"))).toEqual(flagged("b-asks", "remote-asks"));
+    dispose();
+    registry.dispose();
+  });
+
   it("flags the parent while a subagent waits on a user-only card, even after its run ends", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;

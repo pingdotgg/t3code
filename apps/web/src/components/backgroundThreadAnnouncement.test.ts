@@ -69,6 +69,34 @@ describe("nextBackgroundThreadAnnouncement", () => {
     ]);
   });
 
+  it("announces each subagent's request once while others wait, and again after its parent worked", () => {
+    const asking = (...ids: ReadonlyArray<string>) => ({
+      threads: [
+        login({
+          request: "approval",
+          subagentRequestIds: Object.fromEntries(ids.map((id) => [id, true as const])),
+        }),
+      ],
+    });
+    const spoken = "Needs approval: Fix login redirect";
+    expect(speak([{ threads: [login()] }, asking("a"), asking("a", "b")])).toEqual([
+      spoken,
+      spoken,
+    ]);
+    expect(
+      speak([
+        { threads: [login()] },
+        asking("a", "b"),
+        asking("b"),
+        { threads: [login()] },
+        asking("b"),
+        asking("b", "c"),
+      ]),
+    ).toEqual([spoken, spoken, spoken]);
+    // Seen first with the request already waiting, like after a reload.
+    expect(speak([asking("a"), asking("a")])).toEqual([]);
+  });
+
   it("announces each run's ending once", () => {
     expect(
       speak([

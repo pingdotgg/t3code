@@ -9,14 +9,14 @@ import {
 
 const working: ThreadNotificationObservation = {
   attention: null,
-  requestId: null,
+  requestIds: [],
   settled: false,
   completedAt: null,
   backgroundWake: false,
 };
 const completed = (at: number): ThreadNotificationObservation => ({
   attention: null,
-  requestId: null,
+  requestIds: [],
   settled: true,
   completedAt: at,
   backgroundWake: false,
@@ -81,24 +81,25 @@ describe("createThreadNotificationGate", () => {
     expect(notify).toHaveBeenCalledTimes(2);
   });
 
-  it("notifies each attention once per stretch and still notifies the subsequent completion", () => {
+  it("notifies each request once per stretch and still notifies the subsequent completion", () => {
     const { notify, observe } = harness();
     observe(working);
-    const attention = { ...working, attention: "run-1:approval:a", requestId: "a" };
+    const attention = { ...working, attention: "approval:a", requestIds: ["a"] };
     observe(attention);
     expect(notify.mock.calls).toEqual([["thread", "input"]]);
     observe({ ...attention });
     expect(notify).toHaveBeenCalledTimes(1);
-    observe({ ...attention, attention: "run-1:approval:b", requestId: "b" });
+    observe({ ...attention, attention: "approval:b", requestIds: ["b"] });
     observe(attention);
     expect(notify).toHaveBeenCalledTimes(2);
+    // A subagent's question leaves the parent while that works, then returns unanswered.
     observe(working);
     observe(attention);
     expect(notify).toHaveBeenCalledTimes(3);
-    const subagent = { ...attention, attention: "run-1:approval:", requestId: null };
-    observe(subagent);
+    const withoutId = { ...attention, attention: "run-1:action", requestIds: [] };
+    observe(withoutId);
     observe(attention);
-    observe(subagent);
+    observe(withoutId);
     expect(notify).toHaveBeenCalledTimes(5);
     observe(working);
     observe(completed(1));
@@ -110,6 +111,23 @@ describe("createThreadNotificationGate", () => {
       ["thread", "input"],
       ["thread", "completion"],
     ]);
+  });
+
+  it("notifies a subagent's request that arrives while another waits, and only once", () => {
+    const { notify, observe } = harness();
+    const asking = (run: string, ...requestIds: ReadonlyArray<string>) =>
+      observe({ ...working, attention: `${run}:approval`, requestIds });
+    observe(working);
+    asking("run-1", "a");
+    expect(notify).toHaveBeenCalledTimes(1);
+    asking("run-1", "a", "b");
+    expect(notify).toHaveBeenCalledTimes(2);
+    // Neither an answer nor the parent's next run is a new request.
+    asking("run-1", "b");
+    asking("run-2", "b");
+    expect(notify).toHaveBeenCalledTimes(2);
+    asking("run-2", "b", "c", "d");
+    expect(notify).toHaveBeenCalledTimes(3);
   });
 
   it("never notifies existing, archived or stopped completions, including when unarchived", () => {

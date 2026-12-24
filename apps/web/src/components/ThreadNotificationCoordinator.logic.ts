@@ -8,8 +8,8 @@ export type ThreadNotificationKind = "input" | "completion";
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */
   readonly attention: string | null;
-  /** The pending request's id, when it has one; null whenever attention is. */
-  readonly requestId: string | null;
+  /** The ids of the pending requests, the thread's own and its subagents'. */
+  readonly requestIds: ReadonlyArray<string>;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
   /** When the latest run completed, if it did. */
@@ -61,7 +61,7 @@ export function createThreadNotificationGate<Key>(
     clearTimeout(releases.get(key)?.timer);
     releases.delete(key);
   };
-  // Attention keys with a request id seen since the thread last stopped needing attention.
+  // Request ids seen since the thread last stopped needing attention.
   const attended = new Map<Key, Set<string>>();
   const attend = (
     key: Key,
@@ -72,12 +72,10 @@ export function createThreadNotificationGate<Key>(
       attended.delete(key);
       return false;
     }
-    if (next.requestId === null) return next.attention !== prior?.attention;
+    if (next.requestIds.length === 0) return next.attention !== prior?.attention;
     const seen = attended.get(key);
-    if (seen?.has(next.attention)) return false;
-    if (seen) seen.add(next.attention);
-    else attended.set(key, new Set([next.attention]));
-    return true;
+    attended.set(key, new Set([...(seen ?? []), ...next.requestIds]));
+    return next.requestIds.some((id) => !seen?.has(id));
   };
   return {
     observe(

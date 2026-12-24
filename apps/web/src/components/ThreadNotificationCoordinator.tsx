@@ -2,7 +2,6 @@ import { getMessages, msg, mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   type EnvironmentThreadShell,
-  type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
@@ -61,7 +60,7 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
-  readonly subagentRequest: PendingSubagentRequest | null;
+  readonly subagentRequest: object | null;
   readonly thread: EnvironmentThreadShell;
   readonly status: ThreadListStatus;
 }
@@ -399,7 +398,7 @@ export function startThreadNotifications(
         next.set(rawThread.id, prior);
         continue;
       }
-      const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
+      const thread = presentThreadShell(environmentId, rawThread, subagentRequest?.kind);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       // A side chat's requests notify through its parent.
@@ -429,7 +428,7 @@ export function startThreadNotifications(
         thread,
         status,
         attention,
-        requestId,
+        requestIds: [...(requestId ? [requestId] : []), ...Object.keys(subagentRequest?.ids ?? {})],
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,

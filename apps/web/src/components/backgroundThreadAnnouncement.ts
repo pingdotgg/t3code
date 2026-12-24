@@ -20,6 +20,7 @@ export interface BackgroundThreadSnapshot {
   readonly request: "approval" | "input" | null;
   /** Null for a subagent's request, which the parent's shell only knows by kind. */
   readonly requestId: string | null;
+  readonly subagentRequestIds?: Readonly<Record<string, true>> | undefined;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
@@ -73,6 +74,8 @@ export function resolveBackgroundThreadRunStatus(thread: {
 interface BackgroundThreadMemoryEntry {
   readonly request: BackgroundThreadSnapshot["request"];
   readonly requestId: string | null;
+  /** Request ids seen since the thread last had no request. */
+  readonly seen: ReadonlySet<string>;
   /** The last run whose ending is known, so each run's ending is announced once. */
   readonly settledRunId: RunId | null;
 }
@@ -95,15 +98,20 @@ export function nextBackgroundThreadAnnouncement(
     const before = previous.get(thread.key);
     const outcome = runOutcomeText(thread.runStatus, resolve);
     const settled = outcome !== null || thread.runStatus === "rolled_back";
+    const ids = Object.keys(thread.subagentRequestIds ?? {});
+    if (thread.requestId !== null) ids.push(thread.requestId);
     memory.set(thread.key, {
       request: thread.request,
       requestId: thread.requestId,
+      seen: new Set(thread.request === null ? [] : [...(before?.seen ?? []), ...ids]),
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
     if (
       thread.request !== null &&
-      (thread.request !== before.request || thread.requestId !== before.requestId)
+      (ids.length > 0
+        ? ids.some((id) => !before.seen.has(id))
+        : thread.request !== before.request || thread.requestId !== before.requestId)
     ) {
       announcements.push(
         resolve(
