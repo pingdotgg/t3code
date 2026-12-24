@@ -26,11 +26,13 @@ jobs:
       matrix:
         include:
           - name: Lint and types
+            native: true
             run: |
               vp run knip:check
               vp run i18n:check
               vpr check
           - name: Build
+            native: true
             run: |
               vp run build:desktop
               node apps/desktop/scripts/verify-preload-bundle.mjs
@@ -42,20 +44,24 @@ jobs:
             run: node scripts/release-smoke.ts
           # The runner's log writer can crash on surrogate pairs in test output, so keep ASCII only.
           - name: Packages and desktop
+            native: true
             run: >-
-              vp run --parallel --concurrency-limit 4
-              --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test 2>&1
+              vp run --parallel --concurrency-limit 2
+              --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web'
+              --filter '!@t3tools/client-runtime' test 2>&1
               | LC_ALL=C tr -d '\200-\377'
+          # Its benchmarks have time limits, so it does not share a runner.
+          - { name: Client runtime, run: "vp run --filter @t3tools/client-runtime test" }
           - { name: Web 1, run: "vp run --filter @t3tools/web test --shard 1/2" }
           - { name: Web 2, run: "vp run --filter @t3tools/web test --shard 2/2" }
-          - { name: Server 1, run: "vp run test:cached -- --shard 1/8 --concurrency 4 apps/server" }
-          - { name: Server 2, run: "vp run test:cached -- --shard 2/8 --concurrency 4 apps/server" }
-          - { name: Server 3, run: "vp run test:cached -- --shard 3/8 --concurrency 4 apps/server" }
-          - { name: Server 4, run: "vp run test:cached -- --shard 4/8 --concurrency 4 apps/server" }
-          - { name: Server 5, run: "vp run test:cached -- --shard 5/8 --concurrency 4 apps/server" }
-          - { name: Server 6, run: "vp run test:cached -- --shard 6/8 --concurrency 4 apps/server" }
-          - { name: Server 7, run: "vp run test:cached -- --shard 7/8 --concurrency 4 apps/server" }
-          - { name: Server 8, run: "vp run test:cached -- --shard 8/8 --concurrency 4 apps/server" }
+          - { name: Server 1, run: "vp run --filter t3 test --shard 1/8" }
+          - { name: Server 2, run: "vp run --filter t3 test --shard 2/8" }
+          - { name: Server 3, run: "vp run --filter t3 test --shard 3/8" }
+          - { name: Server 4, run: "vp run --filter t3 test --shard 4/8" }
+          - { name: Server 5, run: "vp run --filter t3 test --shard 5/8" }
+          - { name: Server 6, run: "vp run --filter t3 test --shard 6/8" }
+          - { name: Server 7, run: "vp run --filter t3 test --shard 7/8" }
+          - { name: Server 8, run: "vp run --filter t3 test --shard 8/8" }
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -68,12 +74,16 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
-      - name: Install native libraries, Electron and Chromium
+      - name: Install native libraries and Electron
+        if: matrix.native
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config xvfb
+          sudo apt-get install -y libsecret-1-dev pkg-config
           vp run --filter @t3tools/desktop ensure:electron
-          node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      # The runner image already has the system libraries Chromium needs.
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
 
       - name: Run
         run: ${{ matrix.run }}
