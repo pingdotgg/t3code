@@ -169,7 +169,7 @@ describe("SidebarUpdatePill update everything", () => {
 });
 
 describe("SidebarUpdatePill install", () => {
-  it("closes the release notes when a screen reader opens the install dialog", async () => {
+  it("moves the release notes into the install dialog when a screen reader opens it", async () => {
     using _bridge = stubGlobal("desktopBridge", { getLocalEnvironmentBootstraps: () => [] });
     setup({
       ...nightlyUpdate([
@@ -203,7 +203,15 @@ describe("SidebarUpdatePill install", () => {
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
 
     await expect.element(page.getByRole("button", { name: "Confirm" })).toHaveFocus();
-    await expect.element(page.getByText("Faster sidebar scrolling.")).not.toBeInTheDocument();
+    const notes = page.getByText("Faster sidebar scrolling.");
+    await expect
+      .element(
+        page
+          .getByRole("region", { name: "Update release notes" })
+          .getByText("Faster sidebar scrolling."),
+      )
+      .toBeVisible();
+    await expect.element(notes).toHaveLength(1);
   });
 });
 
