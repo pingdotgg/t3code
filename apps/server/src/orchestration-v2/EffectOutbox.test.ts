@@ -1286,4 +1286,31 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         yield* outbox.succeed({ effectId: reclaimed.id, workerId: "recovery-worker" });
       }),
   );
+
+  it.effect("does not repeat a file rewind that was running when the server stopped", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* outbox.enqueue([
+        {
+          id: "effect:interrupted-file-rewind",
+          commandId: CommandId.make("command:interrupted-file-rewind"),
+          threadId: ThreadId.make("thread:interrupted-file-rewind"),
+          request: {
+            type: "provider-thread.rollback",
+            restoreFiles: true,
+            providerThreadId: ProviderThreadId.make("provider-thread:interrupted-file-rewind"),
+            checkpointId: CheckpointId.make("checkpoint:interrupted-file-rewind"),
+            scopeId: CheckpointScopeId.make("scope:interrupted-file-rewind"),
+          },
+        },
+      ]);
+      const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "lost-worker" }));
+      assert.equal(claimed.id, "effect:interrupted-file-rewind");
+
+      yield* outbox.reconcileAfterProcessLoss;
+
+      const replayed = yield* outbox.claimNext({ workerId: "next-worker" });
+      assert.isUndefined(Option.getOrUndefined(replayed)?.id);
+    }),
+  );
 });
