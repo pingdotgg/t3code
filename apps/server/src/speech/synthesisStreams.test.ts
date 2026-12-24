@@ -203,6 +203,55 @@ it.effect("times PCM-only audio with the aligner and ends timings once it has fi
   }),
 );
 
+it.effect("times words early only on the newest audio when more arrived during an alignment", () =>
+  Effect.gen(function* () {
+    const source = yield* Queue.unbounded<
+      CloudSpeech.SpeechSynthesisPart,
+      SpeechSynthesisError | Cause.Done
+    >();
+    const frame = Uint8Array.from({ length: 208 }, (_, index) =>
+      index === 0 ? 0xff : index === 1 ? 0xfb : index === 2 ? 0x50 : 0,
+    );
+    const part = (startSeconds: number) => ({
+      pcm: new Int16Array(4),
+      rate: 24_000,
+      startSeconds,
+      span: { start: 0, end: request.text.length },
+      streaming: true,
+    });
+    const began = yield* Deferred.make<void>();
+    const aligning = yield* Deferred.make<void>();
+    const pushed: Array<readonly [number, boolean | undefined]> = [];
+    const session = () =>
+      Effect.succeed({
+        push: (audio: SpeechAligner.AlignmentAudio, more?: boolean) =>
+          Effect.sync(() => pushed.push([audio.startSeconds, more])).pipe(
+            Effect.andThen(Deferred.succeed(began, undefined)),
+            Effect.andThen(Deferred.await(aligning)),
+            Effect.as([]),
+          ),
+        finish: Effect.succeed([]),
+      });
+    yield* Effect.gen(function* () {
+      const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+      yield* Queue.offerAll(source, [part(0), frame]);
+      const token = yield* streams.start("xai", request);
+      yield* Deferred.await(began);
+      // Two more parts arrive while the first is still being aligned.
+      yield* Queue.offerAll(source, [part(1), part(2), frame]);
+      yield* Stream.runCollect((yield* streams.read(token))!.pipe(Stream.take(2)));
+      yield* Deferred.succeed(aligning, undefined);
+      yield* Queue.end(source);
+      expect(yield* streams.timings(token, 0)).toMatchObject({ words: [], done: true });
+      expect(pushed).toEqual([
+        [0, false],
+        [1, true],
+        [2, false],
+      ]);
+    }).pipe(Effect.provide(withSource(Stream.fromQueue(source), { session })));
+  }),
+);
+
 it.effect("starts audio picked up mid-sentence at its word, keeping the lead-in for context", () =>
   Effect.gen(function* () {
     const source = yield* Queue.unbounded<

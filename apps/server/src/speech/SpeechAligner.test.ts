@@ -1,5 +1,8 @@
 import { it } from "@effect/vitest";
-import { EMPTY_SPEECH_SYNTHESIS_CATALOG } from "@t3tools/contracts/readAloud";
+import {
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  type SpeechSynthesisWord,
+} from "@t3tools/contracts/readAloud";
 import { describe, expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,20 +16,23 @@ const RATE = 24_000;
 const ENCODER_DELAY = 1105 / RATE;
 const silence = (seconds: number) => new Int16Array(Math.round(seconds * RATE));
 
+type AlignRequest = Parameters<LocalSpeechSynthesis.LocalSpeechSynthesis["Service"]["align"]>[0];
+
 const setup = (options: {
   readonly installed: boolean;
   readonly aligned?: ReadonlyArray<ReadonlyArray<readonly [string, number, number]> | Error>;
+  readonly model?: (request: AlignRequest) => ReadonlyArray<readonly [string, number, number]>;
 }) => {
   const responses = [...(options.aligned ?? [])];
-  const align = vi.fn(
-    (_request: Parameters<LocalSpeechSynthesis.LocalSpeechSynthesis["Service"]["align"]>[0]) =>
-      Effect.suspend(() => {
-        const response = responses.shift() ?? [];
-        if (response instanceof Error) return Effect.die(response);
-        return Effect.succeed(
-          response.map(([word, startSeconds, endSeconds]) => ({ word, startSeconds, endSeconds })),
-        );
-      }),
+  const align = vi.fn((request: AlignRequest) =>
+    Effect.suspend(() => {
+      if (options.model) responses.push(options.model(request));
+      const response = responses.shift() ?? [];
+      if (response instanceof Error) return Effect.die(response);
+      return Effect.succeed(
+        response.map(([word, startSeconds, endSeconds]) => ({ word, startSeconds, endSeconds })),
+      );
+    }),
   );
   const layer = SpeechAligner.layer.pipe(
     Layer.provide(
@@ -119,6 +125,84 @@ it.effect("aligns each stretch once its audio is complete and spreads what it ca
     expect(spoken(text, rest)).toEqual(["設定", "delta."]);
     expect(rest[0]!.startSeconds).toBeCloseTo(3 + ENCODER_DELAY, 6);
     expect(rest[1]!.startSeconds).toBeCloseTo(3 + ENCODER_DELAY + 0.9, 6);
+  }).pipe(Effect.provide(fake.layer));
+});
+
+it.effect("times a stretch's words while its audio is still arriving", () => {
+  const rate = 1000;
+  const delay = 1105 / rate;
+  const text =
+    "Done. I updated the server so that every time you open a thread from another device, the app restores the last message you were reading, loads the surrounding conversation in the background, and keeps your place even if new replies arrive before the history has finished loading. All tests passed.";
+  const first = { start: 0, end: text.indexOf(" All tests") };
+  const second = { start: first.end + 1, end: text.length };
+  // Each word as the voice speaks it, at 17 characters a second with a pause after a sentence.
+  let at = 0;
+  const truth = [...text.matchAll(/\S+/g)].map((match) => {
+    const startSeconds = at;
+    const endSeconds = startSeconds + match[0].length / 17;
+    at = endSeconds + (match[0].endsWith(".") ? 0.4 : 1 / 17);
+    return { start: match.index, end: match.index + match[0].length, startSeconds, endSeconds };
+  });
+  const firstSamples = Math.round(
+    truth.find((word) => word.start >= second.start)!.startSeconds * rate,
+  );
+  // Every sample holds its own index, so the model below knows which audio it was given.
+  const audio = Int16Array.from({ length: Math.round(at * rate) }, (_, index) => index);
+  // A forced aligner: words the audio speaks get their times, and the rest of the text is
+  // squeezed into the audio's end.
+  const fake = setup({
+    installed: true,
+    model: (request) => {
+      const from = Math.round(request.audio.samples[0]! * 0x8000) / rate;
+      const length = request.audio.samples.length / rate;
+      const asked = request.text.split(" ");
+      const begin = truth.findIndex((word) => word.startSeconds >= from - 0.002);
+      const heard = asked.filter((_, index) => truth[begin + index]!.endSeconds <= from + length);
+      return asked.map((word, index) => {
+        const spoken = truth[begin + index]!;
+        if (index < heard.length)
+          return [word, spoken.startSeconds - from, spoken.endSeconds - from] as const;
+        const squeezed = length - (asked.length - index) * 0.02;
+        return [word, squeezed, squeezed + 0.02] as const;
+      });
+    },
+  });
+  return Effect.gen(function* () {
+    const aligner = yield* SpeechAligner.SpeechAligner;
+    const session = (yield* aligner.session(text, "en"))!;
+    const words: SpeechSynthesisWord[] = [];
+    // The audio that had arrived when each word was timed.
+    const arrived: number[] = [];
+    for (let sample = 0; sample < audio.length;) {
+      const span = sample < firstSamples ? first : second;
+      const end = Math.min(sample + 250, span === first ? firstSamples : audio.length);
+      const timed = yield* session.push({
+        pcm: audio.subarray(sample, end),
+        rate,
+        startSeconds: sample / rate,
+        span,
+        streaming: true,
+      });
+      words.push(...timed);
+      arrived.push(...timed.map(() => end / rate));
+      sample = end;
+    }
+    // Audio that arrives twice as fast as it plays, playing from the first of it: the first word
+    // is timed at once and the rest about as they are spoken.
+    expect(spoken(text, words.slice(0, 1))).toEqual(["Done."]);
+    expect(arrived[0]).toBe(0.25);
+    words.forEach((_, index) => {
+      expect((arrived[index]! - arrived[0]!) / 2).toBeLessThan(truth[index]!.startSeconds + 0.25);
+    });
+    words.push(...(yield* session.finish));
+    expect(words.map(({ start, end }) => ({ start, end }))).toEqual(
+      truth.map(({ start, end }) => ({ start, end })),
+    );
+    words.forEach((word, index) => {
+      expect(word.startSeconds - delay).toBeCloseTo(truth[index]!.startSeconds, 1);
+      // The first word is returned before its end is heard.
+      if (index) expect(word.endSeconds - delay).toBeCloseTo(truth[index]!.endSeconds, 1);
+    });
   }).pipe(Effect.provide(fake.layer));
 });
 
