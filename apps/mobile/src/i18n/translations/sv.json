@@ -7755,5 +7755,6 @@
   "47418e1437520a03": ["Den kan behålla sin åtkomst till ", ["environments"], "."],
   "189c02b65f66cd67": ["På ", ["environments"], " kan den logga in igen via T3 Connect, eftersom godkännande är avstängt."],
   "a8e582922e9a7ff3": "Tillåtet",
-  "874596678e6f3e2c": "Inte beviljat"
+  "874596678e6f3e2c": "Inte beviljat",
+  "5517dfe58a4742e8": "Filtrera miljöer för inställningar"
 }

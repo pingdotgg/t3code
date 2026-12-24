@@ -8607,5 +8607,6 @@
   "47418e1437520a03": ["Może zachować dostęp do: ", ["environments"], "."],
   "189c02b65f66cd67": ["W: ", ["environments"], " może zalogować się ponownie przez T3 Connect, bo zatwierdzanie jest wyłączone."],
   "a8e582922e9a7ff3": "Dozwolone",
-  "874596678e6f3e2c": "Nieprzyznane"
+  "874596678e6f3e2c": "Nieprzyznane",
+  "5517dfe58a4742e8": "Filtruj środowiska ustawień"
 }

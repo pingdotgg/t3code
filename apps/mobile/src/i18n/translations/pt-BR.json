@@ -7959,5 +7959,6 @@
   "47418e1437520a03": ["Ele pode manter o acesso a ", ["environments"], "."],
   "189c02b65f66cd67": ["Em ", ["environments"], ", ele pode entrar de novo pelo T3 Connect, porque a aprovação está desativada."],
   "a8e582922e9a7ff3": "Permitido",
-  "874596678e6f3e2c": "Não concedido"
+  "874596678e6f3e2c": "Não concedido",
+  "5517dfe58a4742e8": "Filtrar ambientes das configurações"
 }

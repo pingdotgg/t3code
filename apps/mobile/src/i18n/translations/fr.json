@@ -8015,5 +8015,6 @@
   "47418e1437520a03": ["Il peut conserver son accès à ", ["environments"], "."],
   "189c02b65f66cd67": ["Sur ", ["environments"], ", il peut se reconnecter via T3 Connect, car l’approbation est désactivée."],
   "a8e582922e9a7ff3": "Autorisé",
-  "874596678e6f3e2c": "Non accordé"
+  "874596678e6f3e2c": "Non accordé",
+  "5517dfe58a4742e8": "Filtrer les environnements des paramètres"
 }

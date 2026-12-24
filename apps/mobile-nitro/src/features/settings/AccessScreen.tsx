@@ -118,14 +118,14 @@ export function DisclosureIcon(props: { readonly open: boolean }) {
 
 export function AccessPage(props: {
   readonly title: string;
-  /** Shows the settings filter, for a page that it narrows. */
+  /** Shows the settings filter's environments, for a page that it narrows. */
   readonly filtered?: boolean;
   readonly children: ReactNode;
 }) {
   return (
     <View layout={{ flex: 1 }}>
       {props.filtered === true ? (
-        <SettingsFilterBar title={props.title} />
+        <SettingsFilterBar title={props.title} projects={false} />
       ) : (
         <NavigationBar itemStyle="standard" title={{ text: props.title }} />
       )}
