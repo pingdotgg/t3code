@@ -329,7 +329,7 @@ function ServerBetaSection(
       confirmOn !== undefined &&
       !(await confirm({
         ...confirmOn(
-          off.map((target) => target.environment.label),
+          targets.map((target) => target.environment.label),
           mNow,
         ),
         destructive: true,

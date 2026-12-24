@@ -258,10 +258,9 @@ function ServerBetaSection(props: {
   const change = (next: boolean) => {
     const apply = () => write({ [setting]: next });
     if (!next || confirmOn === undefined) return apply();
-    const off = targets.filter((target) => target.settings[setting] !== true);
     void Dialog.confirm({
       ...confirmOn(
-        off.map((target) => target.environment.label),
+        targets.map((target) => target.environment.label),
         m,
       ),
       destructive: true,
