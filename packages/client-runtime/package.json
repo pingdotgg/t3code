@@ -308,7 +308,10 @@
     "./state/mobile-setting-sources": "./src/state/mobileSettingSources.ts",
     "./state/setting-inheritance": "./src/state/settingInheritance.ts",
     "./whitespace-changes": "./src/whitespaceChanges.ts",
-    "./diff-colors": "./src/diffColors.ts"
+    "./diff-colors": "./src/diffColors.ts",
+    "./source-control-accounts": "./src/sourceControlAccounts.ts",
+    "./version-control": "./src/versionControl.ts",
+    "./version-control-icons": "./src/versionControlIcons.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

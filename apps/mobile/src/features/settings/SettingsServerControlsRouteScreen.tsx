@@ -43,6 +43,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
+import { ProjectAccountSection } from "./components/SourceControlAccounts";
+import { VersionControlSection } from "./components/VersionControlSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import {
@@ -649,6 +651,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 )}
                 {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
+                {projectSelected ? (
+                  <ProjectAccountSection
+                    targets={targets}
+                    disabled={!canWriteSettings || managed("sourceControlHosts") !== undefined}
+                  />
+                ) : (
+                  <VersionControlSection environments={selectedTargets} />
+                )}
                 <SourceControlWritingSections
                   targets={displayTargets}
                   projectSelected={projectSelected}

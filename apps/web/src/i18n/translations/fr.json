@@ -13113,5 +13113,9 @@
   "edb858c509e59378": "Paragraphes terminés",
   "a46fffaf5622b6f4": "Instructions pour les noms de branche",
   "b88b311fbef74019": "Supervisé",
-  "9df697d5f989cd8f": "Ce projet"
+  "9df697d5f989cd8f": "Ce projet",
+  "9c8ace2d70d93be6": [["variable"], " est définie sur le serveur et remplace ce choix."],
+  "db250ece72d9837f": ["Le compte choisi est déconnecté ; le compte ", ["cli"], " actif est utilisé."],
+  "0e943684150dec45": "Bientôt disponible",
+  "693ea2b78c273b2a": "Installé"
 }

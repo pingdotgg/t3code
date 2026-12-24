@@ -25,6 +25,7 @@ import {
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -48,8 +49,9 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
@@ -76,15 +78,20 @@ const hasSecret = (value: unknown) =>
 const MARK_SIZE = 18;
 
 /** A host's or tracker's mark from scripts/source-control-icons.ts, else `fallback`. */
-function Mark(props: { readonly mark: string; readonly fallback: string }) {
+export function Mark(props: {
+  readonly mark: string;
+  readonly fallback: string;
+  readonly size?: number;
+}) {
   const theme = useTheme();
+  const size = props.size ?? MARK_SIZE;
   const mark = sourceControlMarks[props.mark];
-  if (mark === undefined) return <Icon name={props.fallback} size={MARK_SIZE} color={theme.icon} />;
+  if (mark === undefined) return <Icon name={props.fallback} size={size} color={theme.icon} />;
   return (
     <Image
       image={mark.image}
       resizeMode="contain"
-      layout={{ width: MARK_SIZE, height: MARK_SIZE }}
+      layout={{ width: size, height: size }}
       {...(mark.tinted ? { style: { tintColor: theme.icon } } : {})}
     />
   );
@@ -426,6 +433,7 @@ export function SourceControlProviderScreen() {
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
+  const policy = environment?.serverConfig.managedPolicy;
   if (!environment || !definition) {
     return (
       <SettingsPage lazy>
@@ -477,6 +485,24 @@ export function SourceControlProviderScreen() {
           disabled={disabled}
           onSaved={discovery.refresh}
         />
+      ) : null}
+      {credentials && item?.status === "available" ? (
+        <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+          <SourceControlAccountSections
+            environment={environment}
+            definition={definition}
+            credentials={credentials}
+            auth={item.auth}
+            scanning={discovery.isPending}
+            managed={
+              isManagedSettingPath(policy, "sourceControlHosts")
+                ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+                : undefined
+            }
+            disabled={disabled}
+            onScan={discovery.refresh}
+          />
+        </View>
       ) : null}
     </SettingsPage>
   );

@@ -84,6 +84,8 @@ import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { SettingSourcesRow } from "./SettingSourcesScreen.tsx";
+import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
+import { VersionControlSection } from "./VersionControlSection.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 import {
   useWorktreeLocation,
@@ -1017,6 +1019,14 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
+            {projectSelected ? (
+              <ProjectAccountSection
+                targets={targets}
+                disabled={!canWrite || managed("sourceControlHosts") !== undefined}
+              />
+            ) : (
+              <VersionControlSection environments={selectedTargets} />
+            )}
             <SourceControlWritingSections
               targets={displayTargets}
               projectSelected={projectSelected}
