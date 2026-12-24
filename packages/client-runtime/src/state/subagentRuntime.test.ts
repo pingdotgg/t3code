@@ -195,7 +195,7 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
 });
 
 describe("deriveWorkflowGroups over a dynamic workflow", () => {
-  it("groups members under their phases and counts the run", () => {
+  it("groups members under their phases, unfinished first and then the latest finished", () => {
     const groups = groupsOf([
       subagent({
         workflow: {
@@ -205,8 +205,8 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
             { index: 2, title: "Beta" },
           ],
           agents: [
-            member({ state: "completed" }),
-            member({ index: 2, label: "alpha:two", state: "failed" }),
+            member({ state: "completed", completedAt: 1_000 }),
+            member({ index: 2, label: "alpha:two", state: "failed", completedAt: 2_000 }),
             member({ index: 3, label: "beta:one", phaseIndex: 2, phaseTitle: "Beta" }),
             member({
               index: 4,
@@ -215,6 +215,7 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
               phaseTitle: "Beta",
               state: "queued",
             }),
+            member({ index: 0, label: "beta:done", phaseIndex: 2, state: "completed" }),
           ],
         },
       }),
@@ -224,8 +225,11 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
       ["Alpha", "done"],
       ["Beta", "running"],
     ]);
-    expect(group?.phases.map((phase) => phase.settledCount)).toEqual([2, 0]);
-    expect(group?.phases.flatMap((phase) => phase.members)).toHaveLength(4);
+    expect(group?.phases.map((phase) => phase.settledCount)).toEqual([2, 1]);
+    expect(group?.phases.map((phase) => phase.members.map((agent) => agent.title))).toEqual([
+      ["alpha:two", "alpha:one"],
+      ["beta:one", "beta:two", "beta:done"],
+    ]);
     expect(group?.unphasedMembers).toEqual([]);
   });
 });
