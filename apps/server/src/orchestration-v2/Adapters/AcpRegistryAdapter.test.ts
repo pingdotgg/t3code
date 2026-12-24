@@ -1060,6 +1060,15 @@ describe("AcpRegistryAdapter", () => {
       assert.deepEqual(gemini.initial.httpMcpServers, []);
       assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token", true));
 
+      // Qwen Code's built-in tool_search only finds tools T3's server lists.
+      for (const settings of [
+        { agentId: "qwen-code" },
+        { source: "local", commandPath: "/usr/local/bin/qwen", commandArgs: ["--acp"] },
+      ]) {
+        const qwen = yield* inspectTransport(settings);
+        assert.deepEqual(qwen.initial.mcpServers, stdio("Bearer opened-token", false));
+      }
+
       const agy = yield* inspectTransport({
         source: "local",
         commandPath: "agy",

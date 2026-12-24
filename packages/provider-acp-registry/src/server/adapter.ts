@@ -229,6 +229,10 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
       /^claude-agent-acp(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
+  const isQwen =
+    registryAgentId === "qwen-code" ||
+    (options.settings.source === "local" &&
+      /^qwen(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
   const isDroid =
     registryAgentId === "factory-droid" ||
     (options.settings.source === "local" &&
@@ -272,7 +276,8 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
     // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
-    ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
+    // Qwen Code's own tool_search/tool_call shadow T3's and only find tools the server lists, so it gets the full list.
+    ...(isClaude || isQwen ? {} : { deferMcpTools: "proxy" as const }),
     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
     promptFailure: (cause) =>
       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
