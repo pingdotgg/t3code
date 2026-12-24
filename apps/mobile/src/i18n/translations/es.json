@@ -7219,6 +7219,7 @@
   "74676ac4a7cd9524": "Prefijo de rama",
   "a46fffaf5622b6f4": "Instrucciones para nombres de rama",
   "689d91ae7834064f": "Varía según el entorno",
+  "d94d4dd444c65354": "Varía según el checkout",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " proyecto difiere"], "other": [["count"], " proyectos difieren"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " definidos aquí"] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Con excepciones: ", ["count"]] }]],

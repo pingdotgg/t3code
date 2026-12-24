@@ -7734,6 +7734,7 @@
   "74676ac4a7cd9524": "Prefiks gałęzi",
   "a46fffaf5622b6f4": "Instrukcje nazw gałęzi",
   "689d91ae7834064f": "Różni się między środowiskami",
+  "d94d4dd444c65354": "Różni się między checkoutami",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " projekt się różni"], "few": [["count"], " projekty się różnią"], "many": [["count"], " projektów się różni"], "other": [["count"], " projekty się różnią"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": ["Ustawione tutaj: ", ["count"]] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Nadpisane: ", ["count"]] }]],

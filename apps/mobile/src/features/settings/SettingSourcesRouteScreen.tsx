@@ -2,6 +2,7 @@ import {
   clearProjectsQuestion,
   clearSettingInProjects,
   createProjectFilesAtom,
+  isLongSettingValue,
   type MobileSourcesPage,
   mobileSettingSources,
   type OverridingProject,
@@ -16,7 +17,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -35,6 +36,10 @@ import { resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
 
 const projectFilesAtom = createProjectFilesAtom(projectEnvironment.readFile);
+
+type WritePlan = (
+  targets: Parameters<typeof resetSettingWrites>[0],
+) => ReturnType<typeof resetSettingWrites>;
 
 function useSettingSources(page: MobileSourcesPage) {
   const m = useMessages();
@@ -59,6 +64,12 @@ function useSettingSources(page: MobileSourcesPage) {
     ),
   );
   const targets = withProjectFiles(resolveMobileSettingsTargets(selectedTargets, members), files);
+  // A question can stay open while the settings change, and a project's values are written whole.
+  const latest = useRef(targets);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native alert calls back later, and must write from the settings of that moment
+  useLayoutEffect(() => {
+    latest.current = targets;
+  });
   const projectSelected = members !== null;
   return {
     targets,
@@ -69,9 +80,9 @@ function useSettingSources(page: MobileSourcesPage) {
       !saving &&
       targets.length > 0 &&
       targets.every(({ environment }) => writable.has(environment.environmentId)),
-    save: async (writes: Parameters<typeof writeSettings>[1]) => {
+    save: async (plan: WritePlan) => {
       setSaving(true);
-      await writeSettings(targets, writes);
+      await writeSettings(latest.current, plan(latest.current));
       setSaving(false);
     },
   };
@@ -173,12 +184,15 @@ function SourceDetails({
   ];
   const ask = (
     question: Pick<Parameters<typeof Dialog.confirm>[0], "title" | "message" | "confirmText">,
-    writes: Parameters<typeof save>[0],
-  ) => void Dialog.confirm({ ...question, destructive: true, onConfirm: () => void save(writes) });
+    plan: WritePlan,
+  ) => void Dialog.confirm({ ...question, destructive: true, onConfirm: () => void save(plan) });
   const clear = (entries: ReadonlyArray<OverridingProject>) =>
-    ask(
-      clearProjectsQuestion(source, entries, m),
-      clearSettingInProjects(environments, entries, key),
+    ask(clearProjectsQuestion(source, entries, m), (current) =>
+      clearSettingInProjects(
+        current.map(({ environment }) => environment),
+        entries,
+        key,
+      ),
     );
   const rows: ReadonlyArray<ComponentProps<typeof MatrixListRow> & { readonly id: string }> =
     layers === null
@@ -211,7 +225,16 @@ function SourceDetails({
         {...(locked === null ? {} : { footer: locked })}
       >
         {rows.map(({ id, ...row }) => (
-          <MatrixListRow key={id} oneLine {...row} />
+          <MatrixListRow
+            key={id}
+            oneLine
+            {...row}
+            onPress={
+              row.value !== undefined && isLongSettingValue(row.value)
+                ? () => Dialog.alert(row.title, row.value)
+                : undefined
+            }
+          />
         ))}
         {source.resettable ? (
           <MatrixListRow
@@ -227,7 +250,7 @@ function SourceDetails({
                   environments.map(({ label }) => label),
                   m,
                 ),
-                resetSettingWrites(targets, key),
+                (current) => resetSettingWrites(current, key),
               )
             }
           />
@@ -241,7 +264,7 @@ function SourceDetails({
               title={entry.label}
               note={{
                 tone: "muted",
-                text: [entry.value, entry.environment].filter(Boolean).join(" · "),
+                text: [entry.value, entry.place].filter(Boolean).join(" · "),
               }}
               oneLine
               action={gt({ context: "verb, drops a setting's own value" })`Reset`}

@@ -2554,6 +2554,7 @@
   "8f9283941fb0dbdb": "The selected environment is not connected.",
   "5fc39e81d8249875": "Environments",
   "689d91ae7834064f": "Differs between environments",
+  "d94d4dd444c65354": "Differs between checkouts",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " project differs"], "other": [["count"], " projects differ"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " set here"] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "one": [["count"], " overridden"], "other": [["count"], " overridden"] }]],

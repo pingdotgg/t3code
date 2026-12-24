@@ -12,6 +12,7 @@ import {
   type ProjectSettingSources,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Equal from "effect/Equal";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -113,8 +114,8 @@ export const withProjectFiles = <Target extends SourcesTarget>(
 
 export interface OverridingProject extends ProjectOverrideEntry {
   readonly label: string;
-  /** Its environment, where more than one is selected. */
-  readonly environment: string | null;
+  /** Its environment and folder, where the selection needs them to tell it apart. */
+  readonly place: string | null;
   readonly value: string;
 }
 
@@ -141,6 +142,38 @@ export interface SettingSource {
   readonly locked: string | null;
 }
 
+/** The folder of each checkout that shares its environment with another one of its project. */
+function sharedCheckoutFolders(
+  projectGroups: ReadonlyArray<ProjectGroup>,
+): ReadonlyMap<string, string> {
+  return new Map(
+    projectGroups.flatMap(({ members }) =>
+      members.flatMap(({ project }) => {
+        const name = fileDisplayName(project.workspaceRoot);
+        const others = members.filter(
+          (member) =>
+            member.project.environmentId === project.environmentId &&
+            member.project.id !== project.id,
+        );
+        return others.length === 0
+          ? []
+          : [
+              [
+                `${project.environmentId}:${project.id}`,
+                others.some((member) => fileDisplayName(member.project.workspaceRoot) === name)
+                  ? project.workspaceRoot
+                  : name,
+              ] as const,
+            ];
+      }),
+    ),
+  );
+}
+
+/** Whether a row cuts the value off, so that a tap should show all of it. */
+export const isLongSettingValue = (value: string): boolean =>
+  value.length > 20 || value.includes("\n");
+
 /** Where each value on a settings page comes from. */
 export function mobileSettingSources(
   page: MobileSourcesPage,
@@ -160,6 +193,7 @@ export function mobileSettingSources(
       members.map(({ project }) => [`${project.environmentId}:${project.id}`, label] as const),
     ),
   );
+  const folders = sharedCheckoutFolders(projectGroups);
   return PAGE_SETTINGS[page].flatMap(({ key, title }): SettingSource[] => {
     if (projectSelected && !isProjectScopedSettingKey(key)) return [];
     const chains = targets.map((target) => {
@@ -202,7 +236,13 @@ export function mobileSettingSources(
             {
               ...entry,
               label,
-              environment: several ? environment.label : null,
+              place:
+                [
+                  several ? environment.label : undefined,
+                  folders.get(`${entry.environmentId}:${entry.projectId}`),
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || null,
               value: formatSettingValue(key, own, resolve),
             },
           ];
@@ -218,7 +258,11 @@ export function mobileSettingSources(
         title: resolve(title),
         value: sameValue ? first!.winner.value : null,
         note: [
-          sameSource ? sourceOf(first!.winner) : resolve(msg("Differs between environments")),
+          sameSource
+            ? sourceOf(first!.winner)
+            : resolve(
+                several ? msg("Differs between environments") : msg("Differs between checkouts"),
+              ),
           ...(projects.length === 0
             ? []
             : [
@@ -240,7 +284,9 @@ export function mobileSettingSources(
           : null,
         places: chains.map(({ target, winner }) => ({
           id: sourcesTargetKey(target),
-          label: target.environment.label,
+          label: [target.environment.label, folders.get(sourcesTargetKey(target))]
+            .filter(Boolean)
+            .join(" · "),
           value: winner.value,
           note: winner.key === "environment" ? target.environment.label : sourceOf(winner),
         })),
@@ -285,7 +331,10 @@ export function clearSettingInProjects(
   key: keyof ServerSettings,
 ): ReadonlyArray<SettingsWrite> {
   if (!isProjectScopedSettingKey(key)) return [];
-  return environments.flatMap(({ environmentId, serverConfig }) => {
+  const unique = new Map(
+    environments.map((environment) => [environment.environmentId, environment]),
+  );
+  return [...unique.values()].flatMap(({ environmentId, serverConfig }) => {
     const ids = entries.flatMap((entry) =>
       entry.environmentId === environmentId ? [entry.projectId] : [],
     );

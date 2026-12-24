@@ -6731,6 +6731,7 @@
   "74676ac4a7cd9524": "Branch prefix",
   "a46fffaf5622b6f4": "Branch name instructions",
   "689d91ae7834064f": "Differs between environments",
+  "d94d4dd444c65354": "Differs between checkouts",
   "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " project differs"], "other": [["count"], " projects differ"] }]],
   "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " set here"] }]],
   "2f0a7c0d7e4c6fb3": [["count", "plural", { "one": [["count"], " overridden"], "other": [["count"], " overridden"] }]],
