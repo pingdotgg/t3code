@@ -1,4 +1,4 @@
-import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import {
   parseIntervalMinutes,

@@ -1,4 +1,4 @@
-import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { useAtomValue } from "@effect/atom-react";
 import { LOAD_PREFERENCES, loadPreferenceForWeight } from "@t3tools/client-runtime/load-balancing";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";

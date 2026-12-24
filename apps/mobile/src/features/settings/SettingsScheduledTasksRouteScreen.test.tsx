@@ -21,6 +21,9 @@ const { Children, mocks } = vi.hoisted(() => ({
     } | null,
   },
 }));
+vi.mock("../../state/environmentSymbol", () => ({
+  useEnvironmentSymbol: () => () => "server.rack",
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,

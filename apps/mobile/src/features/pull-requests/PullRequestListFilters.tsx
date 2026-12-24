@@ -1,5 +1,5 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
