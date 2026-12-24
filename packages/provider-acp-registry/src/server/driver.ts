@@ -693,6 +693,26 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
+    // Agents may index their cwd, and the server's own directory is often the whole home folder.
+    const backgroundCwd = path.join(host.paths.stateDir, "acp-registry", "background-cwd");
+    const backgroundCatalog = AcpRegistrySupport.AcpRegistryCatalog.of({
+      ...catalog,
+      resolve: Effect.fn("AcpRegistryDriver.resolveInBackground")(
+        function* (settings, cwd, environment) {
+          yield* fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistrySupport.AcpRegistryError({
+                  reason: "probe_failed",
+                  detail: "Could not create the working directory for ACP agent checks.",
+                  cause,
+                }),
+            ),
+          );
+          return yield* catalog.resolve(settings, cwd, environment);
+        },
+      ),
+    });
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -761,7 +781,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
     // The model a live session reported as current, kept after a fresh probe clears that session's
-    // configuration: the probe runs in the server's directory, which may not choose the same model.
+    // configuration: the probe runs outside any project, which may not choose the same model.
     const lastLiveModelId = yield* Ref.make<string | null>(null);
     const forgetAcceptedCatalog = Ref.set(lastAcceptedCatalog, null).pipe(
       Effect.andThen(Ref.set(lastLiveModelId, null)),
@@ -882,7 +902,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          cwd: host.paths.cwd,
+          cwd: backgroundCwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -913,7 +933,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ),
           ),
       ).pipe(
-        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, backgroundCatalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -1290,7 +1310,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
-      cwd: host.paths.cwd,
+      cwd: backgroundCwd,
       environment: processEnvironment,
       onChanged: (authenticated) =>
         confirmedAuthentication
@@ -1302,7 +1322,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             Effect.asVoid,
           ),
     }).pipe(
-      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, backgroundCatalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),
     );

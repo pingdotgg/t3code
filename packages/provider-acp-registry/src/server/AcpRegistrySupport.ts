@@ -2138,6 +2138,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // The agent may start in another directory than the one its command was found from.
+  const toAbsoluteCommand = (command: string) => {
+    if (path.isAbsolute(command)) return command;
+    const root = path.parse(command).root;
+    // Resolve only the base so symlink/.. segments keep filesystem semantics.
+    return `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+  };
+
   const validateLocalExecutable = (command: string) =>
     platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
       ? Effect.fail(
@@ -2351,7 +2359,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       agent,
       distribution: distribution.kind,
       spawn: {
-        command,
+        command: toAbsoluteCommand(command),
         args,
         cwd,
         env: spawnEnvironment,
@@ -2379,15 +2387,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         yield* validateLocalExecutable(command);
-        const root = path.parse(command).root;
-        // Resolve only the base so symlink/.. segments keep filesystem semantics.
-        const absoluteCommand = path.isAbsolute(command)
-          ? command
-          : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
         return {
           distribution: "local",
           spawn: {
-            command: absoluteCommand,
+            command: toAbsoluteCommand(command),
             args: settings.commandArgs,
             cwd,
             env,

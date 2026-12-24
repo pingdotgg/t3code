@@ -782,6 +782,10 @@ describe("AcpRegistrySupport", () => {
         const custom = yield* resolver.resolve(overridden, "/workspace", environment);
         expect(custom.spawn.command).toBe(systemBinary);
         expect(custom.spawn.args).toEqual(["acp"]);
+        const relative = settings({ commandPath: path.relative(process.cwd(), systemBinary) });
+        const fromRelative = yield* resolver.resolve(relative, "/workspace", environment);
+        expect(path.isAbsolute(fromRelative.spawn.command)).toBe(true);
+        expect(path.normalize(fromRelative.spawn.command)).toBe(systemBinary);
         expect(requests).toEqual([registryUrl]);
 
         yield* resolver.prepare({ agentId: "example-agent" });

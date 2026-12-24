@@ -707,6 +707,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
   it.effect("starts status probes and sign-in discovery outside the server's directory", () =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
       const spawnCwds = yield* Queue.unbounded<string>();
       const instance = yield* AcpRegistryDriver.create({
         instanceId: identity.instanceId,
@@ -739,6 +740,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.snapshot.refresh;
       const cwds = [yield* Queue.take(spawnCwds), yield* Queue.take(spawnCwds)];
       expect(cwds).not.toContain(host.paths.cwd);
+      for (const cwd of cwds) expect(yield* fileSystem.readDirectory(cwd)).toEqual([]);
     }),
   );
 
@@ -908,7 +910,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         agentPath,
         fakeAgentSource.replace("agentCapabilities: {}", "agentCapabilities: { providers: {} }"),
       );
-      // The probe session, opened in the server's directory, reports the first model as current.
+      // The probe session, opened outside the project, reports the first model as current.
       yield* fileSystem.writeFileString(
         modelsPath,
         JSON.stringify(["probe-default", "project-model"]),
