@@ -58,6 +58,7 @@ export interface ServerBrowserHandle {
 const RESIZE_THROTTLE_MS = 150;
 // Shrink hysteresis avoids reconnecting the WS/CDP stream on small layout jitter.
 const CAP_SHRINK_HYSTERESIS = 0.85;
+const WATCHING_FIT_HYSTERESIS = 0.95;
 // Reuse nearby probes when a slow link would return the tap's answer after it ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
@@ -474,12 +475,27 @@ export function ServerBrowserSurface(props: {
       const width = Math.max(1, Math.round(size.width * ratio));
       const height = Math.max(1, Math.round(size.height * ratio));
       const current = capRef.current;
+      // Watching keeps the remote layout fixed. Avoid scaling text twice when the
+      // fitted image shrinks, without restarting for changes to the letterbox.
+      const viewport = viewportRef.current;
+      const fitShrank =
+        current &&
+        viewport &&
+        controlRef.current?.controller !== "you" &&
+        clientRef.current?.canSetFrameCap &&
+        Math.min(width / viewport.width, height / viewport.height) <=
+          Math.min(current.width / viewport.width, current.height / viewport.height) *
+            WATCHING_FIT_HYSTERESIS;
       const nextWidth =
-        current === null || width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
+        current === null ||
+        fitShrank ||
+        width > current.width ||
+        width <= current.width * CAP_SHRINK_HYSTERESIS
           ? width
           : current.width;
       const nextHeight =
         current === null ||
+        fitShrank ||
         height > current.height ||
         height <= current.height * CAP_SHRINK_HYSTERESIS
           ? height
@@ -985,6 +1001,8 @@ export function ServerBrowserSurface(props: {
         <span role="status" className="text-xs text-muted-foreground">
           {previewStreamControlLabel(control, resolve)}
         </span>
+        {/* Reserve the xs button's height so connecting doesn't resize the page after its first frame. */}
+        {control === null ? <span aria-hidden className="h-7 sm:h-6" /> : null}
         {control?.canOperate ? (
           <Button
             variant="outline"

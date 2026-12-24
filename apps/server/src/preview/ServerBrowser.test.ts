@@ -1103,16 +1103,11 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, tabId } = yield* ready;
-      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
-      const session = contexts[0]!.sessions.at(-1)!;
-      yield* Stream.fromQueue(viewer.output).pipe(
-        Stream.filter((item) => item._tag === "frame"),
-        Stream.runHead,
-      );
-      yield* Queue.clear(viewer.output);
-      session.send.mockClear();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10));
 
       const frameA = Buffer.from("frame-A").toString("base64");
       const frameB = Buffer.from("frame-B").toString("base64");
@@ -1126,6 +1121,7 @@ it.effect("drops duplicate screencast frames while still acking Chromium", () =>
       expect(delivered.map((item) => item.data.toString())).toEqual(["frame-A", "frame-B"]);
       for (const item of delivered) yield* Effect.forkScoped(item.ack);
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(100));
+      expect(session.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything());
       const ackedIds = session.send.mock.calls
         .filter(([method]) => method === "Page.screencastFrameAck")
         .map(([, payload]) => (payload as { sessionId: number }).sessionId);
@@ -1261,12 +1257,17 @@ it.effect(
           maxHeight: 400,
         });
 
+        const starts = screencastCalls().length;
+        yield* viewer.setFrameCap(1200, 800);
+        yield* viewer.setFrameCap(1160, 800);
+        expect(screencastCalls()).toHaveLength(starts);
+
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
         expect(screencastCalls().at(-1)).toEqual({
           format: "jpeg",
           quality: 70,
-          maxWidth: 1280,
+          maxWidth: 1160,
           maxHeight: 800,
         });
         expect(
@@ -1381,7 +1382,7 @@ it.effect("falls back to the unshrunk still when isolated-world shrinking stalls
         Stream.runHead,
         Effect.forkScoped,
       );
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+      yield* Effect.promise(() => vi.advanceTimersToNextTimerAsync());
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(505));
       const frame = yield* Fiber.join(frameFiber);
       expect(Option.isSome(frame)).toBe(true);
@@ -1493,6 +1494,7 @@ it.effect(
           Stream.runHead,
           Effect.forkScoped,
         );
+        yield* Effect.promise(() => vi.advanceTimersToNextTimerAsync());
         yield* Effect.promise(() => captureEntered.promise);
         // Capture completes at 1700ms; only 300ms remain before the 2000ms viewer deadline.
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_700));
@@ -1641,6 +1643,7 @@ it.effect.each(["offer-failure", "compaction"] as const)(
           maxHeight: 800,
           quality: 70,
         });
+        yield* Effect.promise(() => vi.advanceTimersToNextTimerAsync());
         yield* Effect.promise(() => shrinkEntered.promise);
         yield* Queue.clear(viewer.output);
         const output = viewer.output as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
@@ -2103,6 +2106,13 @@ it.effect(
                 firstCaptureEntered.resolve();
                 return await finishFirstCapture.promise;
               }
+              // Chromium can echo the unchanged live frame on every screenshot.
+              if (settleCaptures === 2) {
+                for (const sessionId of [14, 15]) {
+                  cdp.emit("Page.screencastFrame", { data: queuedLive, sessionId, metadata: {} });
+                }
+                return { data: staleStill };
+              }
               return { data: queuedLive };
             }
             return baseSend(method, input);
@@ -2167,11 +2177,28 @@ it.effect(
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
         yield* Deferred.await(secondCaptureCompleted);
         yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+        expect(viewerCdp!.send).toHaveBeenCalledWith("Page.screencastFrameAck", { sessionId: 15 });
         expect(settleCaptures).toBe(2);
         const framesAfterSecond = (yield* Queue.clear(viewer.output)).filter(
           (item) => item._tag === "frame",
         );
         expect(framesAfterSecond).toEqual([]);
+
+        // A later change can still lose its final frame and need a fresh recovery.
+        for (const sessionId of [16, 17]) {
+          viewerCdp!.emit("Page.screencastFrame", { data: firstLive, sessionId, metadata: {} });
+        }
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        const recovered = (yield* Queue.clear(viewer.output)).filter(
+          (item) => item._tag === "frame",
+        );
+        expect(recovered.map((item) => Buffer.from(item.data).toString("base64"))).toEqual([
+          firstLive,
+          queuedLive,
+        ]);
+        for (const item of recovered) yield* Effect.forkScoped(item.ack);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
       }),
     ).pipe(Effect.provide(layer)),
 );

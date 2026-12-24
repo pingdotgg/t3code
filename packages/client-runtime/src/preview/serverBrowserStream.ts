@@ -246,6 +246,7 @@ export interface PreviewStreamEvents {
 }
 
 export interface PreviewStreamClient {
+  readonly canSetFrameCap: boolean;
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly setPaused: (paused: boolean) => void;
   /**
@@ -488,6 +489,9 @@ export function createPreviewStreamClient(
   connect();
 
   return {
+    get canSetFrameCap() {
+      return frameCapSupported && socket?.readyState === WebSocket.OPEN;
+    },
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
