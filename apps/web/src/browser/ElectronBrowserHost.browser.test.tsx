@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   createTab: vi.fn<DesktopPreviewBridge["createTab"]>(),
   closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
   registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
+  unloadTab: vi.fn<NonNullable<DesktopPreviewBridge["unloadTab"]>>(),
   getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
 }));
 
@@ -38,9 +39,16 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
     createTab: mocks.createTab,
     closeTab: mocks.closeTab,
     registerWebview: mocks.registerWebview,
+    unloadTab: mocks.unloadTab,
     getPreviewConfig: mocks.getPreviewConfig,
     onStateChange: () => () => {},
   } as never,
+}));
+
+// No environment is connected here, so none is the desktop's own.
+vi.mock(import("./previewRuntime"), async (original) => ({
+  ...(await original()),
+  rendersServerTabNatively: () => true,
 }));
 
 vi.mock(import("~/components/preview/usePreviewBridge"), async (original) => ({
@@ -64,7 +72,7 @@ const threadRef = scopeThreadRef(
 const snapshot = (tabId: string, updatedAt: string): PreviewSessionSnapshot => ({
   threadId: threadRef.threadId,
   tabId,
-  navStatus: { _tag: "Success", url: `https://example.com/${tabId}`, title: tabId },
+  navStatus: { _tag: "Loading", url: `https://example.com/${tabId}`, title: tabId },
   canGoBack: false,
   canGoForward: false,
   updatedAt,
@@ -77,6 +85,7 @@ function setup(): Disposable {
   mocks.createTab.mockReset().mockResolvedValue(undefined);
   mocks.closeTab.mockReset().mockResolvedValue(undefined);
   mocks.registerWebview.mockReset().mockResolvedValue(undefined);
+  mocks.unloadTab.mockReset().mockResolvedValue(null);
   mocks.getPreviewConfig.mockReset().mockResolvedValue({
     partition: "persist:t3-preview-default",
     webPreferences: "contextIsolation=yes",
@@ -156,5 +165,51 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+
+  it("unloads pages nobody uses, keeps the ones that must stay, and loads one again on request", async () => {
+    using _state = setup();
+    using _timers = fakeTimers();
+    const tabs = Array.from({ length: 10 }, (_, index) => ({
+      ...snapshot(`tab_${index}`, "2026-01-01T00:00:01.000Z"),
+      runtime: "server" as const,
+    }));
+    // The desktop refuses to unload tab_0, as it does for a page that plays audio.
+    mocks.unloadTab.mockImplementation(async (tabId) =>
+      tabId.includes('"tab_0"') ? null : `about:blank#${tabId}`,
+    );
+    // Typing a URL into a blank tab needs its page, and nothing would load that again.
+    const blank = { ...tabs[0]!, tabId: "tab_blank", navStatus: { _tag: "Idle" as const } };
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [...tabs, blank],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+    const loaded = () =>
+      [...screen.container.querySelectorAll("webview")].map((node) =>
+        node.getAttribute("data-preview-server-tab"),
+      );
+    expect(loaded()).toHaveLength(11);
+
+    // A burst of tabs is trimmed long before any of them is old.
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(loaded()).toHaveLength(9);
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(loaded()).toEqual(["tab_0", "tab_blank"]);
+
+    await act(async () => {
+      reconcilePreviewServerSessions(threadRef, {
+        sessions: [...tabs, blank].map((tab) =>
+          tab.tabId === "tab_3" ? { ...tab, updatedAt: "2026-01-01T00:20:00.000Z" } : tab,
+        ),
+        serverEpoch: "server-a",
+        revision: 2,
+      });
+    });
+    expect(loaded()).toEqual(["tab_0", "tab_3", "tab_blank"]);
+    expect(
+      screen.container.querySelector('[data-preview-server-tab="tab_3"]')?.getAttribute("src"),
+    ).toMatch(/^about:blank#.*tab_3/);
   });
 });

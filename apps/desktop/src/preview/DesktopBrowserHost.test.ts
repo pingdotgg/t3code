@@ -958,9 +958,9 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
       const paths: Array<string> = [];
-      const item = {
+      const item = Object.assign(new NodeEvents.EventEmitter(), {
         setSavePath: (path: string) => void paths.push(path),
-      } as unknown as Electron.DownloadItem;
+      }) as unknown as Electron.DownloadItem;
 
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
       const sent = debuggee.nextSend();

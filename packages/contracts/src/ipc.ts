@@ -1407,6 +1407,11 @@ export interface DesktopPreviewBridge {
   setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) => Promise<void>;
   createTab: (tabId: string, defaults?: DesktopPreviewTabDefaults) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
+  /**
+   * Destroys the tab's page and keeps its history, scroll and form state. Resolves the `src` of a
+   * webview that brings the page back, or null when the page must stay loaded.
+   */
+  unloadTab?: (tabId: string) => Promise<string | null>;
   registerWebview: (tabId: string, webContentsId: number) => Promise<void>;
   navigate: (tabId: string, url: string) => Promise<void>;
   goBack: (tabId: string) => Promise<void>;

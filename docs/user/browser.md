@@ -6,6 +6,7 @@ T3 Code includes a built-in preview browser beside your conversation so you and 
 
 - Open the right panel in a thread and choose **Browser** (or click a running dev server in the thread's **Servers** list).
 - **Local vs. remote**: On the desktop app, tabs for your local environment run natively. On web, mobile, or remote environments, tabs stream from the host's headless Chromium (~120 MB one-time download; see [Browser host setup](./remote-access.md#browser-host-setup)). On desktop, tabs you open for a remote environment can also load locally over the [preview tunnel](./remote-access.md#browser-on-a-remote-environment).
+- **Unused tabs (desktop)**: The desktop app frees the memory of tabs you have not looked at for about 10 minutes, or sooner when many are open. The tab stays in the panel and reloads where you left off when you open it. A tab stays loaded while it plays sound, is on a call, holds text you typed, is being recorded or watched from another device, or is in use by an agent.
 - **Find on page**: Press `mod+f` inside a desktop browser tab (or use its **⋮** menu if the page intercepts `mod+f`).
 - **Default browser (macOS)**: You can set the desktop app as your [default web browser](./default-browser.md).
 - **From the terminal**: On Linux hosts, pages that commands in a thread's terminal open, like sign-in links, can open as tabs here. On the desktop app this follows **Open links in** ([details](./terminal.md#links-that-open-a-browser)).

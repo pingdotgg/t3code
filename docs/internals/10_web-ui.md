@@ -144,6 +144,10 @@ The code runs in one window and the nodes live in another, so:
 - A desktop-hosted browser page is a webview in the main document, and Electron destroys a
   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
   back instead.
+- An open desktop tab does not always have a page. `HostedBrowserWebview` unloads one nobody uses,
+  and the server then has a session without a live tab. Placing a surface for the tab or a newer
+  `updatedAt` from the server (`PreviewManager.announce`) loads it again, so code that needs the
+  page must do one of these instead of waiting for a webview that never comes.
 
 ## React Compiler
 
