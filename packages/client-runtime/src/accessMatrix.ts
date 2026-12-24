@@ -972,7 +972,10 @@ export const otherClientsTargets = (
 ) =>
   environments.filter(
     ({ online, canWrite, read, lists }) =>
-      online && canWrite && read !== "pending" && canRevokeOtherClients(lists, deviceKey),
+      online &&
+      canWrite &&
+      read !== "pending" &&
+      (canRevokeOtherClients(lists, deviceKey) || (lists?.pairingLinks.length ?? 0) > 0),
   );
 
 /** Shown before every other client is revoked, which also cancels unused pairing links. */

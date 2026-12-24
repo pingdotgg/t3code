@@ -105,9 +105,10 @@ export function SettingsAccessRouteScreen({
 /** What this phone's own session may do on each environment in view. */
 export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
+  const menu = useSettingsEnvironmentMenu();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
-    <AccessPage title={gt`Your permissions`}>
+    <AccessPage title={gt`Your permissions`} menus={[menu]}>
       {online.length === 0 ? (
         <Text className="px-2 text-base text-foreground-muted">
           {gt`Use the filter above to select a connected environment.`}

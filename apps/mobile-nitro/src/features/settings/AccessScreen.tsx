@@ -93,9 +93,10 @@ export function AccessScreen() {
 /** What this phone's own session may do on each environment in view. */
 export function AccessPermissionsScreen() {
   const m = useMessages();
+  const { filters } = useSettingsEnvironmentMenu();
   const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
-    <AccessPage title={m(msg("Your permissions"))}>
+    <AccessPage title={m(msg("Your permissions"))} {...(filters === null ? {} : { filters })}>
       {online.length === 0 ? (
         <Note>{m(msg("Use the filter above to select a connected environment."))}</Note>
       ) : (

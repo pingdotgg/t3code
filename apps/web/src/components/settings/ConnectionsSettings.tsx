@@ -192,6 +192,7 @@ const CLIENTS_FALLBACKS = {
 
 function AccessSettings() {
   const { search } = useSettingsScope();
+  const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
   const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
@@ -201,9 +202,22 @@ function AccessSettings() {
   if (machine !== null && environment?.environmentId !== machine) {
     return (
       <SettingsPageContainer>
-        <p className="px-3 text-sm text-muted-foreground sm:px-4">
-          {m(msg("This environment is no longer available."))}
-        </p>
+        <div className="flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4">
+          <p>{m(msg("This environment is no longer available."))}</p>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              void navigate({
+                to: "/settings/access",
+                search: (previous) => ({ ...previous, machine: undefined }),
+                hash: "",
+              })
+            }
+          >
+            {gt`All environments`}
+          </Button>
+        </div>
       </SettingsPageContainer>
     );
   }

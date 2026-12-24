@@ -204,7 +204,9 @@ export const otherClientsRevokeRun =
         return result;
       },
     });
-    if (outcome.saved.length > 0) {
+    const failure = otherClientsRevocationFailure(outcome, m);
+    // A partial failure names what was revoked itself.
+    if (failure === null) {
       toastManager.add({
         type: "success",
         title: revokedOtherClientsMessage(revoked, m),
@@ -213,7 +215,6 @@ export const otherClientsRevokeRun =
         ),
       });
     }
-    const failure = otherClientsRevocationFailure(outcome, m);
     return failure === null
       ? null
       : {
