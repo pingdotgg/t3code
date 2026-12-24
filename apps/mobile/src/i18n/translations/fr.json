@@ -7332,7 +7332,7 @@
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
   "2cc08647bf57a097": [["count", "plural", { "one": [["count"], " environnement"], "other": [["count"], " environnements"] }]],
   "934dbff92115ad4d": "Ils se trouvent dans les configurations propres des agents, que T3 Code ne modifie jamais.",
-  "9d4d6599f0fad84d": "Le désactiver pour un environnement empêche Claude et Codex de l’y charger. Les autres agents continuent.",
+  "169e4fc028407576": "Le désactiver pour un environnement empêche Claude, Codex et GitHub Copilot de l’y charger. Les autres agents continuent.",
   "be76cdbc306079a9": ["La passerelle MCP est désactivée sur : ", ["environments"], ". Les connexions n’y sont pas utilisées."],
   "02696cd6db3aca1f": "Tous les environnements connectés",
   "a5e29a3587e3625c": [["project"], " · Archivé"],

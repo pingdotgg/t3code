@@ -7468,7 +7468,7 @@
   "cad1b4daa85f3b10": "Umgebungen und Projekte der Einstellungen filtern",
   "2cc08647bf57a097": [["count", "plural", { "one": [["count"], " Umgebung"], "other": [["count"], " Umgebungen"] }]],
   "934dbff92115ad4d": "Diese stehen in den eigenen Konfigurationen der Agenten, die T3 Code nie ändert.",
-  "9d4d6599f0fad84d": "Wenn du ihn für eine Umgebung deaktivierst, laden Claude und Codex ihn dort nicht mehr. Andere Agenten laden ihn weiterhin.",
+  "169e4fc028407576": "Wenn du ihn für eine Umgebung deaktivierst, laden Claude, Codex und GitHub Copilot ihn dort nicht mehr. Andere Agenten laden ihn weiterhin.",
   "be76cdbc306079a9": ["Das MCP-Gateway ist aus auf: ", ["environments"], ". Anmeldungen werden dort nicht verwendet."],
   "02696cd6db3aca1f": "Alle verbundenen Umgebungen",
   "a5e29a3587e3625c": [["project"], " · Archiviert"],

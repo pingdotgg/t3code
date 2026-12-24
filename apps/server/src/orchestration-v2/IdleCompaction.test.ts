@@ -924,6 +924,17 @@ describe("IdleCompactionService", () => {
       seed: scheduledFreshRunAfterConversation,
       command: undefined,
     },
+    // Losing this override lets a merged PR settle the thread over an open question.
+    {
+      label: "the user un-settled",
+      seed: records,
+      command: { type: "thread.unsettle", reason: "user" },
+    },
+    {
+      label: "held open after its window filled",
+      seed: (usage: Parameters<typeof records>[0]) => contextFullRecords(records(usage)),
+      command: { type: "thread.unsettle", reason: "user" },
+    },
   ] as const)("no compaction undoes or misdirects a thread $label", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -975,8 +986,18 @@ describe("IdleCompactionService", () => {
         const kept = ({ thread }: OrchestrationV2ThreadProjection) =>
           test.command?.type === "thread.snooze"
             ? thread.snoozedUntil !== null
-            : test.command === undefined || thread.settledOverride === "settled";
+            : thread.settledOverride ===
+              (test.command === undefined
+                ? null
+                : test.command.type === "thread.settle"
+                  ? "settled"
+                  : "active");
         const after = yield* projections.getThreadProjection(threadId);
+        if (test.label === "the user un-settled") {
+          expect(after.runs).toHaveLength(data.runs.length + 1);
+          expect(after.thread.settledOverride).toBe("active");
+          return;
+        }
         expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
         expect(kept(after)).toBe(true);
 

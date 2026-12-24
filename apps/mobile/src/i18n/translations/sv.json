@@ -7072,7 +7072,7 @@
   "cad1b4daa85f3b10": "Filtrera miljöer och projekt i inställningar",
   "2cc08647bf57a097": [["count", "plural", { "one": [["count"], " miljö"], "other": [["count"], " miljöer"] }]],
   "934dbff92115ad4d": "De finns i agenternas egna konfigurationer, som T3 Code aldrig ändrar.",
-  "9d4d6599f0fad84d": "Om du stänger av den i en miljö slutar Claude och Codex läsa in den där. Andra agenter gör det fortfarande.",
+  "169e4fc028407576": "Om du stänger av den i en miljö slutar Claude, Codex och GitHub Copilot läsa in den där. Andra agenter gör det fortfarande.",
   "be76cdbc306079a9": ["MCP-gatewayen är avstängd på: ", ["environments"], ". Inloggningar används inte där."],
   "02696cd6db3aca1f": "Alla anslutna miljöer",
   "a5e29a3587e3625c": [["project"], " · Arkiverat"],
