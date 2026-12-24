@@ -292,7 +292,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
-    icon: AppSymbolName,
+    icon: AppSymbolName | undefined,
     label: string,
     choices: ReadonlyArray<{
       readonly mode: ServerSettings[K];
@@ -633,12 +633,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <SettingsSection footer={managed("worktreeSubmodules")}>
-                  {choiceRow(
-                    "worktreeSubmodules",
-                    "folder.badge.plus",
-                    gt`Submodules`,
-                    SUBMODULE_CHOICES,
-                  )}
+                  {choiceRow("worktreeSubmodules", undefined, gt`Submodules`, SUBMODULE_CHOICES)}
                 </SettingsSection>
                 <BranchNamingSettings
                   key={targetsKey}

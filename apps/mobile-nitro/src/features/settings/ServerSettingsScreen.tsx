@@ -634,7 +634,7 @@ export function ServerSettingsScreen() {
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
-    icon: string,
+    icon: string | undefined,
     label: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
     denial?: (value: ServerSettings[K]) => string | undefined,
@@ -648,7 +648,7 @@ export function ServerSettingsScreen() {
       : m(msg({ context: "values differ across targets" })`Mixed`);
     return (
       <ValueRow
-        icon={icon}
+        {...(icon === undefined ? {} : { icon })}
         label={label}
         value={value}
         chevron="down"
@@ -1077,12 +1077,7 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <GroupedSection {...footerOf(managed("worktreeSubmodules"))}>
-              {choiceRow(
-                "worktreeSubmodules",
-                "folder.badge.plus",
-                m(msg("Submodules")),
-                SUBMODULE_CHOICES,
-              )}
+              {choiceRow("worktreeSubmodules", undefined, m(msg("Submodules")), SUBMODULE_CHOICES)}
             </GroupedSection>
             <BranchNamingSettings
               key={targetsKey}
