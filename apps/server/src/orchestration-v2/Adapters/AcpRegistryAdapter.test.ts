@@ -1531,6 +1531,10 @@ describe("AcpRegistryAdapter", () => {
             ["child-1", u.msg("delegate-1", ROOT, "child-1", "Review the code")],
             ["child-1", u.read("read-1")],
             ["child-1", u.tool("read-1", { status: "completed" })],
+            ["child-1", u.chunk("First review")],
+            u.child("child-1", { state: "idle", stopReason: "end_turn" }),
+            ["child-1", u.msg("delegate-2", ROOT, "child-1", "Review it again")],
+            ["child-1", u.chunk("Second review")],
             u.child("child-1", { state: "idle", stopReason: "end_turn" }),
             u.idle(),
           ),
@@ -1545,6 +1549,19 @@ describe("AcpRegistryAdapter", () => {
         .turnItems()
         .find((i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.endsWith("read-1"));
       assert.equal(tool?.threadId, subagents[0]?.childThreadId);
+      const rows = new Map(
+        reg.harness
+          .turnItems()
+          .flatMap((i) =>
+            i.threadId === subagents[0]?.childThreadId
+              ? [[i.ordinal, "text" in i ? i.text : i.type] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual(
+        [...rows].toSorted(([left], [right]) => left - right).map(([, row]) => row),
+        ["Review the code", "dynamic_tool", "First review", "Review it again", "Second review"],
+      );
       assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),
   );

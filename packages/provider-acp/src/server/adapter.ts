@@ -5904,7 +5904,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // A new execution replaces its result; live ownership transfers keep their progress.
             child.subagent.task = { ...child.subagent.task, result: null };
             child.subagent.assistantText = "";
-            child.subagent.closedUnnamedMessages.text = "";
+            // Its first message is a new one, below the prompt that started it.
+            child.subagent.closedUnnamedMessages = {
+              count: child.subagent.closedUnnamedMessages.count + 1,
+              text: "",
+            };
             child.subagent.assistantMessages.clear();
             child.subagent.pendingAssistantMessages.clear();
           }
