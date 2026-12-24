@@ -449,6 +449,26 @@ class ReadTaskDeepLink extends Command.Service<ReadTaskDeepLink>()(
   );
 }
 
+/** Closing the editor drops `?taskId=`, so a reload or Back does not open it again. */
+class DropTaskDeepLink extends Command.Service<DropTaskDeepLink>()(
+  "settingsData/DropTaskDeepLink",
+  { args: {}, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      return () =>
+        Effect.gen(function* () {
+          const url = new URL(router.location().url, "http://local");
+          if (!url.searchParams.has("taskId")) return Component.noop;
+          url.searchParams.delete("taskId");
+          yield* router.navigate(`${url.pathname}${url.search}${url.hash}`, { replace: true });
+          return Component.noop;
+        });
+    }),
+  );
+}
+
 const THREAD_MODE_CHOICES: ReadonlyArray<{
   readonly value: ScheduledTaskThreadMode;
   readonly label: string;
@@ -693,7 +713,8 @@ export const ScheduledTasksSettings = Html.component({
           linkedEditor: false,
         });
         const id = $.model.draft?.editingId;
-        return $.model.linkedEditor && id ? closed.run(focusTaskActions(id)) : closed;
+        const dropped = closed.run(DropTaskDeepLink.make({}));
+        return $.model.linkedEditor && id ? dropped.run(focusTaskActions(id)) : dropped;
       },
       RequestedCloseEditor: ($) => {
         if ($.model.saving) return $.model;
@@ -704,7 +725,8 @@ export const ScheduledTasksSettings = Html.component({
           linkedEditor: false,
         });
         const id = $.model.draft?.editingId;
-        return $.model.linkedEditor && id ? closed.run(focusTaskActions(id)) : closed;
+        const dropped = closed.run(DropTaskDeepLink.make({}));
+        return $.model.linkedEditor && id ? dropped.run(focusTaskActions(id)) : dropped;
       },
       UpdatedDraftField: ($, { field, value }) =>
         $.set(updateDraft($.model, (draft) => ({ ...draft, [field]: value }))),
@@ -929,7 +951,8 @@ export const ScheduledTasksSettings = Html.component({
       SucceededSaveScheduledTask: ($) => {
         const closed = $.evolve({ saving: false, draft: null, secret: null, linkedEditor: false });
         const id = $.model.draft?.editingId;
-        return $.model.linkedEditor && id ? closed.run(focusTaskActions(id)) : closed;
+        const dropped = closed.run(DropTaskDeepLink.make({}));
+        return $.model.linkedEditor && id ? dropped.run(focusTaskActions(id)) : dropped;
       },
       FailedSaveScheduledTask: ($, { message }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -2350,6 +2373,7 @@ export const ScheduledTasksSettings = Html.component({
     Component.provide(LiveShells.layer),
     Component.provide(FetchProviderModels.layer),
     Component.provide(ReadTaskDeepLink.layer),
+    Component.provide(DropTaskDeepLink.layer),
   );
 
 /** apps/web's `<bdi dir>` for a title placed inside a translated sentence. */

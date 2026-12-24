@@ -237,6 +237,8 @@ it.effect("closing a linked task's editor focuses its task in Settings, as apps/
     yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
     yield* play.expect(Locator.text("Save task")).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Actions for Check in" })).toBeFocused();
+    // The link's `?taskId=` goes with the editor, so a reload or Back does not reopen it.
+    assert.strictEqual((yield* Router.Router).location().url, "/settings/scheduled-tasks");
   }).pipe(
     Effect.provide(
       tasksApp(
