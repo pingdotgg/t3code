@@ -4407,13 +4407,27 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               );
               const messages = unwrapData("session.messages", response);
               let boundaryMessageId: string | undefined;
-              if (rollbackInput.target.type === "thread_start") {
-                boundaryMessageId = messages.find(({ info }) => info.role === "user")?.info.id;
-              } else {
+              if (rollbackInput.target.type === "provider_turn") {
                 boundaryMessageId = openCodeBoundaryAfterProviderTurn(
                   rollbackInput.providerThreadTurns,
                   rollbackInput.target.providerTurn.id,
                 );
+              } else if (rollbackInput.providerThread.forkedFrom !== null) {
+                // A native fork starts with inherited messages, before its first local turn.
+                // Dropped prompts never reached OpenCode, so they cannot mark that point.
+                const localTurns = rollbackInput.providerThreadTurns;
+                const [first] = localTurns
+                  .filter((turn) => !turn.promptDropped)
+                  .toSorted((left, right) => left.ordinal - right.ordinal);
+                boundaryMessageId = first?.nativeTurnRef?.nativeId ?? undefined;
+                const nothingSent = first === undefined && localTurns.length > 0;
+                if (boundaryMessageId === undefined && !nothingSent) {
+                  return yield* protocolError(
+                    "Cannot locate the first prompt in this OpenCode fork.",
+                  );
+                }
+              } else {
+                boundaryMessageId = messages.find(({ info }) => info.role === "user")?.info.id;
               }
               let retainedThread = rollbackInput.providerThread;
               if (boundaryMessageId !== undefined) {
