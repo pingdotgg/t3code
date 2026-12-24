@@ -139,20 +139,72 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
         { id: "draft", lineNumber: 4 },
       ],
     });
-    assert.deepStrictEqual(argsOf(AddReviewComment.name), {
-      key,
-      comment: { ...saved, startIndex: 2, endIndex: 2, rangeLabel: "L3" },
-    });
+    const moved = { ...saved, startIndex: 2, endIndex: 2, rangeLabel: "L3" };
+    assert.deepStrictEqual(argsOf(AddReviewComment.name), { key, comment: moved });
     s.emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
       .resolve(RecordFileEdit, Component.noop)
-      .resolve(AddReviewComment, Component.noop);
+      .resolve(AddReviewComment, Component.noop)
+      .shared(DraftReviewComments, [moved]);
     s.expect(Locator.inside(slot(4), HtmlLocator.label("Comment on lines L4"))).toExist();
 
     // The composer owns the comments: Delete asks it to drop this one and its reference.
-    s.click(Locator.inside(slot(2), HtmlLocator.role("button", { name: "Delete comment" })));
+    s.click(Locator.inside(slot(3), HtmlLocator.role("button", { name: "Delete comment" })));
     assert.deepStrictEqual(argsOf(RemoveReviewComment.name), { key, id: "saved-1" });
     s.resolve(RemoveReviewComment, Component.noop);
   }),
+);
+
+it.effect(
+  "the file shows the draft's comments whose code is unchanged, without its quotes, as apps/web (#64017)",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-files");
+      const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+      const comment = (id: string, line: number, text: string, on = contents) =>
+        buildFileReviewComment({
+          id,
+          filePath: props.relativePath,
+          startLine: line,
+          endLine: line,
+          text,
+          contents: on,
+        });
+      const slot = (line: number) => Locator.attr("slot", `annotation-${line}`);
+      const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
+      s.shared(DraftReviewComments, [
+        comment("kept", 2, "Rename b"),
+        comment("quote", 1, ""),
+        // Written before the file changed under it: line 3 no longer holds its code.
+        comment("stale", 3, "Inline c", "const a = 1;\nconst b = 2;\nconst d = 4;\n"),
+      ])
+        .loaded("config", serverConfig())
+        .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+        .loaded("remoteEditors", [])
+        .loaded("writeAccess", true)
+        .loaded("file", {
+          relativePath: props.relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          binary: false,
+        });
+      s.expect(Locator.inside(slot(2), Locator.text("Rename b"))).toExist();
+      s.expect(slot(1)).toBeAbsent();
+      s.expect(slot(3)).toBeAbsent();
+      s.expectMount(
+        RenderEditableFile({
+          fileName: props.relativePath,
+          contents,
+          theme: "dark",
+          wrap: true,
+          revealLine: 0,
+          commentable: true,
+          slots: [{ lineNumber: 2, ids: ["kept"] }],
+          drafting: null,
+          editable: true,
+        }),
+      );
+    }),
 );
 
 it.effect(

@@ -75,6 +75,7 @@ import {
 } from "../composer/reviewComments.ts";
 import {
   buildFileReviewComment,
+  fileReviewCommentMatches,
   type ReviewCommentContext,
 } from "../panel/reviewCommentContext.ts";
 import {
@@ -675,15 +676,22 @@ const movedLines = (start: number, end: number, lineNumber: number | undefined) 
     ? { start, end }
     : { start: Math.max(1, lineNumber - (end - start)), end: lineNumber };
 
-/** This file's comments, rebuilt from the edited text at their moved lines, where they changed. */
+/** Whether a comment shows under its lines: quotes never do, nor comments whose code changed. */
+const showsFileComment = (comment: ReviewCommentContext, path: string, contents: string) =>
+  comment.sectionId === fileSectionOf(path) &&
+  comment.text.length > 0 &&
+  fileReviewCommentMatches(comment, contents);
+
+/** This file's shown comments, rebuilt from the edited text at their moved lines, where they changed. */
 const remappedFileComments = (
   comments: ReadonlyArray<ReviewCommentContext>,
   path: string,
+  previous: string,
   contents: string,
   lines: ReadonlyMap<string, number>,
 ) =>
   comments.flatMap((comment) => {
-    if (comment.sectionId !== fileSectionOf(path)) return [];
+    if (!showsFileComment(comment, path, previous)) return [];
     const { start, end } = movedLines(
       comment.startIndex + 1,
       comment.endIndex + 1,
@@ -1220,7 +1228,13 @@ export const FilePreviewNoDeps = Html.component({
       const comments =
         key === ""
           ? []
-          : remappedFileComments($.reads.reviewComments, $.props.relativePath, contents, moved);
+          : remappedFileComments(
+              $.reads.reviewComments,
+              $.props.relativePath,
+              $.model.edited ?? previous.contents,
+              contents,
+              moved,
+            );
       const step = $.evolve({
         edited: contents,
         save: (save) => ({ ...save, pending: true }),
@@ -1628,8 +1642,11 @@ export const FilePreviewNoDeps = Html.component({
     // under the line each ends on and projected into Pierre's slot there.
     const draft = model.commentDraft;
     const commentGroups = new Map<number, Array<FileCommentEntry>>();
+    // apps/web's restoreFileCommentAnnotations: a comment whose code moved or changed is left
+    // out, as the next edit would requote it.
+    const shownContents = model.edited ?? fileOf(h.queries.file)?.contents ?? "";
     for (const comment of h.reads.reviewComments) {
-      if (comment.sectionId !== fileSectionOf(props.relativePath)) continue;
+      if (!showsFileComment(comment, props.relativePath, shownContents)) continue;
       const line = comment.endIndex + 1;
       commentGroups.set(line, [...(commentGroups.get(line) ?? []), { kind: "comment", comment }]);
     }
