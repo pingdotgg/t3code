@@ -63,6 +63,7 @@ export interface SteerTurnCallView extends CallViewBase {
   readonly messageId: MessageId;
   readonly text: string;
   readonly requeuedIfUnread: boolean;
+  readonly delegatedCompletion: boolean;
   readonly raw: ProviderAdapter.ProviderAdapterSteerInput;
 }
 
