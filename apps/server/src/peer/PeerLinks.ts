@@ -654,6 +654,7 @@ const make = Effect.gen(function* () {
       lastReachedAt: now,
       lastError: null,
     };
+    const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
     // The token goes under a name of its own before the row points at it,
     // so the row and its token are replaced together.
     const secretName = yield* newSecretName;
@@ -662,7 +663,6 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(failStorage));
     // A token no row names could never be removed.
     const previous = yield* Effect.gen(function* () {
-      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
       // Another link can land during the sign-in, and plain http must not replace it unchecked.
       const written = yield* sql`
@@ -697,7 +697,8 @@ const make = Effect.gen(function* () {
       }
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
-    // Linking again replaces the old token and ends its session there, as unlinking does.
+    // Linking again replaces the old token and ends its session there, through the address
+    // that just answered: the old ones may be offline, or plain http.
     // A racing link may leave its own behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
       const token = yield* secrets
@@ -705,11 +706,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none()));
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
       if (Option.isSome(token)) {
-        yield* revokeAtPeer(
-          peer.environmentId,
-          previous.value.urls_json,
-          new TextDecoder().decode(token.value),
-        );
+        yield* revokeAtPeer(peer.environmentId, urlsJson, new TextDecoder().decode(token.value));
       }
     }
     return { link: linked, alreadyLinked: false };
