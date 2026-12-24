@@ -9532,6 +9532,8 @@ export const ComposerNoDeps = ComposerDef.make({
         : $.emit(ComposerEvents.DismissedQuestion({ requestId: question.requestId }));
     },
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
+    PressedQuestionFileLink: ($, link) => $.emit(ComposerEvents.RequestedOpenFileLink(link)),
+    PressedQuestionPath: ($, path) => $.emit(ComposerEvents.RequestedOpenPath(path)),
     AnchoredCitation: ($, { start }) => {
       const step = $.evolve({ citationAnchor: start });
       const open = $.model.citationComment;

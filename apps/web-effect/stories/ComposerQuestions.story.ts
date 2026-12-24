@@ -23,6 +23,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "../src/lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AppNoDeps } from "../src/components/App.ts";
+import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { Composer, ComposerEvents } from "../src/components/Composer.ts";
 import { AppRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
@@ -959,4 +960,70 @@ it.effect("a question the provider lets expire gives its typed answer to the thr
     assert.strictEqual(yield* editorValue, "Use MySQL");
     assert.strictEqual(yield* threadDraftText, "Use MySQL");
   }).pipe(Effect.provide(appAsking)),
+);
+
+const appAskingWithLink = threadApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })] },
+    threads: {
+      timelines: {
+        "thread-1": {
+          projection: {
+            runtimeRequests: [OPEN_QUESTION],
+            visibleTurnItems: [
+              Timeline.item("thread-1", 1, {
+                id: "question-card",
+                type: "user_input_request",
+                status: "running",
+                completedAt: null,
+                requestId: OPEN_QUESTION.id,
+                questions: [
+                  {
+                    id: "db",
+                    header: "Database",
+                    question: "Which database does [schema.ts](src/schema.ts#L3) need?",
+                    options: [{ label: "SQLite", description: "Local" }],
+                    allowCustomAnswer: true,
+                  },
+                ],
+              }),
+            ],
+          },
+        },
+      },
+    },
+  },
+});
+
+it.effect("a file link in an open question opens in the file dialog, as a chat link does", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Database")).toExist();
+    yield* play.mounted(
+      Locator.inside(
+        Locator.attr("data-chat-composer-top-drawer", "true"),
+        Locator.className("t3-chat-markdown"),
+      ),
+      DrawChatMarkdown,
+      {
+        _tag: "chip",
+        target: {
+          anchorId: "t3-chat-file-link-1",
+          path: "/workspace/codething-mvp/src/schema.ts",
+          targetPath: "/workspace/codething-mvp/src/schema.ts:3",
+          line: 3,
+          column: null,
+          isDirectory: false,
+          relativePath: "src/schema.ts:3",
+          media: null,
+        },
+        gesture: "open",
+        x: 0,
+        y: 0,
+      },
+    );
+    yield* play.expect(HtmlLocator.role("dialog")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Open in panel" })).toExist();
+  }).pipe(Effect.provide(appAskingWithLink)),
 );

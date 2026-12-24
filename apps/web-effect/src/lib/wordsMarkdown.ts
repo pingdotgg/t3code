@@ -2401,7 +2401,7 @@ const externalLinkOf = (target: EventTarget | null) => {
 };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
-const DrawChatMarkdown = Mount.makeStream(
+export const DrawChatMarkdown = Mount.makeStream(
   "DrawChatMarkdown",
   {
     args: {

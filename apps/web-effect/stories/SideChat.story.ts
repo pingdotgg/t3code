@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
@@ -213,4 +214,41 @@ it.effect("an unlisted side chat whose load failed says so instead of a blank pa
       ),
     ),
   ),
+);
+
+it.effect("a side chat's file link opens in the file dialog over its parent thread", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(Locator.text("The notes cover the clamp helper.")).toExist();
+    yield* play.mounted(
+      Locator.inside(
+        Locator.attr("data-side-chat-pane"),
+        Locator.and(Locator.className("t3-chat-markdown"), Locator.text("clamp helper")),
+      ),
+      DrawChatMarkdown,
+      {
+        _tag: "chip",
+        target: {
+          anchorId: "t3-chat-file-link-1",
+          path: "/workspace/codething-mvp/src/clamp.ts",
+          targetPath: "/workspace/codething-mvp/src/clamp.ts",
+          line: null,
+          column: null,
+          isDirectory: false,
+          relativePath: "src/clamp.ts",
+          media: null,
+        },
+        gesture: "open",
+        x: 0,
+        y: 0,
+      },
+    );
+    yield* play.expect(HtmlLocator.role("dialog")).toExist();
+    // Open in panel hands the file to the parent's panel, next to the side chat's tab.
+    yield* play.click(HtmlLocator.role("button", { name: "Open in panel" }));
+    yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("tab", { name: /clamp\.ts/ })).toExist();
+    yield* play.expect(sideChatTab).toExist();
+  }).pipe(Effect.provide(openSideChatApp)),
 );

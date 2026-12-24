@@ -500,6 +500,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   },
   DeletedSideChat: { id: Schema.String },
   RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
+  PressedSideChatFileLink: { path: Schema.String, line: Schema.Number },
   CreatedSideChatFork: { threadId: ThreadId },
   /** `thread.copyReference` with a tab in front that has something of its own to copy. */
   PressedCopyReference: {},
@@ -572,6 +573,8 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   ShowedPreviewTab: { tabId: Schema.String },
   /** Adds a side chat to the main thread's next message as a thread chip. */
   RequestedAddThreadToChat: { threadId: ThreadId, title: Schema.String },
+  /** A side chat's file link, which opens over the thread as the thread's own links do. */
+  RequestedFileLink: { path: Schema.String, line: Schema.Number },
   /** The panel acted on `request`. */
   HandledRequest: { seq: Schema.Number },
   /** The Pull request tab's thread actions, which the app routes as the pull request page's. */
@@ -2041,6 +2044,7 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedAddSideChatToChat: ($, { threadId, title }) =>
       $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
+    PressedSideChatFileLink: ($, link) => $.emit(DiffViewEvents.RequestedFileLink(link)),
     CreatedSideChatFork: ($, { threadId }) =>
       $.emit(
         DiffViewEvents.RequestedOpenThread({
@@ -3345,6 +3349,11 @@ export const DiffViewNoDeps = Html.component({
                   return DiffViewMessage.RequestedOpenAttachment({ attachment: event.attachment });
                 case "RequestedPanelAsk":
                   return requestMessage(event.ask);
+                case "RequestedFileLink":
+                  return DiffViewMessage.PressedSideChatFileLink({
+                    path: event.path,
+                    line: event.line,
+                  });
                 case "CreatedFork":
                   return DiffViewMessage.CreatedSideChatFork({ threadId: event.threadId });
               }
