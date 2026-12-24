@@ -247,6 +247,7 @@
     "./pull-request-link-input": "./src/pullRequestLinkInput.ts",
     "./change-request-links": "./src/changeRequestLinks.ts",
     "./thread-link-picker": "./src/threadLinkPicker.ts",
+    "./thread-artifacts": "./src/threadArtifacts.ts",
     "./thread-pull-requests": "./src/threadPullRequests.ts",
     "./thread-reference": "./src/threadReference.ts",
     "./pull-request-project-filter": "./src/pullRequestProjectFilter.ts",
