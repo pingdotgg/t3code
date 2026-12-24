@@ -1,8 +1,6 @@
-import {
-  PROVIDER_DISPLAY_NAMES,
-  ProviderDriverKind,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { providerColors } from "./providerColors";
 
@@ -14,6 +12,7 @@ export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "opencode",
   "antigravity",
   "pi",
+  "githubCopilot",
   "muse",
 ];
 
@@ -30,6 +29,7 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   opencode: "OpenCode",
   antigravity: "Antigravity",
   pi: "Pi",
+  githubCopilot: "GitHub Copilot",
   muse: "Muse Code",
 };
 

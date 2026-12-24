@@ -12,6 +12,12 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  subscribeThreadMessageJump,
+  threadMessageJumpStep,
+} from "@t3tools/client-runtime/thread-message-jump";
 import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -46,29 +52,38 @@ import {
   type ThreadFeedCache,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
-  isAsyncFeedMessage,
+  feedReplyIsInProgress,
   isContextCompactionActivityGroup,
+  terminalAnswerIds,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  AuthOrchestrationOperateScope,
-  isProviderNativeSubagentThread,
-  type RunId,
-  type ScopedThreadRef,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -81,6 +96,8 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -222,6 +239,14 @@ const ENTRY_CELL_TYPES = [
 ] as const;
 type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
 
+interface JumpAnchor {
+  readonly type: EntryCellType;
+  readonly key: string;
+  readonly alignment: number;
+  readonly sourceId: MessageId;
+  readonly lastUserMessageKey: string | undefined;
+}
+
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
@@ -260,6 +285,7 @@ const sameEntryRow = (
 ) =>
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
+  left.data.continuesSteer === right.data.continuesSteer &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
@@ -527,6 +553,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
+
+  const focused = useIsFocused();
+  const shellRun = shell?.latestRun ?? null;
+  useEffect(() => {
+    if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);
+  }, [focused, inspectorPreview, shellRun]);
 
   useEffect(() => {
     if (projectId === null) return;
@@ -1575,6 +1607,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
+  const threadKey = scopedThreadKey(threadRef);
+  const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadMessageJump(threadKey),
+  );
+  const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
+  const revealedMessageId = jumpId ?? jumpAnchor?.sourceId ?? null;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   // Latched from the first rows: the user message the thread opens at, or null for its end.
@@ -1684,17 +1722,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       resolve: m,
       locale,
     });
+    const runlessWorkActive = runlessWorkStartedAt !== null;
     const presented = deriveThreadFeedPresentation(
       feed,
       latestRun,
       expandedRuns,
       expandedGroups,
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
-      runlessWorkStartedAt !== null,
+      runlessWorkActive,
       feedCache,
       {
         toolCallVisibility,
-        revealedMessageId: null,
+        revealedMessageId,
         windowsHost,
         hasSubagents,
         environmentId,
@@ -1706,17 +1745,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun, feedCache);
-    const lastAnswerByRun = new Map<RunId, string>();
-    for (const entry of feed) {
-      if (
-        entry.type === "message" &&
-        entry.message.role === "assistant" &&
-        entry.message.runId &&
-        !isAsyncFeedMessage(entry.message)
-      )
-        lastAnswerByRun.set(entry.message.runId, entry.message.id);
-    }
-    const terminalAnswers = new Set(lastAnswerByRun.values());
+    const terminalAnswers = terminalAnswerIds(feed);
     const showSetupFoldChip =
       worktreeSetupProps !== null &&
       worktreeSetupHandedOff(worktreeSetupProps) &&
@@ -1731,14 +1760,21 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         : null,
     );
 
-    const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
+    const toRow = (
+      entry: ThreadFeedEntry,
+      previous: ThreadFeedEntry | undefined,
+    ): ListItem<Rows> => {
       const message = entry.type === "message" ? entry.message : null;
+      const continuesSteer =
+        message !== null &&
+        message.role === "user" &&
+        previous?.type === "message" &&
+        resolveUserMessageGrouping(message, previous.message, undefined).continuesSteer;
       const showAssistantMeta =
         message !== null &&
         message.role === "assistant" &&
         terminalAnswers.has(message.id) &&
-        !message.streaming &&
-        !(unsettledRunId !== null && message.runId === unsettledRunId) &&
+        !feedReplyIsInProgress(message, { unsettledRunId, runlessWorkActive }) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
       const compactionActive =
         entry.type === "activity-group" &&
@@ -1753,6 +1789,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           entry,
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
+          ...(continuesSteer ? { continuesSteer } : {}),
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
@@ -1763,7 +1800,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
     const listed: Array<ListItem<Rows>> = [];
     for (let index = 0; index < presented.length; index += 1) {
-      listed.push(toRow(presented[index]!));
+      // The worktree setup card sits between two messages, so the second starts a group of its own.
+      listed.push(
+        toRow(presented[index]!, index - 1 === setupAnchorIndex ? undefined : presented[index - 1]),
+      );
       if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
         listed.push({
           type: "worktreeSetup",
@@ -1831,6 +1871,41 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     ) {
       // A message sent after opening takes the anchor, so its turn comes into view.
       setOpenAnchorKey(lastUserMessage.key);
+    }
+    if (jumpId !== null) {
+      const step = threadMessageJumpStep({ sourceId: jumpId, feed, presented, latestRun });
+      if (step._tag === "show") {
+        const { id: key } = step.entry;
+        setOpenAnchorKey(null);
+        setJumpAnchor((previous) => ({
+          type: entryCellType(step.entry),
+          key,
+          // The list only moves for a changed anchor, so a repeated jump to one row must differ.
+          alignment: previous?.key === key && previous.alignment === 0 ? 0.001 : 0,
+          sourceId: jumpId,
+          lastUserMessageKey: lastUserMessage?.key,
+        }));
+        finishThreadMessageJump(threadKey);
+      } else if (step._tag === "unfold") {
+        foldExpansion.toggle(step.fold.runId, step.fold.deferredWorkItemIds);
+      } else if (step._tag === "load" && (projection === null || historyLoading)) {
+        // The rows that arrive run this again.
+      } else if (
+        step._tag === "load" &&
+        historyError === null &&
+        (hasMoreHistory || items.some((row) => row.item.deferredWork?.deferredTurn === true))
+      ) {
+        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+          environmentId,
+          input: { threadId, throughEntryId: jumpId },
+        });
+      } else {
+        finishThreadMessageJump(threadKey);
+      }
+    } else if (jumpAnchor !== null && lastUserMessage?.key !== jumpAnchor.lastUserMessageKey) {
+      // A sent message takes the view back from the jump.
+      setJumpAnchor(null);
+      if (openAtLastUserMessage && lastUserMessage) setOpenAnchorKey(lastUserMessage.key);
     }
     // Retaining row versions alone still queues a UIKit snapshot.
     let cancelled = false;
@@ -1954,6 +2029,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyLoading,
     items,
+    jumpAnchor,
+    jumpId,
     openAnchorKey,
     openAtLastUserMessage,
     latestRun,
@@ -1964,12 +2041,14 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     pendingGuestMessages,
     preparingWorktree,
     projection,
+    revealedMessageId,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
     syncingMessages,
     theme,
     threadId,
+    threadKey,
     toolCallVisibility,
     windowsDrivePaths,
     windowsHost,
@@ -1992,6 +2071,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       threadRef,
       workspaceRoot: cwd,
       canQuote,
+      canQuoteBase,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
@@ -2031,7 +2111,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
   const timeline = useMemo(
@@ -2040,7 +2120,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
+        {...(jumpAnchor
+          ? { anchorItem: jumpAnchor }
+          : openAnchorKey
+            ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
+            : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2051,7 +2135,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =
