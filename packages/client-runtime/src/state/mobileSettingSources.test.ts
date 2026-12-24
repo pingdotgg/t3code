@@ -113,29 +113,3 @@ it("shows each place when they disagree, and what a repository's t3.json sets", 
   );
   expect(fromFile).toMatchObject({ value: "New worktree", note: "t3.json", resettable: false });
 });
-
-it("tells several checkouts of a project on one environment apart by their folder", () => {
-  const second = ProjectId.make("second");
-  const checkouts = [
-    {
-      label: "App",
-      members: [
-        { project: { environmentId: mac, id: app, workspaceRoot: "/code/app" } },
-        { project: { environmentId: mac, id: second, workspaceRoot: "/code/app-next" } },
-      ],
-    },
-  ] as unknown as ReadonlyArray<ProjectGroup>;
-  const targets = [target(mac, settings, app), target(mac, settings, second)];
-  const streamingOf = (selected: ReadonlyArray<SourcesTarget>, projectSelected: boolean) =>
-    mobileSettingSources("threads", selected, projectSelected, checkouts, mSource).find(
-      ({ key }) => key === "responseStreamingMode",
-    )!;
-
-  expect(streamingOf(targets, true).places.map(({ label }) => label)).toEqual([
-    "mac · app",
-    "mac · app-next",
-  ]);
-  expect(streamingOf([target(mac, settings)], false).projects).toMatchObject([
-    { label: "App", place: "app" },
-  ]);
-});

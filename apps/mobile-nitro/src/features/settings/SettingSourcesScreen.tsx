@@ -200,7 +200,14 @@ function SourceDetails({
     },
     plan: WritePlan,
   ) => {
-    if (await confirm({ ...question, destructive: true })) await save(plan);
+    // Another environment can connect while the question is open, and it does not name that one.
+    const named: WritePlan = (current) =>
+      plan(
+        current.filter(({ environment }) =>
+          environments.some(({ environmentId }) => environmentId === environment.environmentId),
+        ),
+      );
+    if (await confirm({ ...question, destructive: true })) await save(named);
   };
   const clear = (entries: ReadonlyArray<OverridingProject>) =>
     void ask(clearProjectsQuestion(source, entries, m), (current) =>
