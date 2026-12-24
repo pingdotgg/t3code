@@ -6,7 +6,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { m as mNow } from "../i18n/messages.ts";
-import { preferencesAtom } from "./preferences.ts";
+import { projectGroupingAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentProjects } from "./threads.ts";
 
@@ -19,10 +19,7 @@ export const projectGroupsAtom = Atom.make((get) =>
   buildProjectGroups(
     {
       projects: get(environmentProjects.projectsAtom),
-      settings: {
-        sidebarProjectGroupingMode: get(preferencesAtom).projectGroupingMode,
-        sidebarProjectGroupingOverrides: {},
-      },
+      settings: get(projectGroupingAtom),
     },
     mNow,
   ),

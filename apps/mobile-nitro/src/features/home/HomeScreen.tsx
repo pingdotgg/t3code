@@ -126,7 +126,12 @@ import {
   useOlderSettledShelfGrowth,
 } from "../../state/olderSettledShelf.ts";
 import type { Preferences } from "../../state/preferences.logic.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  projectGroupingAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
   threadShellSyncAtom,
@@ -710,18 +715,18 @@ function ChatsContent() {
     )
       ? savedFilters.environmentId
       : "all";
-  const projectGroupingMode = preferences.projectGroupingMode;
+  const projectGrouping = useAtomValue(projectGroupingAtom);
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
           environmentId: environmentFilter === "all" ? null : environmentFilter,
-          projectGroupingMode,
+          projectGrouping,
         },
         m,
       ),
-    [projects, environmentFilter, projectGroupingMode, m],
+    [projects, environmentFilter, projectGrouping, m],
   );
   const projectOptions = useMemo(
     () =>
@@ -737,7 +742,7 @@ function ChatsContent() {
   );
   const projectScope = resolveHomeProjectFilterScope(projectScopes, projects, {
     selectedProjectKey: savedFilters.projectKey,
-    projectGroupingMode,
+    projectGrouping,
   });
   const projectFilter = projectScope?.key ?? "all";
   const projectRefs = projectScope?.projectRefs ?? null;

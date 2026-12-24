@@ -1,3 +1,7 @@
+import {
+  type ProjectGroupingSettings,
+  sameProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { T3Voice } from "app-t3voice";
 import * as Atom from "effect/reactivity/Atom";
 import { Appearance } from "nitro-ui-renderer";
@@ -24,6 +28,15 @@ export const preferencesAtom = Atom.make<Preferences>(DEFAULT_PREFERENCES).pipe(
   Atom.withLabel("nitro:preferences"),
 );
 
+/** Keeps its value while other preferences change, so lists grouped by it stay as they are. */
+export const projectGroupingAtom = Atom.make((get): ProjectGroupingSettings => {
+  const { projectGroupingMode, projectGroupingOverrides } = get(preferencesAtom);
+  return {
+    sidebarProjectGroupingMode: projectGroupingMode,
+    sidebarProjectGroupingOverrides: projectGroupingOverrides,
+  };
+}).pipe(Atom.withEquality(sameProjectGroupingSettings), Atom.withLabel("nitro:project-grouping"));
+
 export const preferencesLoadedAtom = Atom.make(false).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:preferences-loaded"),
@@ -44,6 +57,10 @@ function systemLocales(): ReadonlyArray<string> {
 
 let loaded = false;
 let writes: Promise<void> = Promise.resolve();
+let written: Preferences = DEFAULT_PREFERENCES;
+
+/** What the file holds, for undoing a change whose write failed. */
+export const readWrittenPreferences = (): Preferences => written;
 
 /**
  * Reads the saved preferences and applies the theme, once, before the app module loads. The
@@ -60,6 +77,7 @@ export function loadPreferences(): void {
     raw = undefined;
   }
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+  written = preferences;
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
@@ -82,6 +100,9 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   }
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)))
+    .then(() => {
+      written = next;
+    });
   return writes;
 }

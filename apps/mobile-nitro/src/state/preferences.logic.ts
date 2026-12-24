@@ -255,6 +255,8 @@ const Preferences = Schema.Struct({
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
+  /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
+  projectGroupingOverrides: Schema.Record(Schema.String, SidebarProjectGroupingMode),
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
   threadSearchHistory: Schema.Array(Schema.String),
@@ -330,6 +332,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
+  projectGroupingOverrides: {},
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
@@ -484,6 +487,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       SidebarProjectGroupingMode,
       record.projectGroupingMode,
       DEFAULT_PREFERENCES.projectGroupingMode,
+    ),
+    projectGroupingOverrides: fieldOr(
+      Schema.Record(Schema.String, SidebarProjectGroupingMode),
+      record.projectGroupingOverrides,
+      DEFAULT_PREFERENCES.projectGroupingOverrides,
     ),
     threadListFilters: fieldOr(
       ThreadListFilters,
