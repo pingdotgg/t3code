@@ -670,6 +670,7 @@ export function ThreadStatusPills(props: {
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
       <Pressable
+        accessibilityTitle={agents.accessibilityLabel}
         onPress={() =>
           props.onOpenAgents !== undefined
             ? props.onOpenAgents()
