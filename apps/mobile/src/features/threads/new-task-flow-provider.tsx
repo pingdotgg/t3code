@@ -79,7 +79,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
+import { readRefExists, repositoryHasNoRefs, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
   buildHomeProjectScopes,
   sortHomeProjectScopes,
@@ -152,6 +152,7 @@ type NewTaskFlowContextValue = {
   readonly workspaceMode: WorkspaceMode;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
+  readonly worktreeNeedsBaseBranch: boolean;
   /** The project tracks a Git folder, so a worktree is possible without a Git project folder. */
   readonly tracksGitRepositories: boolean;
   /** The project's tracked Git folders; null while they load. */
@@ -412,6 +413,8 @@ export function NewTaskFlowProvider(
   });
   const knownIsGitRepo = projectGitStatus.data?.isRepo ?? projectBranches.data?.isRepo ?? null;
   const isGitRepo = knownIsGitRepo ?? true;
+  const worktreeNeedsBaseBranch =
+    isGitRepo && !(projectBranches.data !== null && repositoryHasNoRefs(projectBranches.data));
   const {
     choices: worktreeRepositoryChoices,
     tracksGitRepositories,
@@ -828,7 +831,7 @@ export function NewTaskFlowProvider(
       ...(repositories === undefined
         ? {}
         : { repositories: repositories.map((repository) => repository.path) }),
-      ...(isGitRepo ? {} : { startsFromRepositoryDefaults: true }),
+      ...(worktreeNeedsBaseBranch ? {} : { startsFromRepositoryDefaults: true }),
     };
   };
 
@@ -997,6 +1000,7 @@ export function NewTaskFlowProvider(
     workspaceMode,
     isGitRepo,
     isGitRepoKnown: knownIsGitRepo !== null,
+    worktreeNeedsBaseBranch,
     tracksGitRepositories,
     worktreeRepositoryChoices,
     refreshWorktreeRepositoryChoices,

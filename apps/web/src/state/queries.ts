@@ -32,7 +32,11 @@ import {
 } from "@t3tools/contracts/project";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import {
+  mergeBranchRefPages,
+  repositoryHasNoRefs,
+  type VcsRefTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -243,13 +247,26 @@ function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
 }
 
 /** Share the picker's first unfiltered page, including a request already in flight. */
-export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string) {
+function readInitialBranchPage(environmentId: EnvironmentId, cwd: string) {
   const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
+  return AtomRegistry.getResult(appAtomRegistry, page).pipe(Effect.timeout("5 seconds"));
+}
+
+export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string) {
   return Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, page).pipe(
+    readInitialBranchPage(environmentId, cwd).pipe(
       Effect.map((result) => result.refs),
-      Effect.timeout("5 seconds"),
       Effect.orElseSucceed(() => []),
+    ),
+  );
+}
+
+/** False when the refs could not be read. */
+export function readRepositoryHasNoRefs(environmentId: EnvironmentId, cwd: string) {
+  return Effect.runPromise(
+    readInitialBranchPage(environmentId, cwd).pipe(
+      Effect.map(repositoryHasNoRefs),
+      Effect.orElseSucceed(() => false),
     ),
   );
 }

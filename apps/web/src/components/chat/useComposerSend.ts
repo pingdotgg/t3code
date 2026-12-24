@@ -110,6 +110,7 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
+import { readRepositoryHasNoRefs } from "../../state/queries";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
@@ -1134,7 +1135,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const plainProjectBaseBranch = readWorktreeBaseBranch(activeProject);
     const {
       missingWorktreeBaseBranch,
-      baseBranchForWorktree,
+      baseBranchForWorktree: plannedBaseBranch,
       compactBeforeSend,
       turnDispatchMode,
       shouldQueueBehindActiveRun,
@@ -1156,12 +1157,39 @@ export function useComposerSend(input: ComposerSendInput) {
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
-      setThreadError(
-        threadIdForSend,
-        m(msg("Select a base branch before sending in New worktree mode.")),
-      );
-      return;
+      const draftBeforeRefs = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      const hasNoRefs = await readRepositoryHasNoRefs(
+        environmentId,
+        activeProject.workspaceRoot,
+      ).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (!hasNoRefs) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Select a base branch before sending in New worktree mode.")),
+        );
+        return;
+      }
+      if (
+        composerDraftContentChanged(
+          draftBeforeRefs,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        setThreadError(
+          threadIdForSend,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
+        return;
+      }
     }
+    // Past the check above there is no branch to pick yet, and the server starts the thread in the
+    // project folder.
+    const baseBranchForWorktree = missingWorktreeBaseBranch ? "HEAD" : plannedBaseBranch;
     const prepareWorktree = baseBranchForWorktree !== null;
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared

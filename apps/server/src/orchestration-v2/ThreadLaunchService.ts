@@ -671,13 +671,10 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const currentBranch = yield* git.currentBranch(cwd);
-    if (currentBranch !== null) {
-      return { startRef: currentBranch, baseRefName: currentBranch };
-    }
-    return (yield* git.hasCommit({ cwd, refName: "HEAD" }))
-      ? { startRef: "HEAD", baseRefName: "HEAD" }
-      : null;
+    // An unborn HEAD still names a branch, which cannot be checked out.
+    if (!(yield* git.hasCommit({ cwd, refName: "HEAD" }))) return null;
+    const startRef = (yield* git.currentBranch(cwd)) ?? "HEAD";
+    return { startRef, baseRefName: startRef };
   });
 
   const worktreeIsShared = Effect.fn("ThreadLaunchService.worktreeIsShared")(function* (
@@ -835,7 +832,7 @@ const make = Effect.gen(function* () {
           : null;
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
       if (input.workspaceStrategy.type === "worktree") {
-        const taskPlan = yield* taskFolders
+        let taskPlan = yield* taskFolders
           .plan({
             projectId: project.id,
             repositories: input.workspaceStrategy.repositories,
@@ -908,6 +905,7 @@ const make = Effect.gen(function* () {
               refName: startRef === "-" ? "@{-1}" : startRef,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+        let runsInProjectFolder = false;
         if (!recordedBaseResolves) {
           const remoteName =
             remote?.remoteName ??
@@ -924,6 +922,18 @@ const make = Effect.gen(function* () {
               ...snapshot,
               baseRef: fallback.baseRefName,
             }));
+          } else if (
+            yield* git.listRefs({ cwd: project.workspaceRoot, limit: 1, refresh: true }).pipe(
+              Effect.map((list) => list.isRepo && list.totalCount === 0),
+              Effect.orElseSucceed(() => false),
+            )
+          ) {
+            // With no commit to check out, the project launches as a plain folder would.
+            if (taskPlan !== null && (taskPlan.repositories.length > 0 || taskPlan.laysOutFolder)) {
+              taskPlan = { ...taskPlan, projectIsRepository: false };
+            } else {
+              runsInProjectFolder = true;
+            }
           }
         }
         if (
@@ -991,8 +1001,9 @@ const make = Effect.gen(function* () {
               ok ? undefined : (detail ?? "submodule checkout failed"),
             ),
         };
-        const worktree =
-          taskPlan === null
+        const worktree = runsInProjectFolder
+          ? null
+          : taskPlan === null
             ? (yield* git
                 .createWorktree(
                   {
@@ -1061,10 +1072,11 @@ const make = Effect.gen(function* () {
                   Effect.mapError(mapError(input, "provision-worktree", threadId)),
                 );
         yield* Scope.close(checkoutScope, Exit.void);
-        worktreePath = worktree.path;
-        branch = worktree.refName;
+        worktreePath = worktree?.path ?? null;
+        branch =
+          worktree?.refName ?? (yield* launchBranch({ type: "root" }, project.workspaceRoot));
         createdWorktreePath = worktreePath;
-        createdBranch = branch;
+        createdBranch = worktree === null ? null : branch;
         yield* setupTracker.update(threadId, (snapshot) => ({
           ...snapshot,
           worktreePath,
@@ -1075,9 +1087,11 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        yield* leftOutDetail === undefined
-          ? setupTracker.stageStatus(threadId, "checkout", "done")
-          : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+        yield* worktree === null
+          ? setupTracker.stageStatus(threadId, "checkout", "skipped", "repository has no commits")
+          : leftOutDetail === undefined
+            ? setupTracker.stageStatus(threadId, "checkout", "done")
+            : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.

@@ -22,3 +22,13 @@ export function mergeBranchRefPages(pages: ReadonlyArray<VcsListRefsResult>) {
   }
   return [...refs.values()];
 }
+
+/**
+ * Whether an unfiltered listing found a repository with no branch to base a worktree on, such as
+ * one with no commits. A new worktree thread there names `HEAD` and the server picks where it runs.
+ */
+export function repositoryHasNoRefs(
+  list: Pick<VcsListRefsResult, "isRepo" | "totalCount">,
+): boolean {
+  return list.isRepo && list.totalCount === 0;
+}
