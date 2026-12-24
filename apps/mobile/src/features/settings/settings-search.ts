@@ -230,6 +230,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`models`,
   ],
   SettingsEnvironmentSourceControl: [
+    msg("Source control providers"),
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
     msg({ context: "settings search keyword" })`co-authors`,
