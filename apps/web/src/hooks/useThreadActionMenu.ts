@@ -459,6 +459,8 @@ export function useThreadActionMenu(input: {
       const items = buildThreadMenuItems(
         {
           ...state,
+          // As in the sidebar, a thread that is also snoozed offers Wake and Settle.
+          isSettled: state.isSettled && !state.isSnoozed,
           ...(shortcutLabel ? { shortcutLabel } : {}),
           confirmsDelete: confirmThreadDelete,
           openThread: {
