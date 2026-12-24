@@ -1,4 +1,5 @@
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
+import { isAssistantFieldBlock } from "./markdownFieldBlock.ts";
 import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
 import {
   matchInlineSkills,
@@ -40,6 +41,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import {
   remarkAssistantInsights,
+  remarkAssistantFieldLines,
   CHAT_MARKDOWN_REHYPE_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS,
   CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
@@ -56,6 +58,7 @@ function assistantTextProcessor(lineBreaks = false, renderInsights = false) {
     .use(remarkParse)
     .use(renderInsights ? [remarkAssistantInsights] : [])
     .use(lineBreaks ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS : CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(renderInsights && !lineBreaks ? [remarkAssistantFieldLines] : [])
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
 }
@@ -130,7 +133,11 @@ const UNSAFE_SLASH = /(?<![a-z0-9])\//i;
 // `www.` after it. Tested before code spans are unwrapped: "`a`_b" can open emphasis.
 const UNSAFE_UNDERSCORE = /(?<![a-z0-9])_|_(?![a-z0-9])|_www\./i;
 
-function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
+function plainTextThreadFindSegments(
+  markdown: string,
+  preserveBreaks: boolean,
+  preserveFieldLines: boolean,
+): string[] | null {
   // CommonMark treats CRLF as one line ending; a lone CR stays disqualified.
   if (markdown.includes("\r")) markdown = markdown.replace(/\r\n/g, "\n");
   if (markdown.includes("/") && UNSAFE_SLASH.test(markdown)) return null;
@@ -150,7 +157,9 @@ function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean):
   const trimmed = markdown.slice(start, end);
   const segments: string[] = [];
   for (const paragraph of trimmed.split(/\n{2,}/)) {
-    if (!preserveBreaks) {
+    const fieldBlock =
+      preserveFieldLines && paragraph.includes(":") && isAssistantFieldBlock(paragraph);
+    if (!preserveBreaks && !fieldBlock) {
       const normalized = paragraph.replace(/\n/g, " ");
       if (normalized.trim()) segments.push(normalized);
       continue;
@@ -187,7 +196,7 @@ function markdownThreadFindText(
     homeDirectory: string | undefined;
   },
 ): string[] {
-  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
+  const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks, renderInsights);
   if (fast !== null) return fast;
   const renderer = renderInsights
     ? lineBreaks

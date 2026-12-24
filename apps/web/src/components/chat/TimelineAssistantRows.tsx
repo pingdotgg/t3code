@@ -76,6 +76,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               // Adding offsets only at completion replaces static list HTML and clears selections.
               speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
+              preserveFieldLines
               previewMarkdownFences
               cwd={ctx.markdownCwd}
               agentDirectories={() => {
@@ -173,6 +174,7 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          preserveFieldLines
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}

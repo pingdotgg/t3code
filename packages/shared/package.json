@@ -179,6 +179,8 @@
     "./proposedPlanText": "./src/proposedPlanText.ts",
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",
+    "./markdownFieldBlock": "./src/markdownFieldBlock.ts",
+    "./markdownFieldLines": "./src/markdownFieldLines.ts",
     "./markdownPipeline": "./src/markdownPipeline.ts",
     "./threadFindText": "./src/threadFindText.ts",
     "./threadSearch": "./src/threadSearch.ts",

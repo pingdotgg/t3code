@@ -295,6 +295,7 @@ interface ChatMarkdownProps {
   skills?: ReadonlyArray<ProviderMentionSkill>;
   className?: string;
   lineBreaks?: boolean;
+  preserveFieldLines?: boolean;
   parseRawHtml?: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onRunShellCommand?: ((command: string) => void) | undefined;
@@ -2403,7 +2404,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}${+flags.mathSearch}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}${+flags.mathSearch}${+Boolean(flags.fieldLines)}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2609,6 +2610,7 @@ function ChatMarkdown({
   className,
   inline = false,
   lineBreaks = false,
+  preserveFieldLines = false,
   parseRawHtml = true,
   extensions = NO_EXTENSIONS,
   renderInsights = false,
@@ -2649,6 +2651,7 @@ function ChatMarkdown({
     mathSearch: searching && componentState.mathEnabled && /[$\\]/.test(text),
     localFileLinks: !componentState.sourceControlContent,
     breaks: lineBreaks,
+    fieldLines: preserveFieldLines,
     escapeHtml: !parseRawHtml,
     speechOffsets,
     questions: renderInsights,
