@@ -227,8 +227,13 @@ const inlineCodeFileLinkRegex = (drives: string) =>
     "u",
   );
 
-export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
-const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
+const inlineCodeFileLinkRegexWithoutWildcards = (drives: string) =>
+  new RegExp(String.raw`(?![^\r\n]*\*)${inlineCodeFileLinkRegex(drives).source}`, "u");
+
+export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegexWithoutWildcards(
+  String.raw`|[A-Za-z]:[\\/]`,
+);
+const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegexWithoutWildcards("");
 
 /** The inline code file pattern for a host. Only a host that says it cannot open drive paths
  * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
@@ -309,7 +314,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const hasPosition = position !== undefined;
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
   // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
-  if (/[#?]/.test(withoutPosition)) return null;
+  if (/[#?*]/.test(withoutPosition)) return null;
   // `$HOME/.zshrc` starts at a shell variable, which no link resolver expands.
   if (/^\$[A-Z_][A-Z0-9_]*\//.test(candidate)) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
@@ -1341,7 +1346,7 @@ function bareFilePath(source: string): string | null {
     (!position && !hasExtensionOrIsDotfile(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
-  if (/[?#]/.test(filePath)) return null;
+  if (/[?#*]/.test(filePath)) return null;
   const parsed = parseMarkdownFileLink(path);
   if (!parsed || (hashPosition && parsed.line === undefined)) return null;
   return path;
