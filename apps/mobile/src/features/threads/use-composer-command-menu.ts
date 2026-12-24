@@ -313,6 +313,7 @@ export function useComposerCommandMenu({
   hasThread,
   hasCompactableConversation,
   offersUsageLimits = false,
+  showSkillsInSlashMenu = true,
   enabled = true,
   onChangeDraftMessage,
   onUsageLimits,
@@ -341,6 +342,7 @@ export function useComposerCommandMenu({
   readonly hasThread: boolean;
   readonly hasCompactableConversation: boolean;
   readonly offersUsageLimits?: boolean;
+  readonly showSkillsInSlashMenu?: boolean;
   readonly enabled?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onUsageLimits?: () => void;
@@ -453,7 +455,7 @@ export function useComposerCommandMenu({
 
     if (trigger.kind === "slash-command") {
       const q = trigger.query.toLowerCase();
-      const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
+      const visibleSkills = getProviderSkillsForSlashMenu(skills, showSkillsInSlashMenu);
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
@@ -470,8 +472,9 @@ export function useComposerCommandMenu({
                 ...selectedProviderStatus,
                 slashCommands: getProviderSlashCommandsForSlashMenu(
                   resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd),
-                  visibleSkills,
+                  skills,
                   selectedProviderStatus.driver,
+                  showSkillsInSlashMenu,
                 ),
               }
             : null,

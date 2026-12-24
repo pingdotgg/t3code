@@ -29,6 +29,11 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
     description: msg`${{ returnKey: "Return" }} sends the message. ${{ shiftReturn: "Shift-Return" }} inserts a new line.`,
   },
   {
+    behavior: "send-single-line",
+    label: msg("Send single-line messages"),
+    description: msg`After a line break, ${{ sendKeys: `${SEND_MODIFIER}-Return` }} sends.`,
+  },
+  {
     behavior: "newline",
     label: msg("Insert new line"),
     description: msg`${{ returnKey: "Return" }} inserts a new line. ${{ sendKeys: `${SEND_MODIFIER}-Return` }} sends the message.`,

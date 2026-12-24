@@ -31,6 +31,14 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
         : msg`${{ returnKey: "Return" }} sends the message. ${{ shiftReturn: "Shift-Return" }} inserts a new line.`,
   },
   {
+    behavior: "send-single-line",
+    title: msg("Send single-line messages"),
+    description:
+      Platform.OS === "android"
+        ? msg`After a line break, ${{ sendKeys: "Ctrl-Enter" }} sends.`
+        : msg`After a line break, ${{ sendKeys: "Command-Return" }} sends.`,
+  },
+  {
     behavior: "newline",
     title: msg("Insert new line"),
     description:
@@ -235,6 +243,17 @@ export function ChatScreen() {
           onChange={(openThreadsAtLastUserMessage) =>
             void savePreferences({ openThreadsAtLastUserMessage })
           }
+        />
+      </GroupedSection>
+      <GroupedSection
+        title={m(msg("Slash menu"))}
+        footer={m(msg`Skills always appear when you type ${{ trigger: "$" }}.`)}
+      >
+        <ToggleRow
+          title={m(msg("Show skills"))}
+          value={preferences.showSkillsInSlashMenu}
+          disabled={!preferencesLoaded}
+          onChange={(showSkillsInSlashMenu) => void savePreferences({ showSkillsInSlashMenu })}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Attachments"))}>

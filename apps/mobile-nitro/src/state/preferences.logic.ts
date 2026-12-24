@@ -180,7 +180,7 @@ export const ReviewDefaultSection = Schema.Literals([
 ]);
 
 /** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
-export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
+export const ComposerEnterBehavior = Schema.Literals(["send", "send-single-line", "newline"]);
 export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
 
 export const MicrophoneKindSchema = Schema.Literals(["wired", "bluetooth", "builtIn", "carPlay"]);
@@ -254,6 +254,8 @@ const Preferences = Schema.Struct({
   followUpBehavior: FollowUpBehavior,
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
+  /** Whether the `/` menu also lists skills. */
+  showSkillsInSlashMenu: Schema.Boolean,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
@@ -329,6 +331,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
+  showSkillsInSlashMenu: true,
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
@@ -474,6 +477,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ReviewDefaultSection,
       record.reviewDefaultSection,
       DEFAULT_PREFERENCES.reviewDefaultSection,
+    ),
+    showSkillsInSlashMenu: boolOr(
+      record.showSkillsInSlashMenu,
+      DEFAULT_PREFERENCES.showSkillsInSlashMenu,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,

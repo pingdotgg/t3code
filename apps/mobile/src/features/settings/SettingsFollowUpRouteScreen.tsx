@@ -11,6 +11,7 @@ import {
   mobilePreferencesAtom,
   resizeImageAttachmentsFromPreferences,
   saveMobilePreferences,
+  showSkillsInSlashMenuAtom,
 } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -41,6 +42,7 @@ export function SettingsFollowUpRouteScreen() {
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const showSkillsInSlashMenu = useAtomValue(showSkillsInSlashMenuAtom);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const selectedBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
@@ -95,6 +97,19 @@ export function SettingsFollowUpRouteScreen() {
           disabled={!preferencesReady}
           onValueChange={(value) => {
             void savePreferences({ openThreadsAtLastUserMessage: value });
+          }}
+        />
+      </SettingsSection>
+      <SettingsSection
+        title={gt`Slash menu`}
+        footer={gt`Skills always appear when you type ${{ trigger: "$" }}.`}
+      >
+        <SettingsSwitchRow
+          label={gt`Show skills`}
+          value={showSkillsInSlashMenu}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ showSkillsInSlashMenu: value });
           }}
         />
       </SettingsSection>
