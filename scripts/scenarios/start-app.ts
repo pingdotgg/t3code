@@ -94,6 +94,19 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
   );
 });
 
+/**
+ * Removes all but `userdata`, kept for looking into a failed run. Scenarios put Git repositories
+ * anywhere in the home, and T3's storage cleanup never deletes a worktree that holds one.
+ */
+const removeDemoProjects = Effect.fn("startApp.removeDemoProjects")(function* (home: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of yield* fs.readDirectory(home)) {
+    if (name === "userdata") continue;
+    yield* fs.remove(path.join(home, name), { recursive: true, force: true });
+  }
+});
+
 /** Starts a process in the caller's scope and hands each line it prints to `onLine`. */
 export const start = Effect.fn("startApp.start")(function* (input: {
   readonly cwd: string;
@@ -136,6 +149,10 @@ const startApp = Effect.fn("startApp")(function* (input: {
   const checkout = yield* HostProcess.WorkingDirectory;
   const hostEnvironment = yield* HostProcess.Environment;
   yield* prepareHome(input.home);
+  // Registered before the processes start, so it runs once they have ended.
+  yield* Effect.addFinalizer(() =>
+    removeDemoProjects(input.home).pipe(Effect.ignore({ log: true })),
+  );
   const env = {
     ...hostEnvironment,
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
