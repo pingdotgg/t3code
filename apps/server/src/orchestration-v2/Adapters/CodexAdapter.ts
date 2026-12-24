@@ -164,6 +164,7 @@ import {
 import {
   buildCodexAdditionalContext,
   buildCodexSideChatContext,
+  type CodexSideChat,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -990,10 +991,26 @@ function codexTurnTrigger(
   return undefined;
 }
 
+function codexSideChatForTurn(
+  turn: ProviderAdapter.ProviderAdapterTurnInput,
+): CodexSideChat | undefined {
+  if (turn.sideChatParentThreadId !== undefined) {
+    return { threadId: turn.threadId, parentThreadId: turn.sideChatParentThreadId };
+  }
+  // A native fork copies the source's developer messages. Omitting the key leaves its old ID live.
+  if (
+    turn.appThread.lineage.sideChatContextThreadId !== undefined &&
+    turn.providerThread.forkedFrom !== null
+  ) {
+    return { regularForkThreadId: turn.threadId };
+  }
+  return undefined;
+}
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
-    readonly sideChat?: { readonly threadId: ThreadId; readonly parentThreadId: ThreadId };
+    readonly sideChat?: CodexSideChat | undefined;
     readonly codexInput: ReadonlyArray<CodexSchema.V2UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly modelSelection: ModelSelection;
@@ -2577,7 +2594,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
-        // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
+        // Since 0.171 Codex keeps the current turn/start's additionalContext through compaction.
+        // Native goal continuations start without that payload. Replaying it mid-turn can resample.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
@@ -9356,14 +9374,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
               nativeThreadId: threadId,
-              ...(turnInput.sideChatParentThreadId === undefined
-                ? {}
-                : {
-                    sideChat: {
-                      threadId: turnInput.threadId,
-                      parentThreadId: turnInput.sideChatParentThreadId,
-                    },
-                  }),
+              sideChat: codexSideChatForTurn(turnInput),
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,

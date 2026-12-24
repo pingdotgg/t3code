@@ -41,6 +41,7 @@ interface ResumeTurnCallView extends CallViewBase {
 
 export interface StartTurnCallView extends CallViewBase {
   readonly runId: RunId;
+  readonly sideChatParentThreadId: ThreadId | null;
   readonly messageId: MessageId;
   readonly text: string;
   readonly attachments: ReadonlyArray<string>;

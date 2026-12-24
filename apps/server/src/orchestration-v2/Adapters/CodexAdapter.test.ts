@@ -83,6 +83,7 @@ const isProviderAdapterEventStreamError = Schema.is(
 );
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
+const decodeInjectedItems = Schema.decodeUnknownEffect(CodexSchema.V2ThreadInjectItemsParams);
 const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
 );
@@ -1378,22 +1379,34 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("resumes Codex without a prompt for an existing conversation", () =>
+  it.effect("resumes a regular fork of a side chat with its own ID and no user prompt", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "manual-resume",
       });
-      const now = yield* DateTime.now;
       const base = AdapterHarness.turnMessage("Hello");
+      const mainId = ThreadId.make("main-thread");
+      const sideId = ThreadId.make("original-side-chat");
       yield* harness.session.resumeTurn!({
-        appThread: thread.appThread,
+        appThread: {
+          ...thread.appThread,
+          lineage: {
+            parentThreadId: sideId,
+            relationshipToParent: "fork",
+            rootThreadId: mainId,
+            sideChatContextThreadId: mainId,
+          },
+        },
         threadId: thread.threadId,
         runId: RunId.make("run-manual-resume"),
         runOrdinal: 1,
         providerTurnOrdinal: 1,
         attemptId: RunAttemptId.make("attempt-manual-resume"),
         rootNodeId: NodeId.make("node-manual-resume"),
-        providerThread: thread.currentProviderThread(),
+        providerThread: {
+          ...thread.currentProviderThread(),
+          forkedFrom: { providerThreadId: ProviderThreadId.make("previous-provider-thread") },
+        },
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         messageId: base.messageId,
@@ -1401,11 +1414,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       yield* harness.awaitEventOf("turn.terminal");
       const startReq = controller.requests().find((request) => request.method === "turn/start");
-      const params = startReq?.params as { readonly input: unknown };
+      const params = yield* decodeTurnStartParams(startReq?.params);
       assert.deepEqual(params.input, []);
       assert.notProperty(params, "turnTrigger");
+      const fork = params.additionalContext?.["t3_code_side_chat"];
+      assert.isDefined(fork);
+      assert.include(fork.value, "regular thread");
+      assert.include(fork.value, thread.threadId);
+      assert.notInclude(fork.value, sideId);
+      assert.notInclude(fork.value, mainId);
       assert.equal(harness.terminals()[0]?.status, "completed");
-      void now;
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -2563,7 +2581,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     { userAgent: "T3 Code/0.156.1", restores: true },
     { userAgent: "T3 Code/0.171.0", restores: false },
   ])(
-    "handles T3 context restoration after compaction on $userAgent (restores=$restores)",
+    "sends the side chat on turn/start and only restores context after older Codex turns ($userAgent)",
     ({ userAgent, restores }) =>
       Effect.gen(function* () {
         const wireOrder: Array<string> = [];
@@ -2640,9 +2658,25 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         assert.include(sideChat.value, thread.threadId);
         assert.include(sideChat.value, sideChatParentThreadId);
         assert.notInclude(sideChat.value, params.threadId);
+        assert.match(sideChat.value, /do not continue or redo the main thread's task/i);
+        assert.include(sideChat.value, "t3_thread_read");
         if (restores) {
           yield* Deferred.await(restoreRequested);
           assert.deepEqual(wireOrder, ["item/completed", "turn/completed", "thread/inject_items"]);
+          const injection = controller
+            .requests()
+            .find((request) => request.method === "thread/inject_items");
+          const restored = yield* decodeInjectedItems(injection?.params);
+          assert.deepInclude(restored.items, {
+            type: "message",
+            role: "developer",
+            content: [
+              {
+                type: "input_text",
+                text: `<t3_code_side_chat>${sideChat.value}</t3_code_side_chat>`,
+              },
+            ],
+          });
         } else {
           assert.isFalse(
             controller.requests().some((request) => request.method === "thread/inject_items"),

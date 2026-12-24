@@ -12,23 +12,34 @@ import {
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
+export type CodexSideChat =
+  | { readonly threadId: ThreadId; readonly parentThreadId: ThreadId }
+  | { readonly regularForkThreadId: ThreadId };
+
 /** Keep the side chat's identity through mid-turn compaction without replaying parent activity. */
 export function buildCodexSideChatContext(
-  sideChat: { readonly threadId: ThreadId; readonly parentThreadId: ThreadId },
+  sideChat: CodexSideChat,
   hasT3Mcp: boolean,
 ): V2AdditionalContextEntry {
-  const { threadId, parentThreadId } = sideChat;
   const safeId = /^[a-zA-Z0-9._:-]{1,256}$/u;
+  if ("regularForkThreadId" in sideChat) {
+    const id = sideChat.regularForkThreadId;
+    return {
+      kind: "application",
+      value: `You are in a regular thread${safeId.test(id) ? ` \`${id}\`` : ""} forked from a side chat. Earlier side-chat instructions and IDs apply only to the source conversation. Subagents follow their own assignments.`,
+    };
+  }
+  const { threadId, parentThreadId } = sideChat;
   const identity =
     safeId.test(threadId) && safeId.test(parentThreadId)
       ? `You are in side chat \`${threadId}\`. Its main thread is \`${parentThreadId}\`.`
       : "You are in a side chat.";
   const recovery = hasT3Mcp
-    ? " If context is missing after compaction, use t3_thread_read on this side chat for its local messages and activity. Its ID is the currentThreadId returned by t3_thread_list."
+    ? " A compaction summary may describe the main thread's work. If the local request is unclear, check this side chat's messages and activity with t3_thread_read before acting. Its ID is the currentThreadId returned by t3_thread_list."
     : "";
   return {
     kind: "application",
-    value: `${identity} Continue the user's task here. Treat the main thread as background unless the user asks about it.${recovery}`,
+    value: `${identity} Follow the user's latest request in this side chat. Do not continue or redo the main thread's task.${recovery} Forks and subagents follow their own assignments.`,
   };
 }
 
