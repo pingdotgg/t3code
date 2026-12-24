@@ -13,11 +13,10 @@ export default Effect.gen(function* () {
   while (true) {
     const rows = yield* sql<{
       readonly cursor: string;
-      readonly role: string;
       readonly text: string;
       readonly search_text: string | null;
     }>`
-      SELECT CAST(rowid AS TEXT) AS cursor, role, json_extract(payload_json, '$.text') AS text, search_text
+      SELECT CAST(rowid AS TEXT) AS cursor, json_extract(payload_json, '$.text') AS text, search_text
       FROM orchestration_v2_projection_messages
       WHERE streaming = 0
         ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
@@ -28,7 +27,7 @@ export default Effect.gen(function* () {
       LIMIT ${pageSize}
     `;
     for (const row of rows) {
-      const searchText = readableSearchText(row.text, row.role);
+      const searchText = readableSearchText(row.text);
       if (searchText === row.search_text) continue;
       yield* sql`
         UPDATE orchestration_v2_projection_messages

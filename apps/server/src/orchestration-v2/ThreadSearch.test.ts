@@ -563,27 +563,6 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
     }),
   );
 
-  it.effect.each([
-    ["Markdown", "[release](https://example.org/kingfisher)"],
-    ["HTML", '<a href="https://example.org/kingfisher">release</a>'],
-  ] as const)("excludes a hidden %s link destination from message matches", ([kind, link]) =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make(`project:links-${kind}`);
-      const id = ThreadId.make(`thread:links-${kind}`);
-      yield* createProject(project);
-      yield* projections.apply(thread(id, project));
-      yield* projections.apply(message(id, `link-${kind}`, "assistant", `See the ${link} notes.`));
-      assert.lengthOf(
-        (yield* search.searchThreads({ query: "release", projectId: project })).matches,
-        1,
-      );
-      const result = yield* search.searchThreads({ query: "kingfisher", projectId: project });
-      assert.equal(result.matches.length, 0);
-    }),
-  );
-
   it.effect("matches messages as they read, with links as their text", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -644,6 +623,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "user",
             String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
           ),
+          message(
+            escaped,
+            "heron-html",
+            "assistant",
+            'Run `one\ntwo` then <a href="https://example.test/kingfisher">release notes</a>, not `<a href="htmlcode">`',
+          ),
+          message(escaped, "heron-html-typed", "user", 'Why does <a href="typedhtml">it</a> fail?'),
           message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
           message(
             escaped,
@@ -686,6 +672,9 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["literalneedle", "[sample](literalneedle)"],
         ["_secondparagraph_", "_secondparagraph_"],
         ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
+        ["release notes", "then release notes, not"],
+        ["htmlcode", '<a href="htmlcode">'],
+        ["typedhtml", "Why does it fail?"],
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
         [
           "__prose__.py",
@@ -717,6 +706,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         "secondhidden",
         "bar_(baz)",
         "double-hidden",
+        "kingfisher",
         "fenced_kept",
       ]) {
         assert.deepEqual((yield* search.search({ query: hidden })).matches, [], hidden);

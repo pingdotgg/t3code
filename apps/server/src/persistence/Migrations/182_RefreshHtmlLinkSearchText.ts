@@ -3,8 +3,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { cjkSearchPairs, readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts";
 
-// Assistant HTML anchor tags are now stripped from search_text. Refresh settled
-// assistant messages from the original payload so previously escaped tags stay literal.
+// Replies stored before search_text dropped the hidden addresses of inline HTML links.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
@@ -21,12 +20,7 @@ export default Effect.gen(function* () {
       WHERE streaming = 0
         AND role = 'assistant'
         ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
-        AND (
-          payload_json LIKE '%<a%'
-          OR payload_json LIKE '%</a%'
-          OR search_text LIKE '%<a%'
-          OR search_text LIKE '%</a%'
-        )
+        AND payload_json LIKE '%<a%'
         AND json_valid(payload_json)
         AND json_type(payload_json, '$.text') = 'text'
       ORDER BY rowid
