@@ -1802,17 +1802,17 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        const read = (state: PullRequestState) => ({
+        const mergeResult = (state: PullRequestState) => ({
           ...identityOf(target),
           state,
           ...(state === "merged" ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
         });
-        if (summary?.state === "merged") return read(summary.state);
+        if (summary?.state === "merged") return mergeResult(summary.state);
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
           Effect.match({
-            onSuccess: ({ state }) => read(state),
+            onSuccess: ({ state }) => mergeResult(state),
             onFailure: (error) => ({
               ...identityOf(target),
               state: null,
