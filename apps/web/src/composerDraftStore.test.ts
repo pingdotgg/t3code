@@ -1856,19 +1856,21 @@ describe("composerDraftStore sticky composer settings", () => {
     resetComposerDraftStore();
   });
 
-  it("applies sticky activeProvider to new drafts", () => {
+  it("starts new drafts on the last pick without the previous model's options", () => {
     const store = useComposerDraftStore.getState();
     const threadId = ThreadId.make("thread-sticky-active-provider");
     const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
 
-    store.setStickyModelSelection(modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6"));
+    store.setStickyModelSelection(
+      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", { effort: "max" }),
+    );
+    store.setStickyModelSelection(modelSelection(CLAUDE_AGENT_DRIVER, "claude-sonnet-4-6"));
     store.applyStickyState(threadRef);
 
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toMatchObject({
-      modelSelectionByProvider: {
-        claudeAgent: modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6"),
-      },
-      activeProvider: "claudeAgent",
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.activeProvider).toBe("claudeAgent");
+    expect(draft?.modelSelectionByProvider).toEqual({
+      claudeAgent: modelSelection(CLAUDE_AGENT_DRIVER, "claude-sonnet-4-6"),
     });
   });
 });
