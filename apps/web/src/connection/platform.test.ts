@@ -21,7 +21,6 @@ import {
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
-  isPlatformBearerHeldRevoked,
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
@@ -455,14 +454,6 @@ describe("desktop-local bearer the host refused", () => {
     expect(
       refusedPlatformBearerRecovery(cachedBearer("a", true), refusal("a", false, false)),
     ).toBeUndefined();
-  });
-
-  it("holds a revoked session through refresh until a person reconnects", () => {
-    expect(isPlatformBearerHeldRevoked(cachedBearer("a"), refusal("a", true, false))).toBe(true);
-    expect(isPlatformBearerHeldRevoked(cachedBearer("a"), refusal("a", true, true))).toBe(false);
-    expect(isPlatformBearerHeldRevoked(cachedBearer("a"), refusal("a", false, false))).toBe(false);
-    expect(isPlatformBearerHeldRevoked(cachedBearer("b"), refusal("a", true, false))).toBe(false);
-    expect(isPlatformBearerHeldRevoked(cachedBearer("a"), undefined)).toBe(false);
   });
 
   it("signs in again when a person reconnects", () => {

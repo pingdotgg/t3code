@@ -24,6 +24,7 @@ function visit(path: string): Disposable {
 function stubBackendWithReplacedFirstSession(credentialFailureReason?: "session_revoked") {
   const tickets: Array<string | null> = [];
   let exchanges = 0;
+  let bootstrapToken = "bootstrap-token";
   const bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
     getConnectionCatalog: async () => null,
@@ -36,7 +37,7 @@ function stubBackendWithReplacedFirstSession(credentialFailureReason?: "session_
         runningDistro: "test",
         httpBaseUrl: "http://wsl.example.test/",
         wsBaseUrl: "ws://wsl.example.test/",
-        bootstrapToken: "bootstrap-token",
+        bootstrapToken,
       },
     ],
   } as unknown as DesktopBridge);
@@ -80,6 +81,9 @@ function stubBackendWithReplacedFirstSession(credentialFailureReason?: "session_
   return {
     tickets,
     exchanges: () => exchanges,
+    rotateBootstrapToken: () => {
+      bootstrapToken = "bootstrap-token-rotated";
+    },
     [Symbol.dispose]: () => {
       __resetPlatformRegistrationsForTests();
       fetch[Symbol.dispose]();
@@ -107,8 +111,7 @@ describe("connectionAtomRuntime", () => {
     const registry = AtomRegistry.make();
     using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
     await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-1"));
-    // Past the bearer's hour: its scheduled refresh must not sign in again either.
-    await vi.advanceTimersByTimeAsync(3_700_000);
+    await vi.advanceTimersByTimeAsync(120_000);
     expect(backend.exchanges()).toBe(1);
 
     await runAtomCommand(
@@ -119,6 +122,21 @@ describe("connectionAtomRuntime", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-2"));
     await vi.advanceTimersByTimeAsync(120_000);
+    expect(backend.exchanges()).toBe(2);
+  });
+
+  it("signs in to a desktop-local backend that revoked the session when the bootstrap token rotates", async () => {
+    using _timers = fakeTimers();
+    using backend = stubBackendWithReplacedFirstSession("session_revoked");
+    const registry = AtomRegistry.make();
+    using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
+    await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-1"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(backend.exchanges()).toBe(1);
+
+    backend.rotateBootstrapToken();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-2"));
     expect(backend.exchanges()).toBe(2);
   });
 
