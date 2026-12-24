@@ -1158,6 +1158,7 @@ function EditableFileSurface({
 
   const editorBaseline = uniformLineEndings(externalFile.contents);
   const handleEditChange = ({
+    changes,
     file,
     editor,
     lineAnnotations: nextLineAnnotations,
@@ -1176,7 +1177,7 @@ function EditableFileSurface({
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
     if (!nextLineAnnotations) return;
-    const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+    const remapped = remapFileCommentAnnotations(nextLineAnnotations, changes);
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
     for (const annotation of remapped) {
