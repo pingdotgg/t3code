@@ -29,7 +29,10 @@ export const PULL_REQUEST_ROUTING_OPTIONS: ReadonlyArray<{
   },
 ];
 
-/** An environment's name, with its address only where another one has the same name. */
+/**
+ * An environment's name, with its address only where another one has the same name. One reached
+ * through T3 Connect has no address, so the end of its id tells it apart.
+ */
 export function routingEnvironmentLabel(
   entry: ConnectionCatalogEntry,
   entries: Iterable<ConnectionCatalogEntry>,
@@ -38,5 +41,6 @@ export function routingEnvironmentLabel(
   const shared = [...entries].some(
     ({ target }) => target.label === label && target.environmentId !== environmentId,
   );
-  return shared ? `${label} · ${connectionCatalogDisplayUrl(entry) ?? "T3 Connect"}` : label;
+  if (!shared) return label;
+  return `${label} · ${connectionCatalogDisplayUrl(entry) ?? `T3 Connect ${environmentId.slice(-4)}`}`;
 }
