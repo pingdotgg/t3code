@@ -576,6 +576,7 @@ export interface FakeClaudeQueryController {
     readonly toolUseID?: string;
     readonly requestId?: string;
     readonly decisionReason?: string;
+    readonly decisionReasonType?: string;
     readonly matchedAskRule?: CanUseToolOptions["matchedAskRule"];
     readonly suggestions?: CanUseToolOptions["suggestions"];
     readonly suppressAlwaysAllowRule?: boolean;
@@ -783,6 +784,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             requestId: input.requestId ?? `req-${id}`,
             ...defined({
               decisionReason: input.decisionReason,
+              decisionReasonType: input.decisionReasonType,
               matchedAskRule: input.matchedAskRule,
               suggestions: input.suggestions,
               suppressAlwaysAllowRule: input.suppressAlwaysAllowRule,
