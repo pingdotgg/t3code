@@ -2711,6 +2711,7 @@ export const SidebarNoDeps = SidebarDef.make({
                             id: "settings",
                             label: m(msg("Settings")),
                             element: SidebarIconButton(h, {
+                              shrinks: true,
                               label: m(msg("Settings")),
                               onPress: SidebarMessage.PressedOpenSettings(),
                               active:
@@ -2733,6 +2734,7 @@ export const SidebarNoDeps = SidebarDef.make({
                               id: "pull-requests",
                               label: m(msg("Pull requests")),
                               element: SidebarIconButton(h, {
+                                shrinks: true,
                                 label: m(msg("Pull requests")),
                                 onPress: SidebarMessage.PressedNavigate({
                                   target: "pull-requests",
@@ -2747,6 +2749,7 @@ export const SidebarNoDeps = SidebarDef.make({
                                 msg({ context: "sidebar link to the list of issues" })`Issues`,
                               ),
                               element: SidebarIconButton(h, {
+                                shrinks: true,
                                 label: m(
                                   msg({ context: "sidebar link to the list of issues" })`Issues`,
                                 ),
@@ -2758,6 +2761,7 @@ export const SidebarNoDeps = SidebarDef.make({
                               id: "usage",
                               label: m(msg("Usage")),
                               element: SidebarIconButton(h, {
+                                shrinks: true,
                                 label: m(msg("Usage")),
                                 onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
                                 active: h.props.activeRouteTag === "Usage",
