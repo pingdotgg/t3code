@@ -68,6 +68,31 @@ describe("parseGitHubRepositorySelector", () => {
       });
     }
   });
+
+  it("reads an scp-style SSH address on its API host", () => {
+    for (const [selector, expected] of [
+      ["git@github.com:acme/web.git", { host: "github.com", owner: "acme", name: "web" }],
+      ["git@github.com:Acme/Web", { host: "github.com", owner: "Acme", name: "Web" }],
+      ["git@github:acme/web.git", { host: "github.com", owner: "acme", name: "web" }],
+      [
+        "git@github.example.com:acme/web.git",
+        { host: "github.example.com", owner: "acme", name: "web" },
+      ],
+      [
+        "git@github.com-evil.example:acme/web.git",
+        { host: "github.com-evil.example", owner: "acme", name: "web" },
+      ],
+      ["git@gitlab.com:acme/web.git", null],
+      ["git@github.com:acme", null],
+      ["git@github.com:acme/web/tree", null],
+    ] as const) {
+      assert.deepStrictEqual(
+        parseGitHubRepositorySelector(selector, "github.com"),
+        expected,
+        selector,
+      );
+    }
+  });
 });
 
 describe("gitHubApiHostForRemote", () => {

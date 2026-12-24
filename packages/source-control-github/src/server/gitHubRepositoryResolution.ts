@@ -121,6 +121,12 @@ export function parseGitHubRepositorySelector(
       return null;
     }
   }
+  const scpPath = /^[^-@/\\:\s][^/\\:\s]*@[^@:/\s]+:(.+)$/.exec(trimmed)?.[1];
+  if (scpPath !== undefined) {
+    const host = gitHubApiHostForRemote(trimmed);
+    const [owner, name, ...rest] = withoutGitSuffix(scpPath).split("/").filter(Boolean);
+    return host !== null && owner && name && rest.length === 0 ? { host, owner, name } : null;
+  }
   const parts = withoutGitSuffix(trimmed).split("/").filter(Boolean);
   if (parts.length === 2) return { host: defaultHost, owner: parts[0]!, name: parts[1]! };
   const host = parts[0]?.toLowerCase();
