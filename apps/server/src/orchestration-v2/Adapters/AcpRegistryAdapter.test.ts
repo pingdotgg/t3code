@@ -1685,6 +1685,46 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #33186 Droid wakes itself when a background Task finishes, after its prompt settled
+  it.effect("does not drop Droid's reply after a background Task finishes", () =>
+    Effect.gen(function* () {
+      const task = { title: "Task", kind: "other" } as const;
+      const reg = yield* openRegistryHarness({
+        settings: "factory-droid",
+        runtime: {
+          sessionId: "droid-session",
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentInfo: { name: "@factory/cli", version: "1.41.0" },
+            agentCapabilities: { loadSession: true },
+          }),
+          onPrompt: emitPrompt(
+            u.toolCall("task-call", { ...task, status: "in_progress" }),
+            u.chunk("waiting"),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
+      yield* emit(
+        reg.controller(),
+        u.toolCall("task-call", {
+          sessionUpdate: "tool_call_update",
+          status: "completed",
+          rawOutput: { text: "exit 0" },
+        }),
+        u.usage(100, 1000),
+        u.chunk("The background task exited with code 0"),
+      );
+      yield* reg.awaitMarker("after background reply");
+      assert.lengthOf(reg.offers, 1, "Droid's late reply must open a continuation");
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const cont = yield* reg.thread.startTurn("test prompt", reg.continuation);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      assert.include(reg.harness.assistantText(cont), "exited with code 0");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps Copilot's MCP and glob identity", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
