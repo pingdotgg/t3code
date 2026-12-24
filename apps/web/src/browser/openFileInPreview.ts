@@ -13,6 +13,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
+import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
@@ -66,7 +67,9 @@ export async function openUrlInPreview<E>(input: {
   readonly background?: boolean;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
-  const threadRef = rightPanelHostRef(input.threadRef);
+  const hostRef = rightPanelHostRef(input.threadRef);
+  // An agent only reaches tabs of its own thread, so a tab opened from its tab stays there.
+  const threadRef = input.openerTabId === undefined ? hostRef : input.threadRef;
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );
@@ -108,6 +111,13 @@ export async function openUrlInPreview<E>(input: {
       return;
     }
     applyPreviewServerSnapshot(threadRef, snapshot);
+    if (threadRef !== hostRef) {
+      // The host's panel cannot hold another thread's browser, so the tab floats over its chat.
+      usePreviewMiniPlayerStore
+        .getState()
+        .open(hostRef, browserMiniPlayerSource(snapshot.tabId, threadRef.threadId));
+      return;
+    }
     useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
   });
 }

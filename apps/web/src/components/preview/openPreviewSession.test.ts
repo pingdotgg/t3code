@@ -18,6 +18,7 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { selectThreadPreviewMiniPlayer, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   applyPreviewServerSnapshot,
   readThreadPreviewState,
@@ -48,6 +49,7 @@ const snapshot: PreviewSessionSnapshot = {
 beforeEach(() => {
   resetPreviewStateForTests();
   useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+  usePreviewMiniPlayerStore.setState({ byThreadKey: {} });
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 });
 
@@ -193,6 +195,39 @@ describe("openUrlInPreview from a link", () => {
       ).toBe("preview");
     },
   );
+
+  // regression: #26250 the tab went to the parent thread, where the side chat's agent cannot close it
+  it("keeps a tab opened from a side chat agent's tab in the side chat", async () => {
+    const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
+    const opened = { ...snapshot, threadId: sideChatRef.threadId };
+    const openPreview = vi.fn(async () => AsyncResult.success(opened));
+    const unhost = hostRightPanel(sideChatRef, threadRef);
+    try {
+      await openUrlInPreview({
+        openPreview,
+        threadRef: sideChatRef,
+        url: "https://t3.chat/",
+        openerTabId: "tab-agent",
+      });
+    } finally {
+      unhost();
+    }
+
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          threadId: sideChatRef.threadId,
+          openerTabId: "tab-agent",
+        }),
+      }),
+    );
+    expect(readThreadPreviewState(sideChatRef).activeTabId).toBe(opened.tabId);
+    expect(readThreadPreviewState(threadRef).sessions).toEqual({});
+    expect(
+      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, threadRef)
+        ?.source,
+    ).toEqual({ kind: "browser", tabId: opened.tabId, threadId: sideChatRef.threadId });
+  });
 
   // regression: #16961 a background link open switched the active preview tab
   it("keeps the current tab active for a background open", async () => {
