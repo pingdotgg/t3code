@@ -1,3 +1,4 @@
+import { textDirection } from "~/textDirection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
@@ -788,8 +789,18 @@ function StepTitle({ children, done }: { readonly children: ReactNode; readonly 
   );
 }
 
-function StepText({ children }: { readonly children: ReactNode }) {
-  return <p className="mt-0.5 text-muted-foreground">{children}</p>;
+function StepText({
+  children,
+  dir,
+}: {
+  readonly children: ReactNode;
+  readonly dir?: ReturnType<typeof textDirection>;
+}) {
+  return (
+    <p dir={dir} className="mt-0.5 text-muted-foreground">
+      {children}
+    </p>
+  );
 }
 
 function StepActions({ children }: { readonly children: ReactNode }) {
@@ -979,7 +990,9 @@ function StepBody({
               ) : setup.preparing.has(instanceId) ? (
                 <StepText>{gt`Starting the official installer…`}</StepText>
               ) : null}
-              {installerNote === null ? null : <StepText>{m(installerNote)}</StepText>}
+              {installerNote === null ? null : (
+                <StepText dir={textDirection(m(installerNote))}>{m(installerNote)}</StepText>
+              )}
             </>
           )}
           <StepActions>
