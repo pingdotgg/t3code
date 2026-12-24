@@ -27,13 +27,13 @@ runs:
     # Pushes to main never restore this cache, so each entry holds one run and stays bounded.
     - name: Resolve save key
       id: save
-      if: inputs.mode == 'save' && github.event_name == 'push'
+      if: inputs.mode == 'save' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       shell: bash
       run: echo "hour=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
 
     - name: Check for this hour's save
       id: saved
-      if: inputs.mode == 'save' && github.event_name == 'push'
+      if: inputs.mode == 'save' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: node_modules/.vite/task-cache
@@ -41,7 +41,7 @@ runs:
         lookup-only: true
 
     - name: Save test results
-      if: inputs.mode == 'save' && github.event_name == 'push' && steps.saved.outputs.cache-hit != 'true'
+      if: inputs.mode == 'save' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.saved.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: node_modules/.vite/task-cache
