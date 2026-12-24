@@ -950,6 +950,37 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect(
+    "starts its own token renewal after a long wake when the one in flight was lost",
+    () => {
+      const wakeBox = Story.Host.define("env-wake-lost-renewal", {
+        label: "Wake Lost Renewal",
+        httpBaseUrl: "https://wake-lost-renewal.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "long-wake-lost-renewal",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [wakeBox],
+      })(
+        Story.Relay.linkHost(wakeBox),
+        Story.Client.registerRelay(wakeBox),
+        Story.Client.awaitConnected(wakeBox, { minGeneration: 1 }),
+        Auth.setRelayDpop(wakeBox, { expiresInMs: -1_000 }),
+        Auth.setRelay(wakeBox, { connectFault: { kind: "silent" } }),
+        Story.Host.dropSockets(wakeBox),
+        Story.Client.awaitPhase(wakeBox, "backoff"),
+        Story.advance("2 seconds"),
+        Auth.setRelay(wakeBox, { connectFault: null }),
+        Auth.rememberCounts(wakeBox),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("1 second"),
+        Auth.expectCounts(wakeBox, { relayConnectsDelta: 1 }),
+      );
+    },
+  );
+
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {
       label: "Approval Box",
