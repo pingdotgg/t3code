@@ -32,7 +32,8 @@ const sensitive = new RegExp(
     /(?:[\da-f]{0,4}:){3,7}[\da-f]{0,4}|[\da-f]{0,4}::[\da-f]{1,4}\b/,
     /\b(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|npm_|hf_)[\w-]{8,}/,
     /\b(?:bearer\s+|[\w-]{0,64}(?:api[_-]?key|token|password|secret)\b["']?\s*[:=]\s*["']?)[\w.+/%=~-]{6,}/,
-    /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|(?<!\^)\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[$€£]|USD\b)/,
+    // The lookahead skips a TeX exponent that closes its math, as in $x^2$.
+    /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|(?!(?<=\$[^$\s\d][^$\n]{0,64}\^)\d+\$)\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[$€£]|USD\b)/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
