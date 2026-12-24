@@ -680,6 +680,12 @@ export interface ProviderAdapterTurnInput {
   readonly message: ProviderAdapterTurnMessage;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
+  /**
+   * Run right before the prompt can first reach the provider, after every wait that sends nothing.
+   * A start interrupted before this delivered nothing, so the native session stays usable. If it
+   * fails, fail the start without sending the prompt.
+   */
+  readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -778,8 +784,11 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
+  /** Whether the boundary run saved a reply. Omitted means unknown, so adapters must not skip it. */
+  readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
   /** The message that started the run `providerTurnId` belongs to. */
-  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">;
+  readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
+    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -921,6 +930,8 @@ export interface ProviderAdapterSessionRuntime {
    * resume the conversation, and T3 sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
+  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  readonly programReplaced?: Effect.Effect<boolean>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (

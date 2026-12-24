@@ -732,6 +732,15 @@ describe("chunked Markdown footnotes", () => {
       "- a\n\n  <div>\n  [^2]\n  </div>\n\n  b [^1]",
       ["1"],
     ],
+    ["quoted code with a blank line", "> ```md\n> a\n>\n> b [^2]\n> ```\n> c [^1]", ["1"]],
+    ["quoted tilde code with a `>` line", "> ~~~md\n> > a [^2]\n> ~~~\n> b [^1]", ["1"]],
+    [
+      "quoted indented code between fences",
+      "> ~~~md\n> ```\n> ~~~\n>     [^2]\n> ```js\n> log()\n> ```\n\nReal [^1]",
+      ["1"],
+    ],
+    ["code opened on a quoted list marker", "> - ```md\n>   a\n>   ```\n> b [^1]", ["1"]],
+    ["quoted code opened on a list marker", "- > ~~~\n  > code\n  > ~~~\n  > real [^1]", ["1"]],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${body}\n\n${filler}[^1]: note\n[^2]: hidden\n`;

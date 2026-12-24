@@ -6,6 +6,7 @@ import {
   providerSecretDraft,
   type ProviderSecretSetting,
   providerSecretSettings,
+  type ProviderVariableForm,
   providerVariableForm,
   settleProviderSecret,
   settleProviderVariable,
@@ -20,6 +21,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderInstanceConfig,
+  ProviderInstanceEnvironmentVariable,
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
@@ -29,7 +31,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { View } from "nitro-ui-renderer";
 import { type ReactNode, useState } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -173,6 +175,43 @@ function ValueRow(props: {
   );
 }
 
+/** Where a secret comes from and its value. Sections are direct children of a page. */
+export function secretValueSections(
+  m: MessageResolver,
+  props: {
+    readonly setting: ProviderSecretSetting;
+    readonly draft: SecretSettingDraft;
+    readonly sources: ReadonlyArray<SecretRequestSource>;
+    readonly problem: string | undefined;
+    readonly saving: boolean;
+    readonly onChange: (draft: SecretSettingDraft) => void;
+  },
+): ReadonlyArray<ReactNode> {
+  const { setting, draft, sources, saving, onChange } = props;
+  return [
+    sources.length === 0 ? null : (
+      <SourceSection
+        key="source"
+        draft={draft}
+        sources={sources}
+        disabled={saving}
+        onChange={onChange}
+      />
+    ),
+    <GroupedSection key="value" problem={props.problem} {...footerOf(setting.description)}>
+      <ValueRow
+        draft={draft}
+        sources={sources}
+        secret={setting.secret}
+        stored={setting.stored}
+        placeholder={setting.placeholder}
+        saving={saving}
+        onChange={onChange}
+      />
+    </GroupedSection>,
+  ];
+}
+
 /** Asks the server to resolve the saved reference, so a typo shows here and not at provider start. */
 function SecretCheckSection(props: {
   readonly environmentId: EnvironmentId;
@@ -283,26 +322,7 @@ function SecretForm(props: {
         void submit(settle((latest) => settleProviderSecret(latest, draft, sources, m)))
       }
     >
-      {sources.length === 0 ? null : (
-        <SourceSection
-          key="source"
-          draft={draft}
-          sources={sources}
-          disabled={saving}
-          onChange={change}
-        />
-      )}
-      <GroupedSection key="value" problem={problem} {...footerOf(setting.description)}>
-        <ValueRow
-          draft={draft}
-          sources={sources}
-          secret={setting.secret}
-          stored={setting.stored}
-          placeholder={setting.placeholder}
-          saving={saving}
-          onChange={change}
-        />
-      </GroupedSection>
+      {secretValueSections(m, { setting, draft, sources, problem, saving, onChange: change })}
       {isSecretReference(saved) && canCheckSecrets(environment) ? (
         <SecretCheckSection
           key="check"
@@ -324,6 +344,75 @@ function SecretForm(props: {
       ) : null}
     </FormPage>
   );
+}
+
+/** Where a variable's value comes from, its name and the value, as direct children of a page. */
+export function providerVariableSections(
+  m: MessageResolver,
+  props: {
+    readonly original: ProviderInstanceEnvironmentVariable | null;
+    readonly form: ProviderVariableForm;
+    readonly sources: ReadonlyArray<SecretRequestSource>;
+    readonly problem: string | undefined;
+    readonly saving: boolean;
+    readonly onChange: (patch: Partial<ProviderVariableForm>) => void;
+  },
+): ReadonlyArray<ReactNode> {
+  const { original, form, sources, problem, saving, onChange } = props;
+  const keepsStored = keepsStoredVariable(original, form);
+  return [
+    sources.length === 0 ? null : (
+      <SourceSection
+        key="source"
+        draft={form.value}
+        sources={sources}
+        disabled={saving}
+        onChange={(value) => onChange({ value })}
+      />
+    ),
+    <GroupedSection
+      key="variable"
+      separated
+      problem={problem}
+      footer={
+        original?.valueRedacted
+          ? m(
+              msg(
+                "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
+              ),
+            )
+          : m(msg("Sensitive values are stored separately and never returned to the app."))
+      }
+    >
+      <FieldRow
+        key="name"
+        label={m(msg("Name"))}
+        placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
+        defaultValue={form.name}
+        verbatim
+        disabled={saving || keepsStored}
+        onChange={(name) => onChange({ name })}
+      />
+      <ValueRow
+        key="value"
+        draft={form.value}
+        sources={sources}
+        secret={form.sensitive}
+        stored={keepsStored}
+        saving={saving}
+        onChange={(value) => onChange({ value })}
+      />
+      {form.value.sourceId === null ? (
+        <ToggleRow
+          key="sensitive"
+          title={m(msg({ context: "an environment variable whose value is a secret" })`Sensitive`)}
+          value={form.sensitive}
+          disabled={saving || keepsStored}
+          onChange={(sensitive) => onChange({ sensitive })}
+        />
+      ) : null}
+    </GroupedSection>,
+  ];
 }
 
 /** Adds an environment variable, or edits the one called `name`, as a sheet over the page. */
@@ -360,7 +449,6 @@ function VariableForm(props: {
   const sources = form.sensitive
     ? settingSecretSources(environment.serverConfig, original?.value, m)
     : [];
-  const keepsStored = keepsStoredVariable(original, form);
   const change = (patch: Partial<typeof form>) => {
     setForm((current) => ({ ...current, ...patch }));
     setProblem(null);
@@ -373,59 +461,14 @@ function VariableForm(props: {
         void submit((latest) => settleProviderVariable(latest, original, form, sources, m))
       }
     >
-      {sources.length === 0 ? null : (
-        <SourceSection
-          key="source"
-          draft={form.value}
-          sources={sources}
-          disabled={saving}
-          onChange={(value) => change({ value })}
-        />
-      )}
-      <GroupedSection
-        key="variable"
-        separated
-        problem={problem}
-        footer={
-          original?.valueRedacted
-            ? m(
-                msg(
-                  "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
-                ),
-              )
-            : m(msg("Sensitive values are stored separately and never returned to the app."))
-        }
-      >
-        <FieldRow
-          key="name"
-          label={m(msg("Name"))}
-          placeholder={ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER}
-          defaultValue={form.name}
-          verbatim
-          disabled={saving || keepsStored}
-          onChange={(name) => change({ name })}
-        />
-        <ValueRow
-          key="value"
-          draft={form.value}
-          sources={sources}
-          secret={form.sensitive}
-          stored={keepsStored}
-          saving={saving}
-          onChange={(value) => change({ value })}
-        />
-        {form.value.sourceId === null ? (
-          <ToggleRow
-            key="sensitive"
-            title={m(
-              msg({ context: "an environment variable whose value is a secret" })`Sensitive`,
-            )}
-            value={form.sensitive}
-            disabled={saving || keepsStored}
-            onChange={(sensitive) => change({ sensitive })}
-          />
-        ) : null}
-      </GroupedSection>
+      {providerVariableSections(m, {
+        original,
+        form,
+        sources,
+        problem,
+        saving,
+        onChange: change,
+      })}
       {original !== null && isSecretReference(original.value) && canCheckSecrets(environment) ? (
         <SecretCheckSection
           key="check"
