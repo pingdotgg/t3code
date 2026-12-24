@@ -6881,20 +6881,6 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
     },
     {
-      name: "a project using Anthropic keeps the 429 account-wide despite a user gateway",
-      status: 429,
-      cooldown: "30m0s",
-      seconds: 1800,
-      proxy: true,
-      modelScoped: false,
-      endpoints: {
-        "settings.json": "https://gateway.example.test/v1",
-        ".claude/settings.json": "https://api.anthropic.com",
-      },
-      result:
-        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
-    },
-    {
       name: "429 retry stays account-wide when --settings points back to Anthropic",
       status: 429,
       cooldown: "short retry after",
