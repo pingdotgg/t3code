@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -206,6 +207,7 @@ function TranscribeOnRow(props: {
     m,
   );
   const title = m(msg("Transcribe on"));
+  const symbolOf = useEnvironmentSymbol();
   const choose = async (id: string) => {
     if (id === (props.selected ?? THIS_DEVICE)) return;
     const environment = environments.find(({ environmentId }) => environmentId === id);
@@ -227,7 +229,12 @@ function TranscribeOnRow(props: {
       menu={
         <MenuOverlay
           accessibilityTitle={`${title}, ${value}`}
-          items={items.map(({ selected, ...item }) => ({ ...item, group: "on", on: selected }))}
+          items={items.map(({ selected, ...item }) => ({
+            ...item,
+            systemImage: item.id === THIS_DEVICE ? "iphone" : symbolOf(item.id),
+            group: "on",
+            on: selected,
+          }))}
           onSelect={(id) => void choose(id)}
         />
       }

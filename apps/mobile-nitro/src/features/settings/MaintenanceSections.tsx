@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
@@ -280,9 +281,10 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     }),
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
+  const symbolOf = useEnvironmentSymbol();
   return (
     <GroupedRow
-      icon="server.rack"
+      icon={symbolOf(environment.environmentId)}
       title={environment.label}
       detail={
         AsyncResult.isFailure(query)

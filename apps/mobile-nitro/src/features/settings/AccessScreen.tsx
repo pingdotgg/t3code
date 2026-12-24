@@ -255,6 +255,7 @@ function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnviro
       {unread.map((environment) => (
         <MatrixListRow
           key={environment.environmentId}
+          leading={<MachineIcon environment={environment} />}
           title={environment.label}
           note={{ tone: "muted", text: environment.retrying ? m(msg("Checking…")) : title }}
           chevron

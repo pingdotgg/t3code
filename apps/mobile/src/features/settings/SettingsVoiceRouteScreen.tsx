@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -163,6 +164,7 @@ function TranscribeOnRow(props: {
     },
     m,
   );
+  const symbolOf = useEnvironmentSymbol();
   const choose = (id: string) => {
     if (id === (props.selected ?? THIS_DEVICE)) return;
     const environment = environments.find(({ environmentId }) => environmentId === id);
@@ -191,6 +193,7 @@ function TranscribeOnRow(props: {
         id,
         title,
         subtitle,
+        image: id === THIS_DEVICE ? "iphone" : symbolOf(id),
         state: selected ? ("on" as const) : ("off" as const),
         ...(disabled ? { attributes: { disabled: true } } : {}),
       }))}

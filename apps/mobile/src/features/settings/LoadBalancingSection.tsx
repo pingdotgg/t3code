@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useAtomValue } from "@effect/atom-react";
 import { LOAD_PREFERENCES, loadPreferenceForWeight } from "@t3tools/client-runtime/load-balancing";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -29,6 +30,7 @@ export function LoadBalancingSection(props: {
   const save = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const preferences = AsyncResult.isSuccess(stored) ? stored.value : null;
   const enabled = preferences?.loadBalancingEnabled === true;
+  const symbolOf = useEnvironmentSymbol();
   const change = async (input: Parameters<typeof save>[0]) => {
     const result = await save(input);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -44,6 +46,7 @@ export function LoadBalancingSection(props: {
       footer={gt`New threads start on the project's least busy machine.`}
     >
       <ListToggleRow
+        icon="arrow.left.arrow.right"
         label={gt`Automatically balance load`}
         value={enabled}
         disabled={preferences === null}
@@ -57,6 +60,7 @@ export function LoadBalancingSection(props: {
             return (
               <SettingsSelectRow
                 key={environmentId}
+                icon={symbolOf(environmentId)}
                 label={environmentLabel}
                 value={m(LOAD_PREFERENCES.find(({ value }) => value === selected)?.label ?? "")}
                 actions={LOAD_PREFERENCES.map(({ value, label }) => ({

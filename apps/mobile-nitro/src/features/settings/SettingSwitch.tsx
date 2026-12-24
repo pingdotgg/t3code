@@ -7,6 +7,7 @@ import {
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { ComponentProps } from "react";
 
+import { useSaving } from "../../lib/useSaving.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { ScopedToggleRow } from "./controls.tsx";
 
@@ -43,6 +44,7 @@ type SettingSwitchProps = Pick<
 export function SettingSwitch(props: SettingSwitchProps) {
   const m = useMessages();
   const { page, setting } = props;
+  const { saving, track } = useSaving();
   const state = settingSwitch(
     props.targets ?? page.targets,
     setting,
@@ -57,10 +59,12 @@ export function SettingSwitch(props: SettingSwitchProps) {
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       state={{ ...state, disabled: state.disabled || props.disabled === true }}
-      saving={false}
+      saving={saving}
       onChange={(on) =>
-        void page.write(
-          "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+        track(
+          page.write(
+            "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+          ),
         )
       }
     />

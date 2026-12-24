@@ -1,3 +1,4 @@
+import { useSaving } from "../../lib/useSaving.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   deleteOldToolCallsConfirmation,
@@ -269,7 +270,7 @@ function useServerBeta(
     note: availability.note,
     disabled: availability.disabled,
     write: (patch: ServerSettingsPatch) =>
-      void saveSettings(
+      saveSettings(
         all.map((target) => target.environment),
         (current) =>
           planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteSettingsNow }, m),
@@ -291,6 +292,7 @@ function ServerBetaSection(
   },
 ) {
   const { setting, confirmOn } = props;
+  const { saving, track } = useSaving();
   const m = useMessages();
   const { targets, note, disabled, write } = useServerBeta(
     props.environments,
@@ -321,14 +323,14 @@ function ServerBetaSection(
       }))
     )
       return;
-    write({ [setting]: next });
+    track(write({ [setting]: next }));
   };
   return (
     <GroupedSection footer={note ?? denied ?? props.description}>
       <ScopedToggleRow
         title={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
-        saving={false}
+        saving={saving}
         onChange={(next) => void change(next)}
       />
       {value === false ? null : props.children}

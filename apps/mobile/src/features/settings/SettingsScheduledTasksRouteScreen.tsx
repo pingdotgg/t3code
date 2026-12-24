@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import {
   parseIntervalMinutes,
@@ -1716,12 +1717,14 @@ function TaskList({
   const permitted = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   // The form's environment picker moves an example elsewhere.
   const templateEnvironment = environments.find((entry) => permitted.has(entry.environmentId));
+  const symbolOf = useEnvironmentSymbol();
   return (
     <>
       <SettingsSection separated>
         {failures.map(({ environment, failure }) => (
           <ListRow
             key={`failed:${environment.environmentId}`}
+            icon={symbolOf(environment.environmentId)}
             label={environment.label}
             problem={gt`Could not load tasks`}
             onPress={() => Dialog.alert(environment.label, scheduledTaskListProblem(failure, m))}

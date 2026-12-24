@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
@@ -45,6 +46,7 @@ import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 
 export function ReadAloudSection() {
   const gt = useGT();
+  const symbolOf = useEnvironmentSymbol();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
@@ -468,6 +470,7 @@ export function ReadAloudSection() {
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
+                        icon={symbolOf(environment.environmentId)}
                         label={environment.label}
                         selected={
                           settings.provider === "local" &&

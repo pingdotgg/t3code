@@ -1,3 +1,4 @@
+import { useSaving } from "../../lib/useSaving";
 import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -225,7 +226,7 @@ function useServerBeta(
     note: availability.note,
     disabled: availability.disabled,
     write: (patch: ServerSettingsPatch) =>
-      void save(
+      save(
         all.map((target) => target.environment),
         (current) =>
           planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteSettingsNow }, m),
@@ -246,6 +247,7 @@ function ServerBetaSection(props: {
   readonly children?: ReactNode;
 }) {
   const { setting, confirmOn } = props;
+  const { saving, track } = useSaving();
   const m = useMessages();
   const { targets, note, disabled, write } = useServerBeta([setting], props.capability);
   if (targets.length === 0) return null;
@@ -260,7 +262,7 @@ function ServerBetaSection(props: {
     m,
   );
   const change = (next: boolean) => {
-    const apply = () => write({ [setting]: next });
+    const apply = () => track(write({ [setting]: next }));
     if (!next || confirmOn === undefined) return apply();
     void Dialog.confirm({
       ...confirmOn(
@@ -277,7 +279,7 @@ function ServerBetaSection(props: {
         icon={props.icon}
         label={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
-        saving={false}
+        saving={saving}
         onChange={change}
       />
       {value === false ? null : props.children}

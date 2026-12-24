@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   AgentFeedbackSection,
   BackgroundActivitySection,
@@ -274,6 +275,7 @@ export function ServerSettingsScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const theme = useTheme();
   const m = useMessages();
+  const symbolOf = useEnvironmentSymbol();
   const settingsPage = useScopedSettingsTargets();
   const {
     selectedTargets,
@@ -816,7 +818,7 @@ export function ServerSettingsScreen() {
                 {selectedTargets.map((target) => (
                   <GroupedRow
                     key={target.environmentId}
-                    icon="server.rack"
+                    icon={symbolOf(target.environmentId)}
                     title={target.label}
                     chevron
                     onPress={() =>

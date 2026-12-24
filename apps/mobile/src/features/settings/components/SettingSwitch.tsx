@@ -8,6 +8,7 @@ import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/set
 import { useMessages } from "gt-react-native";
 import type { ComponentProps } from "react";
 
+import { useSaving } from "../../../lib/useSaving";
 import { ScopedSwitchRow } from "../../../components/ui/ScopedSwitchRow";
 
 type BooleanSettingKey = {
@@ -43,6 +44,7 @@ type SettingSwitchProps = Pick<
 export function SettingSwitch(props: SettingSwitchProps) {
   const m = useMessages();
   const { page, setting } = props;
+  const { saving, track } = useSaving();
   const state = settingSwitch(
     props.targets ?? page.targets,
     setting,
@@ -57,10 +59,12 @@ export function SettingSwitch(props: SettingSwitchProps) {
       label={props.label}
       description={props.description}
       state={{ ...state, disabled: state.disabled || props.disabled === true }}
-      saving={false}
+      saving={saving}
       onChange={(on) =>
-        void page.write(
-          "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+        track(
+          page.write(
+            "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+          ),
         )
       }
     />

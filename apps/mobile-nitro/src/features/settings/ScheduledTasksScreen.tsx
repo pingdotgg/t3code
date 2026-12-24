@@ -229,12 +229,14 @@ function TaskList(props: {
   const target = environments.find((entry) =>
     readEnvironmentScope(entry.environmentId, AuthOrchestrationOperateScope),
   );
+  const symbolOf = useEnvironmentSymbol();
   return (
     <>
       <GroupedSection>
         {failures.map(({ environment, failure }) => (
           <GroupedRow
             key={`failed:${environment.environmentId}`}
+            icon={symbolOf(environment.environmentId)}
             title={environment.label}
             subtitle={m(msg("Could not load tasks"))}
             chevron
