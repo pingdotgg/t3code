@@ -1574,9 +1574,7 @@
   "5e8486b4fd70d886": "Organizuj",
   "deb41defe99b5896": "Połącz każdą maszynę z tym projektem, aby to zmienić.",
   "afe1ac560807e2bf": "Przypnij",
-  "d2c450be66287f70": "Przypięte projekty pojawiają się pierwsze w listach wyboru projektów.",
   "d0d71d3cd006e0d1": "Zarchiwizuj projekt",
-  "cae1a7e34f4bb4f7": "Ukryte w listach wyboru projektów. Wątki i pliki są zachowywane.",
   "8ae0bbf23e82945a": "Checkouty",
   "a7e28cc09bb85621": "Usuń checkout",
   "538d8a4caf440163": "Wybierz połączone środowisko.",
@@ -6886,22 +6884,8 @@
   "df6cb24194da05fb": "To połączenie nie może zmieniać projektów w tym środowisku.",
   "ece74a6a5db59887": ["Nie udało się usunąć „", ["project"], "”"],
   "631cdfb02e12bd33": "Odarchiwizuj projekt",
-  "ae211d5b43d0bd29": "Ukrywa projekt w listach wyboru projektów. Wątki i pliki są zachowywane.",
   "fbc4eeaff3065c7c": "Niebezpieczeństwo",
   "728196a992e71c49": "Usuń ten projekt wszędzie",
-  "d58cd2a76b084587": "Usuwa wpisy checkoutu wybranej maszyny i ich wątki. Inne maszyny i pliki na dysku pozostają nietknięte.",
-  "d99a4e78be52f928": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Usuwa wszystkie ", ["count"], " wpisy checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."],
-        "many": ["Usuwa wszystkie ", ["count"], " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."],
-        "other": ["Usuwa wszystkie ", ["count"], " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."]
-      }
-    ]
-  ],
-  "d179fae673996bf1": "Usuwa wpis projektu i jego wątki. Pliki na dysku pozostają nietknięte.",
   "fa38c677c3af4f00": "Ten projekt nie ma checkoutu na wybranych połączonych środowiskach. Zmień filtr powyżej.",
   "e127a4080352792f": "Połącz, aby wczytać modele",
   "4a5edce8eacf5f5a": "Usuń niekompletne połączenie",
@@ -8651,6 +8635,11 @@
   "b6d4304c09458ef6": "Tego projektu nie ma już w żadnym połączonym środowisku.",
   "9bf5f81eff6e7f5c": "Nie znaleziono plików obrazów.",
   "0d673477030ed83e": [["environment"], " nie ma tego modelu. Wybierz w filtrze jedno środowisko albo inny model."],
+  "ce5b959e11c7db09": "Połącz środowisko z projektami, aby nimi zarządzać.",
+  "ef2fadeec3f36c79": "Wybierz projekt w filtrze powyżej.",
+  "05f20f73a7787414": "Na początku listy wyboru projektów.",
+  "4fe134b7f6a99d88": "Ukryty na listach wyboru. Nic nie jest usuwane.",
+  "5cb248fcd866a3ad": "Ukrywa na listach wyboru. Nic nie jest usuwane.",
   "fd6067f47eb07046": "Akcja",
   "d79fec3060cebf1f": "Uruchom",
   "4bd6d5c945dae995": "Testuj",
@@ -8695,8 +8684,6 @@
   "a13749293c57c228": "Odrzuć moje zmiany",
   "44b35526644a4fe0": "Zastąp",
   "9a943ea650fab64b": "Akcja nie została całkowicie usunięta",
-  "ce5b959e11c7db09": "Połącz środowisko z projektami, aby nimi zarządzać.",
-  "ef2fadeec3f36c79": "Wybierz projekt w filtrze powyżej.",
   "b18e3e588eda37c4": "Zatwierdzone",
   "c2a156c79373dce9": "Polecenie tworzenia",
   "bdcdd717b7d6bdb4": "Polecenie usuwania",
