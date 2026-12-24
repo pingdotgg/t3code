@@ -2250,7 +2250,7 @@ describe("Android boot and stream readiness", () => {
               return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
             }
             yield* Deferred.succeed(bootStarted, undefined);
-            // expo-device-hub 0.26.1 spawns the emulator, then waits 180 s for adb to come online.
+            // expo-device-hub 0.30.0 spawns the emulator, then waits 180 s for adb to come online.
             yield* Effect.sleep(Duration.seconds(185));
             return HttpClientResponse.fromWeb(
               request,
