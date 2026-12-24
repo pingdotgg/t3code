@@ -1792,7 +1792,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     return yield* snapshotThenLive();
   },
-  // Once the snapshot is read, so the scan never competes with it for a SQLite reader.
   (effect, ...[{ threadId }]) =>
     Effect.tap(effect, () =>
       Effect.flatMap(ThreadArtifactService.ThreadArtifactService, (artifacts) =>

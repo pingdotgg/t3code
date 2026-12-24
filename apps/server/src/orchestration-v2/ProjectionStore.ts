@@ -14145,7 +14145,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.getArtifactToolItems",
     )(
       function* (threadId) {
-        // Subagents and forks share their parent's root, so the root index bounds the family.
         const threads = yield* sql<{ readonly thread_id: string }>`
           WITH RECURSIVE subagent(thread_id, parent_thread_id) AS MATERIALIZED (
             SELECT t.thread_id, json_extract(t.payload_json, '$.lineage.parentThreadId')

@@ -4262,7 +4262,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     runId: RunId,
     value: Schema.Json,
   }),
-  // The server issues this from tool results, so a client cannot list a link as an artifact.
   Schema.Struct({
     type: Schema.Literal("thread.artifacts.record"),
     commandId: CommandId,
