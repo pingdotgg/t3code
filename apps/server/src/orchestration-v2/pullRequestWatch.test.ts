@@ -12,8 +12,11 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watching: Parameters<typeof evaluate>[0],
+  read: Parameters<typeof evaluate>[1],
+  remarks: Parameters<typeof evaluate>[2],
+  ownRemarkIds: ReadonlySet<string> = new Set(),
+) => evaluate(watching, read, remarks, 0, ownRemarkIds);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -39,7 +42,7 @@ const check = (name: string, status: PullRequestCheck["status"]): PullRequestChe
   url: `https://ci.example/${name}`,
 });
 
-type Detail = Parameters<typeof evaluatePullRequestWatch>[1];
+type Detail = Parameters<typeof evaluate>[1];
 
 const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
   diff: true,
@@ -57,8 +60,6 @@ const detail = (overrides: Partial<Detail> = {}): Detail => ({
   headSha: "aaaaaaaaaa",
   checks: [check("lint", "success"), check("test", "pending")],
   mergeability: "mergeable",
-  viewer: "agent-user",
-  author: { login: "agent-user", name: null, avatarUrl: null },
   ...overrides,
 });
 
@@ -880,7 +881,8 @@ describe("evaluatePullRequestWatch", () => {
       remark("macroscope-app[bot]", "2026-10-02T12:06:00Z"),
       remark("reviewer", "2026-10-02T11:00:00Z", "Older than the watch."),
     ];
-    const report = evaluatePullRequestWatch(watch(), detail(), comments);
+    const own = new Set([comments[0]!.id]);
+    const report = evaluatePullRequestWatch(watch(), detail(), comments, own);
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
@@ -1130,7 +1132,7 @@ describe("evaluatePullRequestWatch", () => {
     const kinds: Array<ReadonlyArray<string>> = [];
     let current = first;
     for (let minute = 0; minute <= 60; minute += 10) {
-      const { changes, next } = evaluate(current, read, noRemarks, minute * 60_000);
+      const { changes, next } = evaluate(current, read, noRemarks, minute * 60_000, new Set());
       kinds.push(changes.map((change) => change.kind));
       current = next;
     }

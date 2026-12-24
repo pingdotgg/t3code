@@ -136,6 +136,8 @@ export const definition = defineSourceControl({
       : null,
   // The archived tea also took `pull` for `pulls` and `m` for `merge`.
   changeRequestCloseCommand: /\b(?:tea\s+(?:pr|pulls?)|(?:fj|gt)\s+pr)\s+(?:merge|m|close)\b/u,
+  changeRequestRemarkCommand:
+    /\b(?:tea\s+(?:comment|(?:pr|pulls?)\s+(?:review|approve|reject))|fj\s+pr\s+comment)\b/u,
   authorProfileUrl: () => null,
   hardLineBreaks: true,
   githubEmoji: true,

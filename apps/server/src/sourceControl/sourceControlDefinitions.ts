@@ -7,6 +7,12 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
+/** A host CLI command that comments on, reviews or votes on a change request. */
+export const isChangeRequestRemarkCommand = (command: string) =>
+  sourceControlDefinitions.definitions.some(
+    (definition) => definition.changeRequestRemarkCommand?.test(command) === true,
+  );
+
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
 // unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the

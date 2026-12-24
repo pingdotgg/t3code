@@ -157,6 +157,9 @@ export const definition = defineSourceControl({
   // Completing or abandoning is a status change, the same `update` this package runs.
   changeRequestCloseCommand:
     /\baz\s+repos\s+pr\s+update\b[^;&|]*--status[\s=]+["']?(?:completed|abandoned)\b/u,
+  // `az repos pr` has no comment command, so comments go through `az devops invoke`.
+  changeRequestRemarkCommand:
+    /\baz\s+(?:repos\s+pr\s+set-vote\b|devops\s+invoke\b(?=[^;&|]*\bpullRequestThread)[^;&|]*--http-method[\s=]+["']?(?:POST|PATCH)\b)/iu,
   authorProfileUrl: () => null,
   hardLineBreaks: true,
   reviewSummaryRequired: () => false,

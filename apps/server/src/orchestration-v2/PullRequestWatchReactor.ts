@@ -55,9 +55,12 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  freshAccountRemarks,
+  isRemarkPostedBy,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  remarkPostWindow,
 } from "./pullRequestWatch.ts";
 
 /**
@@ -705,6 +708,24 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
     );
 
+  // Other agents and people can post as the same account, so the thread's own remarks are told
+  // apart by its tool calls. Those are read only when the account has a new remark.
+  const ownRemarkIds = Effect.fn("PullRequestWatchReactor.ownRemarkIds")(function* (
+    { thread, watch }: WatchTarget,
+    detail: PullRequestDetail,
+    remarks: ReadonlyArray<PullRequestComment> | null,
+  ) {
+    const candidates = freshAccountRemarks(watch, detail, remarks);
+    if (candidates.length === 0) return new Set<string>();
+    const calls = yield* projections.getToolCallsDuring(
+      thread.id,
+      candidates.map(remarkPostWindow),
+    );
+    return new Set(
+      candidates.filter((remark) => isRemarkPostedBy(remark, calls)).map((remark) => remark.id),
+    );
+  });
+
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
     fingerprint: ProviderChangeRequestWatchFingerprint | null,
@@ -898,8 +919,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+    const evaluateTarget = Effect.fnUntraced(function* (target: WatchTarget) {
+      const own = yield* ownRemarkIds(target, detail, remarks);
+      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now, own);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -912,7 +934,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           includesRemarks: report.changes.some((change) => change.kind === "remarks"),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
-        return hold(
+        return yield* hold(
           report.exhausted
             ? {
                 groupKey: group.key,
@@ -925,8 +947,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             : { groupKey: group.key, target, next: report.next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      if (!watchesEqual(report.next, target.watch)) yield* record(target, report.next);
     });
+    yield* eachTarget({ ...group, targets }, evaluateTarget);
   });
 
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {

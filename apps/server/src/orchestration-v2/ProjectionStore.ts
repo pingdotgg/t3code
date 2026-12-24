@@ -1195,6 +1195,11 @@ export interface ProjectionStoreV2Shape {
       readonly before?: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
     },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  /** Commands and dynamic tool calls that may have been running in any of the windows. */
+  readonly getToolCallsDuring: (
+    threadId: ThreadId,
+    windows: ReadonlyArray<{ readonly from: number; readonly to: number }>,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   readonly getInheritedBackgroundTurnItems: (input: {
     readonly threadId: ThreadId;
     readonly currentProviderThreadId: ProviderThreadId;
@@ -1969,6 +1974,9 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeTimeSpans = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String }))),
+);
 const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
 // Bucket sizes must match the `>> 10` / `>> 26` trigger shifts in 161_TimelineHistoryReadIndexes.ts.
 const ORDINAL_FINE_BUCKET_SIZE = 1024;
@@ -8761,6 +8769,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
+    const getToolCallsDuring: ProjectionStoreV2Shape["getToolCallsDuring"] = Effect.fn(
+      "ProjectionStore.getToolCallsDuring",
+    )(
+      function* (threadId, windows) {
+        const spans = encodeTimeSpans(
+          windows.map(({ from, to }) => ({
+            from: DateTime.formatIso(DateTime.makeUnsafe(from)),
+            to: DateTime.formatIso(DateTime.makeUnsafe(to)),
+          })),
+        );
+        // A running call's last update can predate the window, and a finished one's cannot.
+        const rows = yield* sql<PayloadRow>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          WHERE thread_id = ${threadId}
+            AND type IN ('command_execution', 'dynamic_tool')
+            AND EXISTS (
+              SELECT 1 FROM json_each(${spans}) AS span
+              WHERE (
+                  item.status IN ('pending', 'running', 'waiting')
+                  OR item.updated_at >= json_extract(span.value, '$.from')
+                )
+                AND COALESCE(json_extract(item.payload_json, '$.startedAt'), '')
+                  <= json_extract(span.value, '$.to')
+            )
+        `;
+        return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
+      },
+      (effect, threadId, _windows) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
     const getInheritedBackgroundTurnItems: ProjectionStoreV2Shape["getInheritedBackgroundTurnItems"] =
       Effect.fn("ProjectionStore.getInheritedBackgroundTurnItems")(
         function* (input) {
@@ -15002,6 +15042,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getNodeErrorItems: readOnReader(getNodeErrorItems),
       getProviderSwitchHistory: readOnReader(getProviderSwitchHistory),
       getTurnItemTail: readOnReader(getTurnItemTail),
+      getToolCallsDuring: readOnReader(getToolCallsDuring),
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),

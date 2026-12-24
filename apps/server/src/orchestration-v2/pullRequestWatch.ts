@@ -1,7 +1,9 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type {
-  OrchestrationV2Notification,
-  OrchestrationV2ThreadProjection,
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Notification,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   PullRequestCheck,
@@ -9,6 +11,8 @@ import type {
   PullRequestDetail,
 } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { isChangeRequestRemarkCommand } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -133,21 +137,85 @@ function isReviewAcknowledgement(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+
+// Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+function isFreshRemark(watch: ThreadPullRequestWatch, remark: PullRequestComment): boolean {
+  const at = Date.parse(activeAt(remark));
+  const through = Date.parse(watch.remarksThrough);
+  return at > through || (at === through && !watch.remarkIds.includes(remark.id));
+}
+
+/** New remarks by the account the thread posts as, which other agents and people can share. */
+export function freshAccountRemarks(
+  watch: ThreadPullRequestWatch,
+  detail: Pick<PullRequestDetail, "viewer" | "author">,
+  remarks: ReadonlyArray<PullRequestComment> | null,
+): ReadonlyArray<PullRequestComment> {
+  const account = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  return (remarks ?? []).filter(
+    (remark) => remark.author?.login.toLowerCase() === account && isFreshRemark(watch, remark),
+  );
+}
+
+/** Hosts truncate timestamps, and their clock can differ from the server's. */
+const REMARK_CLOCK_SLACK_MS = 5_000;
+/** Shorter remarks, such as "test", also turn up in calls that have nothing to do with them. */
+const DISTINCT_BODY_LENGTH = 20;
+
+/** When a tool call that posted the remark must have been running. */
+export const remarkPostWindow = (remark: PullRequestComment) => {
+  const at = Date.parse(activeAt(remark));
+  return { from: at - REMARK_CLOCK_SLACK_MS, to: at + REMARK_CLOCK_SLACK_MS };
+};
+
+// Shells and JSON escape a body differently, so only its letters and digits are compared.
+const lettersOf = (text: string) =>
+  text.replaceAll(/\\+(?:u[0-9a-fA-F]{4}|[nrt])?|[^\p{L}\p{N}\\]+/gu, "");
+
+/**
+ * Whether one of the thread's tool calls posted the remark. Output is no evidence: a call that
+ * reads the pull request prints other people's remarks too.
+ */
+export function isRemarkPostedBy(
+  remark: PullRequestComment,
+  calls: ReadonlyArray<OrchestrationV2TurnItem>,
+): boolean {
+  const { from, to } = remarkPostWindow(remark);
+  const body = lettersOf(remark.body);
+  return calls.some((call) => {
+    if (call.type !== "command_execution" && call.type !== "dynamic_tool") return false;
+    const startedAt = DateTime.toEpochMillis(call.startedAt ?? call.updatedAt);
+    const endedAt = isOrchestrationV2WorkActive(call.status)
+      ? Infinity
+      : DateTime.toEpochMillis(call.completedAt ?? call.updatedAt);
+    if (startedAt > to || endedAt < from) return false;
+    const tool = call.type === "dynamic_tool" ? resolveT3McpToolId(call.toolName) : null;
+    if (
+      call.type === "command_execution"
+        ? isChangeRequestRemarkCommand(call.input)
+        : tool === "pull_request_review"
+    ) {
+      return true;
+    }
+    if (body === "" || (body.length < DISTINCT_BODY_LENGTH && tool !== "pull_request_respond")) {
+      return false;
+    }
+    const input = typeof call.input === "string" ? call.input : JSON.stringify(call.input);
+    return lettersOf(input ?? "").includes(body);
+  });
+}
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
     PullRequestDetail,
-    | "capabilities"
-    | "headSha"
-    | "checks"
-    | "mergeability"
-    | "viewer"
-    | "author"
-    | "rebaseRequired"
-    | "mergeQueueRemoval"
+    "capabilities" | "headSha" | "checks" | "mergeability" | "rebaseRequired" | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  /** Remarks the watching thread wrote itself, which are never news to it. */
+  ownRemarkIds: ReadonlySet<string>,
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -335,20 +403,13 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
-    return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
-    );
-  });
+  const fresh = (remarks ?? []).filter((remark) => isFreshRemark(watch, remark));
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
   const actionable = fresh.filter(
-    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
+    (remark) =>
+      !ownRemarkIds.has(remark.id) &&
+      !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
   );
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
