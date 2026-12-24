@@ -239,10 +239,10 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   CompletedSignOut: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRecheck: {},
   PressedRetryAgents: {},
-  PressedEdit: { server: Schema.String },
+  PressedEdit: { server: Schema.String, projectId: Schema.NullOr(ProjectId) },
   PressedTurnOnAgentServer: { server: Schema.String },
   /** A T3 server switched off, such as an import every agent had off, turned back on. */
-  PressedTurnOnServer: { server: Schema.String },
+  PressedTurnOnServer: { server: Schema.String, projectId: Schema.NullOr(ProjectId) },
   CompletedTurnOnAgentServer: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRemove: { server: Schema.String, source: RemoveSource },
   ClosedRemove: {},
@@ -344,7 +344,7 @@ class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettin
 }
 
 class TurnOnServer extends Command.Service<TurnOnServer>()("settings/ToolsSettings/TurnOnServer", {
-  args: { name: Schema.String, config: McpServerConfig },
+  args: { name: Schema.String, config: McpServerConfig, projectId: Schema.NullOr(ProjectId) },
   success: Schema.Void,
   error: SettingsAgentsApi.SettingsAgentsError,
   mode: "queue",
@@ -353,8 +353,8 @@ class TurnOnServer extends Command.Service<TurnOnServer>()("settings/ToolsSettin
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ name, config }) =>
-        api.saveMcpServer(name, saveMcpServerPatch(name, config, undefined));
+      return ({ name, config, projectId }) =>
+        api.saveMcpServer(name, saveMcpServerPatch(name, config, projectId ?? undefined));
     }),
   );
 }
@@ -481,6 +481,26 @@ const offersSignIn = (server: McpGatewayServer) =>
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
 const configOfName = (configs: McpServerSettings["configs"], name: string) =>
   Object.hasOwn(configs, name) ? configs[name] : undefined;
+
+/** A saved server: the environment's, or with `projectId` that project's own. */
+const savedServer = (
+  queries: {
+    readonly settings: AsyncResult.AsyncResult<McpServerSettings, unknown>;
+    readonly config: AsyncResult.AsyncResult<{ readonly settings: ServerSettings }, unknown>;
+  },
+  name: string,
+  projectId: ProjectId | null,
+) => {
+  if (projectId === null) {
+    const servers = Option.getOrNull(AsyncResult.value(queries.settings));
+    return servers === null ? undefined : configOfName(servers.configs, name);
+  }
+  const settings = Option.getOrNull(AsyncResult.value(queries.config))?.settings;
+  return configOfName(
+    projectMcpServerConfigs(settings?.projectSettingsOverrides[projectId]?.mcpServers),
+    name,
+  );
+};
 
 const updateDraft = (form: Form | null, patch: Partial<McpServerDraft>): Form | null =>
   form === null ? null : { ...form, draft: { ...form.draft, ...patch } };
@@ -1733,12 +1753,11 @@ export const ToolsSettings = Html.component({
             }),
           ),
         ),
-      PressedTurnOnServer: ($, { server }) => {
-        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
-        const config = settings === null ? undefined : configOfName(settings.configs, server);
+      PressedTurnOnServer: ($, { server, projectId }) => {
+        const config = savedServer($.queries, server, projectId);
         if (config === undefined) return $.model;
         return $.run(
-          TurnOnServer.make({ name: server, config: { ...config, enabled: true } }).pipe(
+          TurnOnServer.make({ name: server, config: { ...config, enabled: true }, projectId }).pipe(
             Command.match({
               onSuccess: () =>
                 ToolsSettingsMessage.CompletedTurnOnAgentServer({ server, error: null }),
@@ -1764,13 +1783,15 @@ export const ToolsSettings = Html.component({
             ),
       PressedRemove: ($, { server, source }) =>
         $.evolve({ removing: { server, source, busy: false } }),
-      PressedEdit: ($, { server }) => {
-        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
-        const config = settings === null ? undefined : configOfName(settings.configs, server);
+      PressedEdit: ($, { server, projectId }) => {
+        const config = savedServer($.queries, server, projectId);
         if (config === undefined) return $.model;
         const live = Option.getOrNull(AsyncResult.value($.queries.config));
         return $.evolve({
-          form: openForm({ kind: "edit", name: server, config }, live?.settings ?? null),
+          form: openForm(
+            { kind: "edit", name: server, config, ...(projectId === null ? {} : { projectId }) },
+            live?.settings ?? null,
+          ),
         });
       },
       ClosedRemove: ($) => ($.model.removing?.busy ? $.model : $.evolve({ removing: null })),
@@ -1855,6 +1876,8 @@ export const ToolsSettings = Html.component({
         readonly project: { readonly id: ProjectId; readonly workspaceRoot: string } | null;
         readonly configs: Readonly<Record<string, McpServerConfig>>;
         readonly canEdit: boolean;
+        /** Whether its rows offer Edit and Turn on: a project's only where the environment edits them. */
+        readonly editable: boolean;
         readonly reason: string | undefined;
         readonly notice: typeof notice;
       }
@@ -1862,6 +1885,7 @@ export const ToolsSettings = Html.component({
         project: null,
         configs,
         canEdit,
+        editable: true,
         reason: editDisabledReason,
         notice,
       };
@@ -1941,7 +1965,7 @@ export const ToolsSettings = Html.component({
             config === undefined
               ? h.span.attr("aria-hidden", "true").class("inline-block size-8 shrink-0 sm:size-7")
               : h.span.class("inline-flex items-center gap-1").children(
-                  project === null &&
+                  rows.editable &&
                     config.enabled === false &&
                     EditControl(
                       h,
@@ -1952,7 +1976,10 @@ export const ToolsSettings = Html.component({
                         size: "sm",
                         disabled: !rows.canEdit || locked,
                         focusableWhenDisabled: menuReason !== undefined,
-                        onPress: ToolsSettingsMessage.PressedTurnOnServer({ server: server.name }),
+                        onPress: ToolsSettingsMessage.PressedTurnOnServer({
+                          server: server.name,
+                          projectId,
+                        }),
                       })
                         .attr(
                           "aria-label",
@@ -1962,7 +1989,7 @@ export const ToolsSettings = Html.component({
                           m(msg({ context: "lets agents load an MCP server again" })`Turn on`),
                         ),
                     ),
-                  project === null &&
+                  rows.editable &&
                     EditControl(
                       h,
                       `edit-reason:${key}`,
@@ -1972,7 +1999,10 @@ export const ToolsSettings = Html.component({
                         size: "icon-sm",
                         disabled: !rows.canEdit || locked,
                         focusableWhenDisabled: menuReason !== undefined,
-                        onPress: ToolsSettingsMessage.PressedEdit({ server: server.name }),
+                        onPress: ToolsSettingsMessage.PressedEdit({
+                          server: server.name,
+                          projectId,
+                        }),
                       })
                         .attr("aria-label", m(msg`Edit ${{ server: server.name }}`))
                         .children(LucideIcon(h, Pencil, { size: 16 })),
@@ -2136,6 +2166,7 @@ export const ToolsSettings = Html.component({
             project,
             configs: own,
             canEdit: canChange,
+            editable: config?.environment.capabilities.projectMcpServerEdits === true,
             reason: writeDisabledReason,
             notice: noticeOf(writeDisabledReason),
           }),
@@ -2370,7 +2401,10 @@ export const ToolsSettings = Html.component({
             )
           : null,
         toolApprovalsSection,
-        model.form === null || !canEdit
+        model.form === null ||
+          !(model.form.mode.kind === "edit" && model.form.mode.projectId !== undefined
+            ? canChange
+            : canEdit)
           ? null
           : FormDialog(
               h,

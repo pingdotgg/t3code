@@ -17,6 +17,7 @@ import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts
 import type { ProjectItem } from "../src/model.ts";
 import { project } from "../testkit/FakeServer.ts";
 import {
+  DEFAULT_CAPABILITIES,
   makePlayApp,
   type PlayHost,
   PlayServers,
@@ -74,6 +75,10 @@ it.effect("an agent's server T3 turned off turns back on for agents", () =>
 const http = (url: string) => ({
   enabled: true,
   transport: { type: "http" as const, url, headers: [] },
+});
+const stdio = (command: string) => ({
+  enabled: true,
+  transport: { type: "stdio" as const, command, args: [], env: [] },
 });
 const dialogButton = (name: string) =>
   Locator.inside(Locator.attr("data-slot", "dialog-footer"), HtmlLocator.role("button", { name }));
@@ -198,6 +203,57 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a project's own command server is edited from its row, and its startup saves on the project (#64122)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      yield* play.click(HtmlLocator.role("button", { name: "Edit docs" }));
+      yield* play.expect(Locator.text("Only agents working in this project get it.")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Add argument" }));
+      yield* play.type(HtmlLocator.label("Argument 1"), "--project");
+      yield* play.click(HtmlLocator.role("switch", { name: "Start with every session" }));
+      yield* play.click(dialogButton("Save"));
+      yield* play.expect(dialogButton("Save")).toHaveCount(0);
+      const docs =
+        host.serverConfig.settings.projectSettingsOverrides[ProjectId.make("proj-1")]?.mcpServers?.[
+          "docs"
+        ];
+      assert.deepStrictEqual(docs?.transport, {
+        type: "stdio",
+        command: "docs-mcp",
+        args: ["--project"],
+        env: [],
+      });
+      assert.isTrue(docs?.eager);
+      assert.deepStrictEqual(host.serverConfig.settings.eagerMcpServers, []);
+      assert.deepStrictEqual(Object.keys(host.serverConfig.settings.mcpServers), []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: `/settings/tools?project=${projectKey("proj-1", "/workspace/codething-mvp")}`,
+            primary: {
+              capabilities: { ...DEFAULT_CAPABILITIES, projectMcpServerEdits: true },
+              serverConfig: {
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  projectSettingsOverrides: {
+                    [ProjectId.make("proj-1")]: {
+                      mcpServers: { [McpServerName.make("docs")]: stdio("docs-mcp") },
+                    },
+                  },
+                },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
 const approval = (projectId: string, tool: string) => ({
   projectId: ProjectId.make(projectId),
   instanceId: ProviderInstanceId.make("codex"),
@@ -254,11 +310,6 @@ it.effect(
       ),
     ),
 );
-
-const stdio = (command: string) => ({
-  enabled: true,
-  transport: { type: "stdio" as const, command, args: [], env: [] },
-});
 
 it.effect(
   "a command server is set to start with every session from its dialog, and saves only when changed (#64068)",
