@@ -385,6 +385,20 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "a.py::test_x PASSED\nlevel:info",
+    ["a.py::test_x PASSED", " level:info"],
+    ["a.py::test_x PASSED level:info"],
+  ],
+  ['Try :codex-followup[Run]{prompt="retry"}', ["Try Run"], ["Try Run"]],
+])("keeps colons in %j as text and still renders directives", (text, user, assistant) => {
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+    assistant,
+  );
+});
+
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(
     searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),

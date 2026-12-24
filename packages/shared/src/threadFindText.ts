@@ -117,11 +117,11 @@ interface TextTree {
 }
 
 // Fall back for Markdown, autolinks, directives, skill mentions and trimmed whitespace.
-// Pipes only need a fallback for possible table delimiters. A delimiter row starts with
-// whitespace, a colon, a dash or a pipe followed by optional spaces and a colon or dash.
-// Inline links need `](` and reference definitions need `]:` in the same message.
+// Pipes only matter in a table delimiter row: whitespace, a colon, a dash or a pipe followed by
+// optional spaces and a colon or dash. Links need `](` or `]:`. Inside a line, a colon only
+// matters before one of the Codex directive names.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:(?:codex-file-citation|codex-followup|artifact-template)|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // A slash after a letter or digit (src/app.ts, 1/5) cannot start a bare absolute path.
 const UNSAFE_SLASH = /(?<![a-z0-9])\//i;
