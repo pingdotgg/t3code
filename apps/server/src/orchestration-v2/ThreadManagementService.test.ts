@@ -921,7 +921,7 @@ it.effect.each([
         },
       ],
     });
-    yield* TestClock.adjust(45_000);
+    // The clock stays put, so only the request itself can end the wait.
     expect(yield* Fiber.join(waiter)).toMatchObject({
       timedOut: false,
       run: { id: run.id, status: "running" },

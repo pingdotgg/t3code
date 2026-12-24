@@ -1626,7 +1626,11 @@ const make = Effect.gen(function* () {
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
-      const live = runtimeRequests.filter((request) => request.responseCapability.type === "live");
+      const live = runtimeRequests.filter(
+        (request) =>
+          request.responseCapability.type === "live" &&
+          (endsOnRequest || request.kind === "user_input"),
+      );
       if (live.length === 0) return [];
       mayHaveLiveRequest = true;
       const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
@@ -1732,9 +1736,11 @@ const make = Effect.gen(function* () {
       }),
     );
     const wait = Stream.merge(
-      Stream.mergeAll(
-        (
-          [
+      orchestrator
+        .streamStoredEventsFrom({
+          threadId: input.threadId,
+          afterSequence,
+          eventTypes: [
             "run.updated",
             "thread.deleted",
             ...(input.questionCursor === undefined && !endsOnRequest && !untilDelegatedWorkSettled
@@ -1746,35 +1752,29 @@ const make = Effect.gen(function* () {
             ...(untilDelegatedWorkSettled
               ? (["subagent.updated", "provider-thread.updated"] as const)
               : []),
-          ] as const
-        ).map((eventType) =>
-          orchestrator.streamStoredEventsFrom({
-            threadId: input.threadId,
-            afterSequence,
-            eventType,
+          ],
+        })
+        .pipe(
+          Stream.mapError(loadError),
+          Stream.filter(({ event }) => {
+            if (event.type !== "runtime-request.updated") return true;
+            const live =
+              event.payload.status === "pending" &&
+              event.payload.responseCapability.type === "live";
+            if (live) mayHaveLiveRequest = true;
+            return live || !endsOnRequest || untilDelegatedWorkSettled;
           }),
+          Stream.filter(
+            (stored) =>
+              untilDelegatedWorkSettled ||
+              stored.event.type !== "run.updated" ||
+              stored.event.payload.id === targetRunId ||
+              (input.runId !== undefined &&
+                stored.event.payload.userMessageId === selectedRun.userMessageId) ||
+              (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
+              stored.event.payload.restartContinuationOfRunId !== undefined,
+          ),
         ),
-        { concurrency: "unbounded" },
-      ).pipe(
-        Stream.mapError(loadError),
-        Stream.filter(({ event }) => {
-          if (event.type !== "runtime-request.updated") return true;
-          const live =
-            event.payload.status === "pending" && event.payload.responseCapability.type === "live";
-          if (live) mayHaveLiveRequest = true;
-          return live || !endsOnRequest || untilDelegatedWorkSettled;
-        }),
-        Stream.filter(
-          (stored) =>
-            untilDelegatedWorkSettled ||
-            stored.event.type !== "run.updated" ||
-            stored.event.payload.id === targetRunId ||
-            (input.runId !== undefined &&
-              stored.event.payload.userMessageId === selectedRun.userMessageId) ||
-            (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
-            stored.event.payload.restartContinuationOfRunId !== undefined,
-        ),
-      ),
       Stream.merge(
         Stream.fromQueue(continuations).pipe(
           Stream.switchMap((run) => Stream.fromEffect(orchestrator.awaitRestartContinuation(run))),
@@ -1797,7 +1797,6 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    mayHaveLiveRequest = true;
     return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
   });
 

@@ -475,6 +475,21 @@ export function suite<R = never, E = never, LE = never>(
               const turn = yield* thread.startTurn(fixture.prompt ?? "Request approval");
               const pending = yield* turn.awaitRequest();
               assert.equal(pending.status, "pending");
+              // The server finds the run a request blocks through its node, once, when it arrives.
+              const events = harness.events();
+              const requestIndex = events.findIndex(
+                (event) =>
+                  event.type === "runtime_request.updated" &&
+                  event.runtimeRequest.id === pending.id,
+              );
+              assert.isTrue(
+                events
+                  .slice(0, requestIndex)
+                  .some(
+                    (event) => event.type === "node.updated" && event.node.id === pending.nodeId,
+                  ),
+                "a request must follow its node",
+              );
 
               const reply = fixture.responseFor?.(pending) ?? { decision: "accept" as const };
               yield* turn.respond({ requestId: pending.id, ...reply });
