@@ -2295,6 +2295,8 @@ interface ActiveAcpSubagent {
   workerIds?: ReadonlyArray<string>;
   wakeTranscript: "pending" | "retry" | undefined;
   assistantText: string;
+  /** Messages sent without an id that a later step closed. */
+  closedUnnamedMessages: { count: number; text: string };
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
@@ -4758,6 +4760,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* publishTextSegment(context, kind);
         });
 
+        const subagentMessageNativeId = (
+          subagent: ActiveAcpSubagent,
+          messageId?: string | null,
+        ) => {
+          const { count } = subagent.closedUnnamedMessages;
+          const unnamedId = count === 0 ? "result" : `result:${count + 1}`;
+          return `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? unnamedId}`;
+        };
+
         const emitSubagentAssistant = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           text: string,
@@ -4765,11 +4776,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId?: string | null,
         ) {
           if (text.length === 0 && mode === "append") return;
-          const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? "result"}`;
+          const nativeItemId = subagentMessageNativeId(subagent, messageId);
           const previous = subagent.assistantMessages.get(nativeItemId);
+          const closed = subagent.closedUnnamedMessages;
+          if (messageId == null && closed.count > 0 && previous === undefined && !text.trim()) {
+            // Whitespace between two steps belongs to the result but is no message of its own.
+            closed.text += text;
+            return;
+          }
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);
-          subagent.assistantText = messageText;
+          // The text can stand in for the subagent's result, so it spans every unnamed message.
+          subagent.assistantText = messageId == null ? closed.text + messageText : messageText;
           if (mode === "append" && previous !== undefined) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
@@ -4912,6 +4930,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const status = projectedStatus ?? toolStatus(merged.status);
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
+          if (!subagent.childItemOrdinals.has(key)) {
+            const text = subagent.assistantMessages.get(subagentMessageNativeId(subagent));
+            if (text !== undefined && !acpUnnamedTextEndsInsideCode(text)) {
+              const closed = subagent.closedUnnamedMessages;
+              subagent.closedUnnamedMessages = {
+                count: closed.count + 1,
+                text: closed.text + text,
+              };
+            }
+          }
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -5577,6 +5605,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             childSessionId: null,
             wakeTranscript: undefined,
             assistantText: "",
+            closedUnnamedMessages: { count: 0, text: "" },
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
             childItemOrdinals: new Map(),
@@ -5875,6 +5904,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // A new execution replaces its result; live ownership transfers keep their progress.
             child.subagent.task = { ...child.subagent.task, result: null };
             child.subagent.assistantText = "";
+            child.subagent.closedUnnamedMessages.text = "";
             child.subagent.assistantMessages.clear();
             child.subagent.pendingAssistantMessages.clear();
           }

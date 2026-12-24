@@ -57,6 +57,14 @@ export function assertKiroSubagentOutput(
     assert.lengthOf(child.runs, 0);
     assertTurnItemTypes(child, ["user_message", "dynamic_tool", "assistant_message"]);
     assertUserMessagesInclude(child, [subagent.prompt]);
+    const rows = child.turnItems
+      .toSorted((left, right) => left.ordinal - right.ordinal)
+      .map((item) => item.type);
+    assert.notInclude(
+      rows.join(),
+      "dynamic_tool,dynamic_tool",
+      "what a sub-agent says between two steps must stay between them",
+    );
     for (const item of child.turnItems) {
       if (item.type !== "assistant_message") continue;
       assert.notInclude(parentText, item.text.trim().slice(0, 40));

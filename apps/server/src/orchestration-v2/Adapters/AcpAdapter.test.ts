@@ -2286,6 +2286,8 @@ describe("AcpAdapter", () => {
               "b.txt",
               "agent-bg",
             );
+            yield* agentChunk("\n", "agent-bg");
+            yield* agentChunk(" `b.", "agent-bg");
             yield* copilotTool(
               "grep-bg",
               "Searching b.txt",
@@ -2294,7 +2296,7 @@ describe("AcpAdapter", () => {
               "b.txt",
               "agent-bg",
             );
-            yield* agentChunk(" b.txt", "agent-bg");
+            yield* agentChunk("txt`", "agent-bg");
             yield* raw("subagent.completed", { toolCallId: "task-bg" }, "agent-bg");
             return END_TURN;
           }),
@@ -2329,9 +2331,22 @@ describe("AcpAdapter", () => {
         {
           "task-a": ["completed", "`a.txt` says hello."],
           "task-b": ["completed", "`b.txt` has three lines."],
-          "task-bg": ["completed", "a.txt b.txt"],
+          "task-bg": ["completed", "a.txt `b.txt`"],
         },
       );
+      const background = tasks.get("task-bg");
+      const backgroundRows = new Map(
+        items.flatMap((i) =>
+          i.threadId === background?.childThreadId && i.type !== "user_message"
+            ? [[i.ordinal, i.type === "assistant_message" ? i.text : i.type] as const]
+            : [],
+        ),
+      );
+      assert.deepEqual(
+        [...backgroundRows].toSorted(([left], [right]) => left - right).map(([, row]) => row),
+        ["a.txt", "dynamic_tool", " `b.txt`", "dynamic_tool"],
+      );
+      assert.equal(background?.result, "a.txt\n `b.txt`");
       for (const [task, title] of [
         ["task-a", "Read a.txt"],
         ["task-bg", "Read b.txt"],
