@@ -10310,6 +10310,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
               claude.emitAll([
                 F.taskNotification({ taskId: "task-lost-agent", status: "stopped" }),
                 F.init(),
+                F.rateLimit({ status: "allowed", rateLimitType: "five_hour" }),
                 ...(wake === "a reply"
                   ? [wakeAssistant, wakeResult]
                   : [

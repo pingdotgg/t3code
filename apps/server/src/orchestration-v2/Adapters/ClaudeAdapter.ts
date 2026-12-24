@@ -6355,7 +6355,9 @@ interface ClaudeLiveQueryContext {
   openedPermissionMode: PermissionMode;
   readonly resumed: boolean;
   receivedInit: boolean;
-  // An init from before the first turn attached, until a frame shows that Claude started a turn.
+  // Until this process ends a turn, an init can belong to its report of work that ended before it.
+  endedTurn: boolean;
+  // Such an init, until a frame shows that Claude started a turn.
   unprovenInit: SDKMessage | undefined;
   readonly canRetryMcp: boolean;
   // Init listed a server still connecting or needing a sign-in; a result checks which it was.
@@ -13320,7 +13322,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return;
             }
             // What a stopped agent was still sending would otherwise wait in the buffer for a wake.
-            const senderToolUseId = parentToolUseIdFromSdkMessage(message);
+            const senderToolUseId =
+              message.type === "user" ? parentToolUseIdFromSdkMessage(message) : null;
             const sender =
               senderToolUseId === null
                 ? undefined
@@ -13334,9 +13337,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // As it resumes, Claude reports background work that ended with the last process. Those
             // notices go with the next prompt: their init and empty result are no turn to show.
             if (
-              liveQuery.lastTurn === null &&
+              !liveQuery.endedTurn &&
               !(yield* Ref.get(requestedContinuations)).has(liveQuery.nativeThreadId) &&
-              !(yield* Ref.get(wakeBuffers)).get(liveQuery.nativeThreadId)?.messages.length
+              !(yield* Ref.get(wakeBuffers))
+                .get(liveQuery.nativeThreadId)
+                ?.messages.some((entry) => entry.type !== "rate_limit_event")
             ) {
               if (isClaudeTurnStartMessage(message)) {
                 liveQuery.unprovenInit = message;
@@ -13346,16 +13351,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 liveQuery.unprovenInit = undefined;
                 return;
               }
-              if (
-                liveQuery.unprovenInit !== undefined &&
-                (isClaudeRootTurnFrame(message) || message.type === "result")
-              ) {
-                yield* bufferWakeMessage({
-                  nativeThreadId: liveQuery.nativeThreadId,
-                  source: liveQuery.query,
-                  message: liveQuery.unprovenInit,
-                });
-              }
+            }
+            const init = liveQuery.unprovenInit;
+            if (
+              init !== undefined &&
+              (isClaudeRootTurnFrame(message) || message.type === "result")
+            ) {
+              liveQuery.unprovenInit = undefined;
+              yield* bufferWakeMessage({
+                nativeThreadId: liveQuery.nativeThreadId,
+                source: liveQuery.query,
+                message: init,
+              });
             }
             yield* applyWorkflowProgressWithoutTurn(message);
             // Buffer wake evidence before clearing the task from the roster.
@@ -16749,6 +16756,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             openedPermissionMode: queryOptions.permissionMode,
             resumed: shouldResume,
             receivedInit: false,
+            endedTurn: false,
             unprovenInit: undefined,
             canRetryMcp,
             checkMcpStartup: false,
@@ -16918,6 +16926,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     return;
                   }
                   yield* handleSdkMessage({ query: querySession, message });
+                  if (message.type === "result" && !isClaudeEmptyTaskNotificationSuccess(message)) {
+                    context.endedTurn = true;
+                  }
                   if (isInit) {
                     const turn = yield* Ref.get(activeTurn);
                     if (turn !== null) yield* announceAutoFallback(turn, context);
@@ -17272,6 +17283,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   };
                 }
                 querySession.lastTurn = context;
+                // A continuation takes over the turn its process may have started.
+                if (promptUuid === null && querySession.unprovenInit !== undefined) {
+                  context.nativeWakeStarted = true;
+                }
+                querySession.unprovenInit = undefined;
                 return [true, current];
               });
               if (!attached) {
@@ -17409,7 +17425,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   : (yield* Ref.get(absorbedWakes)).has(nativeThreadId);
                 if (!leavesLaterWake) yield* forgetAbsorbedWake(nativeThreadId);
                 if (drained.length === 0) {
-                  if (turnInput.resume) return;
+                  if (turnInput.resume || context.nativeWakeStarted) return;
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
                   return;
