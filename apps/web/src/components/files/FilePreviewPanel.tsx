@@ -75,6 +75,7 @@ import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPre
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -86,6 +87,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -1065,6 +1067,7 @@ function EditableFileSurface({
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -1252,6 +1255,9 @@ function EditableFileSurface({
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       }),
     );
+    if (entry) {
+      dismissChatOverlaysIn(view);
+    }
   };
 
   const beginComment = (range: SelectedLineRange) => {
