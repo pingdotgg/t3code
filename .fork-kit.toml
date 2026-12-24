@@ -250,3 +250,21 @@ id = "antigravity-gateway-models"
 summary = "Keep the models an Antigravity gateway serves when a session reports the stock catalog"
 paths = ["apps/server/src/provider/AntigravityProvider*.ts"]
 tests = ["apps/server/src/provider/AntigravityProvider.test.ts"]
+
+[[patch]]
+id = "close-follows-moves"
+summary = "A thread its agent asked to archive or settle still closes after Auto moves it to another machine or switches its account mid-turn"
+paths = [
+  "apps/server/src/orchestration-v2/ThreadManagementService.ts",
+  "apps/server/src/orchestration-v2/ThreadImportService.ts",
+  "apps/server/src/orchestration-v2/Orchestrator.ts",
+  "apps/server/src/peer/handoff/ThreadHandoff*.ts",
+  "apps/server/src/placement/placementMessages.ts",
+  "apps/server/src/placement/closeAfterAccountSwitch.test.ts",
+  "apps/server/testkit/threadClosings.ts",
+  "packages/contracts/src/orchestratorMcp.ts",
+]
+tests = [
+  "apps/server/src/placement/closeAfterAccountSwitch.test.ts",
+  "apps/server/src/peer/handoff/ThreadHandoff.test.ts",
+]

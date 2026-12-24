@@ -21550,6 +21550,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) {
             return "superseded" as const;
           }
+          // It moves with the thread, and comes back here only when the move fails.
+          if (thread.handoff?.state === "departed") return "superseded" as const;
+          if (thread.handoff?.state === "pending" || thread.handoff?.state === "departing") {
+            return yield* new OrchestratorDispatchError({
+              commandId: input.commandId,
+              commandType: `thread.${input.action}`,
+              cause: "The thread is moving to another machine.",
+            });
+          }
           if (input.action === "settle") {
             yield* dispatchWithReceiptEffect({
               type: "thread.settle",
