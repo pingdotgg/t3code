@@ -4973,6 +4973,7 @@ const ThreadViewBase = Html.component({
                                               loadingEarlier: snapshot.meta.loadingEarlier,
                                               earlierError: snapshot.meta.earlierError,
                                               historyGaps: snapshot.meta.historyGaps,
+                                              latestRun: snapshot.meta.latestRun ?? null,
                                               scrollRequest: model.scrollRequest,
                                               scrollToStart: model.startRequest,
                                               ...(model.seenUserRow === null &&

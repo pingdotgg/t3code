@@ -1,11 +1,21 @@
-import { EnvironmentId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  GuestShareId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import { runFoldsAfterLatestRunChange } from "@t3tools/client-runtime/work-log/run-folds";
 import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -38,6 +48,11 @@ export const ScrollRequest = Schema.Struct({
   align: Schema.optional(Schema.Literals(["start", "center"])),
 });
 export type ScrollRequest = typeof ScrollRequest.Type;
+
+const LatestRun = Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus });
+type LatestRun = typeof LatestRun.Type;
+
+const runFoldId = (runId: string) => `fold:${runId}`;
 
 export const ThreadTimelineProps = Schema.Struct({
   rows: Schema.Array(ThreadRow),
@@ -112,6 +127,8 @@ export const ThreadTimelineProps = Schema.Struct({
   readAloudEnabled: Schema.optional(Schema.Boolean),
   /** Child threads waiting on the user, by thread id: their agents' rows say so and stay listed. */
   subagentRequests: Schema.optional(Schema.Record(Schema.String, AgentRequest)),
+  /** The thread's latest run, whose changes open and close an interrupted run's fold. */
+  latestRun: Schema.optional(Schema.NullOr(LatestRun)),
 });
 export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
 
@@ -134,6 +151,7 @@ export type ThreadTimelineEvents = typeof ThreadTimelineEvents.Type;
 
 export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   ToggledFold: { foldId: Schema.String, open: Schema.Boolean },
+  ChangedLatestRun: { latest: Schema.NullOr(LatestRun) },
   PressedFailedFold: { anchorIds: Schema.Array(TurnItemId) },
   EmittedRow: { event: TimelineRowEvents },
   PressedLoadEarlier: {},
@@ -703,6 +721,10 @@ export const ThreadTimeline = Html.component({
     /** apps/web fullscreenAppRowId: the app or page row in full screen stays rendered. */
     fullscreenRowId: Schema.NullOr(Schema.String),
     readAloudReveal: Schema.NullOr(ReadAloudReveal),
+    /** The latest run last seen; undefined until the first is seen. */
+    observedRun: Schema.optional(Schema.NullOr(LatestRun)),
+    /** apps/web's autoExpandedRunId: the interrupted run whose fold opened by itself. */
+    autoOpenedRun: Schema.optional(Schema.NullOr(RunId)),
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
@@ -746,10 +768,43 @@ export const ThreadTimeline = Html.component({
       readAloudReveal: null,
     }),
     update: {
+      ChangedLatestRun: ($, { latest }) => {
+        const previous = $.model.observedRun ?? null;
+        const observed = $.evolve({ observedRun: latest });
+        if (previous === null || latest === null) return observed;
+        const folds = runFoldsAfterLatestRunChange(
+          {
+            expandedRunIds: new Set(
+              [previous.runId, latest.runId].filter(
+                (runId) => $.model.expanded[runFoldId(runId)] === true,
+              ),
+            ),
+            autoExpandedRunId: $.model.autoOpenedRun ?? null,
+          },
+          previous,
+          latest,
+        );
+        return observed.evolve({
+          autoOpenedRun: folds.autoExpandedRunId,
+          expanded: (map) => ({
+            ...map,
+            ...Object.fromEntries(
+              [previous.runId, latest.runId].map((runId) => [
+                runFoldId(runId),
+                folds.expandedRunIds.has(runId),
+              ]),
+            ),
+          }),
+        });
+      },
       ToggledFold: ($, { foldId, open }) => {
         const step = $.evolve({
           expanded: (map) => ({ ...map, [foldId]: open }),
           followHeld: true,
+          // apps/web: a fold the reader closes is theirs from then on.
+          ...(!open && $.model.autoOpenedRun != null && foldId === runFoldId($.model.autoOpenedRun)
+            ? { autoOpenedRun: null }
+            : {}),
         });
         const header = open
           ? $.props.rows.find(
@@ -854,6 +909,20 @@ export const ThreadTimeline = Html.component({
             : $
         ).emit(ThreadTimelineEvents.Scrolled({ firstRowId: layout.keys[first] ?? null, atEnd }));
       },
+    },
+    subscriptions: ({ props, model }) => {
+      const latest = props.latestRun ?? null;
+      const observed = model.observedRun;
+      return observed !== undefined &&
+        observed?.runId === latest?.runId &&
+        observed?.status === latest?.status
+        ? []
+        : [
+            Subscription.make(
+              `latest-run:${latest?.runId ?? ""}:${latest?.status ?? ""}`,
+              Stream.succeed(ThreadTimelineMessage.ChangedLatestRun({ latest })),
+            ),
+          ];
     },
     view: (h, model) => {
       const props = h.props;
