@@ -1196,6 +1196,10 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
     if (!brewPath) {
       return null;
     }
+    // A `version :latest` cask has no release to compare, so there is nothing to look up.
+    const isUnversionedCask = normalizeCommandPath(context.realCommandPath).includes(
+      `/caskroom/${homebrew.name.toLowerCase()}/latest/`,
+    );
     const args =
       homebrew.kind === "cask" ? ["upgrade", "--cask", homebrew.name] : ["upgrade", homebrew.name];
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
@@ -1209,14 +1213,18 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
         updateCommand: ["brew", ...args].join(" "),
         // Brew's release can lag npm; only its own channel can say what upgrade installs.
         latestVersion: null,
-        lookupLatestVersion: runProbe(
-          brewPath,
-          ["info", "--json=v2", homebrew.name],
-          context.env,
-        ).pipe(
-          Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
-          Effect.provideContext(services),
-        ),
+        ...(isUnversionedCask
+          ? {}
+          : {
+              lookupLatestVersion: runProbe(
+                brewPath,
+                ["info", "--json=v2", homebrew.name],
+                context.env,
+              ).pipe(
+                Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
+                Effect.provideContext(services),
+              ),
+            }),
       }),
       // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
       // does first. Every keg of this brew shares the one update lock, hence the one key.
