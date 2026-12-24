@@ -14854,7 +14854,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? "Commands can't be sent into a running turn; it will run next."
             : answerForAnotherSession
               ? "An answer to a scheduled task's question can't join the running turn; it will run next."
-              : "Skills can't join a running turn; this message will run when the turn ends.",
+              : "Skills can't join a running turn, and this message may name one; it will run when the turn ends.",
         });
       }
       yield* emitEvent({
