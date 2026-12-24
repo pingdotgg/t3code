@@ -98,6 +98,69 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
     );
   });
 
+  it.effect("brings back the task list that a discarded turn replaced", () => {
+    const t1 = Thread.ref("rollback-replaced-task-lists");
+    const tasks = (id: string, replaced?: string) => [
+      ...(replaced === undefined ? [] : [Story.emit(Provider.supersedePlan(t1, replaced))]),
+      Story.emit(
+        Provider.plan(t1, {
+          id,
+          kind: "todo_list",
+          steps: [{ id: "task-1", text: id, status: "running" }],
+        }),
+      ),
+    ];
+    const rewindTo = (ordinal: number) => [
+      Story.when(Thread.rollback(t1, ordinal, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+    ];
+    const shownTaskLists = (runs: Parameters<typeof Story.runs>[1], expected: Array<string>) => [
+      Story.runs(t1, runs),
+      Story.projection(t1, (p) => {
+        const shown = p.plans.filter((plan) => plan.status !== "superseded");
+        assert.deepEqual(
+          shown.map((plan) => plan.id as string),
+          expected,
+        );
+      }),
+    ];
+    return story(
+      Story.runningTurn(t1, "turn 1"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.send(t1, "turn 2")),
+      Story.turnStarts(t1, "turn 2"),
+      ...tasks("tasks-2-first"),
+      ...tasks("tasks-2-last", "tasks-2-first"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      ...["3", "4", "5"].flatMap((turn, index) => [
+        Story.when(Thread.send(t1, `turn ${turn}`)),
+        Story.turnStarts(t1, `turn ${turn}`),
+        ...tasks(`tasks-${turn}`, index === 0 ? "tasks-2-last" : `tasks-${index + 2}`),
+        Story.emit(Provider.turnCompleted(t1)),
+      ]),
+
+      ...rewindTo(4),
+      ...shownTaskLists(
+        ["completed", "completed", "completed", "completed", "rolled_back"],
+        ["tasks-4"],
+      ),
+      // Two turns at once, after an earlier rewind.
+      ...rewindTo(2),
+      ...shownTaskLists(
+        ["completed", "completed", "rolled_back", "rolled_back", "rolled_back"],
+        ["tasks-2-last"],
+      ),
+      ...rewindTo(1),
+      ...shownTaskLists(
+        ["completed", "rolled_back", "rolled_back", "rolled_back", "rolled_back"],
+        [],
+      ),
+    );
+  });
+
   it.effect("forgets context usage measured before a rewind to the thread start", () => {
     const t1 = Thread.ref("rollback-context-usage");
     return story(

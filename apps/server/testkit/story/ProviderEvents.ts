@@ -522,6 +522,33 @@ export const ProviderEvents = {
       });
     }),
 
+  /** Claude retires a task list this way when a later one, also in a later turn, replaces it. */
+  supersedePlan: (threadId: ThreadId, id: string) =>
+    builder(
+      threadId,
+      `supersede plan ${id}`,
+      Effect.fn("Story.Provider.supersedePlan")(function* (turn, ctx) {
+        const { plans } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const plan = plans.find((candidate) => candidate.id === id);
+        if (plan === undefined) {
+          return yield* new StepFailed({ message: `Provider.supersedePlan: no plan ${id}` });
+        }
+        return {
+          events: [
+            {
+              type: "plan.updated",
+              driver: turn.driver,
+              plan: { ...plan, status: "superseded" },
+            },
+          ],
+          ingested: (event) =>
+            event.type === "plan.updated" &&
+            event.payload.id === plan.id &&
+            event.payload.status === "superseded",
+        };
+      }),
+    ),
+
   contextUsage: (
     threadId: ThreadId,
     usage: { readonly usedTokens: number; readonly maxTokens: number },

@@ -653,7 +653,14 @@ export const layer: Layer.Layer<
             );
           }
           // Every reader skips superseded plans, so the discarded turn's tasks and plan stop showing.
-          for (const plan of freshContext.discardedPlans ?? []) {
+          const changedPlans = [
+            ...(freshContext.discardedPlans ?? []).map((plan) => ({
+              ...plan,
+              status: "superseded" as const,
+            })),
+            ...(freshContext.restoredTaskLists ?? []),
+          ];
+          for (const plan of changedPlans) {
             events.push(
               yield* makeEvent({
                 type: "plan.updated",
@@ -662,7 +669,7 @@ export const layer: Layer.Layer<
                 nodeId: plan.nodeId,
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: now,
-                payload: { ...plan, status: "superseded" },
+                payload: plan,
               }),
             );
           }

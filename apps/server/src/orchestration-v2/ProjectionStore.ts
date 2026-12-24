@@ -591,6 +591,8 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
+  /** Task lists of kept runs that a run being rolled back superseded, active again. */
+  readonly restoredTaskLists?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   readonly hasActiveRun?: boolean;
@@ -10073,7 +10075,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
             const rolledBackRunIds = runsToRollback.map((run) => run.id);
-            const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows] =
+            const [nodeRows, turnRows, discardedInlineHandoffRows, discardedPlanRows, listRows] =
               yield* Effect.all([
                 sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND ${sql.in(
@@ -10107,11 +10109,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND status <> 'superseded'
               AND run_id IN ${sql.in(rolledBackRunIds)}
             ORDER BY plan_id ASC`,
+                rolledBackRunIds.length === 0
+                  ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                  : sql<PayloadRow>`SELECT json_set(payload_json, '$.status', 'active',
+              '$.reportedByRunId', run_id) AS payload_json
+            FROM orchestration_v2_projection_plans
+            WHERE thread_id = ${threadId} AND kind = 'todo_list' AND status = 'superseded'
+              AND json_extract(payload_json, '$.reportedByRunId') IN ${sql.in(rolledBackRunIds)}
+              AND run_id IN (
+                SELECT run_id FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId} AND ordinal <= ${targetOrdinal}
+                  AND status <> 'rolled_back')`,
               ]);
             return {
               ...context,
               rewindHandoff,
               discardedPlans: yield* decodeRows(decodePlanJson, threadId)(discardedPlanRows),
+              restoredTaskLists: yield* decodeRows(decodePlanJson, threadId)(listRows),
               discardedInlineHandoffs: yield* decodeRows(
                 decodeContextHandoffPayload,
                 threadId,
