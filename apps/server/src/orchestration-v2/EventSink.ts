@@ -3,6 +3,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderGoal,
+  OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -550,6 +551,11 @@ const layerBase: Layer.Layer<
     const decodeStoredContextUsage = Schema.decodeUnknownEffect(
       Schema.fromJsonString(ThreadTokenUsageSnapshot),
     );
+    const decodeStoredPromptContext = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        OrchestrationV2ProviderThreadNativeMetadata.fields.acpDeliveredPromptContext,
+      ),
+    );
     // The enclosing write span already traces this projection bookkeeping.
     const keepNewerContextUsage = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
@@ -560,10 +566,13 @@ const layerBase: Layer.Layer<
       }
       const rows = yield* sql<{
         readonly context_usage: string | null;
+        readonly delivered_prompt_context: string | null;
         readonly updated_at: string | null;
       }>`
         SELECT
           json_extract(payload_json, '$.contextUsage') AS context_usage,
+          json_extract(payload_json, '$.nativeMetadata.acpDeliveredPromptContext')
+            AS delivered_prompt_context,
           json_extract(payload_json, '$.updatedAt') AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
@@ -581,11 +590,26 @@ const layerBase: Layer.Layer<
         stored.context_usage === null
           ? null
           : yield* decodeStoredContextUsage(stored.context_usage);
+      const { acpDeliveredPromptContext: snapshotContext, ...nativeMetadata } =
+        event.payload.nativeMetadata ?? {};
+      // A compaction reported after the turn settled drops this record; an older one must not return.
+      const acpDeliveredPromptContext =
+        stored.delivered_prompt_context === null
+          ? undefined
+          : yield* decodeStoredPromptContext(stored.delivered_prompt_context);
       return {
         ...event,
         payload: {
           ...event.payload,
           contextUsage,
+          ...(snapshotContext === undefined && acpDeliveredPromptContext === undefined
+            ? {}
+            : {
+                nativeMetadata: {
+                  ...nativeMetadata,
+                  ...(acpDeliveredPromptContext === undefined ? {} : { acpDeliveredPromptContext }),
+                },
+              }),
           // Keep the stored report's time, or the next older snapshot would look newer.
           ...(olderSnapshot && storedUpdatedAt !== null ? { updatedAt: storedUpdatedAt } : {}),
         },

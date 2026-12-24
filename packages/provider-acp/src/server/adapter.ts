@@ -3209,6 +3209,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
         // ACP may patch a completed compaction again; each compaction id marks its session once.
         const completedCompactionIds = yield* Ref.make(new Set<string>());
+        // The latest prompt to carry T3's notes owns their record, so an older prompt's late
+        // reply cannot bring back notes the agent has since been told to replace.
+        const latestNotesPrompts = new Map<string, symbol>();
+        // Compactions before the first prompt have no published thread to update.
+        let resumedProviderThread: OrchestrationV2ProviderThread | undefined;
         // The next prompt in a compacted session resends T3's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
         const markSessionCompacted = Effect.fn("AcpAdapterV2.markSessionCompacted")(function* (
@@ -3246,6 +3251,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             currentTurn.appContextCommittedSequence.clear();
           } else if (clearedKnownThread) {
             yield* publishProviderThreadState(sessionId, null);
+          } else if (
+            resumedProviderThread?.nativeThreadRef?.nativeId === sessionId &&
+            resumedProviderThread.nativeMetadata?.acpDeliveredPromptContext !== undefined &&
+            !(yield* Ref.get(providerThreadByNativeSessionId)).has(sessionId)
+          ) {
+            resumedProviderThread = {
+              ...resumedProviderThread,
+              nativeMetadata: PromptDelivery.clearAcpDeliveredPromptContext(
+                resumedProviderThread.nativeMetadata,
+              ),
+              updatedAt: yield* DateTime.now,
+            };
+            yield* emitProviderEvent({
+              type: "provider_thread.updated",
+              driver,
+              providerThread: resumedProviderThread,
+              sessionScoped: true,
+            });
           }
         });
         const advertisedCommandNames = yield* SubscriptionRef.make(
@@ -12560,8 +12583,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (sendRuntimeInstructions) {
             prompt.push({ type: "text", text: runtimeInstructions });
           }
+          const notesPrompt = Symbol();
+          if (text !== messageText || sendRuntimeInstructions) {
+            latestNotesPrompts.set(sessionId, notesPrompt);
+          }
           return {
             prompt,
+            notesPrompt,
             instructionState: text === messageText ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
             appContextEntries,
@@ -12739,8 +12767,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       !context.interrupted &&
                       !(context.finalized && context.finalizedStatus !== "completed")
                     ) {
-                      if (
+                      const ownsNotesRecord =
                         promptParts !== null &&
+                        latestNotesPrompts.get(context.nativeThreadId) === promptParts.notesPrompt;
+                      if (
+                        ownsNotesRecord &&
                         (yield* Ref.get(compactionMarkers)).get(context.nativeThreadId) ===
                           promptParts.compactionMarker
                       ) {
@@ -12761,13 +12792,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           sequence: settle.appContext.sequence,
                         });
                       }
-                      yield* Ref.update(compactionMarkers, (current) =>
-                        PromptDelivery.clearMatchingCompactionMarker(
-                          current,
-                          context.nativeThreadId,
-                          promptParts,
-                        ),
-                      );
+                      if (ownsNotesRecord) {
+                        yield* Ref.update(compactionMarkers, (current) =>
+                          PromptDelivery.clearMatchingCompactionMarker(
+                            current,
+                            context.nativeThreadId,
+                            promptParts,
+                          ),
+                        );
+                      }
                     } else {
                       rollbackOfferedAppContext();
                     }
@@ -13142,16 +13175,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
               requestedSessionId,
             );
-            const initialNativeMetadata = PromptDelivery.resolveInitialNativeMetadata(
+            const resumedNativeMetadata = PromptDelivery.resolveInitialNativeMetadata(
               (yield* Ref.get(nativeMetadataBySessionId)).get(requestedSessionId),
               turnInput.providerThread.nativeMetadata,
               (yield* Ref.get(compactionMarkers)).has(requestedSessionId),
             );
-            if (initialNativeMetadata !== null) {
-              yield* Ref.update(nativeMetadataBySessionId, (current) =>
-                new Map(current).set(requestedSessionId, initialNativeMetadata),
-              );
-            }
+            // A stopped or failed turn may still have shown the agent these notes, so what they
+            // replace no longer counts as delivered; the turn's completion records them.
+            const initialNativeMetadata =
+              promptParts === null
+                ? resumedNativeMetadata
+                : PromptDelivery.withAcpDeliveredPromptContext(
+                    resumedNativeMetadata,
+                    yield* Ref.modify(deliveredPromptContext, (current) =>
+                      PromptDelivery.withdrawSentPromptContext(
+                        current,
+                        requestedSessionId,
+                        promptParts,
+                      ),
+                    ),
+                  );
+            yield* Ref.update(nativeMetadataBySessionId, (current) =>
+              initialNativeMetadata === null
+                ? PromptDelivery.deleteSessionEntry(current, requestedSessionId)
+                : new Map(current).set(requestedSessionId, initialNativeMetadata),
+            );
             const context: ActiveAcpTurn = {
               input: turnInput,
               providerTurnId,
@@ -14109,12 +14157,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
                   const now = yield* DateTime.now;
-                  return {
+                  // The load itself can report a compaction.
+                  const compacted = (yield* Ref.get(compactionMarkers)).has(sessionId);
+                  resumedProviderThread = {
                     ...threadInput.providerThread,
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
+                    ...(compacted
+                      ? {
+                          nativeMetadata: PromptDelivery.clearAcpDeliveredPromptContext(
+                            threadInput.providerThread.nativeMetadata,
+                          ),
+                        }
+                      : {}),
                     updatedAt: now,
                   };
+                  return resumedProviderThread;
                 }),
               );
             },

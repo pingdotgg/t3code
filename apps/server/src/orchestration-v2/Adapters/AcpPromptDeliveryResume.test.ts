@@ -14,6 +14,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as AcpErrors from "effect-acp/errors";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -51,6 +52,7 @@ const runTurnInFreshSession = Effect.fn("runTurnInFreshSession")(function* (inpu
   readonly ordinal: number;
   readonly messageText: string;
   readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  readonly expectedStatus?: "completed" | "failed";
 }) {
   return yield* Effect.scoped(
     Effect.gen(function* () {
@@ -97,7 +99,7 @@ const runTurnInFreshSession = Effect.fn("runTurnInFreshSession")(function* (inpu
         ),
       );
       const terminal = turnEvents.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, "completed");
+      assert.equal(terminal?.status, input.expectedStatus ?? "completed");
       const latestThread = turnEvents
         .filter((event) => event.type === "provider_thread.updated")
         .at(-1)?.providerThread;
@@ -119,6 +121,10 @@ describe("AntigravityAdapterV2 persisted prompt delivery across session resume",
           new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
         );
         const sentPrompts: Array<string> = [];
+        let failNextPrompt = false;
+        let onSessionUpdate:
+          | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
+          | undefined;
         const instanceId = ProviderInstanceId.make("antigravity-prompt-delivery-test");
         const adapter = yield* makeAntigravityAdapterV2({
           instanceId,
@@ -141,9 +147,16 @@ describe("AntigravityAdapterV2 persisted prompt delivery across session resume",
               Effect.map((runtime): AcpSessionRuntime.AcpSessionRuntime["Service"] => ({
                 ...runtime,
                 prompt: (request) =>
-                  Effect.sync(() => void sentPrompts.push(promptBlocksText(request.prompt))).pipe(
-                    Effect.andThen(runtime.prompt(request)),
-                  ),
+                  Effect.suspend(() => {
+                    sentPrompts.push(promptBlocksText(request.prompt));
+                    if (!failNextPrompt) return runtime.prompt(request);
+                    failNextPrompt = false;
+                    return Effect.fail(AcpErrors.AcpRequestError.internalError("turn failed"));
+                  }),
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    onSessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
               })),
             ),
           withProcess: (_stop, task) => task,
@@ -232,6 +245,39 @@ describe("AntigravityAdapterV2 persisted prompt delivery across session resume",
         assert.include(modelChangePrompt, "gemini-test-high");
         assert.include(modelChangePrompt, "<external_notes>context v2</external_notes>");
 
+        // A compaction before the reopened session's first prompt must survive the next reopen too.
+        const compactedIdle = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-resume-idle"),
+              modelSelection: alternateModel,
+              runtimePolicy: planPolicy,
+            });
+            const { nativeThreadRef } = yield* session.resumeThread({
+              providerThread: afterModelChange,
+              modelSelection: alternateModel,
+              runtimePolicy: planPolicy,
+            });
+            yield* onSessionUpdate!({
+              sessionId: nativeThreadRef!.nativeId!,
+              update: {
+                sessionUpdate: "compaction_update",
+                compactionId: "compact-idle",
+                status: "completed",
+              },
+            });
+            return yield* session.events.pipe(
+              Stream.filter((event) => event.type === "provider_thread.updated"),
+              Stream.runHead,
+              Effect.flatMap(Effect.fromOption),
+            );
+          }),
+        );
+        assert.isTrue(compactedIdle.sessionScoped);
+        assert.equal(compactedIdle.providerThread.id, afterModelChange.id);
+        assert.isUndefined(compactedIdle.providerThread.nativeMetadata?.acpDeliveredPromptContext);
+
         const afterCompact = yield* runTurnInFreshSession({
           adapter,
           threadId,
@@ -245,7 +291,7 @@ describe("AntigravityAdapterV2 persisted prompt delivery across session resume",
         });
         assert.isUndefined(afterCompact.nativeMetadata?.acpDeliveredPromptContext);
 
-        yield* runTurnInFreshSession({
+        const afterPostCompact = yield* runTurnInFreshSession({
           adapter,
           threadId,
           instanceId,
@@ -260,6 +306,36 @@ describe("AntigravityAdapterV2 persisted prompt delivery across session resume",
         assert.include(postCompactPrompt, "<t3_code_instructions>");
         assert.include(postCompactPrompt, "<runtime_info>");
         assert.include(postCompactPrompt, "<external_notes>context v2</external_notes>");
+
+        // The agent may have read the failed turn's notes, so the ones they replaced are sent again.
+        failNextPrompt = true;
+        const afterFailedTurn = yield* runTurnInFreshSession({
+          adapter,
+          threadId,
+          instanceId,
+          providerThread: afterPostCompact,
+          runtimePolicy: defaultPolicy,
+          modelSelection: defaultModel,
+          ordinal: 7,
+          messageText: "fails in default mode",
+          appContext: appContextV1,
+          expectedStatus: "failed",
+        });
+        yield* runTurnInFreshSession({
+          adapter,
+          threadId,
+          instanceId,
+          providerThread: afterFailedTurn,
+          runtimePolicy: planPolicy,
+          modelSelection: alternateModel,
+          ordinal: 8,
+          messageText: "back to plan",
+          appContext: appContextV2,
+        });
+        const afterFailurePrompt = sentPrompts.at(7) ?? "";
+        assert.include(afterFailurePrompt, "AgentVela interaction mode: Plan");
+        assert.include(afterFailurePrompt, "gemini-test-high");
+        assert.include(afterFailurePrompt, "<external_notes>context v2</external_notes>");
       }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 });

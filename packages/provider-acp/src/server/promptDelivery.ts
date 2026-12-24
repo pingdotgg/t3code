@@ -3,7 +3,10 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderThreadNativeMetadata,
 } from "@t3tools/contracts";
-import type { T3AcpInstructionState } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  t3AcpInstructions,
+  type T3AcpInstructionState,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 export type AcpAppContextEntry = NonNullable<
@@ -59,7 +62,7 @@ export function hasDeliveredAcpInstructions(
   delivered: ReadonlyMap<string, string> | undefined,
   state: T3AcpInstructionState,
 ): boolean {
-  return delivered?.get(ACP_INSTRUCTIONS_KEY) === canonicalJsonDigest(state);
+  return delivered?.get(ACP_INSTRUCTIONS_KEY) === canonicalJsonDigest(t3AcpInstructions(state));
 }
 
 export function hasDeliveredAcpRuntimeInstructions(
@@ -99,7 +102,10 @@ export function commitSessionPromptState(
   }
   const merged = new Map(existing);
   if (updates.instructionState !== undefined) {
-    merged.set(ACP_INSTRUCTIONS_KEY, canonicalJsonDigest(updates.instructionState));
+    merged.set(
+      ACP_INSTRUCTIONS_KEY,
+      canonicalJsonDigest(t3AcpInstructions(updates.instructionState)),
+    );
   }
   if (updates.runtimeInstructions !== undefined) {
     merged.set(ACP_RUNTIME_INSTRUCTIONS_KEY, canonicalJsonDigest(updates.runtimeInstructions));
@@ -107,7 +113,25 @@ export function commitSessionPromptState(
   return [merged, new Map(current).set(sessionId, merged)] as const;
 }
 
-function withAcpDeliveredPromptContext(
+export function withdrawSentPromptContext(
+  current: DeliveredPromptMap,
+  sessionId: string,
+  sent: {
+    readonly instructionState?: T3AcpInstructionState | undefined;
+    readonly runtimeInstructions?: string | undefined;
+    readonly appContextEntries: ReadonlyArray<AcpAppContextEntry>;
+  },
+): readonly [ReadonlyMap<string, string> | undefined, DeliveredPromptMap] {
+  const existing = current.get(sessionId);
+  if (existing === undefined) return [undefined, current] as const;
+  const remaining = new Map(existing);
+  if (sent.instructionState !== undefined) remaining.delete(ACP_INSTRUCTIONS_KEY);
+  if (sent.runtimeInstructions !== undefined) remaining.delete(ACP_RUNTIME_INSTRUCTIONS_KEY);
+  for (const entry of sent.appContextEntries) remaining.delete(acpAppContextKey(entry.key));
+  return [remaining, new Map(current).set(sessionId, remaining)] as const;
+}
+
+export function withAcpDeliveredPromptContext(
   metadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
   delivered: ReadonlyMap<string, string> | undefined,
 ): OrchestrationV2ProviderThreadNativeMetadata | null {

@@ -2176,6 +2176,165 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Copilot goes idle before it answers the prompt, so a reply can arrive during a later turn.
+  it.effect("a late Copilot reply cannot replace a newer turn's delivered instructions", () =>
+    Effect.gen(function* () {
+      const sessionId = "copilot-session";
+      const sessionEvent = (type: string) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId, type, data: {} },
+        },
+      });
+      const request = (method: string) => ({
+        type: "expect_outbound",
+        frame: { kind: "request", method, params: "<any>" },
+      });
+      const response = (method: string, result: unknown) => ({
+        type: "emit_inbound",
+        frame: { kind: "response", method, result },
+      });
+      const idleTurn = [
+        request("session/prompt"),
+        sessionEvent("assistant.turn_start"),
+        claudeFrames.update(sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "ok" },
+        }),
+        sessionEvent("assistant.idle"),
+      ];
+      const marker = (title: string) =>
+        claudeFrames.update(sessionId, { sessionUpdate: "session_info_update", title });
+      const session = yield* openClaudeReplaySession(
+        [
+          request("initialize"),
+          response("initialize", {
+            protocolVersion: 1,
+            agentInfo: { name: "Copilot", version: "1.0.112" },
+            agentCapabilities: { loadSession: true },
+            authMethods: [],
+          }),
+          request("session/new"),
+          response("session/new", { sessionId }),
+          ...idleTurn,
+          marker("first idle"),
+          ...idleTurn,
+          response("session/prompt", { stopReason: "end_turn" }),
+          marker("first reply"),
+          ...idleTurn,
+          marker("third idle"),
+        ],
+        undefined,
+        false,
+        "github-copilot-cli",
+      );
+      const startTurn = (ordinal: number, interactionMode: "default" | "plan") => {
+        const turnInput = session.turnInput(ordinal);
+        return session.runtime.startTurn({
+          ...turnInput,
+          runtimePolicy: { ...turnInput.runtimePolicy, interactionMode },
+        });
+      };
+      yield* startTurn(1, "default");
+      yield* session.throughMarker("first idle");
+      yield* startTurn(2, "plan");
+      yield* session.throughMarker("first reply");
+      yield* startTurn(3, "default");
+      yield* session.throughMarker("third idle");
+
+      const modes = (yield* Queue.takeAll(session.outgoing)).flatMap((frame) => {
+        const sent = frame as { readonly method?: string };
+        return sent.method === "session/prompt"
+          ? [/AgentVela interaction mode: (\w+)/.exec(JSON.stringify(frame))?.[1]]
+          : [];
+      });
+      assert.deepEqual(modes, ["Default", "Plan", "Default"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "a late Copilot reply does not make a newer turn resend its instructions after a compaction",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-session";
+        const sessionEvent = (type: string, data: object = {}) => ({
+          type: "emit_inbound",
+          frame: {
+            kind: "notification",
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data },
+          },
+        });
+        const request = (method: string) => ({
+          type: "expect_outbound",
+          frame: { kind: "request", method, params: "<any>" },
+        });
+        const response = (method: string, result: unknown) => ({
+          type: "emit_inbound",
+          frame: { kind: "response", method, result },
+        });
+        const idleTurn = [
+          request("session/prompt"),
+          sessionEvent("assistant.turn_start"),
+          claudeFrames.update(sessionId, {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "ok" },
+          }),
+          sessionEvent("assistant.idle"),
+        ];
+        const marker = (title: string) =>
+          claudeFrames.update(sessionId, { sessionUpdate: "session_info_update", title });
+        const session = yield* openClaudeReplaySession(
+          [
+            request("initialize"),
+            response("initialize", {
+              protocolVersion: 1,
+              agentInfo: { name: "Copilot", version: "1.0.112" },
+              agentCapabilities: { loadSession: true },
+              authMethods: [],
+            }),
+            request("session/new"),
+            response("session/new", { sessionId }),
+            ...idleTurn,
+            sessionEvent("session.compaction_complete", { success: true }),
+            marker("compacted"),
+            ...idleTurn,
+            marker("second idle"),
+            ...idleTurn,
+            response("session/prompt", { stopReason: "end_turn" }),
+            response("session/prompt", { stopReason: "end_turn" }),
+            response("session/prompt", { stopReason: "end_turn" }),
+            marker("all replies"),
+            ...idleTurn,
+            marker("fourth idle"),
+          ],
+          undefined,
+          false,
+          "github-copilot-cli",
+        );
+        const startTurn = (ordinal: number) =>
+          session.runtime.startTurn(session.turnInput(ordinal));
+        yield* startTurn(1);
+        yield* session.throughMarker("compacted");
+        yield* startTurn(2);
+        yield* session.throughMarker("second idle");
+        yield* startTurn(3);
+        yield* session.throughMarker("all replies");
+        yield* startTurn(4);
+        yield* session.throughMarker("fourth idle");
+
+        const modes = (yield* Queue.takeAll(session.outgoing)).flatMap((frame) => {
+          const sent = frame as { readonly method?: string };
+          return sent.method === "session/prompt"
+            ? [/AgentVela interaction mode: (\w+)/.exec(JSON.stringify(frame))?.[1]]
+            : [];
+        });
+        assert.deepEqual(modes, ["Default", "Default", "Default", undefined]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   // Copilot wakes its root agent when a background subagent finishes, after the run settled.
   it.effect("does not drop Copilot's root reply when a finished background agent wakes it", () =>
     Effect.gen(function* () {
