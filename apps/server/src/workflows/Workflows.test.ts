@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1052,6 +1052,7 @@ const fakeForge = () => {
               entries: entries.toSorted(
                 (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
               ),
+              localSearchHosts: new Set(["github.com"]),
               cursors: Object.keys(cursors).length > 0 ? cursors : undefined,
               incomplete,
             };
@@ -2793,7 +2794,7 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         version: 1,
         payload: PullRequest,
         returns: Schema.Number,
-        triggers: [pullRequests.opened({ project: PROJECT })],
+        triggers: [pullRequests.opened({ project: PROJECT, query: "billing" })],
       },
       (pullRequest) => Effect.succeed(pullRequest.number),
     );
@@ -2804,8 +2805,15 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         yield* TestClock.adjust("2 minutes");
         // A newer one is read first; it must not move the mark past the one behind the old ones.
         forge.openPullRequests.push(
-          pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
-          pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+          pullRequestAt(4000, "1970-01-01T00:01:50.000Z", "1970-01-01T00:01:50.000Z"),
+          {
+            ...pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
+            title: "Billing retries",
+          },
+          {
+            ...pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+            title: "Billing retries",
+          },
           decodePullRequest({
             ...pullRequestAt(3000, "1969-12-01T00:00:00.000Z", "1969-12-01T00:00:00.000Z"),
             provider: "gitlab",
