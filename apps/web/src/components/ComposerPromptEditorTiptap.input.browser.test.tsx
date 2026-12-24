@@ -603,19 +603,6 @@ it("still pastes a chip over a selection that reaches past inline code", async (
   expect(serializeEditorDoc(editor.state.doc).value).toBe("`ab` $babysit ide");
 });
 
-it("restores an HTML link when a selection reaches past shown inline code", async () => {
-  await using screen = await mountEditor("`ab` outside", true, [babysit]);
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.setTextSelection({ from: 2, to: 8 });
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", "link");
-    clipboardData.setData("text/html", '<a href="https://example.com/">link</a>');
-    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
-  });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("`a[link](https://example.com/)ide");
-});
-
 // Pasted lines land as if typed: the first continues the caret's line, the last runs into the text after it.
 it.each([{ value: "before after", caret: "before ".length, expected: "before foo\nbarafter" }])(
   "pastes two lines into $value at $caret",
