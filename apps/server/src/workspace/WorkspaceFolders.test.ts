@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -151,7 +152,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           method,
           pathOrDescriptor: target,
         });
-      const firstStall = yield* Deferred.make<void>();
+      const stalls = yield* Queue.unbounded<Deferred.Deferred<void>>();
       let inFlight = 0;
       let peak = 0;
       const discovery = yield* WorkspaceFolders.discoverFolders(home).pipe(
@@ -164,8 +165,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
               ? Effect.gen(function* () {
                   inFlight += 1;
                   peak = Math.max(peak, inFlight);
-                  yield* Deferred.succeed(firstStall, undefined);
-                  yield* Effect.sleep("5 seconds");
+                  const timedOut = yield* Deferred.make<void>();
+                  yield* Queue.offer(stalls, timedOut);
+                  yield* Deferred.await(timedOut);
                   inFlight -= 1;
                   return yield* denied("readDirectoryEntries", directory);
                 })
@@ -173,14 +175,79 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         }),
         Effect.forkChild,
       );
-      yield* Deferred.await(firstStall);
-      yield* TestClock.adjust("1 minute");
+      for (const _ of protectedFolders) {
+        yield* Deferred.succeed(yield* Queue.take(stalls), undefined);
+      }
       const found = yield* Fiber.join(discovery);
       assert.deepEqual(
         found.map((entry) => entry.path),
         [path.join(home, "code", "api")],
       );
       assert.isBelow(peak, 4);
+    }),
+  );
+
+  // A cloud drive that stops answering can hold an open for minutes, or for good.
+  it.effect("keeps scanning other projects while one is on a folder that never answers", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const healthy = path.join(tmp, "healthy");
+      const repo = path.join(healthy, "api");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      const blockedProject = Effect.fnUntraced(function* (name: string) {
+        const root = path.join(tmp, name);
+        for (const drive of ["drive-a", "drive-b", "drive-c"]) {
+          yield* fs.makeDirectory(path.join(root, drive), { recursive: true });
+        }
+        return { root, opened: yield* Deferred.make<void>() };
+      });
+      const first = yield* blockedProject("blocked-1");
+      const second = yield* blockedProject("blocked-2");
+      const answered = yield* Deferred.make<void>();
+      let opens = 0;
+      const blocking = Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        readDirectoryEntries: (directory) => {
+          const project = [first, second].find(({ root }) => path.dirname(directory) === root);
+          if (project === undefined) return fs.readDirectoryEntries(directory);
+          return Effect.gen(function* () {
+            opens += 1;
+            yield* Deferred.succeed(project.opened, undefined);
+            yield* Deferred.await(answered);
+            return [];
+          });
+        },
+      });
+      const discover = (root: string) => WorkspaceFolders.discoverFolders(root).pipe(blocking);
+      const found = [{ path: repo, name: "api", discovered: true as const }];
+
+      const firstScan = yield* discover(first.root).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(first.opened);
+      assert.deepEqual(yield* discover(healthy), found);
+
+      // A stall is an error, never "no repositories": the caller would drop the ones it stored.
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual((yield* Fiber.join(firstScan))._tag, "FolderScanStalledError");
+      yield* discover(first.root).pipe(Effect.flip);
+      assert.strictEqual(opens, 1);
+
+      // With every slot stuck, a healthy project falls back to its stored folders without waiting.
+      const secondScan = yield* discover(second.root).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(second.opened);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(secondScan);
+      const stored = [{ path: path.join(healthy, "stored"), name: "stored", discovered: true }];
+      const folders = WorkspaceFolders.projectFolders({
+        workspaceRoot: healthy,
+        trackedFolders: stored,
+      }).pipe(blocking);
+      assert.deepEqual(yield* folders, stored);
+
+      yield* Deferred.succeed(answered, undefined);
+      assert.deepEqual(yield* discover(first.root), []);
+      assert.deepEqual(yield* folders, found);
     }),
   );
 
