@@ -1,10 +1,5 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import {
-  IssueOperationError,
-  threadIssueKeysEqual,
-  type IssueDetail,
-  type IssueRef,
-} from "@t3tools/contracts/issue";
+import { IssueOperationError, threadIssueKeysEqual, type IssueRef } from "@t3tools/contracts/issue";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -34,7 +29,7 @@ interface ResolvedTarget extends IssueRef {
   readonly url: string | null;
   readonly writable: boolean;
   /** Present when resolving the URL already read the issue. */
-  readonly issue?: IssueDetail;
+  readonly issue?: IssueService.IssueReadout;
 }
 
 /** What the tools report from a thread shell; exported so the shape is testable without a layer. */
@@ -148,7 +143,7 @@ const make = Effect.gen(function* () {
   });
 
   const readIssue = (target: ResolvedTarget) =>
-    target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
+    target.issue === undefined ? issues.read(refOf(target)) : Effect.succeed(target.issue);
 
   /** A link needs the issue's URL, which a key-only reference does not carry; one read fills it. */
   const linkFailure = <E>(cause: Cause.Cause<E>) =>
@@ -298,6 +293,11 @@ const make = Effect.gen(function* () {
             operation: "link",
             detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
           });
+        }
+        // The linked row already has its name, and linking again changes nothing.
+        const linked = thread.issues?.find((link) => threadIssueKeysEqual(link, target));
+        if (linked !== undefined) {
+          return { ...identityOf(target), url: target.url ?? linked.url, alreadyLinked: true };
         }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));

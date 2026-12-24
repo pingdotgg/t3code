@@ -53,6 +53,7 @@ import {
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
   type TrackerIssueLink,
+  type TrackerIssueReadout,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
@@ -75,10 +76,10 @@ const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
-class DetailRead implements Equal.Equal {
+class DetailRead<A> implements Equal.Equal {
   readonly key: string;
-  readonly lookup: Effect.Effect<TrackerIssueDetail, IssueError>;
-  constructor(key: string, lookup: Effect.Effect<TrackerIssueDetail, IssueError>) {
+  readonly lookup: Effect.Effect<A, IssueError>;
+  constructor(key: string, lookup: Effect.Effect<A, IssueError>) {
     this.key = key;
     this.lookup = lookup;
   }
@@ -203,6 +204,9 @@ const readOnly = (operation: string) =>
 const unsupported = (operation: string, what: string) =>
   new IssueOperationError({ operation, detail: `This tracker does not support ${what}.` });
 
+/** An issue as `read_issue` reports it; a whole `IssueDetail` is one. */
+export type IssueReadout = TrackerIssueReadout & Pick<IssueDetail, "writable" | "capabilities">;
+
 export class IssueService extends Context.Service<
   IssueService,
   {
@@ -226,6 +230,8 @@ export class IssueService extends Context.Service<
       input: IssueSummariesInput,
     ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
+    /** `detail` without what only the issue page shows, which some trackers answer sooner. */
+    readonly read: (input: IssueRef) => Effect.Effect<IssueReadout, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
@@ -272,13 +278,27 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
-  const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
-    capacity: DETAIL_CACHE_CAPACITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
-  });
+  const makeDetailCache = <A>() =>
+    Cache.makeWith((read: DetailRead<A>) => read.lookup, {
+      capacity: DETAIL_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
+    });
+  const details = yield* makeDetailCache<TrackerIssueDetail>();
+  /** Only trackers with their own `readIssue` fill this; a whole detail serves a readout too. */
+  const readouts = yield* makeDetailCache<TrackerIssueReadout>();
+  const cachedKey = (project: ProjectTrackerBinding, key: string) =>
+    new DetailRead(detailCacheKey(project, key), Effect.never);
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
+    Effect.andThen(
+      Cache.invalidate(details, cachedKey(project, key)),
+      Cache.invalidate(readouts, cachedKey(project, key)),
+    );
+  const recentReadout = Effect.fnUntraced(function* (project: ProjectTrackerBinding, key: string) {
+    const whole = yield* Cache.getSuccess(details, cachedKey(project, key));
+    if (Option.isSome(whole)) return whole;
+    return yield* Cache.getSuccess(readouts, cachedKey(project, key));
+  });
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -708,44 +728,66 @@ const make = Effect.gen(function* () {
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
+  const issueTarget = (project: SupportedProject, key: string) => ({
+    cwd: project.project.workspaceRoot,
+    host: project.host,
+    scope: project.scope,
+    key,
+  });
+
+  const sharedDetail = (project: SupportedProject, key: string) =>
+    Cache.get(
+      details,
+      new DetailRead(
+        detailCacheKey(project, key),
+        project.api
+          .getIssue(issueTarget(project, key))
+          .pipe(Effect.mapError(toIssueError("detail"))),
+      ),
+    );
+
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.tap((project) =>
         input.refresh === true ? invalidateDetail(project, input.key) : Effect.void,
       ),
       Effect.flatMap((project) =>
-        Cache.get(
-          details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          ),
-        ).pipe(Effect.map((issue) => toDetail(project, issue))),
+        sharedDetail(project, input.key).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),
     );
 
-  const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
-    requireProject(input).pipe(
-      Effect.flatMap((project) => {
-        const read = project.api.getIssueLink ?? project.api.getIssue;
-        return read({
-          cwd: project.project.workspaceRoot,
-          host: project.host,
-          scope: project.scope,
-          key: input.key,
-        }).pipe(
-          Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
-          Effect.mapError(toIssueError("detail")),
-        );
-      }),
-    );
+  const read: IssueService["Service"]["read"] = Effect.fnUntraced(function* (input) {
+    const project = yield* requireProject(input);
+    const { readIssue, capabilities } = project.api;
+    const recent = yield* recentReadout(project, input.key);
+    const issue = Option.isSome(recent)
+      ? recent.value
+      : yield* readIssue === undefined
+          ? sharedDetail(project, input.key)
+          : Cache.get(
+              readouts,
+              new DetailRead(
+                detailCacheKey(project, input.key),
+                readIssue(issueTarget(project, input.key)).pipe(
+                  Effect.mapError(toIssueError("detail")),
+                ),
+              ),
+            );
+    return { ...issue, writable: project.writable, capabilities };
+  });
+
+  const linkMetadata: IssueService["Service"]["linkMetadata"] = Effect.fnUntraced(
+    function* (input) {
+      const project = yield* requireProject(input);
+      const recent = yield* recentReadout(project, input.key);
+      const { title, url, displayKey } = Option.isSome(recent)
+        ? recent.value
+        : yield* (project.api.getIssueLink ?? project.api.getIssue)(
+            issueTarget(project, input.key),
+          ).pipe(Effect.mapError(toIssueError("detail")));
+      return { title, url, displayKey };
+    },
+  );
 
   const comments: IssueService["Service"]["comments"] = (input) =>
     requireProject(input).pipe(
@@ -1119,6 +1161,7 @@ const make = Effect.gen(function* () {
     list,
     summaries,
     detail: traced("detail", detail),
+    read: traced("read", read),
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
     templates: traced("templates", templates),

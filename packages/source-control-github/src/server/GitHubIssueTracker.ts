@@ -22,6 +22,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
+import type * as Issues from "./issues.graphql.ts";
 import { IssuesGraphQLGroup } from "./issues.graphql.ts";
 import { AddReaction, RemoveReaction } from "./pullRequestMutations.graphql.ts";
 import { gitHubReactionContent } from "./gitHubPullRequestJson.ts";
@@ -34,6 +35,7 @@ import {
   toIssueCandidates,
   toIssueComments,
   toIssueDetail,
+  toIssueReadout,
   toIssueSearch,
 } from "./gitHubIssueJson.ts";
 
@@ -210,21 +212,33 @@ export const make = Effect.gen(function* () {
     return { ...target, id: found.id, state: found.state, stateReason: found.stateReason };
   });
 
-  /** The repository's statuses and the issue's, or null on a host without them. */
-  const issueStatuses = Effect.fn("GitHubIssueTracker.issueStatuses")(function* (
-    input: { readonly host: string },
-    owner: string,
-    name: string,
-    number: number,
-    operation: string,
-  ) {
-    if (!asksStatuses(input.host)) return null;
-    return yield* client.IssueStatuses({ owner, name, number }).pipe(
-      graphql(input.host, operation),
-      Effect.map((result) => result.repository),
-      Effect.catchIf(statusesRefused, () => Effect.succeed(null)),
-    );
-  });
+  /** `verifiedIssue` and the repository's statuses, in one read on a host that has them. */
+  const verifiedIssueWithStatuses = Effect.fn("GitHubIssueTracker.verifiedIssueWithStatuses")(
+    function* (
+      input: { readonly host: string; readonly scope: string; readonly key: string },
+      operation: string,
+    ) {
+      const withoutStatuses = verifiedIssue(input, operation).pipe(
+        Effect.map((found) => ({ ...found, statuses: planningStatusesOf(null) })),
+      );
+      if (!asksStatuses(input.host)) return yield* withoutStatuses;
+      const target = yield* issue(input, operation);
+      const { owner, name, number } = target;
+      return yield* client.IssueStatuses({ owner, name, number }).pipe(
+        graphql(input.host, operation),
+        Effect.flatMap(({ repository }) =>
+          repository?.issue == null
+            ? Effect.fail(notFound(operation))
+            : Effect.succeed({
+                ...target,
+                ...repository.issue,
+                statuses: planningStatusesOf(repository.planningStatuses),
+              }),
+        ),
+        Effect.catchIf(statusesRefused, () => withoutStatuses),
+      );
+    },
+  );
 
   // As sets: GitHub applies a name asked for twice once.
   const sameNames = (wanted: ReadonlyArray<string>, applied: ReadonlyArray<string>) => {
@@ -233,6 +247,91 @@ export const make = Effect.gen(function* () {
       names.size === new Set(applied).size && [...names].every((name) => applied.includes(name))
     );
   };
+
+  const remainingCollections = Effect.fn("GitHubIssueTracker.remainingCollections")(function* (
+    host: string,
+    target: { readonly owner: string; readonly name: string; readonly number: number },
+    first: Pick<Issues.IssueReadFields, "labels" | "assignees" | "closedByPullRequestsReferences">,
+  ) {
+    // Editing replaces labels and assignees, and a closing reference can sit past the first
+    // page. Finish their pages before handing the issue to a client.
+    let labels = first.labels;
+    let assignees = first.assignees;
+    let closing = first.closedByPullRequestsReferences;
+    const seen = new Set<string>();
+    const moreLabels: IssueLabel[] = [];
+    const moreAssignees: IssueActor[] = [];
+    const allClosing = [...(closing?.nodes ?? [])];
+    while (
+      labels?.pageInfo.hasNextPage === true ||
+      assignees.pageInfo.hasNextPage ||
+      closing?.pageInfo.hasNextPage === true
+    ) {
+      const labelsCursor = labels?.pageInfo.hasNextPage ? labels.pageInfo.endCursor : null;
+      const assigneesCursor = assignees.pageInfo.hasNextPage ? assignees.pageInfo.endCursor : null;
+      const closingPullRequestsCursor = closing?.pageInfo.hasNextPage
+        ? closing.pageInfo.endCursor
+        : null;
+      const key = `${labelsCursor ?? ""} ${assigneesCursor ?? ""} ${closingPullRequestsCursor ?? ""}`;
+      if (
+        (labels?.pageInfo.hasNextPage && labelsCursor === null) ||
+        (assignees.pageInfo.hasNextPage && assigneesCursor === null) ||
+        (closing?.pageInfo.hasNextPage && closingPullRequestsCursor === null) ||
+        seen.has(key)
+      ) {
+        return yield* invalid(
+          "getIssue",
+          "GitHub did not return complete issue labels, assignees or linked pull requests.",
+        );
+      }
+      seen.add(key);
+      const page = yield* client
+        .IssueCollections({
+          ...target,
+          labelsCursor,
+          assigneesCursor,
+          closingPullRequestsCursor,
+          withLabels: labelsCursor !== null,
+          withAssignees: assigneesCursor !== null,
+          withClosingPullRequests: closingPullRequestsCursor !== null,
+        })
+        .pipe(graphql(host, "getIssue"));
+      const next = page.repository?.issue;
+      if (next == null) return yield* notFound("getIssue");
+      if (labelsCursor !== null) {
+        if (next.labels == null) {
+          return yield* invalid("getIssue", "GitHub did not return complete issue labels.");
+        }
+        labels = next.labels;
+        moreLabels.push(
+          ...(next.labels.nodes ?? []).flatMap((node) =>
+            node === null ? [] : [{ name: node.name, color: node.color }],
+          ),
+        );
+      }
+      if (assigneesCursor !== null) {
+        if (next.assignees === undefined) {
+          return yield* invalid("getIssue", "GitHub did not return complete issue assignees.");
+        }
+        assignees = next.assignees;
+        moreAssignees.push(
+          ...(next.assignees.nodes ?? []).flatMap((node) =>
+            node === null
+              ? []
+              : [{ login: node.login, name: node.name, avatarUrl: node.avatarUrl }],
+          ),
+        );
+      }
+      if (closingPullRequestsCursor !== null) {
+        if (next.closedByPullRequestsReferences == null) {
+          return yield* invalid("getIssue", "GitHub did not return complete linked pull requests.");
+        }
+        closing = next.closedByPullRequestsReferences;
+        allClosing.push(...(closing.nodes ?? []));
+      }
+    }
+    return { moreLabels, moreAssignees, allClosing };
+  });
 
   return {
     kind: KIND,
@@ -281,90 +380,11 @@ export const make = Effect.gen(function* () {
       const repository = result.repository;
       const raw = repository?.issue;
       if (repository == null || raw == null) return yield* notFound("getIssue");
-      // Editing replaces labels and assignees, and a closing reference can sit past the first
-      // page. Finish their pages before handing the issue to a client.
-      let labels = raw.labels;
-      let assignees = raw.assignees;
-      let closing = raw.closedByPullRequestsReferences;
-      const seen = new Set<string>();
-      const moreLabels: IssueLabel[] = [];
-      const moreAssignees: IssueActor[] = [];
-      const allClosing = [...(closing?.nodes ?? [])];
-      while (
-        labels?.pageInfo.hasNextPage === true ||
-        assignees.pageInfo.hasNextPage ||
-        closing?.pageInfo.hasNextPage === true
-      ) {
-        const labelsCursor = labels?.pageInfo.hasNextPage ? labels.pageInfo.endCursor : null;
-        const assigneesCursor = assignees.pageInfo.hasNextPage
-          ? assignees.pageInfo.endCursor
-          : null;
-        const closingPullRequestsCursor = closing?.pageInfo.hasNextPage
-          ? closing.pageInfo.endCursor
-          : null;
-        const key = `${labelsCursor ?? ""} ${assigneesCursor ?? ""} ${closingPullRequestsCursor ?? ""}`;
-        if (
-          (labels?.pageInfo.hasNextPage && labelsCursor === null) ||
-          (assignees.pageInfo.hasNextPage && assigneesCursor === null) ||
-          (closing?.pageInfo.hasNextPage && closingPullRequestsCursor === null) ||
-          seen.has(key)
-        ) {
-          return yield* invalid(
-            "getIssue",
-            "GitHub did not return complete issue labels, assignees or linked pull requests.",
-          );
-        }
-        seen.add(key);
-        const page = yield* client
-          .IssueCollections({
-            owner,
-            name,
-            number,
-            labelsCursor,
-            assigneesCursor,
-            closingPullRequestsCursor,
-            withLabels: labelsCursor !== null,
-            withAssignees: assigneesCursor !== null,
-            withClosingPullRequests: closingPullRequestsCursor !== null,
-          })
-          .pipe(graphql(input.host, "getIssue"));
-        const next = page.repository?.issue;
-        if (next == null) return yield* notFound("getIssue");
-        if (labelsCursor !== null) {
-          if (next.labels == null) {
-            return yield* invalid("getIssue", "GitHub did not return complete issue labels.");
-          }
-          labels = next.labels;
-          moreLabels.push(
-            ...(next.labels.nodes ?? []).flatMap((node) =>
-              node === null ? [] : [{ name: node.name, color: node.color }],
-            ),
-          );
-        }
-        if (assigneesCursor !== null) {
-          if (next.assignees === undefined) {
-            return yield* invalid("getIssue", "GitHub did not return complete issue assignees.");
-          }
-          assignees = next.assignees;
-          moreAssignees.push(
-            ...(next.assignees.nodes ?? []).flatMap((node) =>
-              node === null
-                ? []
-                : [{ login: node.login, name: node.name, avatarUrl: node.avatarUrl }],
-            ),
-          );
-        }
-        if (closingPullRequestsCursor !== null) {
-          if (next.closedByPullRequestsReferences == null) {
-            return yield* invalid(
-              "getIssue",
-              "GitHub did not return complete linked pull requests.",
-            );
-          }
-          closing = next.closedByPullRequestsReferences;
-          allClosing.push(...(closing.nodes ?? []));
-        }
-      }
+      const { moreLabels, moreAssignees, allClosing } = yield* remainingCollections(
+        input.host,
+        { owner, name, number },
+        raw,
+      );
       const detail = toIssueDetail(
         {
           ...result,
@@ -386,6 +406,31 @@ export const make = Effect.gen(function* () {
         ...detail,
         labels: [...detail.labels, ...moreLabels],
         assignees: [...detail.assignees, ...moreAssignees],
+      };
+    }),
+
+    readIssue: Effect.fn("GitHubIssueTracker.readIssue")(function* (input) {
+      const { owner, name, number } = yield* issue(input, "getIssue");
+      const target = { owner, name, number };
+      const legacy = client.IssueRead(target).pipe(graphql(input.host, "getIssue"));
+      const { repository } = yield* asksStatuses(input.host)
+        ? client.IssueReadWithStatus(target).pipe(
+            graphql(input.host, "getIssue"),
+            Effect.catchIf(statusesRefused, () => legacy),
+          )
+        : legacy;
+      const raw = repository?.issue;
+      if (repository == null || raw == null) return yield* notFound("getIssue");
+      const { moreLabels, moreAssignees, allClosing } = yield* remainingCollections(
+        input.host,
+        target,
+        raw,
+      );
+      const read = toIssueReadout(repository, raw, allClosing);
+      return {
+        ...read,
+        labels: [...read.labels, ...moreLabels],
+        assignees: [...read.assignees, ...moreAssignees],
       };
     }),
 
@@ -497,12 +542,9 @@ export const make = Effect.gen(function* () {
     }),
 
     setState: Effect.fn("GitHubIssueTracker.setState")(function* (input) {
-      const { path, id, state, stateReason, owner, name, number } = yield* verifiedIssue(
+      const { path, id, state, stateReason, statuses } = yield* verifiedIssueWithStatuses(
         input,
         "setState",
-      );
-      const statuses = planningStatusesOf(
-        (yield* issueStatuses(input, owner, name, number, "setState"))?.planningStatuses,
       );
       const status = statuses.find((candidate) => candidate.name === input.state);
       // Closing as a duplicate through a status needs the original issue, which nothing here

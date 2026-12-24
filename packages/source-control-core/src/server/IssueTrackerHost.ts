@@ -40,6 +40,7 @@ export function asIssueTrackerAccount(
     Effect.provideService(effect, IssueTrackerAccount, accountId);
   const {
     getIssueSummaries,
+    readIssue,
     getIssueLink,
     create,
     comment,
@@ -59,6 +60,7 @@ export function asIssueTrackerAccount(
     getIssueSummaries: getIssueSummaries && ((input) => as(getIssueSummaries(input))),
     getIssue: (input) => as(api.getIssue(input)),
     getComments: (input) => as(api.getComments(input)),
+    readIssue: readIssue && ((input) => as(readIssue(input))),
     getIssueLink: getIssueLink && ((input) => as(getIssueLink(input))),
     create: create && ((input) => as(create(input))),
     comment: comment && ((input) => as(comment(input))),

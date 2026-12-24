@@ -99,6 +99,12 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
 }
 
+/** An issue as an agent reads it: the detail without what only the issue page shows. */
+export type TrackerIssueReadout = Omit<
+  TrackerIssueDetail,
+  "viewer" | "viewerPermissions" | "reactions" | "commentAudiences" | "events"
+>;
+
 /**
  * Whose issues a listing keeps. Only a narrowed listing names the signed-in account it compares
  * against, so an `all` listing never has to read it.
@@ -143,6 +149,11 @@ export interface IssueTrackerApi {
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
+
+  /** `getIssue` for an agent, on a tracker that answers it faster than the whole detail. */
+  readonly readIssue?: (
+    input: IssueTarget,
+  ) => Effect.Effect<TrackerIssueReadout, IssueTrackerError>;
 
   /** Confirms an issue exists and names it for a thread link. */
   readonly getIssueLink?: (

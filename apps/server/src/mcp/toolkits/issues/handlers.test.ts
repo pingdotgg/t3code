@@ -130,7 +130,7 @@ const detail: IssueDetail = {
 };
 
 const defaultIssueOverrides: Partial<IssueService.IssueService["Service"]> = {
-  detail: () => Effect.succeed(detail),
+  read: () => Effect.succeed(detail),
   linkMetadata: () => Effect.succeed(detail),
   projectScope: (projectId) =>
     Effect.succeed({
@@ -521,7 +521,7 @@ describe("issue toolkit handlers", () => {
         const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
         const harness = yield* makeHarness({
           issueOverrides: {
-            detail: () => Effect.succeed(lent),
+            read: () => Effect.succeed(lent),
             linkMetadata: () => Effect.succeed(lent),
             resolveUrl: (url) =>
               Effect.succeed({

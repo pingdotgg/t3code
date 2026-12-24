@@ -193,7 +193,7 @@ export const Actor = Schema.Struct({
 export interface Actor extends Schema.Struct.Type<typeof Actor.fields> {}
 
 /** Represents a comment on an Issue. */
-export const NodesIssueComment = Schema.Struct({
+export const IssueDetailFieldsCommentsNodesIssueComment = Schema.Struct({
   /** The Node ID of the IssueComment object */
   id: Shared.ID,
   /** The actor who authored the comment. */
@@ -207,7 +207,7 @@ export const NodesIssueComment = Schema.Struct({
   /** A list of reactions grouped by content left on the subject. */
   reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
 })
-export interface NodesIssueComment extends Schema.Struct.Type<typeof NodesIssueComment.fields> {}
+export interface IssueDetailFieldsCommentsNodesIssueComment extends Schema.Struct.Type<typeof IssueDetailFieldsCommentsNodesIssueComment.fields> {}
 
 /** The connection type for IssueComment. */
 export const IssueDetailFieldsCommentsIssueCommentConnection = Schema.Struct({
@@ -216,7 +216,7 @@ export const IssueDetailFieldsCommentsIssueCommentConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: CommentsPageInfoPageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesIssueComment)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(IssueDetailFieldsCommentsNodesIssueComment)))
 })
 export interface IssueDetailFieldsCommentsIssueCommentConnection extends Schema.Struct.Type<typeof IssueDetailFieldsCommentsIssueCommentConnection.fields> {}
 
@@ -409,13 +409,13 @@ export const SourceIssue = Schema.Struct({
 export interface SourceIssue extends Schema.Struct.Type<typeof SourceIssue.fields> {}
 
 /** Any referencable object */
-export const ReferencedSubjectOther = Schema.Struct({
+export const IssueDetailFieldsTimelineItemsNodesSourceReferencedSubjectOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.ReferencedSubject>()(["PullRequest", "Issue"])
 })
-export interface ReferencedSubjectOther extends Schema.Struct.Type<typeof ReferencedSubjectOther.fields> {}
+export interface IssueDetailFieldsTimelineItemsNodesSourceReferencedSubjectOther extends Schema.Struct.Type<typeof IssueDetailFieldsTimelineItemsNodesSourceReferencedSubjectOther.fields> {}
 
 /** Represents a mention made by one issue or pull request to another. */
-export const CrossReferencedEvent = Schema.Struct({
+export const IssueDetailFieldsTimelineItemsNodesCrossReferencedEvent = Schema.Struct({
   __typename: Schema.Literal("CrossReferencedEvent"),
   /** The Node ID of the CrossReferencedEvent object */
   id: Shared.ID,
@@ -427,19 +427,19 @@ export const CrossReferencedEvent = Schema.Struct({
   source: Schema.Union([
     SourcePullRequest,
     SourceIssue,
-    ReferencedSubjectOther
+    IssueDetailFieldsTimelineItemsNodesSourceReferencedSubjectOther
   ])
 })
-export interface CrossReferencedEvent extends Schema.Struct.Type<typeof CrossReferencedEvent.fields> {}
+export interface IssueDetailFieldsTimelineItemsNodesCrossReferencedEvent extends Schema.Struct.Type<typeof IssueDetailFieldsTimelineItemsNodesCrossReferencedEvent.fields> {}
 
 /** An item in an issue timeline */
-export const IssueTimelineItemsOther = Schema.Struct({
+export const IssueDetailFieldsTimelineItemsNodesIssueTimelineItemsOther = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.IssueTimelineItems>()(["ClosedEvent", "ReopenedEvent", "LabeledEvent", "UnlabeledEvent", "AssignedEvent", "UnassignedEvent", "RenamedTitleEvent", "CrossReferencedEvent"])
 })
-export interface IssueTimelineItemsOther extends Schema.Struct.Type<typeof IssueTimelineItemsOther.fields> {}
+export interface IssueDetailFieldsTimelineItemsNodesIssueTimelineItemsOther extends Schema.Struct.Type<typeof IssueDetailFieldsTimelineItemsNodesIssueTimelineItemsOther.fields> {}
 
 /** The connection type for IssueTimelineItems. */
-export const IssueTimelineItemsConnection = Schema.Struct({
+export const IssueDetailFieldsTimelineItemsIssueTimelineItemsConnection = Schema.Struct({
   /** A list of nodes. */
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
     ClosedEvent,
@@ -449,11 +449,11 @@ export const IssueTimelineItemsConnection = Schema.Struct({
     AssignedEvent,
     UnassignedEvent,
     RenamedTitleEvent,
-    CrossReferencedEvent,
-    IssueTimelineItemsOther
+    IssueDetailFieldsTimelineItemsNodesCrossReferencedEvent,
+    IssueDetailFieldsTimelineItemsNodesIssueTimelineItemsOther
   ]))))
 })
-export interface IssueTimelineItemsConnection extends Schema.Struct.Type<typeof IssueTimelineItemsConnection.fields> {}
+export interface IssueDetailFieldsTimelineItemsIssueTimelineItemsConnection extends Schema.Struct.Type<typeof IssueDetailFieldsTimelineItemsIssueTimelineItemsConnection.fields> {}
 
 /**
  * `fragment IssueDetailFields on Issue`
@@ -481,9 +481,90 @@ export const IssueDetailFields = Schema.Struct({
   /** List of open pull requests referenced from this issue */
   closedByPullRequestsReferences: Schema.NullOr(PullRequestConnection),
   /** A list of events, comments, commits, etc. associated with the issue. */
-  timelineItems: IssueTimelineItemsConnection
+  timelineItems: IssueDetailFieldsTimelineItemsIssueTimelineItemsConnection
 })
 export interface IssueDetailFields extends Schema.Struct.Type<typeof IssueDetailFields.fields> {}
+
+/** Represents a comment on an Issue. */
+export const IssueReadFieldsCommentsNodesIssueComment = Schema.Struct({
+  /** The Node ID of the IssueComment object */
+  id: Shared.ID,
+  /** The actor who authored the comment. */
+  author: Schema.NullOr(Actor),
+  /** The body as Markdown. */
+  body: Schema.String,
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** The HTTP URL for this issue comment */
+  url: Shared.URI
+})
+export interface IssueReadFieldsCommentsNodesIssueComment extends Schema.Struct.Type<typeof IssueReadFieldsCommentsNodesIssueComment.fields> {}
+
+/** The connection type for IssueComment. */
+export const IssueReadFieldsCommentsIssueCommentConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int,
+  /** Information to aid in pagination. */
+  pageInfo: CommentsPageInfoPageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(IssueReadFieldsCommentsNodesIssueComment)))
+})
+export interface IssueReadFieldsCommentsIssueCommentConnection extends Schema.Struct.Type<typeof IssueReadFieldsCommentsIssueCommentConnection.fields> {}
+
+/** Any referencable object */
+export const IssueReadFieldsTimelineItemsNodesSourceReferencedSubjectOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.ReferencedSubject>()(["PullRequest"])
+})
+export interface IssueReadFieldsTimelineItemsNodesSourceReferencedSubjectOther extends Schema.Struct.Type<typeof IssueReadFieldsTimelineItemsNodesSourceReferencedSubjectOther.fields> {}
+
+/** Represents a mention made by one issue or pull request to another. */
+export const IssueReadFieldsTimelineItemsNodesCrossReferencedEvent = Schema.Struct({
+  __typename: Schema.Literal("CrossReferencedEvent"),
+  /** Issue or pull request that made the reference. */
+  source: Schema.Union([
+    SourcePullRequest,
+    IssueReadFieldsTimelineItemsNodesSourceReferencedSubjectOther
+  ])
+})
+export interface IssueReadFieldsTimelineItemsNodesCrossReferencedEvent extends Schema.Struct.Type<typeof IssueReadFieldsTimelineItemsNodesCrossReferencedEvent.fields> {}
+
+/** An item in an issue timeline */
+export const IssueReadFieldsTimelineItemsNodesIssueTimelineItemsOther = Schema.Struct({
+  __typename: GraphQL.otherTypename<Shared.Typename.IssueTimelineItems>()(["CrossReferencedEvent"])
+})
+export interface IssueReadFieldsTimelineItemsNodesIssueTimelineItemsOther extends Schema.Struct.Type<typeof IssueReadFieldsTimelineItemsNodesIssueTimelineItemsOther.fields> {}
+
+/** The connection type for IssueTimelineItems. */
+export const IssueReadFieldsTimelineItemsIssueTimelineItemsConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    IssueReadFieldsTimelineItemsNodesCrossReferencedEvent,
+    IssueReadFieldsTimelineItemsNodesIssueTimelineItemsOther
+  ]))))
+})
+export interface IssueReadFieldsTimelineItemsIssueTimelineItemsConnection extends Schema.Struct.Type<typeof IssueReadFieldsTimelineItemsIssueTimelineItemsConnection.fields> {}
+
+/**
+ * `fragment IssueReadFields on Issue`
+ *
+ * An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project.
+ */
+export const IssueReadFields = Schema.Struct({
+  ...IssueRow.fields,
+  /** A list of Users assigned to this object. */
+  assignees: IssueDetailFieldsAssigneesUserConnection,
+  /** A list of labels associated with the object. */
+  labels: Schema.NullOr(IssueDetailFieldsLabelsLabelConnection),
+  /** Identifies the body of the issue. */
+  body: Schema.String,
+  /** A list of comments associated with the Issue. */
+  comments: IssueReadFieldsCommentsIssueCommentConnection,
+  /** List of open pull requests referenced from this issue */
+  closedByPullRequestsReferences: Schema.NullOr(PullRequestConnection),
+  /** A list of events, comments, commits, etc. associated with the issue. */
+  timelineItems: IssueReadFieldsTimelineItemsIssueTimelineItemsConnection
+})
+export interface IssueReadFields extends Schema.Struct.Type<typeof IssueReadFields.fields> {}
 
 /**
  * The category of a planning status, which decides whether the issue is open or
@@ -604,6 +685,44 @@ export declare namespace IssueSearch {
   export type Result = typeof IssueSearch.result.Type
 }
 
+/** A repository contains the content for a project. */
+export const IssueReadRepositoryRepository = Schema.Struct({
+  /** Returns a single issue from the current repository by number. */
+  issue: Schema.NullOr(IssueReadFields)
+})
+export interface IssueReadRepositoryRepository extends Schema.Struct.Type<typeof IssueReadRepositoryRepository.fields> {}
+
+/** `query IssueRead` */
+export const IssueRead = GraphQL.query("IssueRead", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){...IssueReadFields}}"] }
+    ],
+    fragments: [
+      { name: "IssueReadFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CROSS_REFERENCED_EVENT]){nodes{__typename...on CrossReferencedEvent{source{__typename...on PullRequest{number title url state isDraft repository{nameWithOwner}}}}}}}"] },
+      { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(IssueReadRepositoryRepository)
+  })
+})
+export declare namespace IssueRead {
+  export type Variables = typeof IssueRead.variables.Type
+  export type Result = typeof IssueRead.result.Type
+}
+
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const ViewerUser = Schema.Struct({
   /** The username used to login. */
@@ -661,7 +780,7 @@ export const IssueCommentsIssueCommentConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: CommentsPageInfoPageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesIssueComment)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(IssueDetailFieldsCommentsNodesIssueComment)))
 })
 export interface IssueCommentsIssueCommentConnection extends Schema.Struct.Type<typeof IssueCommentsIssueCommentConnection.fields> {}
 
@@ -1276,12 +1395,8 @@ export declare namespace IssueDetailWithStatus {
 }
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
-export const IssueStatusesRepositoryIssueIssue = Schema.Struct({
-  /**
-   * Whether the viewer can set this issue's status. Issue statuses are in preview
-   * and only available to accounts enrolled in the preview.
-   */
-  viewerCanSetStatus: Schema.Boolean,
+export const IssueReadWithStatusRepositoryIssueIssue = Schema.Struct({
+  ...IssueReadFields.fields,
   /**
    * The status of this issue, or null when it has none or issue statuses aren't
    * available in the repository. Issue statuses are in preview and only available
@@ -1289,7 +1404,53 @@ export const IssueStatusesRepositoryIssueIssue = Schema.Struct({
    */
   status: Schema.NullOr(PlanningStatusFields)
 })
-export interface IssueStatusesRepositoryIssueIssue extends Schema.Struct.Type<typeof IssueStatusesRepositoryIssueIssue.fields> {}
+export interface IssueReadWithStatusRepositoryIssueIssue extends Schema.Struct.Type<typeof IssueReadWithStatusRepositoryIssueIssue.fields> {}
+
+/** A repository contains the content for a project. */
+export const IssueReadWithStatusRepositoryRepository = Schema.Struct({
+  /**
+   * The planning statuses issues in this repository can be in, or null when issue
+   * statuses aren't available for this repository or viewer. Planning statuses are
+   * returned in display order. Issue statuses are in preview and only available to
+   * accounts enrolled in the preview.
+   */
+  planningStatuses: Schema.NullOr(PlanningStatusConnection),
+  /** Returns a single issue from the current repository by number. */
+  issue: Schema.NullOr(IssueReadWithStatusRepositoryIssueIssue)
+})
+export interface IssueReadWithStatusRepositoryRepository extends Schema.Struct.Type<typeof IssueReadWithStatusRepositoryRepository.fields> {}
+
+/** `query IssueReadWithStatus` */
+export const IssueReadWithStatus = GraphQL.query("IssueReadWithStatus", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){planningStatuses(first:50){nodes{...PlanningStatusFields}}issue(number:$", "number", "){...IssueReadFields status{...PlanningStatusFields}}}"] }
+    ],
+    fragments: [
+      { name: "PlanningStatusFields", body: ["on PlanningStatus{id name category{key state stateReason}}"] },
+      { name: "IssueReadFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CROSS_REFERENCED_EVENT]){nodes{__typename...on CrossReferencedEvent{source{__typename...on PullRequest{number title url state isDraft repository{nameWithOwner}}}}}}}"] },
+      { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(IssueReadWithStatusRepositoryRepository)
+  })
+})
+export declare namespace IssueReadWithStatus {
+  export type Variables = typeof IssueReadWithStatus.variables.Type
+  export type Result = typeof IssueReadWithStatus.result.Type
+}
 
 /** A repository contains the content for a project. */
 export const IssueStatusesRepositoryRepository = Schema.Struct({
@@ -1301,7 +1462,7 @@ export const IssueStatusesRepositoryRepository = Schema.Struct({
    */
   planningStatuses: Schema.NullOr(PlanningStatusConnection),
   /** Returns a single issue from the current repository by number. */
-  issue: Schema.NullOr(IssueStatusesRepositoryIssueIssue)
+  issue: Schema.NullOr(IssueNodeIdRepositoryIssueIssue)
 })
 export interface IssueStatusesRepositoryRepository extends Schema.Struct.Type<typeof IssueStatusesRepositoryRepository.fields> {}
 
@@ -1314,7 +1475,7 @@ export const IssueStatuses = GraphQL.query("IssueStatuses", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){planningStatuses(first:50){nodes{...PlanningStatusFields}}issue(number:$", "number", "){viewerCanSetStatus status{...PlanningStatusFields}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){planningStatuses(first:50){nodes{...PlanningStatusFields}}issue(number:$", "number", "){id state stateReason}}"] }
     ],
     fragments: [
       { name: "PlanningStatusFields", body: ["on PlanningStatus{id name category{key state stateReason}}"] }
@@ -1372,4 +1533,4 @@ export declare namespace SetIssueStatus {
 }
 
 /** Every operation in issues.graphql. */
-export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueDetail, IssueComments, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections, IssueSearchWithStatus, IssueDetailWithStatus, IssueStatuses, SetIssueStatus)
+export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueRead, IssueDetail, IssueComments, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections, IssueSearchWithStatus, IssueDetailWithStatus, IssueReadWithStatus, IssueStatuses, SetIssueStatus)
