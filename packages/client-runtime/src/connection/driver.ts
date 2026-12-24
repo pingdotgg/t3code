@@ -132,8 +132,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
-  // The host answered in the usual time, or T3 Connect answered, so the link is not what keeps a
-  // route silent. A late answer from the host shows the opposite: other routes can follow.
+  // The host answered in the usual time, T3 Connect answered, or a route connected, so the link is
+  // not what keeps a route silent. A late answer shows the opposite: other routes can follow.
   let heardBack = false;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
@@ -161,6 +161,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       }
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
+    } else {
+      heardBack = true;
     }
     return result;
   });
@@ -209,26 +211,28 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           }),
         ),
       );
-    // T3 Connect can hang on a weak link, and so can a dead route. A direct route that answers
-    // meanwhile is used at once, and this one gets its turn again only if that route fails. Nothing
-    // interrupts a route that has answered: on a weak link the host's other routes answer soon too.
+    // T3 Connect can hang on a weak link, and so can a dead route. A direct route that answers late
+    // takes over, and this one gets its turn again only if that route fails. T3 Connect first gets
+    // the usual time, or a late answer would cut off a sign-in that is nearly done. Nothing
+    // interrupts a route that has answered: the host's other routes answer soon after it.
     const attemptUntilAnswer = Effect.fnUntraced(function* (
       route: ConnectionRoute,
       ownCheck?: Fiber.Fiber<RouteCheck>,
     ) {
-      const ownAnswer =
+      const takeover = (
         ownCheck === undefined
-          ? Effect.never
-          : Fiber.join(ownCheck).pipe(
-              Effect.filterOrElse(
-                (check) => check === "answered",
-                () => Effect.never,
+          ? Effect.sleep(ROUTE_CHECK_TIMEOUT_MS).pipe(Effect.andThen(lateRoute))
+          : Effect.raceFirst(
+              Fiber.join(ownCheck).pipe(
+                Effect.filterOrElse(
+                  (check) => check === "answered",
+                  () => Effect.never,
+                ),
+                Effect.andThen(Effect.fail("answered" as const)),
               ),
-              Effect.andThen(Effect.fail("answered" as const)),
-            );
-      const takeover = Effect.raceFirst(ownAnswer, lateRoute).pipe(
-        Effect.catch(() => Effect.never),
-      );
+              lateRoute,
+            )
+      ).pipe(Effect.catch(() => Effect.never));
       for (;;) {
         const first = yield* Effect.raceFirst(attemptInTier(route), takeover);
         if (!("route" in first)) return first;

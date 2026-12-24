@@ -15,7 +15,8 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   otherwise a LAN address the device has left delays every reconnect.
 - Moving on from a silent direct route must not stop listening to it. On a weak cellular link one
   answer takes several seconds, and a T3 Connect attempt can hang for longer than that, so an
-  attempt that only counts quick answers fails the same way every time. A late answer takes over.
+  attempt that only counts quick answers fails the same way every time. A late answer takes over,
+  but a T3 Connect attempt first gets the usual time, so that a healthy one finishes undisturbed.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
