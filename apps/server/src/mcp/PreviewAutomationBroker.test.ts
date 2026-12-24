@@ -736,6 +736,7 @@ const navigateNamed: TabAsk = ["navigate", "tab-named", "tab-named"];
 const navigateMissing: TabAsk = ["navigate", null];
 const statusMissing: TabAsk = ["status", null];
 const closeCurrent: TabAsk = ["close", "tab-current"];
+const statusNamed: TabAsk = ["status", "tab-named", "tab-named"];
 
 // Requests are sent in `asked` order and answered in `order`; a null answer means the tab is missing,
 // which a status reports as a success and everything else as an error.
@@ -744,6 +745,7 @@ it.effect.each<{
   asked: ReadonlyArray<TabAsk>;
   order: ReadonlyArray<number>;
   expected: string | undefined;
+  fresh?: boolean;
 }>([
   { name: "open, status", asked: [openNew, status], order: [0, 1], expected: "tab-new" },
   { name: "status, open", asked: [openNew, status], order: [1, 0], expected: "tab-new" },
@@ -801,7 +803,27 @@ it.effect.each<{
     order: [0],
     expected: "tab-current",
   },
-])("keeps the agent's newest tab pick when answers land as $name", ({ asked, order, expected }) =>
+  {
+    name: "missing tab, newer status of another tab",
+    asked: [navigateMissing, statusNamed],
+    order: [0, 1],
+    expected: "tab-named",
+  },
+  {
+    name: "status without any tab, older status",
+    asked: [status, statusMissing],
+    order: [1, 0],
+    expected: undefined,
+    fresh: true,
+  },
+  {
+    name: "first open, status without any tab",
+    asked: [openNew, statusMissing],
+    order: [0, 1],
+    expected: "tab-new",
+    fresh: true,
+  },
+])("keeps the agent's newest tab pick when answers land as $name", (row) =>
   Effect.gen(function* () {
     const broker = yield* makeBroker;
     const received = yield* Queue.unbounded<RoutedRequest>();
@@ -842,11 +864,11 @@ it.effect.each<{
         .pipe(Effect.andThen(Fiber.join(fiber)));
       return { request, answer };
     });
-    yield* (yield* ask(openReused)).answer;
-    const pending = yield* Effect.forEach(asked, ask);
+    if (!row.fresh) yield* (yield* ask(openReused)).answer;
+    const pending = yield* Effect.forEach(row.asked, ask);
 
-    for (const index of order) yield* pending[index]!.answer;
+    for (const index of row.order) yield* pending[index]!.answer;
 
-    expect((yield* ask(status)).request.tabId).toBe(expected);
+    expect((yield* ask(status)).request.tabId).toBe(row.expected);
   }),
 );
