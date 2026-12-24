@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -113,7 +113,7 @@ export const definition = defineSourceControl({
   githubEmoji: true,
   referenceFormat: REFERENCE_FORMAT,
   reviewSummaryRequired: () => false,
-  // Approvals arrive as system notes, which activity leaves out.
+  // Activity can lack the viewer’s approval note, so the header cannot infer whether to offer approval.
   omitsReviewVerdicts: true,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),

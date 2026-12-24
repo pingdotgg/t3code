@@ -1,11 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ProviderInstanceId,
-  ProviderSessionId,
-  type RunId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { ProviderSessionId, type RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";

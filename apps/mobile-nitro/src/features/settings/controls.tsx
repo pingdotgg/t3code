@@ -1,14 +1,19 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
+import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
+import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSlow } from "../../lib/useSlow.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
+import { alert } from "../../ui/uikit.ts";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -63,9 +68,14 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 }
 
 function RowBody(props: {
+  readonly icon?: string;
+  /** Spins in the icon's place, which keeps its size. */
+  readonly busy?: boolean;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
+  /** Cuts the description off after one line. */
+  readonly oneLine?: boolean;
   readonly trailing?: ReactNode;
 }) {
   const theme = useTheme();
@@ -82,6 +92,15 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : props.busy === true ? (
+        <ActivityIndicator layout={{ width: 22, height: 22 }} />
+      ) : (
+        <Icon
+          name={props.icon}
+          size={22}
+          color={props.disabled === true ? theme.tertiary : theme.iconMuted}
+        />
+      )}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
@@ -91,7 +110,7 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={props.oneLine === true ? 1 : 0}>
             {props.description}
           </Text>
         )}
@@ -103,18 +122,22 @@ function RowBody(props: {
 
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      disabled={props.disabled === true || props.dimmed === true}
       trailing={
         props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
@@ -134,6 +157,7 @@ export function SwitchGlyph(props: {
   readonly classic?: boolean;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const classic = props.classic === true || Platform.OS !== "ios";
   const width = classic ? 51 : 63;
   const height = classic ? 31 : 28;
@@ -166,6 +190,18 @@ export function SwitchGlyph(props: {
         layout={{ width: thumbWidth, height: thumbHeight }}
         style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
       />
+      {/* A Nitro View takes no accessibility value, so clear text over the switch says it. */}
+      <Text
+        fontSize={12}
+        numberOfLines={1}
+        iosRenderer="label"
+        color="#00000000"
+        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      >
+        {props.on
+          ? m(msg({ context: "state on one environment" })`On`)
+          : m(msg({ context: "state on one environment" })`Off`)}
+      </Text>
     </View>
   );
 }
@@ -204,6 +240,68 @@ export function ToggleRow(props: {
     />
   );
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+}
+
+/** One switch for every environment in scope. Off while they differ, with a line that says where. */
+export function ScopedToggleRow(props: {
+  readonly icon?: string;
+  readonly title: string;
+  /**
+   * What the setting is for, in one line; the state's own note replaces it. Longer text belongs in
+   * the section's footer.
+   */
+  readonly description?: string;
+  readonly state: ScopedSwitch<MatrixEnvironment>;
+  /**
+   * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
+   * a spinner when this takes long.
+   */
+  readonly saving: boolean;
+  readonly onChange: (on: boolean) => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { title, state, saving } = props;
+  const { details } = state;
+  const description = state.note ?? props.description;
+  const slow = useSlow(saving);
+  const body = (
+    <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
+      busy={slow}
+      title={title}
+      {...(description === undefined ? {} : { description })}
+      oneLine
+      trailing={
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {details === null ? null : (
+            <Pressable
+              onPress={() => alert(title, details)}
+              accessibilityTitle={m(msg`Details for ${{ setting: title }}`)}
+              // The margins keep the 44 pt target from making the row taller.
+              layout={{
+                width: 32,
+                height: 44,
+                marginTop: -10,
+                marginBottom: -10,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="info.circle" size={20} color={theme.iconMuted} />
+            </Pressable>
+          )}
+          <SwitchGlyph on={state.value} disabled={state.disabled} />
+        </View>
+      }
+    />
+  );
+  // Always a Pressable: swapping it out would redraw the row.
+  return (
+    <Pressable disabled={state.disabled || saving} onPress={() => props.onChange(!state.value)}>
+      {body}
+    </Pressable>
+  );
 }
 
 /**
@@ -281,6 +379,10 @@ export function ActionRow(props: {
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
+  /** That the row's last action failed, in one line. */
+  readonly problem?: string | undefined;
+  /** Spins while busy, for what can take minutes. */
+  readonly spinner?: boolean;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly onPress: () => void;
@@ -288,6 +390,16 @@ export function ActionRow(props: {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
+  const title = (
+    <Text
+      fontSize={17}
+      color={inert ? theme.tertiary : (danger ?? theme.foreground)}
+      numberOfLines={0}
+      {...(props.problem === undefined ? { layout: { flex: 1 } } : {})}
+    >
+      {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
+    </Text>
+  );
   const content = (
     <View
       layout={{
@@ -300,14 +412,17 @@ export function ActionRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
-      <Text
-        fontSize={17}
-        color={inert ? theme.tertiary : (danger ?? theme.foreground)}
-        numberOfLines={0}
-        layout={{ flex: 1 }}
-      >
-        {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
-      </Text>
+      {props.problem === undefined ? (
+        title
+      ) : (
+        <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+          {title}
+          <Text fontSize={14} color={theme.danger} numberOfLines={1} ellipsizeMode="tail">
+            {props.problem}
+          </Text>
+        </View>
+      )}
+      {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
@@ -323,17 +438,27 @@ export function FieldRow(props: {
   readonly defaultValue: string;
   readonly multiline?: boolean;
   readonly disabled?: boolean;
-  /** For names, paths and addresses: undoes the keyboard's smart punctuation. */
+  /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
   /** Masks the text, with an eye to show it. */
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** Puts the cursor here as the row appears. */
+  readonly autoFocus?: boolean;
+  /** Adds a remove button at the end of a row without a label, for one of a list of values. */
+  readonly onRemove?: () => void;
+  /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
+  readonly takesEdit?: (previous: string, next: string) => boolean;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const focus = useRef<(() => void) | null>(null);
+  const autoFocus = props.autoFocus === true;
+  useLayoutEffect(() => {
+    if (autoFocus) focus.current?.();
+  }, [autoFocus]);
   const { label } = props;
   const multiline = props.multiline === true;
   const disabled = props.disabled === true;
@@ -358,11 +483,14 @@ export function FieldRow(props: {
         defaultValue={props.defaultValue}
         placeholder={placeholder}
         multiline={multiline}
+        verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
         {...(disabled || props.verbatim === true
           ? {
               onBeforeTextChange: (edit) =>
-                disabled ? edit.text : plainTypedText(edit.text, edit.proposedText),
+                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
+                  ? edit.text
+                  : plainTypedText(edit.text, edit.proposedText),
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
@@ -371,8 +499,26 @@ export function FieldRow(props: {
     );
   if (label === undefined) {
     return (
-      <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
-        {input}
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 18,
+          paddingRight: 18,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <View layout={{ flex: 1 }}>{input}</View>
+        {props.onRemove === undefined ? null : (
+          <Pressable
+            disabled={disabled}
+            onPress={props.onRemove}
+            layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "flex-end" }}
+          >
+            <Icon name="xmark" size={15} color={theme.muted} />
+          </Pressable>
+        )}
       </View>
     );
   }
@@ -442,6 +588,65 @@ function SecretInput(props: {
   );
 }
 
+/** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
+export function StatusRow(props: {
+  readonly title: string;
+  readonly tone?: "danger";
+  readonly value?: string | undefined;
+  readonly line?: string | undefined;
+  readonly lineTone?: "danger";
+  readonly onPress?: () => void;
+}) {
+  const theme = useTheme();
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={17}
+          color={props.tone === "danger" ? theme.danger : theme.foreground}
+          numberOfLines={1}
+        >
+          {props.title}
+        </Text>
+        {props.line === undefined ? null : (
+          <Text
+            fontSize={14}
+            color={props.lineTone === "danger" ? theme.danger : theme.muted}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {props.line}
+          </Text>
+        )}
+      </View>
+      {props.value === undefined ? null : (
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+          {props.value}
+        </Text>
+      )}
+      {props.onPress === undefined ? null : (
+        <Icon name="chevron.right" size={14} color={theme.tertiary} />
+      )}
+    </View>
+  );
+  return props.onPress === undefined ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
+}
+
 /** Plain multi-line text inside a grouped card, for status and details. */
 export function TextBlock(props: {
   readonly title?: string;
@@ -470,5 +675,56 @@ export function TextBlock(props: {
         </Text>
       )}
     </View>
+  );
+}
+
+/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
+export function ValueRow(props: {
+  readonly label: string;
+  readonly value: string;
+  readonly chevron: "down" | "right";
+  readonly onPress?: () => void;
+  readonly menu?: ReactNode;
+  readonly disabled?: boolean;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Text fontSize={17} color={theme.foreground}>
+        {props.label}
+      </Text>
+      <Text
+        fontSize={15}
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        textAlign="end"
+        layout={{ flex: 1 }}
+      >
+        {props.value}
+      </Text>
+      <Icon
+        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
+        size={14}
+        color={theme.tertiary}
+      />
+      {disabled ? null : props.menu}
+    </View>
+  );
+  return props.onPress === undefined || disabled ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
