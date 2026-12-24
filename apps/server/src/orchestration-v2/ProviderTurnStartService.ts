@@ -1106,6 +1106,12 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
+      const currentNativeId = providerThread?.nativeThreadRef?.nativeId;
+      // A prompt stopped after its offer can leave the mark on a session that was since replaced.
+      const missedByNativeSession = (handoff: OrchestrationV2ContextHandoff) =>
+        handoff.delivery === undefined ||
+        (handoff.delivery.status === "pending" &&
+          handoff.delivery.nativeThreadId !== currentNativeId);
       let heldHandoff: OrchestrationV2ContextHandoff | undefined;
       let firstHandoff =
         switchHandoff !== undefined &&
@@ -1119,7 +1125,7 @@ export const layer: Layer.Layer<
         for (let i = projection.contextHandoffs.length - 1; i >= 0; i--) {
           const handoff = projection.contextHandoffs[i]!;
           if (
-            handoff.delivery !== undefined ||
+            !missedByNativeSession(handoff) ||
             handoff.status !== "ready" ||
             handoff.history === undefined ||
             handoff.strategy !== "full_thread_summary" ||
@@ -1133,6 +1139,20 @@ export const layer: Layer.Layer<
           if (
             target?.status !== "rolled_back" &&
             !(target?.status === "completed" && slashCommandMessageIds.has(target.userMessageId))
+          )
+            continue;
+          // Stopped before the replacement session was saved, the thread still points at the one
+          // that ran the summarized turns. It needs no summary, or a new one if it is lost again.
+          if (
+            projection.attempts.some(
+              (attempt) =>
+                attempt.nativeThreadId !== undefined &&
+                attempt.nativeThreadId === currentNativeId &&
+                deliveredAttemptIds.has(attempt.id) &&
+                projection.runs.some(
+                  (source) => source.id === attempt.runId && source.ordinal < target.ordinal,
+                ),
+            )
           )
             continue;
           // Queue IDs survive both promotion to steer and draining after the summary was taken.
@@ -1155,7 +1175,7 @@ export const layer: Layer.Layer<
       // Slash commands defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
       const deferredRewoundHandoff =
         firstHandoff !== undefined &&
-        firstHandoff.delivery === undefined &&
+        missedByNativeSession(firstHandoff) &&
         keptAcceptedAfterFirstHandoff.every((source) =>
           slashCommandMessageIds.has(source.userMessageId),
         )
@@ -2378,7 +2398,7 @@ export const layer: Layer.Layer<
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal >= boundary &&
             source.ordinal < before &&
-            source.status !== "rolled_back";
+            ContextHandoffService.isHandoffSourceRun(source);
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = from;
           for (const source of runs) {
@@ -2465,26 +2485,16 @@ export const layer: Layer.Layer<
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
-      // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
-      const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
-        if (rewoundHandoff !== undefined)
-          return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
-        const recovery = yield* recoveryHandoff;
-        if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
-        const { handoff, transferId, createdAt } = recovery;
-        const previousRun = (yield* handoffRuns).findLast(
-          (candidate) =>
-            candidate.providerThreadId === providerThread.id &&
-            candidate.ordinal < run.ordinal &&
-            candidate.status !== "rolled_back" &&
-            candidate.startedAt !== null,
-        );
+      const recoveryDivider = Effect.fnUntraced(function* (
+        handoff: OrchestrationV2ContextHandoff,
+        source: OrchestrationV2Run | undefined,
+      ) {
         // Stable per run so a retried start reuses the reserved run-start position.
         const handoffTurnItemId = idAllocator.derive.runSignalTurnItem({
           runId,
           signal: "resume-fallback-handoff",
         });
-        const handoffTurnItem: OrchestrationV2TurnItem = {
+        return {
           id: handoffTurnItemId,
           threadId: projection.thread.id,
           runId,
@@ -2503,20 +2513,36 @@ export const layer: Layer.Layer<
           }),
           status: "completed",
           title: "Recovered context",
-          startedAt: createdAt,
-          completedAt: createdAt,
-          updatedAt: createdAt,
+          startedAt: handoff.createdAt,
+          completedAt: handoff.createdAt,
+          updatedAt: handoff.createdAt,
           type: "handoff",
           contextHandoffId: handoff.id,
           fromProviderThreadIds: handoff.fromProviderThreadIds,
           toProviderThreadId: handoff.toProviderThreadId,
           fromProviderInstanceIds: [providerThread.providerInstanceId],
           toProviderInstanceId: run.providerInstanceId,
-          fromModelSelections: previousRun === undefined ? [] : [previousRun.modelSelection],
+          fromModelSelections: source === undefined ? [] : [source.modelSelection],
           toModel: run.modelSelection.model,
           strategy: handoff.strategy,
           summary: handoff.summaryText,
-        };
+        } satisfies OrchestrationV2TurnItem;
+      });
+      // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
+      const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
+        if (rewoundHandoff !== undefined)
+          return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
+        const recovery = yield* recoveryHandoff;
+        if (recovery === undefined) return { handoff: undefined, turnItem: undefined, events: [] };
+        const { handoff, transferId, createdAt } = recovery;
+        const previousRun = (yield* handoffRuns).findLast(
+          (candidate) =>
+            candidate.providerThreadId === providerThread.id &&
+            candidate.ordinal < run.ordinal &&
+            candidate.status !== "rolled_back" &&
+            candidate.startedAt !== null,
+        );
+        const handoffTurnItem = yield* recoveryDivider(handoff, previousRun);
         const events: Array<OrchestrationV2DomainEvent> = [
           {
             id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
@@ -3320,7 +3346,9 @@ export const layer: Layer.Layer<
             signal: isSwitch ? `context-handoff:${handoff.id}` : "resume-fallback-handoff",
           }),
         });
-        if (prior?.type === "handoff" && prior.contextHandoffId === handoff.id) {
+        const saved =
+          prior?.type === "handoff" && prior.contextHandoffId === handoff.id ? prior : undefined;
+        if (saved !== undefined || !isSwitch) {
           const prompt = projection.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === message.id,
           );
@@ -3334,9 +3362,11 @@ export const layer: Layer.Layer<
                   candidate.status !== "rolled_back" &&
                   candidate.startedAt !== null,
               );
+          // A start stopped before its session was saved never stored a divider.
+          const divider = saved ?? (yield* recoveryDivider(handoff, source));
           const items: OrchestrationV2TurnItem[] = [
             {
-              ...prior,
+              ...divider,
               ...(source && { fromModelSelections: [source.modelSelection] }),
               summary: handoff.summaryText,
               runId,
@@ -3346,7 +3376,7 @@ export const layer: Layer.Layer<
               toModel: run.modelSelection.model,
               ordinal: yield* turnItemPositions.allocate({
                 threadId,
-                turnItemId: prior.id,
+                turnItemId: divider.id,
                 runId,
                 runOrdinal: run.ordinal,
                 placement: "run_start",

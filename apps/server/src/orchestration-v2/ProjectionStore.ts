@@ -8703,7 +8703,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM json_each(${encodeIdList(itemIds)}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = wanted.value
           CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-          WHERE +item.thread_id = ${threadId} AND run.status IN ('rolled_back', 'queued', 'starting', 'cancelled')
+          WHERE +item.thread_id = ${threadId}
+            AND (run.ordinal > ${coveredThrough}
+              OR run.status IN ('rolled_back', 'queued', 'starting', 'cancelled'))
         `;
         return rows.some((row) => row.state === "rolled_back")
           ? "rolled_back"
