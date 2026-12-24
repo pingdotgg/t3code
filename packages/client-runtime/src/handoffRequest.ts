@@ -17,8 +17,19 @@ export type HandoffRequestDisplay =
   | { readonly kind: "pending-elsewhere"; readonly label: string }
   | { readonly kind: "answered"; readonly accepted: boolean; readonly label: string };
 
+function handoffFailureLabel(failure: string, resolve: M): string {
+  switch (failure.trim()) {
+    case "Kept here because a new message arrived before the turn ended.":
+      return resolve(msg("Kept here because a new message arrived before the turn ended."));
+    case "Cancelled before the turn ended.":
+      return resolve(msg("Cancelled before the turn ended."));
+    default:
+      return failure;
+  }
+}
+
 export function handoffRequestDisplay(
-  item: Pick<HandoffRequestItem, "handoffStatus" | "acceptedLabel">,
+  item: Pick<HandoffRequestItem, "handoffStatus" | "acceptedLabel" | "failure">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): HandoffRequestDisplay {
@@ -28,6 +39,13 @@ export function handoffRequestDisplay(
         ? { kind: "pending" }
         : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
     case "accepted":
+      if (item.failure !== undefined && item.failure.trim() !== "") {
+        return {
+          kind: "answered",
+          accepted: false,
+          label: handoffFailureLabel(item.failure, resolve),
+        };
+      }
       return {
         kind: "answered",
         accepted: true,
