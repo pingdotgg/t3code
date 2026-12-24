@@ -50,7 +50,7 @@ const GENERATED_FILES = new Set([
   "yarn.lock",
 ]);
 const GENERATED_NAME =
-  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.(gw\.)?go$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i;
@@ -136,7 +136,12 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const name = segments.pop() ?? "";
   const dirs = segments.map((segment) => segment.toLowerCase());
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
-  if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || inDir(GENERATED_DIRS))
+  if (
+    GENERATED_FILES.has(name.toLowerCase()) ||
+    GENERATED_NAME.test(name) ||
+    name === "wire_gen.go" ||
+    inDir(GENERATED_DIRS)
+  )
     return "generated";
   if (
     MOCK_NAME.test(name) ||
