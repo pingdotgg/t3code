@@ -324,6 +324,43 @@ interface SettingsWrite {
   readonly patch: ServerSettingsPatch;
 }
 
+/** What an environment answered to a write, by the settings it still showed at that moment. */
+const savedSettings = new WeakMap<ServerSettings, ServerSettings>();
+
+export function noteSavedSettings(
+  targets: ReadonlyArray<SourcesTarget>,
+  replies: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly settings: ServerSettings;
+  }>,
+): void {
+  for (const { environmentId, settings } of replies) {
+    const shown = targets.find(({ environment }) => environment.environmentId === environmentId);
+    if (shown) savedSettings.set(shown.environment.serverConfig.settings, settings);
+  }
+}
+
+/**
+ * The targets with what was last saved. A project's values are written whole, so a reset built
+ * from settings that don't show the one before it yet would bring that value back.
+ */
+export const withSavedSettings = (
+  targets: ReadonlyArray<SourcesTarget>,
+): ReadonlyArray<SourcesTarget> =>
+  targets.map((target) => {
+    const { environment } = target;
+    const settings = savedSettings.get(environment.serverConfig.settings);
+    return settings === undefined
+      ? target
+      : {
+          ...target,
+          environment: {
+            ...environment,
+            serverConfig: { ...environment.serverConfig, settings },
+          },
+        };
+  });
+
 /** Drops projects' own values for a setting, so they follow their environment again. */
 export function clearSettingInProjects(
   environments: ReadonlyArray<SourcesEnvironment>,

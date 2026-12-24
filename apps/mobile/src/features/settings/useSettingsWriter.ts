@@ -31,7 +31,10 @@ export function useSettingsWriter() {
           environmentId: entry.environmentId,
           input: { patch: entry.patch },
         });
-        if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+        if (result._tag !== "Failure") {
+          return { environmentId: entry.environmentId, settings: result.value };
+        }
+        if (isAtomCommandInterrupted(result)) return null;
         const label =
           targets.find((target) => target.environment.environmentId === entry.environmentId)
             ?.environment.label ?? entry.environmentId;
@@ -39,9 +42,11 @@ export function useSettingsWriter() {
         return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
       }),
     );
-    const failures = outcomes.filter((outcome) => outcome !== null);
+    const failures = outcomes.filter((outcome) => typeof outcome === "string");
     if (failures.length > 0) {
       Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
     }
+    // What the environments saved, which their settings here can take a moment to show.
+    return outcomes.filter((outcome) => outcome !== null && typeof outcome !== "string");
   };
 }

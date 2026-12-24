@@ -5,12 +5,14 @@ import {
   createProjectFilesAtom,
   isLongSettingValue,
   mobileSettingSources,
+  noteSavedSettings,
   type OverridingProject,
   resetSettingQuestion,
   resetSettingWrites,
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
+  withSavedSettings,
 } from "@t3tools/client-runtime/state/mobile-setting-sources";
 import {
   isAtomCommandInterrupted,
@@ -83,14 +85,18 @@ function useSettingSources(page: ServerSettingsPage) {
     save: async (plan: WritePlan) => {
       setSaving(true);
       const failures = await Promise.all(
-        plan(latest.current).map(async ({ environmentId, patch }) => {
+        plan(withSavedSettings(latest.current)).map(async ({ environmentId, patch }) => {
           const result = await runAtomCommand(
             appAtomRegistry,
             serverEnvironment.updateSettings,
             { environmentId, input: { patch } },
             { reportFailure: false },
           );
-          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
+          if (result._tag !== "Failure") {
+            noteSavedSettings(latest.current, [{ environmentId, settings: result.value }]);
+            return [];
+          }
+          if (isAtomCommandInterrupted(result)) return [];
           const error = squashAtomCommandFailure(result);
           const label = targets.find(
             ({ environment }) => environment.environmentId === environmentId,
