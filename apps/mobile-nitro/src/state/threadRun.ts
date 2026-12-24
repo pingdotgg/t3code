@@ -59,6 +59,7 @@ import {
   clearComposerDraft,
   composerDraftsAtom,
   composerDraftsReadyAtom,
+  freshSessionAtom,
   isEmptyComposerDraft,
   moveComposerDraft,
   queuedEditDraftKey,
@@ -109,6 +110,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
   const canPromoteToSteer = workflow?.canPromoteToSteer === true;
   const queueHeld = workflow?.isHeld === true;
+  const freshSessionArmed = useAtomValue(freshSessionAtom(threadKey(ref)));
   // Read as one held value, so a tool call's start and finish does not render the screen.
   const select = useMemo(
     () => (projection: ThreadStructure | null) => {
@@ -126,10 +128,11 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
           projection,
           deriveResumableRunId(projection, runtime),
           queueHeld,
+          freshSessionArmed,
         ),
       };
     },
-    [canPromoteToSteer, queueHeld],
+    [canPromoteToSteer, queueHeld, freshSessionArmed],
   );
   const controls = useAtomValue(environmentThreadDetails.structureValueAtom(ref, select));
   return { ...(controls ?? IDLE), queuedCount };

@@ -501,14 +501,19 @@ function runProviderSession(
 /**
  * Whether Resume can start: the run's continuation, else the held queue. The server refuses that
  * continuation while any request is pending, so the queue must not be released in its place.
+ * Continuing would also stay in the session an armed `/clear` is about to replace.
  */
 export function canResumeThread(
   projection: Pick<ThreadStructure, "runtimeRequests">,
   resumableRunId: RunId | null,
   queueHeld: boolean,
+  freshSessionArmed: boolean,
 ): boolean {
   if (resumableRunId === null) return queueHeld;
-  return !projection.runtimeRequests.some((request) => request.status === "pending");
+  return (
+    !freshSessionArmed &&
+    !projection.runtimeRequests.some((request) => request.status === "pending")
+  );
 }
 
 export function deriveThreadRuntime(

@@ -479,7 +479,12 @@ export function useThreadComposerState(input: {
   );
   const resumableRunId = useThreadStructureValue(selectedThreadDetailRef, selectResumableRunId);
   const canResume = selectedThreadProjection
-    ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+    ? canResumeThread(
+        selectedThreadProjection.projection,
+        resumableRunId,
+        queueHeld,
+        freshContext && serverConfig?.environment.capabilities.freshContext === true,
+      )
     : queueHeld;
 
   const runlessWorkStartedAt = useThreadStructureValue(

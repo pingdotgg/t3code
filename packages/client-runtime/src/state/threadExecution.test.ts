@@ -347,12 +347,20 @@ describe("thread execution presentation", () => {
   });
 
   it.each([
-    { name: "no requests", requests: [], runId: "run-stopped", held: false, expected: true },
+    {
+      name: "no requests",
+      requests: [],
+      runId: "run-stopped",
+      held: false,
+      fresh: false,
+      expected: true,
+    },
     {
       name: "a pending request",
       requests: [request("approval", "pending")],
       runId: "run-stopped",
       held: false,
+      fresh: false,
       expected: false,
     },
     {
@@ -360,6 +368,7 @@ describe("thread execution presentation", () => {
       requests: [request("approval", "resolved")],
       runId: "run-stopped",
       held: false,
+      fresh: false,
       expected: true,
     },
     {
@@ -367,17 +376,38 @@ describe("thread execution presentation", () => {
       requests: [request("approval", "pending")],
       runId: null,
       held: true,
+      fresh: false,
       expected: true,
     },
-  ])("decides whether Resume can start with $name", ({ requests, runId, held, expected }) => {
-    expect(
-      canResumeThread(
-        { runtimeRequests: requests },
-        runId === null ? null : RunId.make(runId),
-        held,
-      ),
-    ).toBe(expected);
-  });
+    {
+      name: "a fresh session armed over a stopped run",
+      requests: [],
+      runId: "run-stopped",
+      held: true,
+      fresh: true,
+      expected: false,
+    },
+    {
+      name: "a fresh session armed over a held queue alone",
+      requests: [],
+      runId: null,
+      held: true,
+      fresh: true,
+      expected: true,
+    },
+  ])(
+    "decides whether Resume can start with $name",
+    ({ requests, runId, held, fresh, expected }) => {
+      expect(
+        canResumeThread(
+          { runtimeRequests: requests },
+          runId === null ? null : RunId.make(runId),
+          held,
+          fresh,
+        ),
+      ).toBe(expected);
+    },
+  );
 
   it("does not expose a queued-only run as interruptible", () => {
     const queuedRun = run("run-queued", 1, "queued");
