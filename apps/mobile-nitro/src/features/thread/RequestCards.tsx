@@ -14,6 +14,7 @@ import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pend
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -111,11 +112,11 @@ export function RequestTitle(props: {
         color={theme.foreground}
         numberOfLines={props.singleLine ? 1 : 0}
       >
-        {props.title}
+        {withTextDirectionMark(props.title)}
       </Text>
       {props.detail?.trim() ? (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {props.detail}
+          {withTextDirectionMark(props.detail)}
         </Text>
       ) : null}
     </View>
