@@ -256,14 +256,16 @@ function ServerBetaSection(props: {
   const { targets, managed, disabled, write } = useServerBeta([setting], props.capability);
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
-  const denied = value === false ? props.deniedOn : undefined;
+  const denied = value === true ? undefined : props.deniedOn;
+  // Mixed and denied: the row reads on, so the only change it offers is off everywhere.
+  const shown = value === null && denied !== undefined ? true : value;
   return (
     <SettingsSection footer={managed ?? denied ?? props.description}>
       <SettingsSwitchRow
         icon={props.icon}
         label={props.label}
-        value={value}
-        disabled={disabled || denied !== undefined}
+        value={shown}
+        disabled={disabled || (denied !== undefined && value === false)}
         onValueChange={(next) => write({ [setting]: next })}
       />
       {value === false ? null : props.children}
