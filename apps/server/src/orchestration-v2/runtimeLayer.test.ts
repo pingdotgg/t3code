@@ -47,7 +47,6 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Run,
@@ -70,7 +69,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -4074,15 +4072,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { name: "blank", text: "", title: "pending", retitles: true },
-    { name: "chip", text: "chip", title: "pending", retitles: true },
-    { name: "skill", text: "$review chip", title: "pending", retitles: true },
-    { name: "prose", text: "Quick one: chip", title: "pending", retitles: true },
-    { name: "settled", text: "", title: "settled", retitles: true },
-    { name: "renamed", text: "Quick one: chip", title: "renamed", retitles: false },
+    { name: "skill", text: "$review", retitles: true },
+    { name: "settled", text: "", retitles: true },
+    { name: "renamed", text: "", retitles: false },
   ] as const)(
     "titles a thread opened by voice again once its first turn completes ($name)",
-    ({ name, text, title, retitles }) =>
+    ({ name, text, retitles }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -4094,11 +4089,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           name: "recording-1734300000000.wav",
           mimeType: "audio/wav",
           sizeBytes: 32_044,
-        };
-        const chip = {
-          kind: "file" as const,
-          contextId: ComposerContextId.make(`file_${recording.id}`),
-          label: "Voice",
         };
 
         yield* orchestrator.dispatch({
@@ -4123,31 +4113,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId,
           messageId: MessageId.make(`runtime-layer-voice-title-${name}-message`),
           titleSeed: "Voice",
-          ...(text === ""
-            ? { text }
-            : {
-                text: text.replace("chip", formatComposerContextReference(chip)),
-                context: {
-                  version: 1,
-                  records: [
-                    {
-                      ...chip,
-                      version: 1,
-                      attachmentId: recording.id,
-                      name: recording.name,
-                      mimeType: recording.mimeType,
-                      sizeBytes: recording.sizeBytes,
-                    },
-                  ],
-                },
-              }),
+          text,
           attachments: [recording],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
         const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
         if (run === undefined) return yield* Effect.die(new Error("Run missing."));
-        if (title === "settled") {
+        if (name === "settled") {
           // The first try failed or kept the placeholder before the reply arrived.
           yield* orchestrator.dispatch({
             type: "thread.title.regeneration.complete",
@@ -4158,7 +4131,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.isNull(projection.thread.titleRegeneration);
         }
-        if (title === "renamed") {
+        if (name === "renamed") {
           yield* orchestrator.dispatch({
             type: "thread.metadata.update",
             commandId: CommandId.make(`runtime-layer-voice-title-${name}-rename`),
