@@ -252,7 +252,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 icon="person.2"
                 label={gt`Sharing & access`}
                 description={gt`Pairing links and the clients that can connect.`}
-                onPress={() => navigation.navigate("SettingsAccess", { environmentId })}
+                onPress={() => navigation.navigate("SettingsAccessEnvironment", { environmentId })}
               />
             </SettingsSection>
             {outdated ? (

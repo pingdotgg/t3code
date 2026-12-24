@@ -75,8 +75,8 @@ servers reaches them through T3 Code, which keeps the sign-in out of the agent's
 was already signed in to a server you added here, sign in once more in T3 Code. To leave sign-in to
 an agent, keep the server in that agent's own config instead.
 
-The gateway also starts your T3 Code command servers on demand in Claude sessions. The first session
-starts the server and saves the tool list Claude receives. Later sessions in the same project,
+The gateway also starts your T3 Code command servers on demand, for every agent that gets them. The
+first session starts the server and saves the tool list the agent receives. Later sessions in the same project,
 including other worktrees, see those tools immediately and start the server on first use.
 Changing the server or its environment can require a new list. Servers that return a list
 in multiple pages start with every session because the next page can depend on that process.
@@ -88,13 +88,19 @@ to get a new list. Each session has its own process, so the server can ask for c
 when it starts. If a connected server exits, the next call starts a new process. If startup
 fails, open the command palette and select **Restart agent session**, or start a new thread.
 
-Servers Claude loads from its own config start as Claude starts them; add one to T3 Code to start it
-on demand. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
+A server stops soon after the agent that used it disconnects, or after about ten minutes if T3 Code
+can't tell, and starts again on the next call. Changing or switching off a server stops it in open sessions too;
+restart the agent session to use a changed one.
+An OpenCode 2 server set by URL starts command servers itself, with every session, and Codex starts
+them itself when an administrator manages its settings.
+
+Servers an agent loads from its own config start as that agent starts them; add one to T3 Code to
+start it on demand. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
 your settings allow or deny specific servers, your project sets `env` in Claude settings, or launch
 flags change which servers or settings Claude loads.
 
 If a server must start right away, such as to watch files or open a port, edit it in Settings → Tools
-and turn on **Start with every Claude session**. A server only one project uses has its
+and turn on **Start with every session**. A server only one project uses has its
 own choice; select the project first.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
