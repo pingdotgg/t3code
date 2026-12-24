@@ -43,7 +43,7 @@ import { useSettingsWriter } from "./useSettingsWriter";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
-  planMobileScopedSettingsPatch,
+  planServerSettingsWrites,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
@@ -55,7 +55,6 @@ import {
   alwaysAllowedCount,
   projectToolApprovals,
   revokeToolApprovalWrites,
-  supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
@@ -152,32 +151,6 @@ const STREAMING_CHOICES: ReadonlyArray<{
     description: msg("Show each paragraph or code block as it completes."),
   },
 ];
-
-// Only servers with thread auto-settlement store these, so other targets get the rest of a patch.
-const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "sidebarAutoSettleOnMerge",
-  "sidebarAutoSettleAfterDays",
-  "autoResumeLimitedThreads",
-  "snoozeLimitedThreads",
-]);
-
-function planServerSettingsWrites(
-  targets: readonly ScopedMobileSettingsTarget[],
-  projectSelected: boolean,
-  patch: ServerSettingsPatch,
-) {
-  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
-  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
-  const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-  ) as ServerSettingsPatch;
-  return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
-  ];
-}
 
 export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
