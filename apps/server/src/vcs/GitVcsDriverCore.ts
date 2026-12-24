@@ -4788,6 +4788,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const lockedIndexKey = (file: string) =>
     indexStampOf(NodeFS.statSync(file, { bigint: true })).key;
 
+  // A Windows scanner can open the just-created lock without delete sharing. Keep the
+  // normal synchronous swap fast, and back off only when releasing our own lock fails.
+  const retryIndexLockRemoval = Effect.fnUntraced(function* (
+    lockPath: string,
+    lockKey: string | undefined,
+    initialCause: unknown,
+  ) {
+    let code = (initialCause as NodeJS.ErrnoException | undefined)?.code;
+    for (const delay of [50, 100, 200, 400, 800, 1_000]) {
+      if (lockKey === undefined || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) {
+        break;
+      }
+      yield* Effect.sleep(Duration.millis(delay));
+      const result = yield* Effect.sync(() => {
+        try {
+          // Never remove a subsequent Git operation's lock after waiting.
+          if (lockedIndexKey(lockPath) !== lockKey) return Result.succeed(undefined);
+          NodeFS.rmSync(lockPath, { force: true });
+          return Result.succeed(undefined);
+        } catch (cause) {
+          const errorCode = (cause as NodeJS.ErrnoException | undefined)?.code;
+          return errorCode === "ENOENT" ? Result.succeed(undefined) : Result.fail(errorCode);
+        }
+      });
+      if (Result.isSuccess(result)) return;
+      code = result.failure;
+    }
+    yield* Effect.logWarning("Could not remove refreshed Git index lock", {
+      lockPath,
+      code,
+    });
+  });
+
   const INDEX_REFRESH_SLOW_READ_MS = 200;
   // Only stat calls already take seconds over a drive mount, so wait until a read nears its timeout.
   const DRIVE_INDEX_REFRESH_SLOW_READ_MS = 20_000;
@@ -4902,24 +4935,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
             return;
           }
+          const lockPath = `${indexPath}.lock`;
+          let lockKey: string | undefined;
+          let failedRemoval: { cause: unknown } | undefined;
           yield* Effect.try({
             // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
             try: () => {
-              const lockPath = `${indexPath}.lock`;
               const lock = NodeFS.openSync(lockPath, "wx");
               try {
-                NodeFS.closeSync(lock);
+                try {
+                  const stamp = NodeFS.fstatSync(lock, { bigint: true });
+                  if (stamp.ino !== 0n) lockKey = indexStampOf(stamp).key;
+                } finally {
+                  NodeFS.closeSync(lock);
+                }
                 // Rename the file Git wrote to keep its timestamp and avoid a shared inode.
                 if (lockedIndexKey(indexPath) === original.key) {
                   NodeFS.renameSync(copyPath, indexPath);
                   recordRefreshedIndexKey(indexPath, lockedIndexKey(indexPath), recordedAtSec);
                 }
               } finally {
-                NodeFS.rmSync(lockPath, { force: true });
+                try {
+                  NodeFS.rmSync(lockPath, { force: true });
+                } catch (cause) {
+                  failedRemoval = { cause };
+                }
               }
             },
             catch: saveFailed,
-          });
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() =>
+                failedRemoval === undefined
+                  ? Effect.void
+                  : retryIndexLockRemoval(lockPath, lockKey, failedRemoval.cause),
+              ),
+            ),
+          );
         }),
       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
