@@ -1,8 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
+import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -26,7 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -54,7 +53,11 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { projectIconText } from "@t3tools/client-runtime/project-icon-settings";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { useProjectModel } from "./SettingsProjectModelRouteScreen";
+import { useProjectMembersUpdate, useSelectedProject } from "./useSelectedProject";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -171,22 +174,14 @@ function ProjectOverviewContent(props: {
     representative,
     members: props.members,
   });
-  const [draftName, setDraftName] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const navigation = useNavigation();
+  const model = useProjectModel(useSelectedProject());
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
     removableEnvironments.has(member.environmentId),
   );
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
-  const updateProject = useAtomCommand(projectEnvironment.update, {
-    label: "project name update",
-    reportFailure: true,
-  });
-  const organizeProject = useAtomCommand(projectEnvironment.update, {
-    label: "project update",
-    reportFailure: true,
-  });
   const [isOrganizing, setIsOrganizing] = useState(false);
   const memberTargets = allMembers.map((member) =>
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
@@ -204,35 +199,26 @@ function ProjectOverviewContent(props: {
         target === undefined ||
         target.serverConfig.environment.capabilities.projectOrganization === true,
     );
-  // One machine at a time, stopping at the first failure, as web does.
+  const updateMembers = useProjectMembersUpdate();
   const organize = async (input: { readonly pinned?: boolean; readonly archived?: boolean }) => {
     setIsOrganizing(true);
-    for (const member of allMembers) {
-      if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
-        Dialog.alert(gt`Failed to update project`, gt`This connection can no longer change it.`);
-        break;
-      }
-      const result = await organizeProject({
-        environmentId: member.environmentId,
-        input: { projectId: member.id, ...input },
-      });
-      if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          Dialog.alert(
-            gt`Failed to update "${{ project: member.title }}"`,
-            error instanceof Error
-              ? (errorDisplayMessage(error, m) ?? error.message)
-              : gt`An error occurred.`,
-          );
-        }
-        break;
-      }
-    }
+    await updateMembers(allMembers, input);
     setIsOrganizing(false);
   };
-  const nextName = (draftName ?? displayName).trim();
-  const canSave = !isSaving && nextName.length > 0 && nextName !== displayName;
+  const rename = (typed: string) =>
+    void Dialog.prompt({
+      title: gt`Rename project`,
+      placeholder: gt`Project name`,
+      initialValue: typed,
+      confirmText: gt`Save`,
+      onConfirm: (value) => {
+        const title = value.trim();
+        if (title === "" || title === displayName) return;
+        void updateMembers(props.members, { title }).then((saved) => {
+          if (!saved) rename(value);
+        });
+      },
+    });
 
   const checkRemovalAccess = (members: readonly EnvironmentProject[]) => {
     const denied = members.find(
@@ -330,75 +316,53 @@ function ProjectOverviewContent(props: {
     });
   };
 
-  const saveName = () => {
-    if (!canSave) return;
-    setIsSaving(true);
-    void (async () => {
-      const results = await Promise.all(
-        props.members.map((member) =>
-          updateProject({
-            environmentId: member.environmentId,
-            input: { projectId: member.id, title: nextName },
-          }),
-        ),
-      );
-      setIsSaving(false);
-      if (results.every((result) => result._tag !== "Failure")) setDraftName(null);
-    })();
-  };
-
   return (
     <>
-      <View className="flex-row items-center gap-4 px-2">
-        <ProjectFavicon
-          environmentId={representative.environmentId}
-          projectTitle={representative.title}
-          workspaceRoot={representative.workspaceRoot}
-          faviconPath={representative.faviconPath}
-          projectIcon={representative.projectIcon}
-          size={48}
+      <SettingsSection
+        title={gt`Project`}
+        footer={
+          !canRemoveGroup
+            ? gt`This connection cannot change every checkout of this project.`
+            : (model.lock ?? undefined)
+        }
+      >
+        <ListRow
+          icon="pencil"
+          label={gt`Name`}
+          detail={displayName}
+          disabled={!canRemoveGroup}
+          onPress={() => rename(displayName)}
         />
-        <View className="min-w-0 flex-1">
-          <Text className="text-xl font-t3-semibold text-foreground" numberOfLines={2}>
-            {displayName}
-          </Text>
-          <Text className="text-sm text-foreground-muted">
-            {gt`${plural(
-              { count: props.members.length },
-              {
-                one: part`${{ count: props.members.length }} checkout`,
-                other: part`${{ count: props.members.length }} checkouts`,
-              },
-            )}`}
-          </Text>
-        </View>
-      </View>
-
-      <SettingsSection title={gt`Project`}>
-        <View className="gap-3 p-4">
-          <Text className="text-sm font-t3-medium text-foreground-muted">
-            <T>Name</T>
-          </Text>
-          <View className="flex-row items-center gap-3">
-            <AppTextInput
-              accessibilityLabel={gt`Project name`}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
-              value={draftName ?? displayName}
-              onChangeText={setDraftName}
-              onSubmitEditing={saveName}
-              returnKeyType="done"
-              editable={!isSaving}
+        <ListRow
+          leading={
+            <ProjectFavicon
+              environmentId={representative.environmentId}
+              projectTitle={representative.title}
+              workspaceRoot={representative.workspaceRoot}
+              faviconPath={representative.faviconPath}
+              projectIcon={representative.projectIcon}
+              size={24}
             />
-            {canSave ? (
-              <Button
-                label={gt`Save`}
-                accessibilityHint={gt`Save project name`}
-                tone="secondary"
-                onPress={saveName}
-              />
-            ) : null}
-          </View>
-        </View>
+          }
+          label={gt`Icon`}
+          detail={projectIconText(representative, m)}
+          disabled={!canRemoveGroup}
+          onPress={() => navigation.navigate("SettingsProjectIcon")}
+        />
+        <ListRow
+          icon="slider.horizontal.3"
+          label={gt`Model`}
+          detail={model.label}
+          disabled={model.options.length === 0 || model.lock !== null}
+          onPress={() => navigation.navigate("SettingsProjectModel")}
+        />
+        {model.overridden && model.lock === null ? (
+          <SettingsActionRow
+            icon="arrow.uturn.backward"
+            label={gt`Use the default model`}
+            onPress={model.reset}
+          />
+        ) : null}
       </SettingsSection>
 
       {canOrganize ? (

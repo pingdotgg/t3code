@@ -12539,5 +12539,6 @@
   "f5416717675d12c3": "Linked",
   "c0c0088eed04bdaa": "Keep source control requests on this environment.",
   "ee277fa06d5b661e": "Share PR data with other enabled environments.",
-  "50b9cb99643f1b8c": "Actions may use broader source control permissions than the original environment."
+  "50b9cb99643f1b8c": "Actions may use broader source control permissions than the original environment.",
+  "b647f53a6b1b9128": "Icon"
 }

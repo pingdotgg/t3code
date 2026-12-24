@@ -145,6 +145,8 @@ export type SettingsLinkScreen =
         | "McpServer"
         | "McpServerVariable"
         | "Project"
+        | "ProjectIcon"
+        | "ProjectIconFile"
         | "LicenseDetail"
         | "OverflowChats"
         | "OverflowPullRequests"

@@ -167,6 +167,11 @@ import {
   SettingsOpenSourceLicensesRouteScreen,
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
+import {
+  SettingsProjectIconFileRouteScreen,
+  SettingsProjectIconRouteScreen,
+} from "./features/settings/SettingsProjectIconRouteScreen";
+import { SettingsProjectModelRouteScreen } from "./features/settings/SettingsProjectModelRouteScreen";
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
@@ -237,6 +242,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsOrganization: msg("General"),
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
+  SettingsProjectIcon: msg("Project icon"),
+  SettingsProjectIconFile: msg("Image file"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
@@ -459,6 +466,18 @@ const SETTINGS_SCREENS = {
     screen: SettingsLanguageRouteScreen,
     linking: "settings/language",
     options: settingsPage(),
+  }),
+  SettingsProjectIcon: createNativeStackScreen({
+    screen: SettingsProjectIconRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProjectIconFile: createNativeStackScreen({
+    screen: SettingsProjectIconFileRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProjectModel: createNativeStackScreen({
+    screen: SettingsProjectModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsProjectOverview: createNativeStackScreen({
     screen: SettingsProjectOverviewRouteScreen,

@@ -13073,5 +13073,6 @@
   "f5416717675d12c3": "Vinculado",
   "c0c0088eed04bdaa": "Mantiene las solicitudes al control de versiones en este entorno.",
   "ee277fa06d5b661e": "Comparte datos de PR con otros entornos habilitados.",
-  "50b9cb99643f1b8c": "Las acciones pueden usar permisos de control de versiones más amplios que los del entorno original."
+  "50b9cb99643f1b8c": "Las acciones pueden usar permisos de control de versiones más amplios que los del entorno original.",
+  "b647f53a6b1b9128": "Icono"
 }
