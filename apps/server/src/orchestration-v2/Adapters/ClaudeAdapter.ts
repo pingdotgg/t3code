@@ -244,6 +244,7 @@ import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
+import { isProcessAlive } from "../../serverRuntimeState.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -1413,6 +1414,20 @@ const encodeClaudeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown)
 const decodeClaudeHistoryFork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({ sessionId: Schema.String, headMessageId: Schema.optionalKey(Schema.String) }),
+  ),
+);
+
+const CLAUDE_COMPACTION_STAGING_PREFIX = "t3-compaction-";
+// A pid alone can repeat after a restart, as it does in a container.
+const compactionOwner = { pid: process.pid, startedAt: performance.timeOrigin };
+const decodeCompactionRecord = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      pid: Schema.Number,
+      startedAt: Schema.Number,
+      projectDir: Schema.String,
+      cutPoint: Schema.String,
+    }),
   ),
 );
 
@@ -6852,6 +6867,7 @@ export interface ClaudeAdapterOptions {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
+  readonly stateDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -18049,16 +18065,42 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        // One file per copy this server made and has not used or deleted yet. A killed server leaves
+        // its records behind, so the next one can tell its own copies from anyone else's.
+        const compactionRecordsDir = path.join(adapterOptions.stateDir, "claude-compactions");
+        const recordCompaction = Effect.fnUntraced(function* (
+          name: string,
+          projectDir: string,
+          cutPoint: string,
+        ) {
+          yield* fileSystem.makeDirectory(compactionRecordsDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(compactionRecordsDir, name),
+            encodeClaudeJson({ ...compactionOwner, projectDir, cutPoint }),
+          );
+        });
+        const forgetCompaction = (name: string) =>
+          fileSystem.remove(path.join(compactionRecordsDir, name), { force: true });
+        const removeCompactionStaging = Effect.fnUntraced(
+          function* (name: string, projectDir: string) {
+            yield* fileSystem.remove(path.join(projectDir, name), { recursive: true, force: true });
+            yield* forgetCompaction(name);
+          },
+          Effect.ignore({ log: "Warn" }),
+        );
+
         const discardPreparedCompaction = Effect.fn("ClaudeAdapter.discardPreparedCompaction")(
           function* (prepared: ProviderAdapter.ProviderAdapterPreparedCompaction) {
             if (prepared.nativeThreadId === prepared.sourceNativeThreadId) return;
             const copy = yield* readTranscript(prepared.nativeThreadId);
-            if (!copy || !isUnusedClaudeCompaction(copy.entries, prepared.cutPoint)) return;
-            yield* fileSystem.remove(copy.path);
-            yield* fileSystem.remove(copy.path.replace(/\.jsonl$/, ""), {
-              recursive: true,
-              force: true,
-            });
+            if (copy && isUnusedClaudeCompaction(copy.entries, prepared.cutPoint)) {
+              yield* fileSystem.remove(copy.path);
+              yield* fileSystem.remove(copy.path.replace(/\.jsonl$/, ""), {
+                recursive: true,
+                force: true,
+              });
+            }
+            yield* forgetCompaction(prepared.nativeThreadId);
           },
           (effect, prepared) =>
             effect.pipe(
@@ -18070,6 +18112,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
         );
+
+        const removeAbandonedCompactions = Effect.fn("ClaudeAdapter.removeAbandonedCompactions")(
+          function* () {
+            if (!(yield* fileSystem.exists(compactionRecordsDir))) return;
+            const projectsDir = yield* claudeProjectsDir;
+            for (const name of yield* fileSystem.readDirectory(compactionRecordsDir)) {
+              const record = yield* fileSystem
+                .readFileString(path.join(compactionRecordsDir, name))
+                .pipe(Effect.flatMap(decodeCompactionRecord), Effect.option);
+              if (Option.isNone(record)) continue;
+              const { pid, startedAt, projectDir, cutPoint } = record.value;
+              if (path.dirname(projectDir) !== projectsDir) continue;
+              if (
+                pid === compactionOwner.pid
+                  ? startedAt === compactionOwner.startedAt
+                  : isProcessAlive(pid)
+              )
+                continue;
+              yield* name.startsWith(CLAUDE_COMPACTION_STAGING_PREFIX)
+                ? removeCompactionStaging(name, projectDir)
+                : discardPreparedCompaction({
+                    nativeThreadId: name,
+                    sourceNativeThreadId: "",
+                    cutPoint,
+                  });
+            }
+          },
+          Effect.ignore({ log: "Warn" }),
+        );
+        yield* removeAbandonedCompactions().pipe(Effect.forkIn(sessionScope));
 
         const backgroundCompactionError = (detail: string, cause?: unknown) =>
           new ProviderAdapter.ProviderAdapterProtocolError({
@@ -18232,30 +18304,51 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
             }
             const source = yield* readTranscript(sourceNativeThreadId, { live: true });
-            const cutPoint =
-              source === undefined ? undefined : claudeCompactionCutPoint(source.entries);
+            if (source === undefined) return null;
+            const cutPoint = claudeCompactionCutPoint(source.entries);
             if (cutPoint === undefined) return null;
+            const projectDir = path.dirname(source.path);
+            // The SDK reports a copy's id only once it is written, too late for a worker that is
+            // stopped. In a Claude home of its own, whatever the worker wrote can be found.
+            const staging = yield* Effect.acquireRelease(
+              Effect.map(random.uuidV4(), (id) => `${CLAUDE_COMPACTION_STAGING_PREFIX}${id}`),
+              (name) => removeCompactionStaging(name, projectDir),
+            );
+            yield* recordCompaction(staging, projectDir, cutPoint);
+            const stagingHome = path.join(projectDir, staging);
+            const stagingProject = path.join(stagingHome, "projects", "copy");
+            yield* fileSystem.makeDirectory(stagingProject, { recursive: true });
+            const stagedSource = path.join(stagingProject, path.basename(source.path));
+            // Windows allows symbolic links only to some users.
+            yield* fileSystem
+              .symlink(source.path, stagedSource)
+              .pipe(Effect.catch(() => fileSystem.link(source.path, stagedSource)));
+            const forked = yield* queryRunner.forkSession({
+              sessionId: sourceNativeThreadId,
+              options: {
+                upToMessageId: cutPoint,
+                title: CLAUDE_COMPACTION_TITLE,
+                readHead: false,
+              },
+              environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: stagingHome },
+              threadId,
+              providerSessionId: input.providerSessionId,
+            });
+            if (forked.sessionId === sourceNativeThreadId) return null;
             const prepared = yield* Effect.acquireRelease(
-              queryRunner
-                .forkSession({
-                  sessionId: sourceNativeThreadId,
-                  options: { upToMessageId: cutPoint, title: CLAUDE_COMPACTION_TITLE },
-                  environment: adapterOptions.environment,
-                  threadId,
-                  providerSessionId: input.providerSessionId,
-                })
-                .pipe(
-                  Effect.map((forked) => ({
-                    nativeThreadId: forked.sessionId,
-                    sourceNativeThreadId,
-                    cutPoint,
-                  })),
-                ),
+              Effect.gen(function* () {
+                yield* recordCompaction(forked.sessionId, projectDir, cutPoint);
+                const copyName = `${forked.sessionId}.jsonl`;
+                yield* fileSystem.rename(
+                  path.join(stagingProject, copyName),
+                  path.join(projectDir, copyName),
+                );
+                return { nativeThreadId: forked.sessionId, sourceNativeThreadId, cutPoint };
+              }),
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
-            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
-            if (source?.backgroundTasks) {
+            if (source.backgroundTasks) {
               const copy = yield* readTranscript(prepared.nativeThreadId);
               if (!copy || !isUnusedClaudeCompaction(copy.entries)) {
                 return yield* backgroundCompactionError(
@@ -18386,6 +18479,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const lines = tail.lines(() => uuids[nextUuid++]!);
             if ((yield* transcriptDigest(copyTranscript.path)) !== copyTranscript.digest)
               return null;
+            // From here on the thread owns the copy.
+            yield* forgetCompaction(prepared.nativeThreadId);
             if (lines.length > 0) {
               yield* fileSystem.writeFileString(
                 copyTranscript.path,
@@ -19277,6 +19372,7 @@ export const createClaudeAdapter = Effect.fn("ClaudeAdapterDriver.create")(
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
+      stateDir: serverConfig.stateDir,
       fileSystem,
       path,
       random,

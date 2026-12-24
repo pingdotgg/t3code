@@ -101,6 +101,7 @@ const makeTestClaudeAdapter = (queryOptions: FakeClaudeQueryOptions = {}) =>
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
       attachmentsDir,
+      stateDir: attachmentsDir,
       fileSystem,
       path,
       random,
