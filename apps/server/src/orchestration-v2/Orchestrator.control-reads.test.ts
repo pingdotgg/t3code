@@ -4848,13 +4848,14 @@ it.effect(
   },
 );
 
-it.effect.each(["cancels", "settles"] as const)(
+it.effect.each(["cancels", "moves to it", "settles"] as const)(
   "keeps a parent run completed while its delivery %s",
   (step) => {
     const quiescence = Quiescence.makeController();
     const parentRead = Deferred.makeUnsafe<void>();
     const releaseRead = Deferred.makeUnsafe<void>();
     const threadId = ThreadId.make("thread:delivery-settlement-race");
+    let parentRunId: RunId | undefined;
     let deliveryRunId: RunId | undefined;
     const layer = makeTestLayer((store) => ({
       ...store,
@@ -4864,10 +4865,11 @@ it.effect.each(["cancels", "settles"] as const)(
           .pipe(
             Effect.tap(() =>
               deliveryRunId !== undefined &&
-              (step === "cancels" ? filter?.messageRunIds : filter?.runIds)?.includes(
-                deliveryRunId,
-              ) &&
-              fields.some((field) => field === "subagents")
+              (step === "moves to it"
+                ? filter?.runIds?.includes(parentRunId!)
+                : (step === "cancels" ? filter?.messageRunIds : filter?.runIds)?.includes(
+                    deliveryRunId,
+                  ) && fields.some((field) => field === "subagents"))
                 ? Deferred.succeed(parentRead, undefined).pipe(
                     Effect.andThen(Deferred.await(releaseRead)),
                   )
@@ -4901,6 +4903,32 @@ it.effect.each(["cancels", "settles"] as const)(
         ...modes,
         ...user,
       });
+      // An ended run owns the delivery that "moves to it": the parent asked for the same answer.
+      const ownerMessageId = MessageId.make("message:delivery-settlement-race:owner");
+      if (step === "moves to it") {
+        yield* orchestrator.dispatch({
+          ...message,
+          ...user,
+          commandId: CommandId.make("send:delivery-settlement-race:owner"),
+          messageId: ownerMessageId,
+          text: "Ask the linked environment",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run = yield* runFor(ownerMessageId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:delivery-settlement-race:owner"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* quiescence.awaitIdle;
+      }
       const parentMessageId = MessageId.make("message:delivery-settlement-race:parent");
       yield* orchestrator.dispatch({
         ...message,
@@ -4928,11 +4956,24 @@ it.effect.each(["cancels", "settles"] as const)(
       }
       const { subagents } = yield* projections.getThreadRecords(threadId, ["subagents"]);
       const task = subagents.find((candidate) => candidate.prompt === "finished")!;
+      const owner = step === "moves to it" ? yield* runFor(ownerMessageId) : parent;
+      const ownerTask =
+        owner === parent
+          ? task
+          : { ...task, id: NodeId.make("node:delivery-settlement-race:owner"), runId: owner.id };
+      const remoteAnswer = {
+        remoteChild: {
+          environmentId: EnvironmentId.make("environment:delivery-settlement-race"),
+          threadId: ThreadId.make("thread:delivery-settlement-race:remote"),
+          label: "Remote",
+        },
+        remoteResultRunId: RunId.make("run:delivery-settlement-race:remote"),
+      };
       const deliveryMessageId = MessageId.make("message:delivery-settlement-race:delivery");
       const cohort = {
         disposition: "open",
         nextGeneration: 2,
-        delivery: { generation: 1, messageId: deliveryMessageId, taskIds: [task.id] },
+        delivery: { generation: 1, messageId: deliveryMessageId, taskIds: [ownerTask.id] },
       } as const;
       const { delegatedCompletion: _, ...parentLifecycle } = parent;
       yield* eventSink.write({
@@ -4947,19 +4988,54 @@ it.effect.each(["cancels", "settles"] as const)(
               ...parentLifecycle,
               status: "running",
               startedAt: now,
-              delegatedCompletion: cohort,
+              ...(owner === parent ? { delegatedCompletion: cohort } : {}),
             },
           },
+          ...(owner === parent
+            ? []
+            : [
+                {
+                  id: EventId.make("event:delivery-settlement-race:owner-cohort"),
+                  type: "run.updated" as const,
+                  threadId,
+                  runId: owner.id,
+                  occurredAt: now,
+                  payload: { ...owner, delegatedCompletion: cohort },
+                },
+                {
+                  id: EventId.make("event:delivery-settlement-race:shared-task"),
+                  type: "subagent.updated" as const,
+                  threadId,
+                  runId: parent.id,
+                  nodeId: task.id,
+                  driver: task.driver,
+                  occurredAt: now,
+                  payload: {
+                    ...task,
+                    ...remoteAnswer,
+                    status: "completed" as const,
+                    result: "Done",
+                    completedAt: now,
+                    completionWake: "always" as const,
+                    completionDelivery: {
+                      state: "disposed" as const,
+                      observedByRunId: null,
+                      sharedRemoteResult: true as const,
+                    },
+                  },
+                },
+              ]),
           {
             id: EventId.make("event:delivery-settlement-race:task"),
             type: "subagent.updated",
             threadId,
-            runId: parent.id,
-            nodeId: task.id,
+            runId: owner.id,
+            nodeId: ownerTask.id,
             driver: task.driver,
             occurredAt: now,
             payload: {
-              ...task,
+              ...ownerTask,
+              ...(owner === parent ? {} : remoteAnswer),
               status: "completed",
               result: "Done",
               completedAt: now,
@@ -4976,8 +5052,9 @@ it.effect.each(["cancels", "settles"] as const)(
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
-        delegatedCompletion: { parentRunId: parent.id, generation: 1, taskIds: [task.id] },
+        delegatedCompletion: { parentRunId: owner.id, generation: 1, taskIds: [ownerTask.id] },
       });
+      parentRunId = parent.id;
       deliveryRunId = (yield* runFor(deliveryMessageId)).id;
       const cancel = yield* orchestrator
         .dispatch({
@@ -5008,7 +5085,11 @@ it.effect.each(["cancels", "settles"] as const)(
       const settled = yield* runFor(parentMessageId);
       assert.equal(settled.status, "completed");
       assert.deepEqual(settled.completedAt, completedAt);
-      assert.deepEqual(settled.delegatedCompletion, { ...cohort, delivery: null });
+      if (step === "moves to it") {
+        assert.deepEqual(settled.delegatedCompletion?.delivery?.taskIds, [task.id]);
+      } else {
+        assert.deepEqual(settled.delegatedCompletion, { ...cohort, delivery: null });
+      }
 
       const nextMessageId = MessageId.make("message:delivery-settlement-race:next");
       yield* orchestrator.dispatch({
@@ -5019,7 +5100,9 @@ it.effect.each(["cancels", "settles"] as const)(
         text: "Next message",
         dispatchMode: { type: "queue_after_active" },
       });
-      assert.notEqual((yield* runFor(nextMessageId)).status, "queued");
+      // The answer that moved starts first; otherwise the new message does.
+      const startsFirst = settled.delegatedCompletion?.delivery?.messageId ?? nextMessageId;
+      assert.notEqual((yield* runFor(startsFirst)).status, "queued");
     }).pipe(Effect.provide(layer));
   },
 );

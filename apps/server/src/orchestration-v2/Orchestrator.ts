@@ -14876,7 +14876,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    return queuedMessage?.delegatedCompletion?.parentRunId;
+    // A shared answer can move to a run that is still working, so only the cancelled run's own row
+    // may change more than its delegatedCompletion.
+    return (yield* Ref.get(events)).flatMap((event) =>
+      event.type === "run.updated" && event.payload.id !== queuedRun.id ? [event.payload.id] : [],
+    );
   });
 
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
@@ -19080,7 +19084,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
       };
-      readonly updateDelegatedCompletionOnlyRunId?: RunId;
+      readonly updateDelegatedCompletionOnlyRunId?: RunId | ReadonlyArray<RunId>;
     },
     OrchestratorV2Error
   > {
@@ -19099,7 +19103,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           readonly reason: string;
         }
       | undefined;
-    let updateDelegatedCompletionOnlyRunId: RunId | undefined;
+    let updateDelegatedCompletionOnlyRunId: RunId | ReadonlyArray<RunId> | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
