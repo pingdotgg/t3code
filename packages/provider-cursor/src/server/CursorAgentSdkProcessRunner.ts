@@ -721,12 +721,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
 
     // Every session and text generation with the same environment shares one worker (~250 MB
     // baseline). Local SDK agents inherit the worker's env, so distinct instance envs split.
-    const envKey = (env: NodeJS.ProcessEnv) =>
-      Object.entries(env)
-        .filter((entry): entry is [string, string] => entry[1] !== undefined)
-        .map(([name, value]) => `${name}=${value}`)
-        .sort()
-        .join("\0");
+    const envKey = (env: NodeJS.ProcessEnv) => JSON.stringify(env, Object.keys(env).sort());
 
     interface WorkerLease {
       readonly key: string;
