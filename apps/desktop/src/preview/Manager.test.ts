@@ -1200,6 +1200,31 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("claims an HTTP Basic Auth challenge instead of letting Electron cancel it", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_basic_auth");
+        yield* manager.registerWebview("tab_basic_auth", 42);
+
+        // Electron cancels the challenge unless a `login` handler calls preventDefault.
+        const event = { preventDefault: vi.fn() };
+        const listener = preview.listeners.get("login") as
+          | ((...args: ReadonlyArray<unknown>) => void)
+          | undefined;
+        listener?.(
+          event,
+          { url: "http://127.0.0.1:18714/", pid: 1 },
+          { isProxy: false, scheme: "basic", host: "127.0.0.1", port: 18714, realm: "test" },
+          vi.fn(),
+        );
+
+        expect(event.preventDefault).toHaveBeenCalledOnce();
+      }),
+    ),
+  );
+
   effectIt.effect("does not silently drop a Refresh that the page's beforeunload blocks", () =>
     withManager((manager) =>
       Effect.gen(function* () {
