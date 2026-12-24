@@ -32,8 +32,8 @@ const sensitive = new RegExp(
     /(?:[\da-f]{0,4}:){3,7}[\da-f]{0,4}|[\da-f]{0,4}::[\da-f]{1,4}\b/,
     /\b(?:sk[-_]|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|npm_|hf_)[\w-]{8,}/,
     /\b(?:bearer\s+|[\w-]{0,64}(?:api[_-]?key|token|password|secret)\b["']?\s*[:=]\s*["']?)[\w.+/%=~-]{6,}/,
-    // The lookbehind spares an exponent whose `$` closes inline TeX: `$x^2$`. It runs only after a number and `$`.
-    /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[€£]|USD\b|\$(?<!(?<!\w)\$(?![\s\d])[^$\n]{0,256}\^-?\d[\d.,]{0,32}\$))/,
+    // The lookbehind spares only a whole `$x^2$`: any looser formula also fits a shell `$NAME` before a price.
+    /(?:US\$|[$€£])\s?\d[\d,.\u00a0\u202f]*|\b\d[\d,.\u00a0\u202f]{0,32}\s?(?:US\$|\$US\b|[€£]|USD\b|\$(?<!(?<!\w)\$[a-z]\^\d{1,2}\$))/,
   ]
     .map((pattern) => pattern.source)
     .join("|"),
