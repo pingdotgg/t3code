@@ -143,7 +143,8 @@ it("restores a page's defaults without the managed settings or the projects' val
     null,
     mSource,
   )!;
-  const writes = restore.plan([...targets, unchanged]);
+  // Customized while the question was open, which did not name it.
+  const writes = restore.plan([...targets, target(linux, customized)]);
   expect(writes.map(({ environmentId }) => environmentId)).toEqual([mac]);
   const restored = applyServerSettingsPatch(customized, writes[0]!.patch);
 

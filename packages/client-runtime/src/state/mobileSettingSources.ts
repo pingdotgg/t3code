@@ -446,7 +446,13 @@ export function restoreDefaults(
           ].join(" "),
     confirmText: resolve(msg("Restore defaults")),
   };
-  return { question, plan };
+  // Another environment can connect while the question is open, and it does not name that one.
+  const named = new Set(writes.map(({ environmentId }) => environmentId));
+  return {
+    question,
+    plan: (current: ReadonlyArray<SourcesTarget>) =>
+      plan(current).filter(({ environmentId }) => named.has(environmentId)),
+  };
 }
 
 /** Asked before the selection's own value is dropped. */
