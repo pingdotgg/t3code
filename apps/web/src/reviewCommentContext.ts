@@ -60,6 +60,11 @@ export function formatReviewCommentFence(language: string, contents: string): st
   return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
 }
 
+/** Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. */
+export function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
+  return contents.split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff)).slice(startLine - 1);
+}
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
@@ -70,10 +75,7 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents
-    .split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff))
-    .slice(startLine - 1);
+  const selectedLines = fileLineRange(input.contents, startLine, endLine);
   return {
     id: input.id,
     sectionId: `file:${input.filePath}`,

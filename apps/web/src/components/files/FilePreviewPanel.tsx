@@ -87,7 +87,11 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  fileLineRange,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -132,7 +136,6 @@ import {
 } from "./fileSurfaceChrome";
 import SourceFilePreview from "./ReadOnlySourcePreview";
 import LargeFilePreview from "./LargeFilePreview";
-import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
@@ -984,13 +987,23 @@ function EditableFileSurface({
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
-    // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
-    const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+    const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
+    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
+    const linesAfter = fileLineRange(contents, 1, lastLine);
+    // The next edit requotes a comment from its lines, so one whose lines the reload changed is
+    // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
+    const isStale = (entry: FileCommentAnnotationEntry) => {
+      if (entry.endLine > linesAfter.length) return true;
+      if (entry.kind === "draft") return false;
+      const start = entry.startLine - 1;
+      return linesBefore
+        .slice(start, entry.endLine)
+        .some((line, index) => line !== linesAfter[start + index]);
+    };
+    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          if (annotation.lineNumber <= lineCount) return [annotation];
-          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
       );

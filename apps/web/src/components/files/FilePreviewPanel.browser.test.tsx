@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { isMacPlatform } from "~/lib/utils";
 import {
   createWorkspaceFocusController,
@@ -608,6 +609,72 @@ describe("source file focus", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
+  });
+
+  it("keeps the code a sent comment quotes when the file changed under it on disk", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("stale-comment") };
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    const show = (contents: string) => {
+      state.file = {
+        relativePath: "src/stale.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/stale.ts", null, null, thread)}
+        </div>
+      );
+    };
+
+    await using screen = await render(show(original));
+    const annotation = () => screen.container.querySelector("[data-diff-comment-annotation]");
+    const inEditor = (selector: string) =>
+      screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>(selector);
+    const reviewComment = () =>
+      useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0];
+    const typeOnLine = async (line: number, key: string, loaded: string) => {
+      const editor = await vi.waitFor(() => {
+        const content = inEditor('[data-content][contenteditable="true"]');
+        expect(content?.textContent).toContain(loaded);
+        return content!;
+      });
+      await userEvent.click(editor.querySelector<HTMLElement>(`[data-line="${line}"]`)!);
+      await userEvent.keyboard(key);
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain(key));
+    };
+    await vi.waitFor(() => expect(inEditor('[data-column-number="2"]')).toBeTruthy());
+    await userEvent.click(inEditor('[data-column-number="2"]')!);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Rename this");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+
+    // The composer is empty from sending until the send fails; the file changes meanwhile.
+    const sent = await vi.waitFor(() => {
+      expect(reviewComment()).toBeDefined();
+      return reviewComment()!;
+    });
+    useComposerDraftStore.getState().removeReviewComment(thread, sent.id);
+    await screen.rerender(show(original.replace("one", "uno")));
+    await typeOnLine(2, "Q", "uno");
+    useComposerDraftStore.getState().addReviewComment(thread, sent);
+    await typeOnLine(3, "Z", "uno");
+    const quoted = state.optimistic!.contents.split("\n")[1]!;
+    expect(quoted).toContain("Q");
+    expect(reviewComment()?.diff).toBe(quoted);
+    state.optimistic = null;
+
+    await vi.waitFor(() => expect(annotation()?.textContent).toContain("Rename this"));
+    await screen.rerender(show(`// new a\n// new b\n${original}`));
+    await typeOnLine(1, "x", "// new b");
+
+    expect(reviewComment()?.diff).toBe(quoted);
+    expect(reviewComment()?.startIndex).toBe(1);
+    expect(annotation()).toBeNull();
   });
 });
 
