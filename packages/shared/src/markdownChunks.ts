@@ -1856,7 +1856,9 @@ function splitMarkdownBlocks(
               : -1;
           closedBlock = closer === null;
           if (closer === null || setextHeading || atxHeading || thematicBreak) {
-            resetFlow(lineIndex + 1);
+            // Math that opens and closes on one line of a list item leaves the item open.
+            resetFlow(lineIndex + 1, !listMath);
+            if (listMath) closedListFenceIndent = fenceIndent;
           } else if (closer === undefined && lineMarker === "<" && HTML_STANDALONE_TAG.test(line)) {
             // Type-7 HTML cannot interrupt prose. Keep ambiguous tags beyond the parse
             // budget with their following lines, as a cut could expose literal HTML as Markdown.

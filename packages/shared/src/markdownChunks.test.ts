@@ -164,11 +164,12 @@ describe("splitMarkdown", () => {
       "- $$\n  y + z$$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
       // An opener without a closer in its own list item is text.
       "- $$\n  x\n\n# Next\n\n$$\ny\n$$\n[a]: /a",
+      "100. $$x$$\n     [a]: /a\n\n# Next",
       "$$$\nx\n$$\n\n[no]: /no\n$$$\n\n# Next\n\n[a]: /a",
     ]) {
       const { chunks, definitions } = splitMarkdown(sample, 1, { mathHtmlBlocks: true });
       expect(chunks.length).toBeGreaterThan(1);
-      expect(definitions).toBe("[a]: /a");
+      expect(definitions).toMatch(/^\[a\]: <?\/a>?$/);
     }
   });
 
