@@ -23,6 +23,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
@@ -501,6 +502,7 @@ export const make = Effect.gen(function* () {
   const isWsl = environment.platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP);
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
   const electronMenu = yield* ElectronMenu.ElectronMenu;
   const electronShell = yield* ElectronShell.ElectronShell;
   const electronTheme = yield* ElectronTheme.ElectronTheme;
@@ -971,8 +973,63 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    // Chromium's Wayland clipboard read has no timeout, so a paste blocks the renderer for as long
+    // as the app that owns the clipboard stalls. A reload would wait for that same renderer; ending
+    // its process lets the render-process-gone recovery load a new one.
+    let unresponsivePrompt: AbortController | undefined;
+    const offerReloadWhenUnresponsive = (owner: Electron.BrowserWindow) => {
+      owner.on("unresponsive", () => {
+        if (unresponsivePrompt !== undefined || owner.isDestroyed()) return;
+        const prompt = new AbortController();
+        unresponsivePrompt = prompt;
+        void runPromise(
+          electronDialog
+            .showMessageBox(
+              {
+                type: "warning",
+                message: m(msg`${{ appName: environment.displayName }} is not responding`),
+                detail: m(
+                  msg(
+                    "This can happen when the app you copied from does not answer a paste. Reload the window to keep working, or wait for it to respond. Agents keep running.",
+                  ),
+                ),
+                buttons: [
+                  m(msg("Reload")),
+                  m(msg({ context: "button, keep waiting for a frozen window" })`Wait`),
+                ],
+                defaultId: 1,
+                cancelId: 1,
+                signal: prompt.signal,
+              },
+              owner,
+            )
+            .pipe(
+              Effect.tap(({ response }) =>
+                Effect.sync(() => {
+                  if (response === 0 && !window.isDestroyed()) {
+                    window.webContents.forcefullyCrashRenderer();
+                  }
+                }),
+              ),
+              Effect.catch((error) =>
+                logWindowWarning("failed to offer a reload of the unresponsive window", {
+                  message: error.message,
+                }),
+              ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  unresponsivePrompt = undefined;
+                }),
+              ),
+            ),
+        );
+      });
+      owner.on("responsive", () => unresponsivePrompt?.abort());
+    };
+    if (environment.platform === "linux") offerReloadWhenUnresponsive(window);
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
+      if (environment.platform === "linux") offerReloadWhenUnresponsive(popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
@@ -1228,6 +1285,7 @@ export const make = Effect.gen(function* () {
     );
     window.webContents.on("render-process-gone", (_event, details) => {
       closeThreadPopouts();
+      unresponsivePrompt?.abort();
       const recoverable =
         details.reason === "crashed" ||
         details.reason === "oom" ||
