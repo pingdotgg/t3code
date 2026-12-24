@@ -30,6 +30,7 @@ import {
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  serviceUnitBaseDirOf,
   serviceUnitProgramOf,
   type ServiceUpdateRecord,
   type SupportedLauncherProtocol,
@@ -327,12 +328,20 @@ export const installedLauncherVersion = Effect.fn(
   const path = yield* Path.Path;
   const unitPath = yield* bootServiceUnitPath();
   if (unitPath === undefined) return undefined;
-  const program = yield* fs.readFile(unitPath).pipe(
-    Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
+  const unit = yield* fs.readFile(unitPath).pipe(
+    Effect.map(decodeServiceUnit),
     Effect.orElseSucceed(() => undefined),
   );
+  if (unit === undefined) return undefined;
+  const program = serviceUnitProgramOf(unit);
   if (program === undefined) return undefined;
-  if (baseDir !== undefined && !program.startsWith(path.join(baseDir, "runtime"))) return undefined;
+  if (baseDir !== undefined) {
+    const unitBaseDir = serviceUnitBaseDirOf(unit);
+    if (unitBaseDir === undefined) return undefined;
+    const canonical = (value: string) =>
+      fs.realPath(value).pipe(Effect.orElseSucceed(() => path.resolve(value)));
+    if ((yield* canonical(unitBaseDir)) !== (yield* canonical(baseDir))) return undefined;
+  }
   const directory = path.dirname(program);
   if (path.basename(directory) !== "launcher") return path.basename(directory);
   // A macOS launch agent runs a copy at a fixed path; the file beside it names its version.

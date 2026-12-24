@@ -98,13 +98,7 @@ function updateFailureMessage(error: unknown, m: M): string {
 }
 
 /** Renders a server update error, turning a trailing `More info: https://...` into a link. */
-export function ServerUpdateErrorText({
-  message,
-  linkClassName = "underline underline-offset-2 hover:text-foreground",
-}: {
-  readonly message: string;
-  readonly linkClassName?: string;
-}) {
+export function ServerUpdateErrorText({ message }: { readonly message: string }) {
   const { text, moreInfoUrl } = splitMoreInfoLink(message);
   return (
     <>
@@ -112,7 +106,12 @@ export function ServerUpdateErrorText({
       {moreInfoUrl ? (
         <>
           {" "}
-          <a href={moreInfoUrl} target="_blank" rel="noreferrer" className={linkClassName}>
+          <a
+            href={moreInfoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2 hover:text-foreground"
+          >
             <T>More info</T>
           </a>
         </>

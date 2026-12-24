@@ -621,20 +621,27 @@ export function serverUpdateFailureText(
 }
 
 const MORE_INFO_TRAILER_RE = /\s+More info:\s+(https:\/\/\S+)\s*$/;
+const T3_DOCS_ORIGIN = "https://github.com";
+const T3_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
 
 export interface MoreInfoLinkParts {
   readonly text: string;
   readonly moreInfoUrl: string | null;
 }
 
-/** Splits a trailing `More info: https://...` link from a server error string. */
+/** Splits a trailing `More info: https://...` T3 docs link from a server error string. */
 export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
   const match = MORE_INFO_TRAILER_RE.exec(message);
   if (match === null) return { text: message, moreInfoUrl: null };
   const candidate = match[1]!.replace(/[.),;:!?]+$/, "");
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") {
+    if (
+      parsed.origin !== T3_DOCS_ORIGIN ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      !parsed.pathname.startsWith(T3_DOCS_PATH_PREFIX)
+    ) {
       return { text: message, moreInfoUrl: null };
     }
     return {

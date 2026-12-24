@@ -304,7 +304,7 @@ function formatUpdateEverythingToastDescription(text: string) {
   }
   const seen = new Map<string, number>();
   return (
-    <span className="flex flex-col gap-1.5">
+    <span className="flex max-h-48 flex-col gap-1.5 overflow-y-auto overscroll-contain pr-0.5">
       {lines.map((line) => {
         const count = (seen.get(line) ?? 0) + 1;
         seen.set(line, count);

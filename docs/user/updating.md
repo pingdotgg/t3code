@@ -78,7 +78,10 @@ Use these steps when a restart is not enough or the running launcher could not b
 First, identify the T3 home directory (`<T3 home>`) and database path for the service:
 
 - The default T3 home is `~/.t3` on Linux/macOS and `%USERPROFILE%\.t3` on Windows (`$HOME\.t3` in PowerShell).
-- If the service uses a custom `--base-dir` or `T3CODE_HOME`, run `t3 service status` or check the `--base-dir` argument in the systemd unit (`~/.config/systemd/user/t3code.service`), launchd plist (`~/Library/LaunchAgents/com.t3tools.t3code.service.plist`), or Task Scheduler task (`t3code-<domain>-<user>`).
+- If the service uses a custom home, run `t3 service status` or inspect the installed service definition:
+  - **Linux**: Check `T3CODE_HOME` in `systemctl --user cat t3code.service` (`~/.config/systemd/user/t3code.service`).
+  - **macOS**: Check `T3CODE_HOME` in `~/Library/LaunchAgents/com.t3tools.t3code.service.plist`.
+  - **Windows**: Check the `--base-dir` argument in the `t3code-<domain>-<user>` task's action in Task Scheduler.
 - The database is `<T3 home>/userdata/statev2.sqlite` (versions before `0.1.0` use `state.sqlite`).
 
 Then follow these steps in order:
@@ -89,19 +92,22 @@ Then follow these steps in order:
    - **Linux**: Run `systemctl --user stop t3code.service`. Keep the unit installed.
    - **macOS**: Run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist (`~/Library/LaunchAgents/com.t3tools.t3code.service.plist`).
    - **Windows**: Open Task Scheduler, find the `t3code-<domain>-<user>` task (for `%USERDOMAIN%` and `%USERNAME%`), **disable** it, and then **End** it. Keep the task.
-     Wait for both the launcher and server processes to exit completely before touching the database.
-3. **Copy the database with its `-wal` and `-shm` files** (this path makes no automatic backup):
+3. **Wait for both the launcher and server processes to exit completely** before touching the database:
+   - **Linux**: Confirm `systemctl --user status t3code.service` shows the service is inactive with no running processes.
+   - **macOS**: Confirm `launchctl print gui/$(id -u)/com.t3tools.t3code.service` reports that the service could not be found (plain `bootout` can return before shutdown finishes).
+   - **Windows**: Confirm the task shows Ready/Disabled in Task Scheduler and no `t3.exe` process for this home is still running.
+4. **Copy the database with its `-wal` and `-shm` files** (this path makes no automatic backup):
    - **Linux / macOS** (replace `~/.t3` with your `<T3 home>` and `statev2.sqlite` with `state.sqlite` if pre-0.1.0):
      ```sh
      mkdir -m 700 ~/t3-backup && cp ~/.t3/userdata/statev2.sqlite* ~/t3-backup/
      ```
    - **Windows (PowerShell)** (replace `$HOME\.t3` with your `<T3 home>` and `statev2.sqlite` with `state.sqlite` if pre-0.1.0):
      ```powershell
-     New-Item -ItemType Directory -Force "$HOME\t3-backup" | Out-Null
-     Copy-Item "$HOME\.t3\userdata\statev2.sqlite*" "$HOME\t3-backup\"
+     New-Item -ItemType Directory "$HOME\t3-backup" -ErrorAction Stop | Out-Null
+     Copy-Item "$HOME\.t3\userdata\statev2.sqlite*" "$HOME\t3-backup\" -ErrorAction Stop
      ```
-   Verify that the main database file and any `-wal` and `-shm` files beside it were copied.
-4. **Run the update in a fresh terminal outside T3 Code** (a fresh PowerShell window on Windows):
+   Use a new backup directory name if `t3-backup` already exists so you never overwrite an earlier backup or mix `-wal` files from different runs. Verify that the main database file and any `-wal` and `-shm` files beside it were copied.
+5. **Run the update in a fresh terminal outside T3 Code** (a fresh PowerShell window on Windows):
    - **Linux / macOS**:
      ```sh
      t3 update --yes --base-dir ~/.t3
@@ -111,4 +117,4 @@ Then follow these steps in order:
      t3 update --yes --base-dir "$HOME\.t3"
      ```
    Replace `~/.t3` / `$HOME\.t3` with your `<T3 home>` so an outside shell's `T3CODE_HOME` cannot redirect the update. Pass `--channel nightly` if this host tracks Nightly, or pass an exact release (`t3 update <version> --yes --base-dir <T3 home>`).
-5. **Check and repair the service**: With the updated `t3` CLI and the same `--base-dir`, check `t3 service status --base-dir <T3 home>`. If the service is stopped, disabled, or missing (including on Windows after disabling the Task Scheduler task), run `t3 service install --base-dir <T3 home>`. Once the service is running again, you can reconnect the T3 Code SSH environments from step 1.
+6. **Check and repair the service**: With the updated `t3` CLI and the same `--base-dir`, check `t3 service status --base-dir <T3 home>`. If the service is stopped, disabled, or missing (including on Windows after disabling the Task Scheduler task), run `t3 service install --base-dir <T3 home>`. Once the service is running again, you can reconnect the T3 Code SSH environments from step 1.
