@@ -490,10 +490,8 @@ function AutomationMessageRow({
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+  const scheduledTaskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
+  const summary = scheduledTaskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -517,6 +515,7 @@ function AutomationMessageRow({
           label={gt`Automation`}
           fitLabel
           summary={summary}
+          keepSummaryWhenExpanded={scheduledTaskTitle !== undefined}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
         />
@@ -589,6 +588,8 @@ export function FoldedMessageHeader(props: {
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
   summary: string;
+  /** Keep the summary visible when expanded (e.g. a scheduled task title that is not repeated in the body). */
+  keepSummaryWhenExpanded?: boolean;
   expanded: boolean;
   onToggle: () => void;
   /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
@@ -602,13 +603,24 @@ export function FoldedMessageHeader(props: {
     props.fitLabel !== true && "max-w-1/2 truncate",
   );
   const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
+  const normalizedSummary = props.summary.normalize("NFC");
+  const hideSummary = props.expanded && props.keepSummaryWhenExpanded !== true;
+  // Retain the summary in the toggle's accessible name when visually hidden so screen-reader
+  // users can distinguish expanded messages from the same sender.
+  const toggleAriaLabel = hideSummary
+    ? normalizedSummary
+      ? `${props.label}: ${normalizedSummary}`
+      : props.onOpenLabel
+        ? props.label
+        : undefined
+    : props.onOpenLabel && !normalizedSummary
+      ? props.label
+      : undefined;
   const toggle = (
     <button
       type="button"
       aria-expanded={props.expanded}
-      // When the label is a separate link beside this toggle, give the toggle an accessible name
-      // whenever the summary is empty or hidden while expanded.
-      aria-label={props.onOpenLabel && (!props.summary || props.expanded) ? props.label : undefined}
+      aria-label={toggleAriaLabel}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className={cn(
@@ -628,9 +640,9 @@ export function FoldedMessageHeader(props: {
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
       <span
         className="min-w-0 flex-1 truncate"
-        dir={props.expanded ? undefined : textDirection(props.summary)}
+        dir={hideSummary ? undefined : textDirection(props.summary)}
       >
-        {props.expanded ? null : props.summary.normalize("NFC")}
+        {hideSummary ? null : normalizedSummary}
       </span>
       <ChevronDownIcon
         className={cn(
