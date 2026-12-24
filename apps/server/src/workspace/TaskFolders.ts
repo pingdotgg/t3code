@@ -1334,7 +1334,7 @@ const make = Effect.gen(function* () {
       const listFailed = fail("create", "Could not list branches");
       const optional = new Set(taskPlan.optionalRepositories ?? []);
       const leftOut: Array<{ name: string; path: string; detail: string }> = [];
-      let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
+      let firstUnlisted: TaskFolderError | undefined;
       const listings = yield* Effect.forEach(
         taskPlan.repositories,
         (repository) => {
@@ -1360,14 +1360,10 @@ const make = Effect.gen(function* () {
         }
         const detail = failureDetail(listing.failure);
         leftOut.push({ name: repository.name, path: repository.path, detail });
-        firstLeftOutCause ??= Cause.fail(listing.failure);
+        firstUnlisted ??= listing.failure;
       }
-      if (
-        !taskPlan.projectIsRepository &&
-        repositories.length === 0 &&
-        firstLeftOutCause !== undefined
-      )
-        return yield* Effect.failCause(firstLeftOutCause);
+      if (!taskPlan.projectIsRepository && repositories.length === 0 && firstUnlisted !== undefined)
+        return yield* firstUnlisted;
       for (const { path: repository, detail } of leftOut) {
         yield* Effect.logWarning("Left a found repository out of a task folder", {
           repository,
@@ -1540,6 +1536,7 @@ const make = Effect.gen(function* () {
         let finished = 0;
         // Whatever the project put at a skipped path also stands for the repositories inside it.
         const skipped: string[] = [];
+        let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
         // A repository inside another waits for the one that holds it.
         const levels = Map.groupBy(
           repositories,
