@@ -573,11 +573,11 @@ export const make = Effect.gen(function* () {
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response, site.deployment);
       }
+      // A write answers 204 with no body, whatever type its headers name; `Schema.Void` reads nothing.
+      if (response.status === 204) return undefined as S["Type"];
       if (site.deployment === "datacenter" && isSignInPage(response, request.anonymous !== true)) {
         return yield* fail(operation, "unauthenticated", "Jira did not accept the access token.");
       }
-      // A write answers 204 with no body; `Schema.Void` reads nothing.
-      if (response.status === 204) return undefined as S["Type"];
       return yield* HttpClientResponse.schemaBodyJson(schema)(response).pipe(
         Effect.mapError((cause) =>
           fail(operation, "failed", "Jira returned an unexpected body.", { cause }),
