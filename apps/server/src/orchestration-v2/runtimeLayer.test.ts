@@ -20,6 +20,7 @@ import { agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as Logger from "effect/Logger";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -464,6 +465,7 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
 );
 
 const layerTest = Layer.mergeAll(
+  AgentPullRequestEnds.layer,
   RuntimeLayer.layer,
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
