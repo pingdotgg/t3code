@@ -1,6 +1,4 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
-import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -29,8 +27,7 @@ export function ThreadTimeline({
   syncing,
   detailLoading,
   ...timelineProps
-}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries" | "runs"> & {
-  runs: ReadonlyArray<OrchestrationV2Run>;
+}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
   /** Without the nodes: every tool call replaces them, so the timeline reads them itself. */
@@ -69,12 +66,7 @@ export function ThreadTimeline({
   }, [activeThreadKey, detailLoading, entries]);
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
-      <MessagesTimeline
-        {...timelineProps}
-        cutOffRun={cutOffRun(visibleTurnItems, timelineProps.runs)}
-        syncing={syncing}
-        timelineEntries={displayedEntries}
-      />
+      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
     </FileLinkOpenerContext>
   );
 }

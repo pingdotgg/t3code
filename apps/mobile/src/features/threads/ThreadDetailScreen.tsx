@@ -547,7 +547,10 @@ function ThreadTimelineFeed(
     <ThreadFeed
       {...feedProps}
       feed={feed}
-      cutOffRun={cutOffRun(timelineVisibleTurnItems, structure?.projection.runs ?? [])}
+      cutOffRun={cutOffRun(
+        feedProps.historyControls?.hasMoreHistory ? timelineVisibleTurnItems[0]?.item : undefined,
+        structure?.projection.runs ?? [],
+      )}
       mergeBackPending={mergeBackPending}
     />
   );

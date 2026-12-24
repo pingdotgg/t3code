@@ -4,7 +4,6 @@ import {
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -120,7 +119,6 @@ export function ReadOnlyThreadTimeline(props: {
             isWorking={isWorking}
             activeTurnStartedAt={workStartedAt}
             latestRun={activityRun}
-            cutOffRun={cutOffRun(projection.visibleTurnItems, projection.runs)}
             runningRunId={runningRunId}
             turnDiffSummaries={NO_TURN_DIFFS}
             runs={projection.runs}

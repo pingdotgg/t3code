@@ -1848,16 +1848,12 @@ function deriveThreadFeedRunFolds(
         terminalEntry?.type === "message" ? terminalEntry.message.updatedAt : null,
         lastEntryEnd,
       ) ?? lastEntryEnd;
-    const cutOffStart = cutOffRun?.id === runId ? cutOffRun.startedAt : null;
+    const cutOffStart = cutOffRun?.id === runId && cutOffRun.startedAt;
+    // The cut off start goes first: a steer above the loaded work is a boundary too.
+    const start = cutOffStart ? DateTime.formatIso(cutOffStart) : group.startBoundary;
     // Wake runs folded into this run count their own time, not the wait before them.
     const runSpans = [
-      {
-        runId,
-        startIndex: 0,
-        start:
-          group.startBoundary ??
-          (cutOffStart ? DateTime.formatIso(cutOffStart) : firstEntry.createdAt),
-      },
+      { runId, startIndex: 0, start: start ?? firstEntry.createdAt },
       ...group.wakeSegments.map((segment) => ({
         ...segment,
         start: group.entries[segment.startIndex]?.createdAt ?? firstEntry.createdAt,

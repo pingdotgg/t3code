@@ -1707,7 +1707,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         toolCallVisibility,
         revealedMessageId: null,
         windowsHost,
-        cutOffRun: cutOffRun(items, projection?.runs ?? []),
+        cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
         hasSubagents,
         environmentId,
         childThreadInputs,
