@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -70,6 +71,8 @@ function RowBody(props: {
   readonly icon?: string;
   /** Drawn in the icon column for a mark that is no symbol, such as a logo. */
   readonly leading?: ReactNode;
+  /** Spins in the icon's place, which keeps its size. */
+  readonly busy?: boolean;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -92,7 +95,9 @@ function RowBody(props: {
       }}
     >
       {props.leading}
-      {props.icon === undefined ? null : (
+      {props.icon === undefined ? null : props.busy === true ? (
+        <ActivityIndicator layout={{ width: 22, height: 22 }} />
+      ) : (
         <Icon
           name={props.icon}
           size={22}
@@ -157,6 +162,7 @@ export function SwitchGlyph(props: {
   readonly classic?: boolean;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const classic = props.classic === true || Platform.OS !== "ios";
   const width = classic ? 51 : 63;
   const height = classic ? 31 : 28;
@@ -189,6 +195,18 @@ export function SwitchGlyph(props: {
         layout={{ width: thumbWidth, height: thumbHeight }}
         style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
       />
+      {/* A Nitro View takes no accessibility value, so clear text over the switch says it. */}
+      <Text
+        fontSize={12}
+        numberOfLines={1}
+        iosRenderer="label"
+        color="#00000000"
+        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      >
+        {props.on
+          ? m(msg({ context: "state on one environment" })`On`)
+          : m(msg({ context: "state on one environment" })`Off`)}
+      </Text>
     </View>
   );
 }
@@ -239,22 +257,23 @@ export function ScopedToggleRow(props: {
    */
   readonly description?: string;
   readonly state: ScopedSwitch<MatrixEnvironment>;
-  /** The value being saved, or saved and not reported back yet. */
-  readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
+  /**
+   * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
+   * a spinner when this takes long.
+   */
+  readonly saving: boolean;
   readonly onChange: (on: boolean) => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const { title, state, pending } = props;
+  const { title, state, saving } = props;
   const { details } = state;
-  const on = pending?.on ?? state.value;
-  const disabled = state.disabled || pending?.busy === true;
-  const description = pending?.busy
-    ? m(msg("Saving…"))
-    : ((pending === null ? state.note : null) ?? props.description);
+  const description = state.note ?? props.description;
+  const slow = useSlow(saving);
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
+      busy={slow}
       title={title}
       {...(description === undefined ? {} : { description })}
       oneLine
@@ -263,17 +282,31 @@ export function ScopedToggleRow(props: {
           {details === null ? null : (
             <Pressable
               onPress={() => alert(title, details)}
-              layout={{ width: 32, height: 44, alignItems: "center", justifyContent: "center" }}
+              accessibilityTitle={m(msg`Details for ${{ setting: title }}`)}
+              // The margins keep the 44 pt target from making the row taller.
+              layout={{
+                width: 32,
+                height: 44,
+                marginTop: -10,
+                marginBottom: -10,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
             >
               <Icon name="info.circle" size={20} color={theme.iconMuted} />
             </Pressable>
           )}
-          <SwitchGlyph on={on} disabled={disabled} />
+          <SwitchGlyph on={state.value} disabled={state.disabled} />
         </View>
       }
     />
   );
-  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+  // Always a Pressable: swapping it out would redraw the row.
+  return (
+    <Pressable disabled={state.disabled || saving} onPress={() => props.onChange(!state.value)}>
+      {body}
+    </Pressable>
+  );
 }
 
 /**

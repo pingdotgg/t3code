@@ -61,6 +61,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   /** False for a list right under another one with the same columns. */
   readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
+  /** With one environment, draws its state as in a column instead of writing it out. */
+  readonly marks?: boolean;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
@@ -94,7 +96,9 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               />
             );
           }
-          const count = matrixCount(row, environments);
+          const only =
+            props.marks === true && environments.length === 1 ? environments[0] : undefined;
+          const count = only === undefined ? matrixCount(row, environments) : undefined;
           return (
             <MatrixListRow
               key={row.key}
@@ -103,6 +107,9 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               note={props.note(row)}
               oneLine
               {...(count === undefined ? {} : { value: m(count) })}
+              {...(only === undefined
+                ? {}
+                : { trailing: <StateMark state={matrixState(row, only)} /> })}
               chevron={onPress !== undefined}
               onPress={onPress}
             />
@@ -274,6 +281,7 @@ export function MatrixListRow(props: {
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
   readonly value?: string;
+  readonly valueIcon?: ReactNode;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
   readonly actionTone?: "danger";
@@ -350,6 +358,7 @@ export function MatrixListRow(props: {
           </Text>
         )}
       </View>
+      {props.valueIcon}
       {props.value === undefined ? null : (
         <Text
           fontSize={size("footnote")}

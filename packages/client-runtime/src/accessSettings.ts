@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { AccessEnvironment } from "./accessMatrix.ts";
@@ -34,7 +34,11 @@ import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { connectionRouteId, connectionRoutes, signsInThroughConnect } from "./connection/routes.ts";
-import type { RefusedWrite } from "./environmentMatrix.ts";
+import {
+  type EnvironmentWriteOutcome,
+  type RefusedWrite,
+  writeToEnvironments,
+} from "./environmentMatrix.ts";
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
@@ -86,6 +90,45 @@ export interface AccessSettingsEnvironment {
   readonly linkFailure: { readonly error: unknown; readonly retrying: boolean } | null;
   readonly relayProviderKind: RelayManagedEndpointProviderKind | undefined;
   readonly connection: TunnelUse;
+  /** Values picked here that the environment hasn't reported back yet. */
+  readonly pending?: ReadonlyMap<
+    AccessSettingId,
+    { readonly on: boolean; readonly saving: boolean }
+  >;
+}
+
+/**
+ * A switch's new value, shown from the tap on. Once saved it applies only while the environment
+ * still reports `settledOver`, the state from before, so the row changes once and not twice.
+ */
+interface PendingAccessChange {
+  readonly save: object;
+  readonly id: AccessSettingId;
+  readonly environmentId: EnvironmentId;
+  readonly on: boolean;
+  readonly settledOver?: unknown;
+}
+
+const pendingAccessChangesAtom = Atom.make<ReadonlyArray<PendingAccessChange>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("access-settings:pending"),
+);
+
+/** What a switch is read from, by identity: it is replaced when the environment reports again. */
+const settingSource = (id: AccessSettingId, { config, link }: AccessSettingsEnvironment): unknown =>
+  id === "approval" || id === "preview" ? (config?.settings ?? null) : link;
+
+function withPendingChanges(
+  entry: AccessSettingsEnvironment,
+  changes: ReadonlyArray<PendingAccessChange>,
+): AccessSettingsEnvironment {
+  const pending = changes.flatMap((change) =>
+    change.environmentId === entry.environment.environmentId &&
+    (!("settledOver" in change) || change.settledOver === settingSource(change.id, entry))
+      ? [[change.id, { on: change.on, saving: !("settledOver" in change) }] as const]
+      : [],
+  );
+  return pending.length === 0 ? entry : { ...entry, pending: new Map(pending) };
 }
 
 /** Whether this client's connection depends on the environment's tunnel. */
@@ -138,6 +181,7 @@ export function createAccessSettingsAtom(input: {
 }): Atom.Atom<ReadonlyArray<AccessSettingsEnvironment>> {
   return Atom.make((get) => {
     const discovery = get(input.relayDiscoveryAtom).environments;
+    const changes = get(pendingAccessChangesAtom);
     return get(input.accessEnvironmentsAtom).flatMap((environment): AccessSettingsEnvironment[] => {
       const { environmentId, online, scopes } = environment;
       const presentation = get(input.presentationsAtom).get(environmentId);
@@ -147,24 +191,27 @@ export function createAccessSettingsAtom(input: {
           ? get(input.linkStateAtom(environmentId))
           : null;
       return [
-        {
-          environment,
-          config: presentation.serverConfig,
-          link:
-            result === null || result._tag === "Failure"
-              ? null
-              : AsyncResult.getOrElse(result, () => null),
-          linkPending: result?._tag === "Initial",
-          linkFailure:
-            result?._tag === "Failure"
-              ? { error: Cause.squash(result.cause), retrying: result.waiting }
-              : null,
-          relayProviderKind: discovery.get(environmentId)?.environment.endpoint.providerKind,
-          connection: tunnelUse(
-            presentation.entry,
-            Option.getOrNull(get(input.preparedConnectionValueAtom(environmentId))),
-          ),
-        },
+        withPendingChanges(
+          {
+            environment,
+            config: presentation.serverConfig,
+            link:
+              result === null || result._tag === "Failure"
+                ? null
+                : AsyncResult.getOrElse(result, () => null),
+            linkPending: result?._tag === "Initial",
+            linkFailure:
+              result?._tag === "Failure"
+                ? { error: Cause.squash(result.cause), retrying: result.waiting }
+                : null,
+            relayProviderKind: discovery.get(environmentId)?.environment.endpoint.providerKind,
+            connection: tunnelUse(
+              presentation.entry,
+              Option.getOrNull(get(input.preparedConnectionValueAtom(environmentId))),
+            ),
+          },
+          changes,
+        ),
       ];
     });
   }).pipe(Atom.withLabel("access-settings"));
@@ -189,6 +236,20 @@ const HOST_ONLY = msg("Turn it on at the computer");
  * without the setting, no tunnel to approve devices or hold webhooks for, or no answer yet.
  */
 export function accessSettingTarget(
+  id: AccessSettingId,
+  input: AccessSettingsEnvironment,
+): SwitchTarget<AccessEnvironment> | null {
+  const target = reportedTarget(id, input);
+  const picked = input.pending?.get(id);
+  return target === null || picked === undefined ? target : { ...target, on: picked.on };
+}
+
+export const isAccessSettingSaving = (
+  id: AccessSettingId,
+  settings: ReadonlyArray<AccessSettingsEnvironment>,
+): boolean => settings.some(({ pending }) => pending?.get(id)?.saving === true);
+
+function reportedTarget(
   id: AccessSettingId,
   input: AccessSettingsEnvironment,
 ): SwitchTarget<AccessEnvironment> | null {
@@ -338,6 +399,12 @@ export const tunnelProblems = (
 
 const quiet = { reportFailure: false } as const;
 
+/** Resolves once the atom is no longer reading, whether that worked or not. */
+const settled = <A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+) => Effect.runPromiseExit(AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }));
+
 /** The writes behind the switches, each for one environment. */
 export function createAccessSettingWriter(app: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -367,7 +434,47 @@ export function createAccessSettingWriter(app: {
       .find(({ environment }) => environment.environmentId === environmentId);
   const refreshLink = (environmentId: EnvironmentId) =>
     registry.refresh(app.linkStateAtom(environmentId));
-  const write = async (
+  /** Reads the links again when the page is shown, unless a read is still on its way. */
+  const refreshLinks = () => {
+    for (const { environment, link, linkFailure } of registry.get(app.settingsAtom)) {
+      const { environmentId } = environment;
+      if (link === null && linkFailure === null) continue;
+      if (!registry.get(app.linkStateAtom(environmentId)).waiting) refreshLink(environmentId);
+    }
+  };
+  const linkWrites = new Map<EnvironmentId, Promise<unknown>>();
+  /**
+   * A link write sends the settings it doesn't change too, so it waits for the one before it and
+   * then for a fresh read. Otherwise it could put back what another switch or device changed.
+   */
+  const withFreshLink = <A>(environmentId: EnvironmentId, run: () => Promise<A>): Promise<A> => {
+    const next = (linkWrites.get(environmentId) ?? Promise.resolve()).then(async () => {
+      const atom = app.linkStateAtom(environmentId);
+      const release = registry.mount(atom);
+      try {
+        registry.refresh(atom);
+        await settled(registry, atom);
+        return await run();
+      } finally {
+        release();
+      }
+    });
+    linkWrites.set(
+      environmentId,
+      next.catch(() => undefined),
+    );
+    return next;
+  };
+  const write = (
+    id: AccessSettingId,
+    environment: Pick<AccessEnvironment, "environmentId" | "label">,
+    on: boolean,
+    resolve: M,
+  ) =>
+    id === "approval" || id === "preview"
+      ? writeNow(id, environment, on, resolve)
+      : withFreshLink(environment.environmentId, () => writeNow(id, environment, on, resolve));
+  const writeNow = async (
     id: AccessSettingId,
     { environmentId, label }: Pick<AccessEnvironment, "environmentId" | "label">,
     on: boolean,
@@ -434,5 +541,48 @@ export function createAccessSettingWriter(app: {
     const failure = cloudLinkChangeFailure(change, resolve);
     return failure === null ? AsyncResult.success(true) : { refused: failure };
   };
-  return { write, refreshLink };
+  /** Shows the new value at once, saves it, and settles all environments in one step. */
+  const save = async (
+    id: AccessSettingId,
+    environments: ReadonlyArray<AccessEnvironment>,
+    on: boolean,
+    resolve: M,
+  ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> => {
+    const key = {};
+    const ids = new Set(environments.map(({ environmentId }) => environmentId));
+    registry.update(pendingAccessChangesAtom, (changes) => [
+      ...changes.filter((change) => change.id !== id || !ids.has(change.environmentId)),
+      ...[...ids].map((environmentId) => ({ save: key, id, environmentId, on })),
+    ]);
+    // One that reported the new value meanwhile is done: what it reports after that is newer.
+    const reported = new Set<EnvironmentId>();
+    const release = registry.subscribe(app.settingsAtom, (entries) => {
+      for (const entry of entries) {
+        if (reportedTarget(id, entry)?.on === on) reported.add(entry.environment.environmentId);
+      }
+    });
+    let saved: ReadonlyArray<AccessEnvironment> = [];
+    try {
+      const outcome = await writeToEnvironments(environments, (environment) =>
+        write(id, environment, on, resolve),
+      );
+      ({ saved } = outcome);
+      return outcome;
+    } finally {
+      release();
+      registry.update(pendingAccessChangesAtom, (changes) =>
+        changes.flatMap((change) => {
+          if (change.save !== key) return [change];
+          const entry = read(change.environmentId);
+          return entry === undefined ||
+            reported.has(change.environmentId) ||
+            !saved.some(({ environmentId }) => environmentId === change.environmentId) ||
+            reportedTarget(id, entry)?.on === on
+            ? []
+            : [{ ...change, settledOver: settingSource(id, entry) }];
+        }),
+      );
+    }
+  };
+  return { save, refreshLink, refreshLinks };
 }
