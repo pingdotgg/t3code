@@ -7,6 +7,7 @@ import {
   type ProjectActionInput,
   type ProjectActionRow,
   projectActionRows,
+  projectActionRowTargets,
   submitProjectAction,
   writeProjectActions,
 } from "@t3tools/client-runtime/project-actions";
@@ -22,12 +23,12 @@ import { T3_PROJECT_FILE_NAME, type T3ProjectFileScript } from "@t3tools/contrac
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { useGT, useMessages } from "gt-react-native";
 
-import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
+import { useReasonAlert } from "./components/ProblemRow";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 import type { useSelectedProject } from "./useSelectedProject";
 
@@ -68,6 +69,7 @@ const NO_MEMBERS: ReadonlyArray<EnvironmentProject> = [];
 export function useProjectActions(project: ReturnType<typeof useSelectedProject>) {
   const gt = useGT();
   const m = useMessages();
+  const showReason = useReasonAlert();
   const members = project?.members ?? NO_MEMBERS;
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const writable = useEnvironmentsWithScope(project?.targets ?? [], AuthSettingsWriteScope);
@@ -88,7 +90,7 @@ export function useProjectActions(project: ReturnType<typeof useSelectedProject>
   };
   const saveNow = async (write: Parameters<typeof save>[0]) => {
     const error = await save(write);
-    if (error !== null) Dialog.alert(gt`Actions not saved`, error);
+    if (error !== null) showReason(gt`Actions not saved`, error, () => void saveNow(write));
   };
   return {
     rows,
@@ -117,7 +119,8 @@ export function useProjectActions(project: ReturnType<typeof useSelectedProject>
           targets:
             row === null
               ? context.targets
-              : (findProjectActionRow(context.targets, row.key)?.targets ?? row.targets),
+              : (findProjectActionRow(context.targets, row.key)?.targets ??
+                projectActionRowTargets(context.targets, row)),
           scriptId: row?.script.id ?? created?.id ?? null,
           action,
           onActionCreated: created?.onCreated,
@@ -129,13 +132,7 @@ export function useProjectActions(project: ReturnType<typeof useSelectedProject>
       save((context) =>
         writeProjectActions({
           ...context,
-          targets: context.targets.filter((target) =>
-            row.targets.some(
-              (had) =>
-                had.environmentId === target.environmentId &&
-                had.project?.id === target.project?.id,
-            ),
-          ),
+          targets: projectActionRowTargets(context.targets, row),
           transform: (current) => current.filter((script) => script.id !== row.script.id),
           scriptId: row.script.id,
           keybinding: null,
@@ -143,8 +140,12 @@ export function useProjectActions(project: ReturnType<typeof useSelectedProject>
       ),
     importAction: (script: T3ProjectFileScript) =>
       void saveNow((context) => importProjectAction({ ...context, file: script })),
-    restoreDefaults: () =>
-      void saveNow((context) => writeProjectActions({ ...context, transform: () => null })),
+    restoreDefaults: () => {
+      const removedIds = rows.map((row) => row.script.id);
+      void saveNow((context) =>
+        writeProjectActions({ ...context, transform: () => null, removedIds }),
+      );
+    },
   };
 }
 
