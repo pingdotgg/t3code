@@ -430,6 +430,11 @@ export interface SourceControlDefinition {
   /** The host change requests in the project are listed and keyed under. */
   readonly changeRequestHost?: (identity: ChangeRequestHostIdentity) => string;
   /**
+   * The public host whose change requests the project's remote serves under another name (a
+   * proxy to it), or null. Links name that host, while requests go to the remote's.
+   */
+  readonly publicChangeRequestHost?: (identity: ChangeRequestHostIdentity) => string | null;
+  /**
    * What the host's tools take to select the project's repository. Absent means the repository
    * path, `owner/name`.
    */
@@ -805,6 +810,10 @@ export interface SourceControlDefinitionRegistry {
     identity: ChangeRequestHostIdentity,
     kind: Kind,
   ) => string | Kind;
+  /** The identity's own definition's `publicChangeRequestHost`, null when it has none. */
+  readonly publicChangeRequestHost: (
+    identity: (ChangeRequestHostIdentity & { readonly provider?: string | undefined }) | undefined,
+  ) => string | null;
   /** The first host, in registry order, that keeps `url` behind a credential. */
   readonly mediaUrl: (url: string) => SourceControlMedia | null;
 }
@@ -1028,6 +1037,10 @@ export function makeSourceControlDefinitionRegistry(
     issueScope,
     issueBindings,
     changeRequestHost,
+    publicChangeRequestHost: (identity) =>
+      (identity?.provider === undefined
+        ? undefined
+        : byKind.get(identity.provider)?.publicChangeRequestHost?.(identity)) ?? null,
     mediaUrl: (value) => {
       const url = httpUrl(value);
       if (url === null) return null;

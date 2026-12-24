@@ -38,6 +38,60 @@ describe("findProjectOnChangeRequestHost", () => {
   });
 });
 
+// regression: #64468 a proxy's pull requests name github.com, and so do the links agents post
+describe("a github.com link in a project whose remote is another GitHub host", () => {
+  const environmentId = EnvironmentId.make("local");
+  const checkout = (webUrl?: string) => ({
+    id: ProjectId.make("web"),
+    environmentId,
+    repositoryIdentity: {
+      canonicalKey: "github.proxy.example/acme/web",
+      provider: SourceControlProviderKind.make("github"),
+      displayName: "acme/web",
+      owner: "acme",
+      name: "web",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.proxy.example/acme/web.git",
+      },
+      ...(webUrl === undefined ? {} : { webUrl }),
+    } satisfies RepositoryIdentity,
+  });
+  const open = (project: ReturnType<typeof checkout>) =>
+    resolveChangeRequestLinkTarget({
+      url: "https://github.com/acme/web/pull/9",
+      projects: [project],
+      configLoaded: () => true,
+      environmentId,
+      projectId: project.id,
+      lendHostProject: true,
+    });
+
+  it("opens in the app when the server found the remote to be a proxy to github.com", () => {
+    const proxied = checkout("https://github.com/acme/web");
+    expect(open(proxied)).toEqual({
+      project: proxied,
+      repository: "acme/web",
+      number: 9,
+      host: "github.com",
+    });
+    expect(
+      resolvePullRequestPreviewTarget({
+        environmentId,
+        projects: [proxied],
+        pullRequestsEnabled: true,
+        url: "https://github.com/acme/web/pull/9",
+      })?.input,
+    ).toEqual({ projectId: proxied.id, host: "github.com", repository: "acme/web", number: 9 });
+  });
+
+  it("opens in the browser for an Enterprise server's repository of the same name", () => {
+    expect(open(checkout())).toBeNull();
+    expect(open(checkout("https://github.proxy.example/acme/web"))).toBeNull();
+  });
+});
+
 describe("resolveChangeRequestLinkTarget", () => {
   const local = EnvironmentId.make("local");
   const remote = EnvironmentId.make("remote");

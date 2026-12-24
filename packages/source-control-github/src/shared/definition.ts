@@ -41,6 +41,32 @@ function isGitHubHost(hostname: string): boolean {
   return host === "github.com" || host.endsWith(".ghe.com") || host.split(".").includes("github");
 }
 
+type ProjectIdentity = Parameters<typeof isChangeRequestInProjectRepository>[1];
+
+/**
+ * A GitHub proxy serves github.com's repositories under its own hostname, and the server records
+ * the address the proxy reports as the identity's `webUrl`. A GitHub Enterprise server reports
+ * its own address, so a repository of the same name there is not mistaken for the public one.
+ */
+function publicChangeRequestHost(
+  identity: Parameters<typeof projectChangeRequestHost>[0],
+): string | null {
+  if (identity?.webUrl === undefined) return null;
+  try {
+    const host = new URL(identity.webUrl).host;
+    return host === "github.com" && projectChangeRequestHost(identity, KIND) !== host ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The hosts a link to one of the project's pull requests can name. */
+function changeRequestHosts(identity: ProjectIdentity): ReadonlyArray<string> {
+  const host = projectChangeRequestHost(identity, KIND);
+  const publicHost = publicChangeRequestHost(identity);
+  return publicHost === null ? [host] : [host, publicHost];
+}
+
 function isRepositoryPath(repository: string): boolean {
   const segments = repository.split("/");
   return (
@@ -167,8 +193,11 @@ export const definition = defineSourceControl({
           baseUrl: `https://${host}`,
         }
       : null,
+  publicChangeRequestHost,
   isChangeRequestInRepository: (identity, link) =>
-    isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
+    changeRequestHosts(identity).some((host) =>
+      isChangeRequestInProjectRepository(host, identity, link),
+    ),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
   mediaUrl: gitHubMediaUrl,

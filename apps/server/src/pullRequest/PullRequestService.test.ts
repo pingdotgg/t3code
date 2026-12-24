@@ -1609,6 +1609,59 @@ it.effect("routes a hosted reference to another repository through a project on 
   }),
 );
 
+// regression: #64468 a proxy's pull requests name github.com, which the machine cannot reach
+it.effect(
+  "reads a github.com reference through the project's proxy, not an Enterprise server",
+  () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const checkout = (id: string, host: string, webUrl?: string) => {
+        const shell = project({
+          id,
+          title: id,
+          workspaceRoot: `/${id}`,
+          repository: "acme/web",
+          host,
+        });
+        return webUrl === undefined
+          ? shell
+          : { ...shell, repositoryIdentity: { ...shell.repositoryIdentity!, webUrl } };
+      };
+      const service = yield* makeService({
+        projects: [
+          checkout("proxied", "github.proxy.example", "https://github.com/acme/web"),
+          checkout("enterprise", "github.acme.example"),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequestSummary: (input) =>
+              Effect.sync(() => {
+                seen.push(`${input.cwd} ${input.host}`);
+                return changeRequest(9, "2026-07-02T00:00:00Z");
+              }),
+          }),
+        ],
+      });
+      const read = (projectId: string) =>
+        service.summary(
+          {
+            projectId: projectId as ProjectId,
+            host: "github.com",
+            repository: "acme/web",
+            number: 9,
+          },
+          { recoverTransientFailure: false },
+        );
+
+      yield* read("proxied");
+      // No checkout of this server's is on github.com, so the Enterprise read has no route.
+      const enterprise = yield* Effect.exit(read("enterprise"));
+
+      assert.deepStrictEqual(seen, ["/proxied github.proxy.example"]);
+      assert.isTrue(Exit.isFailure(enterprise));
+    }),
+);
+
 it.effect("replies to and resolves a thread on one permission read made for that thread", () =>
   Effect.gen(function* () {
     const calls: Array<string> = [];

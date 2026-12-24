@@ -548,6 +548,9 @@ const GRAPHQL_STATES: Record<
 };
 const REPOSITORY_ID_TTL = Duration.minutes(10);
 const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
+const PUBLIC_WEB_URL_CACHE_CAPACITY = 512;
+const PUBLIC_WEB_URL_WAIT = Duration.seconds(3);
+const PUBLIC_WEB_URL_RETRY = Duration.minutes(1);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
@@ -809,6 +812,7 @@ export const make = Effect.gen(function* () {
       readonly reference: string;
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
       readonly host?: string | undefined;
+      readonly repository?: GitHubRepositoryLocator;
     }) {
       const parsed = parsePullRequestReference(input.reference);
       if (parsed.kind === "branch") {
@@ -828,7 +832,7 @@ export const make = Effect.gen(function* () {
         if (found === undefined) return yield* notFound("No pull request has this head branch.");
         return found;
       }
-      const locator = parsed.kind === "url" ? parsed.locator : yield* resolveRepository(input);
+      const locator = input.repository ?? (yield* repositoryOf(input, parsed));
       const decodeDetail = "GitHub returned an invalid pull request.";
       const result = yield* asAccountOf(
         locator,
@@ -871,6 +875,72 @@ export const make = Effect.gen(function* () {
       return yield* failure("GitHub returned an invalid repository.", decoded.failure);
     }
     return decoded.success;
+  });
+
+  // A GitHub proxy answers with github.com's address and an Enterprise server with its own.
+  // The answer changes only with the remote, so each repository is asked once.
+  const publicWebUrls = yield* Cache.makeWith(
+    (key: string) => {
+      const [host = "", owner = "", name = ""] = key.split("\n");
+      return readRepository({ host, owner, name }).pipe(
+        Effect.timeout(PUBLIC_WEB_URL_WAIT),
+        Effect.map(({ html_url }) =>
+          URL.parse(html_url)?.host === GitHubClient.definition.publicHost ? html_url : null,
+        ),
+        Effect.tapError((error) =>
+          Effect.logDebug("could not read a repository's public address", { host, error }),
+        ),
+      );
+    },
+    {
+      capacity: PUBLIC_WEB_URL_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : PUBLIC_WEB_URL_RETRY),
+    },
+  );
+
+  /** The repository a reference names, on the host the checkout reaches it through. */
+  const repositoryOf = Effect.fn("GitHubSourceControlProvider.repositoryOf")(function* (
+    input: Parameters<typeof resolveRepository>[0],
+    reference: ReturnType<typeof parsePullRequestReference>,
+  ) {
+    if (reference.kind !== "url") return yield* resolveRepository(input);
+    const named = reference.locator;
+    if (named.host !== GitHubClient.definition.publicHost) return named;
+    const own = yield* resolveRepository(input).pipe(Effect.orElseSucceed(() => named));
+    if (
+      own.host === named.host ||
+      `${own.owner}/${own.name}`.toLowerCase() !== `${named.owner}/${named.name}`.toLowerCase()
+    ) {
+      return named;
+    }
+    const webUrl = yield* Cache.get(publicWebUrls, [own.host, own.owner, own.name].join("\n")).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    return webUrl === null ? named : own;
+  });
+
+  /** Records the public address of a repository whose HTTP(S) remote names another server. */
+  const refineIdentity: typeof refineRepositoryIdentity = Effect.fn(
+    "GitHubSourceControlProvider.refineIdentity",
+  )(function* (input) {
+    const identity = yield* refineRepositoryIdentity(input);
+    const remote = URL.parse(identity.locator.remoteUrl);
+    if (
+      identity.provider !== "github" ||
+      identity.webUrl !== undefined ||
+      !identity.owner ||
+      !identity.name ||
+      remote === null ||
+      (remote.protocol !== "https:" && remote.protocol !== "http:") ||
+      remote.host.toLowerCase() === GitHubClient.definition.publicHost
+    ) {
+      return identity;
+    }
+    const webUrl = yield* Cache.get(
+      publicWebUrls,
+      [remote.host.toLowerCase(), identity.owner, identity.name].join("\n"),
+    ).pipe(Effect.orElseSucceed(() => null));
+    return webUrl === null ? identity : { ...identity, webUrl };
   });
 
   // GitHub serves a renamed repository under its old name too, with the same id.
@@ -940,8 +1010,8 @@ export const make = Effect.gen(function* () {
       readonly context?: SourceControlProvider.SourceControlProviderContext;
     }) {
       const reference = parsePullRequestReference(input.reference);
-      const pullRequest = yield* readPullRequest(input);
-      const base = reference.kind === "url" ? reference.locator : yield* resolveRepository(input);
+      const base = yield* repositoryOf(input, reference);
+      const pullRequest = yield* readPullRequest({ ...input, repository: base });
       const baseNameWithOwner = `${base.owner}/${base.name}`.toLowerCase();
       const headNameWithOwner = pullRequest.headRepositoryNameWithOwner ?? null;
       const isCrossRepository =
@@ -1141,7 +1211,7 @@ export const make = Effect.gen(function* () {
 
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
-    refineRepositoryIdentity,
+    refineRepositoryIdentity: refineIdentity,
     resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(
       ({ context }) => Effect.succeed(gitHubApiHostForRemote(context.remoteUrl)),
     ),

@@ -21,6 +21,34 @@ describe("pullRequestSyncKey", () => {
     expect(pullRequestSyncKey(reference)).toBeNull();
   });
 
+  // regression: #50540 a pull request linked by number got a second link under the proxy's host
+  it("keys a proxied repository's own pull requests under the public host", () => {
+    const identity = (webUrl?: string): RepositoryIdentity => ({
+      canonicalKey: "github.proxy.example/acme/web",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.proxy.example/acme/web.git",
+      },
+      displayName: "acme/web",
+      provider: SourceControlProviderKind.make("github"),
+      owner: "acme",
+      name: "web",
+      ...(webUrl === undefined ? {} : { webUrl }),
+    });
+    const own = { ...reference, repository: "acme/web" };
+    const proxied = identity("https://github.com/acme/web");
+
+    expect(pullRequestSyncKey(own, proxied)?.host).toBe("github.com");
+    expect(pullRequestSyncKey({ ...own, host: "github.proxy.example" }, proxied)?.host).toBe(
+      "github.com",
+    );
+    expect(pullRequestSyncKey({ ...own, repository: "acme/api" }, proxied)?.host).toBe(
+      "github.proxy.example",
+    );
+    expect(pullRequestSyncKey(own, identity())?.host).toBe("github.proxy.example");
+  });
+
   it("resolves bare Azure DevOps repositories across cloud host aliases within the same org", () => {
     const identity = (canonicalKey: string): RepositoryIdentity => ({
       canonicalKey,

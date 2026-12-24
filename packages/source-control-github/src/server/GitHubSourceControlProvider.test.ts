@@ -297,6 +297,48 @@ describe("GitHubSourceControlProvider repository resolution", () => {
       }),
   );
 
+  // regression: #64468 only the host can tell a proxy to github.com from an Enterprise server
+  it.effect.each([
+    ["https://github.com/acme/web", "https://github.com/acme/web"],
+    ["https://github.proxy.example/acme/web", undefined],
+  ] as const)("records a proxied repository's public address (%s)", ([htmlUrl, webUrl]) =>
+    Effect.gen(function* () {
+      const asked: string[] = [];
+      const provider = yield* makeProvider({
+        rest: (input) =>
+          Effect.sync(() => {
+            asked.push(`${input.host} ${input.path}`);
+            return restResponse({
+              full_name: "acme/web",
+              html_url: htmlUrl,
+              ssh_url: "git@github.com:acme/web.git",
+            });
+          }),
+      });
+      const identity = {
+        canonicalKey: "github.proxy.example/acme/web",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "https://github.proxy.example/acme/web.git",
+        },
+        rootPath: "/repo",
+        provider: SourceControlProviderKind.make("github"),
+        owner: "acme",
+        name: "web",
+      };
+      const refine = () =>
+        provider.refineRepositoryIdentity!({
+          identity,
+          resolveContext: () => Effect.succeed(null),
+        });
+
+      assert.strictEqual((yield* refine()).webUrl, webUrl);
+      yield* refine();
+      assert.deepStrictEqual(asked, ["github.proxy.example repos/acme/web"]);
+    }),
+  );
+
   it.effect("reads the repository gh would pick from the remotes", () => {
     const paths: string[] = [];
     const { layer } = harness({

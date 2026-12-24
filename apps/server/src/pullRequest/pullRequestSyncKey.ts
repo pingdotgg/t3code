@@ -52,10 +52,28 @@ export function pullRequestSyncKey(
   return resolvedHost === undefined
     ? null
     : normalizeThreadPullRequestKey({
-        host: resolvedHost,
+        host:
+          (resolvedHost.toLowerCase() === host
+            ? publicPullRequestHost(identity, reference.repository)
+            : null) ?? resolvedHost,
         repository: reference.repository,
         number: reference.number,
       });
+}
+
+/**
+ * The host the project's own pull requests are linked under when its remote is a proxy: the
+ * public one their URLs name. Null for any other repository or remote.
+ */
+export function publicPullRequestHost(
+  identity: RepositoryIdentity | null | undefined,
+  repository: string,
+): string | null {
+  if (!identity) return null;
+  return sourceControlDefinitions.repositorySelector(identity)?.toLowerCase() ===
+    repository.toLowerCase()
+    ? sourceControlDefinitions.publicChangeRequestHost(identity)
+    : null;
 }
 
 /**

@@ -1434,6 +1434,15 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // A link to a proxied repository names its public host, and its requests go to the proxy.
+  const publicHostOf = ({ project, kind }: Pick<SupportedProject, "project" | "kind">) =>
+    project.repositoryIdentity == null
+      ? null
+      : sourceControlDefinitions.publicChangeRequestHost({
+          ...project.repositoryIdentity,
+          provider: kind,
+        });
+
   // Azure derives organization from the checkout; require the matching repository.
   const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
@@ -1441,11 +1450,12 @@ const make = Effect.gen(function* () {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
-        const match = supported.find(
-          (candidate) =>
-            candidate.repository.toLowerCase() === repository.toLowerCase() &&
-            (host === undefined || host === candidate.host),
+        const named = supported.filter(
+          (candidate) => candidate.repository.toLowerCase() === repository.toLowerCase(),
         );
+        const match =
+          named.find((candidate) => host === undefined || host === candidate.host) ??
+          named.find((candidate) => host === publicHostOf(candidate));
         if (match !== undefined) return Effect.succeed(match);
         if (host === undefined) {
           if (own === undefined) {
@@ -4248,6 +4258,16 @@ const make = Effect.gen(function* () {
   });
   const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
     supersedesReading(lastGoodSummary.peek(key), next);
+  // Thread links name a proxied pull request by its public host, and reads by the proxy's.
+  const publishStateChange = (key: ThreadPullRequestKey, publicHost: string | null) =>
+    PubSub.publish(stateChanges, key).pipe(
+      Effect.andThen(
+        publicHost === null || publicHost.toLowerCase() === key.host.toLowerCase()
+          ? Effect.void
+          : PubSub.publish(stateChanges, { ...key, host: publicHost.toLowerCase() }),
+      ),
+      Effect.asVoid,
+    );
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
   const noteDetailReading = (ref: PullRequestRef, next: PullRequestSummary) =>
@@ -4266,14 +4286,19 @@ const make = Effect.gen(function* () {
         updatedAt: next.updatedAt,
         observedAt: next.observedAt,
       });
-      return (current?.state !== next.state || current?.isDraft !== next.isDraft) &&
-        ref.host !== undefined
-        ? PubSub.publish(stateChanges, {
-            host: ref.host,
-            repository: ref.repository,
-            number: ref.number,
-          })
-        : Effect.void;
+      if (
+        (current?.state === next.state && current?.isDraft === next.isDraft) ||
+        ref.host === undefined
+      )
+        return Effect.void;
+      const named = sourceControlDefinitions.parseChangeRequestUrl(next.url)?.link;
+      return publishStateChange(
+        { host: ref.host, repository: ref.repository, number: ref.number },
+        named?.number === ref.number &&
+          named.repository.toLowerCase() === ref.repository.toLowerCase()
+          ? (named.authority ?? named.host)
+          : null,
+      );
     });
   // Keep routed reports separate; unverified reports must not outrank this environment's reads.
   const reportedStates = new Map<
@@ -4289,8 +4314,8 @@ const make = Effect.gen(function* () {
     state,
     isDraft,
   }) =>
-    Effect.all([canonicalRef(reference), Clock.currentTimeMillis]).pipe(
-      Effect.flatMap(([ref, nowMs]) =>
+    Effect.all([resolveCanonicalRef(reference), Clock.currentTimeMillis]).pipe(
+      Effect.flatMap(([{ ref, project }, nowMs]) =>
         Effect.suspend(() => {
           const scope = refScope(ref);
           const reported = reportedStates.get(scope);
@@ -4306,13 +4331,10 @@ const make = Effect.gen(function* () {
             if (oldest !== undefined) reportedStates.delete(oldest);
           }
           reportedStates.set(scope, { state, isDraft, atMs: nowMs });
-          return ref.host === undefined
-            ? Effect.void
-            : PubSub.publish(stateChanges, {
-                host: ref.host,
-                repository: ref.repository,
-                number: ref.number,
-              });
+          return publishStateChange(
+            { host: ref.host, repository: ref.repository, number: ref.number },
+            publicHostOf(project),
+          );
         }),
       ),
     );

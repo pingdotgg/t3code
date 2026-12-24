@@ -11,7 +11,7 @@ import {
   normalizeThreadPullRequestKey,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
-import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
+import { publicPullRequestHost, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestTarget {
   readonly url?: string | undefined;
@@ -168,11 +168,16 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
           },
           project.repositoryIdentity,
         );
-  const host = (own?.host ?? input.host ?? projectHost.host)?.toLowerCase();
+  const repository = (own?.repository ?? inputRepository).toLowerCase();
+  const namedHost = (own?.host ?? input.host ?? projectHost.host)?.toLowerCase();
+  // A proxied repository's pull requests are linked under the public host their URLs name.
+  const host =
+    (namedHost === projectHost.host?.toLowerCase()
+      ? publicPullRequestHost(project?.repositoryIdentity, repository)
+      : null) ?? namedHost;
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
   }
-  const repository = (own?.repository ?? inputRepository).toLowerCase();
   // Without a URL, a public forge host says what shape its change request URLs take;
   // any other host is taken to run the project's own forge.
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;
