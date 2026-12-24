@@ -18,6 +18,8 @@ import {
   HTML_DOCUMENT_END_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
+  HTML_RENDER_SELECTION_SCRIPT,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -34,6 +36,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -280,8 +283,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly file?: OpenMediaFile;
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
-    /** Markup that goes after an inline HTML page. */
-    readonly appendedHtml?: string;
+    readonly htmlRenderScript?: string;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -340,18 +342,31 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     }
   }
   if (
-    asset.appendedHtml &&
+    asset.htmlRenderScript &&
     !asset.download &&
     headers["Content-Type"] === "text/html; charset=utf-8"
   ) {
+    const fs = yield* FileSystem.FileSystem;
+    const info = yield* fs.stat(asset.path);
+    const modifiedAt = Option.getOrUndefined(info.mtime);
+    if (modifiedAt !== undefined) {
+      // The page is the file plus the script, so a T3 update that changes the script must miss.
+      const scriptHash = Hash.string(asset.htmlRenderScript).toString(16);
+      headers.ETag = weakFileEtag(info.size, modifiedAt.getTime(), `${scriptHash}-`);
+    }
+    if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
+      return HttpServerResponse.empty({
+        status: 304,
+        headers: { ...headers, Vary: "Accept-Encoding" },
+      });
+    }
     if (method === "HEAD") {
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
-    const fs = yield* FileSystem.FileSystem;
     return HttpServerResponse.stream(
       fs
         .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.appendedHtml)))),
+        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.htmlRenderScript)))),
       { headers },
     );
   }
@@ -901,12 +916,19 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
-    const { searchParams } = url.value;
-    const appendedHtml =
-      (searchParams.has(HTML_RENDER_FULLSCREEN_PARAM) ? HTML_RENDER_ESCAPE_SCRIPT : "") +
-      (searchParams.has(HTML_DOCUMENT_END_PARAM) ? HTML_DOCUMENT_END_SCRIPT : "");
     return yield* assetFileResponse(
-      { ...asset, appendedHtml },
+      {
+        ...asset,
+        htmlRenderScript:
+          (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
+            ? HTML_RENDER_ESCAPE_SCRIPT
+            : "") +
+          (url.value.searchParams.has(HTML_RENDER_SELECTION_PARAM)
+            ? HTML_RENDER_SELECTION_SCRIPT
+            : "") +
+          // Last, so everything before it has arrived when it runs.
+          (url.value.searchParams.has(HTML_DOCUMENT_END_PARAM) ? HTML_DOCUMENT_END_SCRIPT : ""),
+      },
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",

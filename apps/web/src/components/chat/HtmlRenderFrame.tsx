@@ -6,6 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_SELECTION_PARAM,
   htmlDocumentEndUrl,
   htmlRenderFileName,
   htmlRenderFitHeight,
@@ -40,9 +41,10 @@ const pageUrl = (environmentId: EnvironmentId, url: string) =>
 const retryUrl = (url: string, attempt: number) =>
   reportsHtmlDocumentEnd(url) ? pageAttemptUrl(url, attempt) : url;
 
-function fullscreenSrc(url: string) {
+function previewSrc(url: string, fullscreen: boolean) {
   const src = new URL(url, window.location.href);
-  src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  src.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
+  if (fullscreen) src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
   return src.href;
 }
 
@@ -59,7 +61,7 @@ function ExpandedHtmlRender(
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
     setPage({
-      src: retryUrl(fullscreenSrc(pageUrl(environmentId, assetUrl.url)), reconnects),
+      src: retryUrl(previewSrc(pageUrl(environmentId, assetUrl.url), true), reconnects),
       reconnects,
     });
   }
@@ -81,6 +83,8 @@ function NewSessionListener(props: {
 }
 
 export function HtmlRenderFrame(props: {
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
@@ -147,9 +151,11 @@ export function HtmlRenderFrame(props: {
           )}
           <HtmlRenderDocument
             key={src}
-            src={src}
+            src={previewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
+            onAskInSideChat={props.onAskInSideChat}
+            onCite={props.onCite}
             className="block size-full"
             containScroll
             awaitingHeight={knownHeight === undefined}
@@ -180,7 +186,7 @@ export function HtmlRenderFrame(props: {
                             () => null,
                           );
                     if (url !== null) {
-                      setExpandedSrc(fullscreenSrc(url));
+                      setExpandedSrc(previewSrc(url, true));
                     } else
                       toastManager.add({
                         type: "error",
@@ -215,6 +221,8 @@ export function HtmlRenderFrame(props: {
           src={expandedSrc}
           htmlRender={props.htmlRender}
           threadRef={props.threadRef}
+          onAskInSideChat={props.onAskInSideChat}
+          onCite={props.onCite}
           onClose={() => setExpandedSrc(null)}
         />
       ) : null}
