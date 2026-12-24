@@ -93,7 +93,7 @@ export function resolveMarkdownMediaPreview(
           source: {
             ...common,
             uri,
-            ...(/^https?:\/\//i.test(uri) ? { webLink: true } : {}),
+            webLink: true,
             actionsSource: {
               ...(reference ? { reference } : {}),
               uri,

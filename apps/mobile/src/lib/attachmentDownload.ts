@@ -193,29 +193,29 @@ export function nativeViewerErrorMessage(cause: unknown, m: M): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
-/** A web link served a page in place of the file it names. */
-export class WebPageResponseError extends Schema.TaggedError<WebPageResponseError>()(
-  "WebPageResponseError",
-  {},
+/** The response is not the file its URL names, such as a forge's page about that file. */
+export class FileResponseMismatchError extends Schema.TaggedError<FileResponseMismatchError>()(
+  "FileResponseMismatchError",
+  { message: Schema.String },
 ) {}
 
-const isWebPageResponseError = Schema.is(WebPageResponseError);
+const isFileResponseMismatchError = Schema.is(FileResponseMismatchError);
 
 /** iOS reports the same case from its native viewer, which reads the response's Content-Type. */
-export function isWebPageResponse(cause: unknown): boolean {
+export function isFileResponseMismatch(cause: unknown): boolean {
   return (
-    isWebPageResponseError(cause) ||
+    isFileResponseMismatchError(cause) ||
     (cause instanceof Error && /served a web page/i.test(cause.message))
   );
 }
 
-async function startsWithMarkup(file: ExpoFile) {
+async function isHtmlFile(file: ExpoFile) {
   const { FileMode } = await import("expo-file-system");
   const handle = file.open(FileMode.ReadOnly);
   try {
-    const head = String.fromCharCode(...(await handle.readBytes(Math.min(file.size, 512))));
-    // Like WHATWG MIME sniffing: skip a BOM and leading whitespace, then look for a tag.
-    return /^(?:\xEF\xBB\xBF)?[\t\n\f\r ]*</.test(head);
+    const head = String.fromCharCode(...(await handle.readBytes(512)));
+    // Like WHATWG MIME sniffing: skip a BOM and whitespace, then look for an HTML opening.
+    return /^(?:\xEF\xBB\xBF)?\s*<(?:!doctype html|!--|html|head)/i.test(head);
   } finally {
     handle.close();
   }
@@ -236,7 +236,8 @@ export async function openAttachmentInViewer(input: {
       await new File(input.uri).copy(cached.file);
     } else {
       await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
-      if (input.webLink && (await startsWithMarkup(cached.file))) throw new WebPageResponseError();
+      if (input.webLink && (await isHtmlFile(cached.file)))
+        throw new FileResponseMismatchError({ message: "The link served a web page." });
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();

@@ -8,7 +8,6 @@ import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
@@ -33,6 +32,7 @@ import { AppText as Text } from "./AppText";
 function PdfDocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
   readonly onRequestClose: () => void;
+  readonly onOpenError?: (error: unknown) => void;
   readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
 }) {
   const gt = useGT();
@@ -99,14 +99,14 @@ function PdfDocumentPreview(props: {
                 },
               }
             : {})}
-          {...(props.source.webLink
-            ? {
-                onNotPdf: () => {
-                  void tryOpenExternalUrl(props.source.uri, "markdown-link");
+          onNotPdf={
+            props.source.webLink
+              ? (error) => {
+                  props.onOpenError?.(error);
                   props.onRequestClose();
-                },
-              }
-            : {})}
+                }
+              : undefined
+          }
         />
       </View>
     </Modal>
@@ -141,7 +141,7 @@ function DocumentPreview(props: {
           (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
       },
       signal: controller.signal,
-      ...(props.source.webLink ? { webLink: true } : {}),
+      webLink: props.source.webLink,
     };
     const opened = openAttachmentInViewer(input);
     void opened

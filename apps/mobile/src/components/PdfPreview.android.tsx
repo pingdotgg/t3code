@@ -11,12 +11,8 @@ import { View } from "react-native";
 import Pdf from "react-native-pdf-jsi";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
-import {
-  isPdfResponseMismatch,
-  pdfInitialPage,
-  pdfLinkUrl,
-  preparePdfPreview,
-} from "../lib/pdfPreview";
+import { isFileResponseMismatch } from "../lib/attachmentDownload";
+import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
@@ -104,12 +100,10 @@ function PdfPreviewSession(props: {
     null,
   );
   const [attempt, setAttempt] = useState<{ file: typeof file; password: string } | null>(null);
-  const failure =
-    prepared._tag === "Failure" && !prepared.waiting
-      ? Option.getOrNull(AsyncResult.error(prepared))?.cause
-      : undefined;
-  const notPdf = props.onNotPdf !== undefined && isPdfResponseMismatch(failure);
-  const onNotPdf = useEffectEvent(() => props.onNotPdf?.());
+  const failed = prepared._tag === "Failure" && !prepared.waiting;
+  const failure = failed ? Option.getOrNull(AsyncResult.error(prepared))?.cause : undefined;
+  const notPdf = props.onNotPdf !== undefined && isFileResponseMismatch(failure);
+  const onNotPdf = useEffectEvent(() => props.onNotPdf?.(failure));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands a link that served a web page to the browser once
   useEffect(() => {
     if (notPdf) onNotPdf();
@@ -117,7 +111,7 @@ function PdfPreviewSession(props: {
   const error =
     file !== null && unrenderable === file
       ? gt`The PDF could not be rendered. It may be damaged.`
-      : prepared._tag === "Failure" && !prepared.waiting && !notPdf
+      : failed && !notPdf
         ? (errorDisplayMessage(failure, m) ?? m(msg("The PDF could not be loaded.")))
         : null;
   const localUri = file?.uri ?? null;
