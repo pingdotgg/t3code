@@ -26,6 +26,7 @@ on:
       - apps/mobile/modules/t3-preview-tunnel/ios/T3SocksListener.swift
       - native/libghostty-vt/**
       - .github/workflows/mobile-nitro-cd.yml
+      - .github/actions/build-nitro-android/**
       - .github/scripts/asc-next-build-number.*
   workflow_dispatch:
     inputs:
@@ -108,6 +109,8 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@t3tools/mobile-nitro...
+          # On a Mac a hit saves about 3s of install and each save takes about 17s.
+          save-pnpm-store: false
 
       - name: Cache T3Markdown vendor
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -352,60 +355,11 @@ jobs:
       - name: Drop checkout credentials
         uses: ./.github/actions/drop-checkout-credentials
 
-      - name: Prepare Android build cache
-        run: |
-          cache="$HOME/.cache/t3-nitro-android-apk"
-          {
-            echo "GRADLE_USER_HOME=$cache/gradle"
-            echo "CCACHE_DIR=$cache/ccache"
-            echo "CCACHE_MAXSIZE=5G"
-            echo "CCACHE_COMPILERCHECK=%compiler% -v"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-          } >> "$GITHUB_ENV"
-
-      - name: Mount Android build cache
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
-        with:
-          key: ${{ github.repository }}-nitro-android-apk
-          path: ~/.cache/t3-nitro-android-apk
-
-      - name: Configure Gradle and ccache
-        run: |
-          mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
-          printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
-          sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
-          sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build
-          ccache --zero-stats
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-
-      - name: Setup Java
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Setup dependencies
-        uses: ./.github/actions/setup-ci-deps
+      - name: Build Android release APK
+        uses: ./.github/actions/build-nitro-android
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=@t3tools/mobile-nitro...
-
-      - name: Cache T3Markdown vendor
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: apps/mobile-nitro/Modules/T3Markdown/vendor
-          key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
-
-      - name: Prepare native Android project
-        run: vp run --filter @t3tools/mobile-nitro prepare:native
-
-      - name: Build Android release APK
-        working-directory: apps/mobile-nitro/android
-        run: ./gradlew :app:assembleRelease --no-daemon
+          version-code: ${{ github.run_number }}
 
       - name: Name the APK artifact
         id: artifact

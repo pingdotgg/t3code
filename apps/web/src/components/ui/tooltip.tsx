@@ -3,6 +3,7 @@ import {
   createContext,
   use,
   useEffect,
+  useId,
   useRef,
   useState,
   type ComponentProps,
@@ -52,6 +53,20 @@ const TooltipScrollContext = createContext<{
   holdPositionOnExit: boolean;
 } | null>(null);
 
+/** The element an open tooltip describes. */
+const TooltipDescribedTriggerContext = createContext<Element | null>(null);
+
+function setAriaDescribedBy(element: Element, id: string, present: boolean) {
+  const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+  const next = present
+    ? tokens.includes(id)
+      ? tokens
+      : [...tokens, id]
+    : tokens.filter((token) => token !== id);
+  if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
+  else element.removeAttribute("aria-describedby");
+}
+
 function TooltipScrollDismissArea({
   holdPositionOnExit = false,
   onScrollCapture,
@@ -78,17 +93,22 @@ function Tooltip<Payload>(props: TooltipPrimitive.Root.Props<Payload>) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases this tooltip from the scroll tracker on unmount
   useEffect(() => () => tracker?.release(actionsRef), [actionsRef, tracker]);
 
-  if (!tracker) return <TooltipPrimitive.Root {...props} />;
+  const [describedTrigger, setDescribedTrigger] = useState<Element | null>(null);
+
   return (
-    <TooltipHoverContext value={actionsRef}>
-      <TooltipPrimitive.Root
-        {...props}
-        actionsRef={actionsRef}
-        onOpenChange={(open, details) => {
-          props.onOpenChange?.(open, details);
-          if (!open && !details.isCanceled) tracker.release(actionsRef);
-        }}
-      />
+    <TooltipHoverContext value={tracker ? actionsRef : null}>
+      <TooltipDescribedTriggerContext value={describedTrigger}>
+        <TooltipPrimitive.Root
+          {...props}
+          actionsRef={tracker ? actionsRef : props.actionsRef}
+          onOpenChange={(open, details) => {
+            props.onOpenChange?.(open, details);
+            if (details.isCanceled) return;
+            setDescribedTrigger(open ? (details.trigger ?? null) : null);
+            if (!open) tracker?.release(actionsRef);
+          }}
+        />
+      </TooltipDescribedTriggerContext>
     </TooltipHoverContext>
   );
 }
@@ -114,8 +134,19 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
 
 function TooltipPositioner({
   instantPosition = false,
+  descriptionId,
   ...props
-}: TooltipPrimitive.Positioner.Props & { instantPosition?: boolean }) {
+}: TooltipPrimitive.Positioner.Props & {
+  instantPosition?: boolean;
+  descriptionId: string | null;
+}) {
+  const describedTrigger = use(TooltipDescribedTriggerContext);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the trigger DOM element to its mounted popup via aria-describedby
+  useEffect(() => {
+    if (!describedTrigger || descriptionId === null) return;
+    setAriaDescribedBy(describedTrigger, descriptionId, true);
+    return () => setAriaDescribedBy(describedTrigger, descriptionId, false);
+  }, [describedTrigger, descriptionId]);
   const titlebarHeight = useNativeTitlebarHeight();
   const holdPositionOnExit = use(TooltipScrollContext)?.holdPositionOnExit;
   return (
@@ -153,32 +184,45 @@ function TooltipPath({ children }: { children: string }) {
 function TooltipPopup({
   className,
   align = "center",
+  collisionAvoidance,
   sideOffset = 4,
   side = "top",
   variant = "default",
   anchor,
   instantPosition = false,
+  describesTrigger = true,
+  id,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
   align?: TooltipPrimitive.Positioner.Props["align"];
+  collisionAvoidance?: TooltipPrimitive.Positioner.Props["collisionAvoidance"];
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
   variant?: TooltipVariant;
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   /** Move to a new anchor at once rather than sliding from the previous one. */
   instantPosition?: boolean;
+  /** Turn off when the trigger's own name or description already has these details. */
+  describesTrigger?: boolean;
 }) {
+  const generatedId = useId();
+  const popupId = id ?? generatedId;
   return (
-    <TooltipPrimitive.Portal container={usePortalContainer()}>
+    // Read through the trigger's aria-describedby. Hiding only the popup would leave this
+    // container at the end of the page as an empty "clickable" in NVDA.
+    <TooltipPrimitive.Portal container={usePortalContainer()} aria-hidden="true">
       <TooltipPositioner
         align={align}
+        collisionAvoidance={collisionAvoidance}
         anchor={anchor}
         side={side}
         sideOffset={sideOffset}
         instantPosition={instantPosition}
+        descriptionId={describesTrigger ? popupId : null}
       >
         <TooltipPrimitive.Popup
+          id={popupId}
           className={cn(
             "relative flex origin-(--transform-origin) rounded-md text-popover-foreground text-xs transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
             variant === "glass"
@@ -195,7 +239,13 @@ function TooltipPopup({
           data-slot="tooltip-popup"
           {...props}
         >
-          <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
+          <div
+            className={cn(
+              "min-w-0 px-2 py-1",
+              !props.dir && variant !== "code" && "[unicode-bidi:plaintext]",
+            )}
+            data-slot="tooltip-viewport"
+          >
             {variant === "path" && typeof children === "string" ? (
               <TooltipPath>{children}</TooltipPath>
             ) : (
@@ -220,6 +270,7 @@ export {
   TooltipPopup,
   TooltipPath,
   TooltipScrollDismissArea,
+  setAriaDescribedBy,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
 };

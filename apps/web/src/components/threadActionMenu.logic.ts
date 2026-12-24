@@ -1,8 +1,10 @@
-import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
@@ -53,7 +55,7 @@ export function buildDraftActionMenuItems(
     readonly hasBranch: boolean;
     readonly hasProject: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<DraftActionMenuId>> {
   return [
     {
@@ -180,13 +182,19 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
 }
 
 /**
- * The server marks unread against the latest run's completion, and a stopped run never reads as
- * unread, so only a run that finished on its own can be marked unread.
+ * The server marks unread against the latest run's completion, but a stopped run and a scheduled
+ * check that said nothing never read as unread, so neither can be marked unread.
  */
 export function canMarkLatestRunUnread(
   run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
+  source?: { readonly latestRunQuiet?: boolean | undefined } | undefined,
 ): boolean {
-  return run?.completedAt != null && run.status !== "interrupted" && run.status !== "cancelled";
+  return (
+    run?.completedAt != null &&
+    run.status !== "interrupted" &&
+    run.status !== "cancelled" &&
+    source?.latestRunQuiet !== true
+  );
 }
 
 export function isThreadTriageAction(action: string): boolean {
@@ -206,7 +214,7 @@ export function buildGroupMenuItems(
     readonly groups: ReadonlyArray<ThreadGroup>;
     readonly disabled?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
   const { grouped, groups } = state;
   const lock = state.disabled ? { disabled: true } : {};
@@ -365,7 +373,7 @@ function lockForReadOnly(
  */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const status: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.supports.pinning
@@ -529,7 +537,7 @@ export function buildSidebarThreadMenuItems(
 
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const menuItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     // The way back leads a popped-out thread's menu.

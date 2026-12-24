@@ -9,9 +9,14 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 // Release notes cover web, desktop, and server. Mobile ships its own store notes.
 const MOBILE_SCOPES = new Set(["mobile", "android", "ios"]);
@@ -102,9 +107,9 @@ export function formatReleaseSummary(
   const bullets = highlights.map(
     ({ label, detail }) => `- **${label.replace(/\.$/, "")}.** ${detail}`,
   );
-  const remaining = commits.flatMap(({ subject }, index) => {
-    if (covered.has(index + 1)) return [];
-    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(subject)?.[1]?.toLowerCase() ?? [];
+  const remaining = commits.flatMap((commit, index) => {
+    if (covered.has(index + 1) || !isReleaseNoteCommit(commit)) return [];
+    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(commit.subject)?.[1]?.toLowerCase() ?? [];
   });
   if (remaining.length === 0) return Option.some(bullets.join("\n"));
 

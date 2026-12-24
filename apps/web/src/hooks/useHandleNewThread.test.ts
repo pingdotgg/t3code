@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
@@ -278,6 +279,10 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -325,6 +330,31 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("leaves a draft with a preparing screenshot on its original machine", async () => {
+    const draftId = "draft-image";
+    testState.reset({
+      draftId,
+      environmentId: "environment-primary",
+      promotedTo: null,
+      threadId: "thread-image",
+    });
+    const file = new File(["image"], "screenshot.png", { type: "image/png" });
+    addPreparingComposerImages(draftId, [{ id: "image", name: file.name, file, hidden: false }]);
+    try {
+      const opened = await useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { prompt: "Review this issue" },
+      );
+      expect(opened?.draftId).toBe("draft-delayed");
+      expect(testState.draftStore.setPrompt).toHaveBeenCalledExactlyOnceWith(
+        "draft-delayed",
+        "Review this issue",
+      );
+    } finally {
+      cancelPreparingComposerImages(draftId);
+    }
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -24,6 +24,7 @@ const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thr
 const UNMATCHED_WAIT_CODES = {
   finished: "task_not_found_finished",
   never_listed: "task_not_found_never_listed",
+  foreground_subagent: "task_owned_by_foreground_subagent",
 } as const;
 
 const handlers = {
@@ -91,14 +92,16 @@ const handlers = {
           Effect.mapError((cause) => {
             const failure = new OrchestratorMcpFailure({
               code:
-                cause.reason === "unmatched"
+                cause.reason === "unmatched" && cause.unmatchedKind !== "foreground_subagent"
                   ? "task_not_found"
-                  : cause.reason === "unsupported" || cause.reason === "user_action_unsupported"
+                  : cause.reason === "unmatched" ||
+                      cause.reason === "unsupported" ||
+                      cause.reason === "user_action_unsupported"
                     ? "invalid_request"
                     : "orchestration_error",
               message: cause.message,
             });
-            // The agent reads one failure; analytics also learns whether the id was ever a task.
+            // Analytics also learns why nothing matched.
             return cause.unmatchedKind === undefined
               ? failure
               : Object.defineProperty(failure, ToolFailures.FailureCode, {
@@ -128,7 +131,16 @@ const handlers = {
       { refused: "schedule tasks in this environment" },
     ),
     McpToolAccess.writes(
-      ({ scheduledTaskId, prompt, title, schedule, enabled, freshSession, bindToCurrentThread }) =>
+      ({
+        scheduledTaskId,
+        prompt,
+        title,
+        schedule,
+        enabled,
+        freshSession,
+        bindToCurrentThread,
+        sendMode,
+      }) =>
         Effect.gen(function* () {
           if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
           const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -141,6 +153,7 @@ const handlers = {
             enabled,
             freshSession,
             bindToCurrentThread,
+            sendMode,
           });
         }),
     ),
@@ -182,9 +195,13 @@ const handlers = {
       }),
     ),
     (_input, _environmentId, listed) =>
-      Effect.map(groupsHidden, (hidden) =>
-        hidden ? { ...listed, threads: listed.threads.map(withoutGroup) } : listed,
-      ),
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) => ({
+        ...listed,
+        threads: listed.threads.map((thread) => {
+          const row = OrchestratorMcpService.threadListRowFor(scope, listed.projectId, thread);
+          return scope.threadGroups === true ? row : withoutGroup(row);
+        }),
+      })),
   ),
   t3_thread_read: McpToolAccess.afterForwarding(
     McpToolAccess.readsHistory((input) =>

@@ -1,4 +1,5 @@
-import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
@@ -13,7 +14,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -62,6 +64,7 @@ function status(
 const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
+  const listCallCount = yield* SubscriptionRef.make(0);
   const statusCalls = yield* Ref.make(0);
   const listedEnvironments =
     yield* Ref.make<ReadonlyArray<RelayClientEnvironmentRecord>>(environments);
@@ -103,10 +106,13 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
           yield* Deferred.succeed(secondListCall, undefined);
         }
         const failure = yield* Ref.get(listFailure);
+        const listed = yield* Ref.get(listedEnvironments);
+        // Published after the reply is fixed, so a waiting test cannot change this call's answer.
+        yield* SubscriptionRef.set(listCallCount, count);
         if (failure) {
           return yield* failure;
         }
-        return yield* Ref.get(listedEnvironments);
+        return listed;
       }),
     getEnvironmentStatus: ({ environmentId }) =>
       Ref.update(statusCalls, (current) => current + 1).pipe(
@@ -175,6 +181,28 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
   return {
     layer,
     listCalls,
+    awaitListCalls: (count: number) =>
+      SubscriptionRef.changes(listCallCount).pipe(
+        Stream.filter((current) => current >= count),
+        Stream.runHead,
+      ),
+    holdStatuses: Effect.gen(function* () {
+      const held = new Map<
+        string,
+        Deferred.Deferred<RelayEnvironmentStatusResponse, ManagedRelay.ManagedRelayClientError>
+      >();
+      for (const environment of environments) {
+        held.set(
+          environment.environmentId,
+          yield* Deferred.make<
+            RelayEnvironmentStatusResponse,
+            ManagedRelay.ManagedRelayClientError
+          >(),
+        );
+      }
+      yield* Ref.set(statusRequests, held);
+      return held;
+    }),
     listedEnvironments,
     listFailure,
     clerkToken,
@@ -621,4 +649,135 @@ describe("RelayEnvironmentDiscovery", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
+
+  describe("window focus", () => {
+    const settle = Effect.fn("RelayDiscoveryTest.settle")(function* (
+      harness: Effect.Success<ReturnType<typeof makeHarness>>,
+    ) {
+      const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+      const requests = yield* Ref.get(harness.statusRequests);
+      for (const environment of environments) {
+        yield* Deferred.succeed(
+          requests.get(environment.environmentId)!,
+          status(environment, "online"),
+        );
+      }
+      // Let the scoped wakeup subscription start before the first wakeup.
+      yield* TestClock.adjust(0);
+      yield* discovery.refresh;
+      return discovery;
+    });
+
+    it.effect("answers a burst of focuses inside the cooldown with one check when it ends", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          yield* settle(harness);
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+          for (let index = 0; index < 10; index += 1) {
+            yield* TestClock.adjust("2 seconds");
+            yield* harness.wake("application-focused");
+          }
+          yield* TestClock.adjust("9 seconds");
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+
+          yield* TestClock.adjust("1 second");
+          yield* harness.awaitListCalls(2);
+          yield* TestClock.adjust("60 seconds");
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+    );
+
+    it.effect("checks at once on activation, which also answers the focuses before it", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          yield* settle(harness);
+          yield* harness.wake("application-focused");
+          yield* TestClock.adjust(0);
+          yield* harness.wake("application-active");
+          yield* harness.awaitListCalls(2);
+
+          yield* TestClock.adjust("60 seconds");
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+    );
+
+    it.effect("checks at the end of the cooldown for a focus that came after the list reply", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          yield* settle(harness);
+          const held = yield* harness.holdStatuses;
+          yield* harness.wake("application-active");
+          yield* harness.awaitListCalls(2);
+
+          yield* harness.wake("application-focused");
+          yield* TestClock.adjust(0);
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              held.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+          yield* TestClock.adjust("29 seconds");
+          expect(yield* Ref.get(harness.listCalls)).toBe(2);
+
+          yield* TestClock.adjust("1 second");
+          yield* harness.awaitListCalls(3);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+    );
+
+    it.effect("checks again at once when the check a later focus waited on fails a status", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const host = environments[0]!;
+        yield* Ref.set(harness.listedEnvironments, [host]);
+        yield* Effect.gen(function* () {
+          const discovery = yield* settle(harness);
+          yield* TestClock.adjust("30 seconds");
+
+          const held = yield* harness.holdStatuses;
+          yield* harness.wake("application-focused");
+          yield* harness.awaitListCalls(2);
+
+          // A host linked elsewhere after the list reply, then the window is focused again.
+          yield* Ref.set(harness.listedEnvironments, environments);
+          yield* harness.wake("application-focused");
+          yield* TestClock.adjust(0);
+
+          const answered = yield* harness.holdStatuses;
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              answered.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+          yield* Deferred.fail(
+            held.get(host.environmentId)!,
+            new ManagedRelay.ManagedRelayRequestFailedError({
+              action: "get relay environment status",
+              cause: new Error("Relay request failed."),
+            }),
+          );
+
+          const relisted = yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter(
+              (state) => state.environments.size === environments.length && !state.refreshing,
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          expect([...relisted.environments.values()].map((entry) => entry.availability)).toEqual([
+            "online",
+            "online",
+          ]);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+    );
+  });
 });

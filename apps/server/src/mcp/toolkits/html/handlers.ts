@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -9,6 +9,7 @@ import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
+  "HtmlRenderFileNotFoundError",
   "HtmlRenderFileTooLargeError",
   "HtmlRenderImagesNotFoundError",
   "HtmlRenderImageTooLargeError",
@@ -36,10 +37,12 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
 }) {
   const { limits } = yield* loadCaller();
   const localImages = limits.runtimeMode === "full-access";
-  if (input.html !== undefined && input.path === undefined) {
-    return { html: input.html, localImages };
+  // Some models fill the unused html with a space and repeat the call when it is refused.
+  const html = input.path !== undefined && input.html?.trim() === "" ? undefined : input.html;
+  if (html !== undefined && input.path === undefined) {
+    return { html, localImages };
   }
-  if (input.path === undefined || input.html !== undefined) {
+  if (input.path === undefined || html !== undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Pass exactly one of html or path.",

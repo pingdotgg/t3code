@@ -1,12 +1,8 @@
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
-import type {
-  ChatAttachment,
-  MessageId,
-  ModelSelection,
-  OrchestrationMessageContext,
-  RunId,
-  UploadChatAttachment,
-} from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
@@ -26,10 +22,13 @@ import {
   type QueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 
-import { m } from "../i18n/messages";
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
-import { abortComposerDraftOperations } from "./composerDraftOperations";
+import {
+  abortComposerDraftOperations,
+  hasComposerAttachmentImports,
+  moveComposerAttachmentImports,
+} from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
 import {
@@ -96,6 +95,11 @@ export function useQueuedRunEdit(threadKey: string | null): QueuedRunEdit | null
   return threadKey === null ? null : (edits[threadKey] ?? null);
 }
 
+export function useQueuedRunEditSaving(threadKey: string | null): boolean {
+  const saving = useAtomValue(queuedRunEdits.savingAtom);
+  return threadKey !== null && threadKey in saving;
+}
+
 /**
  * The run started or was cancelled elsewhere. A changed edit goes back into
  * the thread's composer when that is empty; otherwise it is dropped. Either
@@ -112,7 +116,9 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
-  const editRestorable = recoveredText.trim().length > 0 || editDraft.attachments.length > 0;
+  const importing = hasComposerAttachmentImports(editDraftKey);
+  const editRestorable =
+    recoveredText.trim().length > 0 || editDraft.attachments.length > 0 || importing;
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
@@ -121,12 +127,14 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
       modelChanged ||
       editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
+      importing ||
       edit.removedExistingAttachment === true,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       editRestorable &&
       threadDraft.text.trim().length === 0 &&
-      threadDraft.attachments.length === 0,
+      threadDraft.attachments.length === 0 &&
+      !hasComposerAttachmentImports(threadKey),
   });
   if (recovery === "kept") {
     if (modelChanged)
@@ -139,14 +147,15 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
     }).catch((error: unknown) => {
       console.warn("[queued-run-edit] could not persist the recovered edit", error);
     });
+    moveComposerAttachmentImports(editDraftKey, threadKey);
   }
   clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });
   if (recovery === "clean") return;
   setThreadComposerError(
     threadKey,
     recovery === "kept"
-      ? m(msg("That message already started. Your edit is back in the composer."))
-      : m(msg("That message already started, so the edit was discarded.")),
+      ? msg("That message already started. Your edit is back in the composer.")
+      : msg("That message already started, so the edit was discarded."),
   );
 }
 
@@ -156,6 +165,7 @@ export function beginQueuedRunEdit(
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const previous = getQueuedRunEdit(threadKey);
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
@@ -204,6 +214,7 @@ export function endQueuedRunEdit(
   threadKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
+  if (isQueuedRunEditSaving(threadKey)) return;
   const edit = getQueuedRunEdit(threadKey);
   if (edit === null) return;
   clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), options);
@@ -266,17 +277,18 @@ export function resolveQueuedEditPayload(input: {
     input.draftAttachments,
     input.uploaded,
   );
-  if (rebound === undefined) return { attachments, context: undefined };
   const liveIds = new Set(
     attachments.flatMap((attachment) =>
       "id" in attachment && attachment.id ? [attachment.id] : [],
     ),
   );
-  const records = rebound.records.filter(
+  const records = (rebound?.records ?? []).filter(
     (record) => !("attachmentId" in record) || liveIds.has(record.attachmentId),
   );
+  // An omitted context keeps the message's old records, so clearing the last one is sent explicitly.
+  const clearsRecords = records.length === 0 && (input.edit.context?.records.length ?? 0) > 0;
   return {
     attachments,
-    context: records.length > 0 ? { version: 1, records } : undefined,
+    context: records.length > 0 || clearsRecords ? { version: 1, records } : undefined,
   };
 }

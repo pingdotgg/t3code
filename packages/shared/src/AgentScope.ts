@@ -1,4 +1,6 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 
@@ -22,24 +24,31 @@ export interface AgentScopeShape {
     readonly env?: NodeJS.ProcessEnv | undefined;
     /** Terminals may survive restarts; agents must remain eligible for orphan cleanup. */
     readonly survivesRestart?: boolean | undefined;
-    /**
-     * Keep a shared process running after a tool OOM when supported.
-     * Falls back to ordinary scope behavior on older systemd.
-     */
+    /** Serves several threads, so none of them can force-stop it or be charged its memory. */
     readonly shared?: boolean | undefined;
   }) => Effect.Effect<AgentScopeCommand>;
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
   /**
    * Reaps processes left after the owning agent exits, including setsid
-   * descendants outside its process group. Preserves systemd OOM diagnosis.
+   * descendants outside its process group. `sigkill` says the agent died of a SIGKILL
+   * T3 did not send, which `oomKilled` reports if the kernel counted an OOM kill.
    */
-  readonly stop: (unit: string) => Effect.Effect<void>;
+  readonly stop: (
+    unit: string,
+    options?: {
+      readonly sigkill?: boolean | undefined;
+      /** Grace for descendants to exit by themselves; the OOM check does not wait for it. */
+      readonly stopDelay?: Duration.Input | undefined;
+    },
+  ) => Effect.Effect<void>;
   /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.
-   * Elsewhere the scope already holds the agent.
+   * On Linux the scope already holds the agent, and its PID tells its own OOM kill from a tool's.
    */
   readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
+  /** Windows only: the processes in the unit's job, including workers whose shell has exited. */
+  readonly windowsJobPids?: (unit: string) => ReadonlyArray<number>;
   /**
    * SIGKILLs every process in the thread's own scope, which works even while
    * the kernel throttles them. Shared scopes serve other threads and are never
@@ -72,6 +81,44 @@ export function trackAgentProcess(
       Effect.flatMap((unregister) => Scope.addFinalizer(scope, Effect.sync(unregister))),
     ),
   );
+}
+
+// Effect reports a signal exit only as this message.
+const SIGNAL_EXIT = /receipt of signal: '(SIG[A-Z0-9]+)'/;
+
+/** Signal name from an Effect ChildProcess `exitCode` failure, if reported. */
+export function exitSignalFromCause(error: unknown): NodeJS.Signals | undefined {
+  const inner =
+    typeof error === "object" && error !== null && "cause" in error ? error.cause : error;
+  if (!(inner instanceof Error)) return undefined;
+  return SIGNAL_EXIT.exec(inner.message)?.[1] as NodeJS.Signals | undefined;
+}
+
+/**
+ * Stops an agent's scope once, whether its exit or its session's close comes first.
+ * Call `beginTeardown` before T3 kills the agent, so that SIGKILL is not taken for an OOM kill.
+ */
+export function createScopeStopper(agentScope: AgentScopeShape, unit: string | undefined) {
+  let stopped: Deferred.Deferred<void> | undefined;
+  let tearingDown = false;
+  return {
+    beginTeardown: () => {
+      tearingDown = true;
+    },
+    stop: (sigkill = false, stopDelay?: Duration.Input) => {
+      if (unit === undefined) return Effect.void;
+      // Read now: a teardown that begins after the exit did not cause it.
+      const unexpectedSigkill = sigkill && !tearingDown;
+      return Effect.suspend(() => {
+        if (stopped !== undefined) return Deferred.await(stopped);
+        const done = Deferred.makeUnsafe<void>();
+        stopped = done;
+        return agentScope
+          .stop(unit, { sigkill: unexpectedSigkill, stopDelay })
+          .pipe(Effect.onExit((exit) => Deferred.done(done, exit)));
+      }).pipe(Effect.uninterruptible);
+    },
+  };
 }
 
 export interface AgentControlGroups {

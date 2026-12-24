@@ -1,5 +1,3 @@
-import * as Schema from "effect/Schema";
-
 import { utf8Length } from "./text.ts";
 
 // GPT-2's pre-tokenizer without its whitespace branches; a word never holds whitespace.
@@ -36,35 +34,14 @@ function byteChars(): string[] {
   return out;
 }
 
-const TokenizerFile = Schema.fromJsonString(
-  Schema.Struct({
-    added_tokens: Schema.optional(
-      Schema.Array(Schema.Struct({ id: Schema.Int, content: Schema.String })),
-    ),
-    normalizer: Schema.optional(
-      Schema.NullOr(Schema.Struct({ type: Schema.optional(Schema.String) })),
-    ),
-    pre_tokenizer: Schema.optional(
-      Schema.NullOr(
-        Schema.Struct({
-          type: Schema.optional(Schema.String),
-          add_prefix_space: Schema.optional(Schema.Boolean),
-          use_regex: Schema.optional(Schema.Boolean),
-        }),
-      ),
-    ),
-    model: Schema.optional(
-      Schema.Struct({
-        type: Schema.optional(Schema.String),
-        vocab: Schema.optional(Schema.Record(Schema.String, Schema.Int)),
-        merges: Schema.optional(
-          Schema.Array(Schema.Union([Schema.String, Schema.Tuple([Schema.String, Schema.String])])),
-        ),
-      }),
-    ),
-  }),
-);
-const decodeTokenizerFile = Schema.decodeUnknownSync(TokenizerFile);
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isInt = (v: unknown): v is number => Number.isSafeInteger(v);
+const isOpt = (v: unknown, want: boolean) => v !== undefined && v !== want;
+const isPair = (v: unknown): v is [string, string] =>
+  Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string";
+const isAdded = (v: unknown): v is { id: number; content: string } =>
+  isRec(v) && isInt(v.id) && typeof v.content === "string";
 
 const pairKey = (left: number, right: number) => left * 0x100000 + right;
 
@@ -74,21 +51,39 @@ const pairKey = (left: number, right: number) => left * 0x100000 + right;
  * merges. Throws on a tokenizer the model was not trained with.
  */
 export function loadBpe(json: string): Bpe {
-  const file = decodeTokenizerFile(json);
-  const model = file.model;
-  if (model?.type !== "BPE" || !model.vocab || !model.merges)
+  const file: unknown = JSON.parse(json);
+  const model = isRec(file) && isRec(file.model) ? file.model : undefined;
+  if (!isRec(file) || model?.type !== "BPE" || !isRec(model.vocab) || !Array.isArray(model.merges))
     throw new Error("unsupported cleanup tokenizer model");
-  if (file.normalizer && file.normalizer.type !== "NFC")
+  if (file.normalizer != null && (!isRec(file.normalizer) || file.normalizer.type !== "NFC"))
     throw new Error("unsupported cleanup tokenizer normalizer");
-  const pre = file.pre_tokenizer;
-  if (pre?.type !== "ByteLevel" || pre.add_prefix_space === true || pre.use_regex === false)
+  const pre = isRec(file.pre_tokenizer) ? file.pre_tokenizer : undefined;
+  if (pre?.type !== "ByteLevel" || isOpt(pre.add_prefix_space, false) || isOpt(pre.use_regex, true))
     throw new Error("unsupported cleanup tokenizer pre-tokenizer");
-  const vocab = new Map(Object.entries(model.vocab));
-  const bytes = byteChars().map((ch) => vocab.get(ch));
+  const vocab = model.vocab;
+  const keys = Object.keys(vocab);
+  let byId: string[] | undefined = keys.length <= 0x100000 ? new Array(keys.length) : undefined;
+  for (const k of keys) {
+    const id = vocab[k];
+    if (!isInt(id)) throw new Error("invalid cleanup tokenizer vocab");
+    if (byId && id >= 0 && id < keys.length && byId[id] === undefined) byId[id] = k;
+    else byId = undefined;
+  }
+  const vid = (t: string) => (typeof vocab[t] === "number" ? vocab[t] : undefined);
+  const bytes = byteChars().map(vid);
   if (bytes.slice(0, 0x80).some((id) => id === undefined))
     throw new Error("cleanup tokenizer is missing a byte");
-  const merges = new Map<number, { rank: number; merged: number }>();
-  model.merges.forEach((merge, rank) => {
+  // Open-addressed merge table, three slots per entry: pair key, rank + 1 (0 = empty), merged id.
+  // With dense unique ids (`byId`), merged is resolved on first use and stored as id + 1
+  // (0 = unresolved, -1 = not in vocab) so loading skips building every merged string.
+  const size = 1 << (32 - Math.clz32(Math.max(model.merges.length * 2 - 1, 0)));
+  const table = new Float64Array(size * 3);
+  const findSlot = (l: number, r: number, key = pairKey(l, r)) => {
+    let s = ((Math.imul(l ^ Math.imul(r, 0x9e3779b1), 0x85ebca6b) >>> 0) & (size - 1)) * 3;
+    while (table[s + 1] !== 0 && table[s] !== key) s = s + 3 === table.length ? 0 : s + 3;
+    return s;
+  };
+  model.merges.forEach((merge: unknown, rank) => {
     let left: string;
     let right: string;
     if (typeof merge === "string") {
@@ -97,16 +92,23 @@ export function loadBpe(json: string): Bpe {
       left = merge.slice(0, space);
       right = merge.slice(space + 1);
     } else {
+      if (!isPair(merge)) throw new Error("invalid cleanup tokenizer merge");
       [left, right] = merge;
     }
-    const l = vocab.get(left);
-    const r = vocab.get(right);
-    const merged = vocab.get(left + right);
+    const l = vid(left);
+    const r = vid(right);
+    const merged = byId ? 0 : vid(left + right);
     if (l === undefined || r === undefined || merged === undefined) return;
     const key = pairKey(l, r);
-    if (!merges.has(key)) merges.set(key, { rank, merged });
+    const slot = findSlot(l, r, key);
+    if (table[slot + 1] !== 0) return;
+    table[slot] = key;
+    table[slot + 1] = rank + 1;
+    if (!byId) table[slot + 2] = merged;
   });
-  const addedTokens = file.added_tokens ?? [];
+  const addedTokens = file.added_tokens === undefined ? [] : file.added_tokens;
+  if (!Array.isArray(addedTokens) || !addedTokens.every(isAdded))
+    throw new Error("invalid cleanup tokenizer added tokens");
   const special = (name: string) => {
     const found = addedTokens.find((token) => token.content === name);
     if (!found) throw new Error(`cleanup tokenizer has no ${name}`);
@@ -129,8 +131,14 @@ export function loadBpe(json: string): Bpe {
     for (;;) {
       let best: { rank: number; at: number; merged: number } | undefined;
       for (let at = 0; at + 1 < symbols.length; at += 1) {
-        const found = merges.get(pairKey(symbols[at]!, symbols[at + 1]!));
-        if (found && (!best || found.rank < best.rank)) best = { ...found, at };
+        const l = symbols[at]!;
+        const r = symbols[at + 1]!;
+        const slot = findSlot(l, r);
+        const rank = table[slot + 1]!;
+        if (rank === 0 || (best && rank >= best.rank)) continue;
+        let m = table[slot + 2]!;
+        if (byId && m === 0) m = table[slot + 2] = (vid(byId[l]! + byId[r]!) ?? -2) + 1;
+        if (!byId || m !== -1) best = { rank, at, merged: byId ? m - 1 : m };
       }
       if (!best) break;
       symbols.splice(best.at, 2, best.merged);
@@ -142,7 +150,12 @@ export function loadBpe(json: string): Bpe {
     for (const match of text.matchAll(PIECES)) piece(match[0], ids);
   };
 
+  const WORD_CACHE_MAX = 4_096;
+  const wordCache = new Map<string, number[]>();
+
   const word = (raw: string) => {
+    const cached = wordCache.get(raw);
+    if (cached) return cached;
     const ids: number[] = [];
     let rest = raw.normalize("NFC");
     while (rest.length > 0) {
@@ -160,6 +173,8 @@ export function loadBpe(json: string): Bpe {
       ids.push(found.id);
       rest = rest.slice(found.at + found.content.length);
     }
+    if (wordCache.size >= WORD_CACHE_MAX) wordCache.clear();
+    wordCache.set(raw, ids);
     return ids;
   };
 

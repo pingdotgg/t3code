@@ -1,31 +1,39 @@
 import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
   ChatFileAttachment,
   ChatImageAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import type {
   ComposerContextId,
   ComposerContextRecord,
-  EnvironmentId,
-  ModelSelection,
   OrchestrationMessageContext,
   ResponseContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import {
   composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
+
+import { movePendingKeys } from "./pendingKeys";
+import {
+  countPreparingComposerImages,
+  movePreparingComposerImagesToThread,
+} from "./preparingComposerImages";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
 import {
   attachmentContextRecord,
   isSameComposerContextPayload,
 } from "../../lib/composerContextRecords";
-import { removeInlineContextReference } from "../../lib/composerContextReferences";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,
@@ -116,23 +124,32 @@ export function recoverQueuedMessageEdit(input: {
     : undefined;
   const modelChanged =
     modelSelection !== undefined && !Equal.equals(modelSelection, input.originalModelSelection);
+  const editPreparingImages = countPreparingComposerImages(composerTargetKey(input.editTarget));
   const recovery = resolveQueuedEditExit({
     editChanged:
       modelChanged ||
       input.removedExistingAttachment === true ||
       !Equal.equals(draft?.replyTo ?? null, input.originalReplyTo) ||
+      editPreparingImages > 0 ||
       (draft !== null &&
         (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      composerDraftHasUserContent(recoveredDraft) &&
-      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
+      (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0) &&
+      !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)) &&
+      countPreparingComposerImages(composerTargetKey(input.threadTarget)) === 0,
   });
+  // Keys can join an occupied draft without copying the original queued message back into it.
+  const movedKeys = movePendingKeys(
+    composerTargetKey(input.editTarget),
+    composerTargetKey(input.threadTarget),
+  );
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
     }
     store.moveComposerContent(input.editTarget, input.threadTarget);
+    movePreparingComposerImagesToThread(composerTargetKey(input.editTarget), input.threadTarget);
     if (modelChanged)
       store.setModelSelection(input.threadTarget, modelSelection, {
         explicit: true,
@@ -143,7 +160,7 @@ export function recoverQueuedMessageEdit(input: {
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
-  return recovery;
+  return movedKeys && recovery === "clean" ? "kept" : recovery;
 }
 
 export async function prepareQueuedEditAttachments(input: {
@@ -157,7 +174,7 @@ export async function prepareQueuedEditAttachments(input: {
 }) {
   const files = input.files.length === 0 ? [] : await input.uploadFiles(input.files);
   if (files.length !== input.files.length)
-    throw new Error(m(msg("Retry or remove failed uploads before saving.")));
+    throw new Error((await getMessages())(msg("Retry or remove failed uploads before saving.")));
   const images = await Promise.all(
     input.images.map(async (image) => ({
       type: "image" as const,

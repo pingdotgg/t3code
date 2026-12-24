@@ -1,5 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -14,13 +14,12 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
-  type GitRunStackedActionResult,
-} from "@t3tools/contracts";
-import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
+} from "@t3tools/contracts/auth";
+import type { GitRunStackedActionResult } from "@t3tools/contracts/git";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
-import { AsyncResult } from "effect/reactivity";
+import { type M, useMessages, msg } from "gt-react-native";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { useBranches } from "./queries";
 import { threadEnvironment } from "./threads";
@@ -42,7 +41,7 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
-function refreshFailureMessage(cause: Cause.Cause<unknown>): string {
+function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
   const error = Cause.squash(cause);
   return errorDisplayMessage(error, m) ?? m(msg("Failed to refresh git status."));
 }
@@ -55,7 +54,9 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   connected: environmentConnectedAtom,
   onRefreshed: (result) =>
     setPendingConnectionError(
-      AsyncResult.isFailure(result) ? refreshFailureMessage(result.cause) : null,
+      AsyncResult.isFailure(result)
+        ? { resolve: (m) => refreshFailureMessage(result.cause, m) }
+        : null,
     ),
 });
 
@@ -64,6 +65,7 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
  * keeps the thread as the owner of the work but never writes its branch back onto the thread.
  */
 export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
+  const m = useMessages();
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -170,7 +172,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           execute,
         );
     if (AsyncResult.isFailure(result)) {
-      setPendingConnectionError(refreshFailureMessage(result.cause));
+      setPendingConnectionError(refreshFailureMessage(result.cause, m));
       return null;
     }
     setPendingConnectionError(null);
@@ -230,7 +232,10 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      const message = errorDisplayMessage(error, m) ?? m(msg("Git action failed."));
+      const message =
+        gitCommandErrorDetail(error) ??
+        errorDisplayMessage(error, m) ??
+        m(msg("Git action failed."));
       setPendingConnectionError(message);
       reportGitActionResult({
         type: "error",
@@ -358,7 +363,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           input: {
             cwd: project.workspaceRoot,
             refName: nextWorktree.baseBranch,
-            newRefName: sanitizeFeatureBranchName(nextWorktree.newBranch),
+            newRefName: sanitizeNewRefName(nextWorktree.newBranch),
             path: null,
           },
         });

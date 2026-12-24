@@ -1,10 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerSettings from "../serverSettings.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
@@ -103,9 +104,12 @@ it.effect("keeps hosts independent when serials collide and another host fails",
         return "/host-config.json";
       }),
     ).pipe(Effect.provide(NodeCrypto.layer));
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ enableDeviceSupport: true });
     expect(yield* service.agentReadinessIfSupported("b")).not.toBeNull();
     const listed = yield* service.list;
     expect(listed.devices.map((device) => device.hostId).sort()).toEqual(["a", "b"]);
+    expect(listed.hostStatus).toBe("idle");
     expect(listed.hostStatuses.offline?.status).toBe("failed");
     const threadId = ThreadId.make("thread");
     for (const hostId of ["a", "b"])
@@ -150,7 +154,7 @@ it.effect("keeps hosts independent when serials collide and another host fails",
   }).pipe(
     Effect.provide(
       ServerSettings.layerTest({
-        enableDeviceSupport: true,
+        enableDeviceSupport: false,
         enableAgentDeviceAccess: true,
       }),
     ),

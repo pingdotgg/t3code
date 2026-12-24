@@ -20,18 +20,34 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     },
   );
 
-  it("closes a code block the preview cuts through, so the ellipsis stays outside it", () => {
-    const plan = [
-      "- Step",
-      "  ```ts",
-      "  const a = 1;",
-      "  const b = 2;",
-      "  ```",
-      "",
-      "Done.",
-    ].join("\n");
-    expect(buildCollapsedProposedPlanPreviewMarkdown(plan, { maxLines: 3 })).toBe(
-      ["- Step", "  ```ts", "  const a = 1;", "  ```", "", "..."].join("\n"),
+  it.each([
+    {
+      name: "closes an indented code block it cuts through",
+      plan: ["- Step", "  ```ts", "  const a = 1;", "  const b = 2;", "  ```", "", "Done."],
+      maxLines: 3,
+      preview: ["- Step", "  ```ts", "  const a = 1;", "  ```"],
+    },
+    {
+      name: "closes a code block opened on a list marker line at the item's indent",
+      plan: ["10. ```sh", "    npm i", "    npm test", "    ```", "11. Next"],
+      maxLines: 2,
+      preview: ["10. ```sh", "    npm i", "    ```"],
+    },
+    {
+      name: "adds no fence after a closed code block opened on a list marker line",
+      plan: ["- ```sh", "  npm i", "  ```", "- Next", "- More"],
+      maxLines: 4,
+      preview: ["- ```sh", "  npm i", "  ```", "- Next"],
+    },
+    {
+      name: "adds no fence after an unclosed code block that ended with its list item",
+      plan: ["- ~~~sh", "  npm i", "- Next", "", "Step 1", "Step 2"],
+      maxLines: 4,
+      preview: ["- ~~~sh", "  npm i", "- Next", "", "Step 1"],
+    },
+  ])("$name, so the ellipsis stays outside it", ({ plan, maxLines, preview }) => {
+    expect(buildCollapsedProposedPlanPreviewMarkdown(plan.join("\n"), { maxLines })).toBe(
+      [...preview, "", "..."].join("\n"),
     );
   });
 
@@ -45,7 +61,17 @@ describe("buildProposedPlanMarkdownFilename", () => {
     ["# Café Résumé Plan\n", "cafe-resume-plan.md"],
     ["# 修复登录问题\n", "修复登录问题.md"],
     ["# Исправить вход\n", "исправить-вход.md"],
+    ["# Σχέδιο για τον Κόσμος\n", "σχέδιο-για-τον-κόσμος.md"],
   ])("keeps the readable title of %j", (markdown, filename) => {
+    expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
+  });
+
+  it.each([
+    ["# CON\n", "con-plan.md"],
+    ["# LPT1\n", "lpt1-plan.md"],
+    ["# COM³\n", "com³-plan.md"],
+    ["# Console\n", "console.md"],
+  ])("avoids Windows device names for %j", (markdown, filename) => {
     expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
   });
 
