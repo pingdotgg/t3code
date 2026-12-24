@@ -141,6 +141,7 @@ interface CopilotRequest {
 interface PendingRequest {
   readonly request: CopilotRequest;
   readonly lane: CopilotLane;
+  readonly agent: CopilotSubagent | undefined;
   readonly runtimeRequest: OrchestrationV2RuntimeRequest;
   readonly turnItem: OrchestrationV2TurnItem;
 }
@@ -578,6 +579,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* emit({
           type: "provider_turn.updated",
           driver: COPILOT_PROVIDER,
+          ...(settled ? retainedRequests(turn) : {}),
           providerTurn: {
             id: turn.providerTurnId,
             providerThreadId: state.providerThread.id,
@@ -666,13 +668,26 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         });
       });
 
-      const cancelRequests = Effect.fnUntraced(function* (lane: CopilotLane) {
+      const cancelRequests = Effect.fnUntraced(function* (
+        owns: (pending: PendingRequest) => boolean,
+      ) {
         for (const pending of pendingRequests.values()) {
-          if (pending.lane !== lane) continue;
+          if (!owns(pending)) continue;
           pending.request.cancel();
           yield* resolveRequest(pending, "cancelled");
         }
       });
+
+      /** A background agent's question outlives the turn that started the agent. */
+      const cancelTurnRequests = (turn: ActiveTurn) =>
+        cancelRequests(({ lane, agent }) => lane === turn.lane && agent?.background !== true);
+
+      const retainedRequests = (turn: ActiveTurn) => {
+        const ids = [...pendingRequests.values()].flatMap(({ lane, runtimeRequest }) =>
+          lane === turn.lane ? [runtimeRequest.id] : [],
+        );
+        return ids.length === 0 ? {} : { retainedRuntimeRequestIds: ids };
+      };
 
       const stopTask = Effect.fn("CopilotAdapter.stopTask")(function* (
         state: ThreadState,
@@ -710,6 +725,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       ) {
         state.agents.delete(agent.agentId);
         state.agentTurns.delete(agent.agentId);
+        yield* cancelRequests((pending) => pending.agent === agent);
         yield* projection.settleSubagent(agent, status, failure);
       });
 
@@ -724,7 +740,6 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           if (lane !== undefined && agent.parent !== lane) continue;
           if (preserveBackground && agent.background) continue;
           stopped.push(agent.agentId);
-          yield* cancelRequests(agent.parent);
           yield* finishAgent(state, agent, status);
         }
         yield* cancelTasks(state, stopped);
@@ -738,7 +753,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         failure?: OrchestrationV2ProviderFailure,
       ) {
         if (state.turn !== turn) return;
-        yield* cancelRequests(turn.lane);
+        yield* cancelTurnRequests(turn);
         if (status !== "completed") {
           yield* settleAgents(state, "interrupted", turn.lane, turn.preserveBackgroundAgents);
         }
@@ -779,6 +794,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           providerTurnId: turn.providerTurnId,
           runOrdinal: turn.input.runOrdinal,
           threadDisposition: "reusable" as const,
+          ...retainedRequests(turn),
         };
         yield* emit(
           status === "failed"
@@ -833,6 +849,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         lane: CopilotLane,
         startedAt: DateTime.Utc,
         request: CopilotRequest,
+        agent?: CopilotSubagent,
       ) {
         const { item } = request;
         if (item.type === "proposed_plan") {
@@ -892,7 +909,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           requestId,
           ...item,
         };
-        pendingRequests.set(requestId, { request, lane, runtimeRequest, turnItem });
+        pendingRequests.set(requestId, { request, lane, agent, runtimeRequest, turnItem });
         yield* projection.emitNode(lane, {
           id: nodeId,
           nativeItemId: request.nativeRequestId,
@@ -1133,11 +1150,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             if (!turn.prompted || turn.compacting) return;
             // Copilot runs a steer that came too late as the next prompt, which still answers it.
             if (turn.unreadSteers.size > 0 && !turn.interrupted) {
-              return yield* settleTurnAfter(
-                state,
-                turn,
-                STEER_SETTLE_DELAY,
-                () => turn.unreadSteers.size > 0,
+              const late = [...turn.unreadSteers];
+              return yield* settleTurnAfter(state, turn, STEER_SETTLE_DELAY, () =>
+                late.some((messageId) => turn.unreadSteers.has(messageId)),
               );
             }
             return yield* settleTurn(state, turn);
@@ -1308,6 +1323,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               lane,
               state.turn?.startedAt ?? (yield* DateTime.now),
               request,
+              agent,
             );
           }
           if (state.discarding) return request.cancel();
@@ -2319,7 +2335,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 }
                 turn.interrupted = true;
                 turn.preserveBackgroundAgents = !stopsAll;
-                yield* cancelRequests(turn.lane);
+                yield* cancelTurnRequests(turn);
                 // Copilot ignores an early abort. Its user.message event delivers a pending Stop.
                 if (turn.prompted) yield* interruptAnswer(session, turn);
                 return turn;

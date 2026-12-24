@@ -236,6 +236,36 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("keeps a background agent's approval open after the answer ends", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let answer: ReturnType<typeof askToWrite> | undefined;
+          const { harness, thread } = yield* open({
+            runtimeMode: "approval-required",
+            onSend: (session, message) => {
+              launchBackgroundAgent(session, message);
+              session.emit(
+                "tool.execution_start",
+                { toolCallId: "write-1", toolName: "edit", arguments: { path: `${CWD}/a.ts` } },
+                { agentId: "agent-1" },
+              );
+              answer = askToWrite(session, `${CWD}/a.ts`);
+              session.say("Launched");
+              session.idle();
+            },
+          });
+          const { turn, terminal } = yield* thread.turn("Launch an agent");
+          assert.equal(terminal.status, "completed");
+          const pending = harness.requests().at(-1);
+          assert.isDefined(pending);
+          assert.equal(pending.status, "pending");
+          yield* harness.assertCanonicalInvariants();
+          yield* turn.respond({ requestId: pending.id, decision: "accept" });
+          assert.equal((yield* Effect.promise(async () => answer))?.kind, "approve-once");
+        }),
+      ),
+    );
+
     it.effect("keeps Stop pending until Copilot actually reads a delayed prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
