@@ -21,7 +21,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  literalFileLinkLabel,
+  visitInlineCodeSpans,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -31,6 +35,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { markdownMathRanges as sourceMathRanges } from "@t3tools/shared/markdownMath";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 
@@ -1586,14 +1591,7 @@ interface InsightSource {
   readonly toOriginal: (offset: number) => number;
 }
 
-/**
- * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
- * at the same indentation closes; the end of the text closes one that never does. Lines in code
- * neither open nor close one, and an opening Words does not read as a quote's first line, as in
- * an HTML block or a quote's lazy line, stays text.
- */
-function insightSource(text: string, options: RenderOptions): InsightSource | null {
-  if (!text.includes("★ Insight")) return null;
+function codeBlockRanges(text: string, options: RenderOptions) {
   const code: Array<readonly [number, number]> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {
@@ -1604,6 +1602,18 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     }
   };
   findCode(parse(text, options));
+  return code;
+}
+
+/**
+ * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
+ * at the same indentation closes; the end of the text closes one that never does. Lines in code
+ * neither open nor close one, and an opening Words does not read as a quote's first line, as in
+ * an HTML block or a quote's lazy line, stays text.
+ */
+function insightSource(text: string, options: RenderOptions): InsightSource | null {
+  if (!text.includes("★ Insight")) return null;
+  const code = codeBlockRanges(text, options);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -1698,7 +1708,7 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
   }
 }
 
-/** Positions that point into an insight's rewritten source, moved back into the message. */
+/** Map positions in rewritten Markdown back to the original message. */
 function restorePositions(node: Root | Element, toOriginal: (offset: number) => number) {
   for (const child of node.children) {
     if (child.type !== "element") continue;
@@ -1895,6 +1905,54 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
+// Words only reports ranges for formulas it can typeset. The source parser also
+// recognizes oversized formulas, whose underscores need the same protection.
+function protectMathSource(text: string, options: RenderOptions) {
+  const punctuation = /[\\_*`~[\]<&|]/g;
+  if (text.search(punctuation) === -1) return null;
+  let source = "";
+  let from = 0;
+  const escapes: number[] = [];
+  const formulas = sourceMathRanges(text).filter((formula) => formula.source.startsWith("$"));
+  // Without typesetting, both inline and block code show added escapes literally.
+  const code = formulas.some((formula) => /[\r\n]/.test(formula.source))
+    ? codeBlockRanges(text, options)
+    : [];
+  if (formulas.some((formula) => formula.source.includes("`"))) {
+    visitInlineCodeSpans(text, (start, end) => code.push([start, end]));
+  }
+  code.sort(([a], [b]) => a - b);
+  let block = 0;
+
+  for (const { start, end, source: formula } of formulas) {
+    // The apparent closer in "$HOME and **$PATH**" starts an emphasized variable.
+    if (/[*_~]/.test(text[end - 2]!) && /[\w{(@*#?$!-]/.test(text[end] ?? "")) continue;
+    source += text.slice(from, start);
+    source += formula.replace(punctuation, (character: string, index: number) => {
+      const offset = start + index;
+      while (block < code.length && code[block]![1] <= offset) block++;
+      if (block < code.length && code[block]![0] <= offset) return character;
+      escapes.push(offset + escapes.length);
+      return "\\" + character;
+    });
+    from = end;
+  }
+  if (!escapes.length) return null;
+  return {
+    source: source + text.slice(from),
+    toOriginal(offset: number) {
+      let low = 0;
+      let high = escapes.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (escapes[mid]! < offset) low = mid + 1;
+        else high = mid;
+      }
+      return offset - low;
+    },
+  };
+}
+
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
@@ -1920,8 +1978,16 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
+  const literal =
+    !options.math &&
+    !extensions.userMessage &&
+    !extensions.changeRequest &&
+    text.indexOf("$") !== text.lastIndexOf("$")
+      ? protectMathSource(text, renderOptions)
+      : null;
+  const markdown = literal?.source ?? text;
+  const insights = options.insights ? insightSource(markdown, renderOptions) : null;
+  const source = insights?.source ?? markdown;
   const tree = insights?.tree ?? parse(source, renderOptions);
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
@@ -1960,6 +2026,7 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
       insights.toOriginal,
     );
   }
+  if (literal) restorePositions(hast, literal.toOriginal);
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);

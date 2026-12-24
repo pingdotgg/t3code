@@ -469,6 +469,71 @@ describe("wordsHast", () => {
     expect(html).toContain('href="https://forge.dev/api/attachments/2"');
   });
 
+  it("shows a reply's TeX as written when math rendering is off", () => {
+    const inline = String.raw`$\mathcal{L}_{\text{data}} + g_\theta$ and $x$`;
+    const html = wordsHtml(
+      `_Loss_ ${inline}, for $100, \`x\` and \`$HOME\`. Escaped: \\[WIP\\] f\\(x\\)\n\n` +
+        "> $$\n> x_{a} + y_{b}\n> $$\n\n" +
+        '- Example\n\n  ```math title="loss"\n  x_1\n  ```',
+    );
+    expect(html).toContain(`<em>Loss</em> ${inline}, for $100, `);
+    expect(html).toContain(">$HOME</code>.</span> Escaped: [WIP] f(x)");
+    expect(html).toContain('<blockquote dir="ltr">\n<p>$$\nx_{a} + y_{b}\n$$</p>');
+    expect(html).toContain(
+      '<code class="language-math" data-code-meta="title=&#x22;loss&#x22;">x_1\n</code>',
+    );
+    expect(html).not.toMatch(/<svg|<em>[^L]/);
+    expect(wordsHtml("$$\ny_1\n$$", { breaks: true })).toBe('<p dir="ltr">$$<br>\ny_1<br>\n$$</p>');
+    // Words writes a formula too large to typeset as code without its delimiters.
+    const large = `$${"a+".repeat(600)}b$`;
+    expect(wordsHtml(large)).toBe(`<p dir="ltr">${large}</p>`);
+    const prefix = `Intro ${inline}\n\n`;
+    const example = prefix + "```math\nx_1\n```";
+    const fence = wordsHast(example, ASSISTANT).children.find(
+      (child) => child.type === "element" && child.tagName === "pre",
+    );
+    expect(fence?.position).toMatchObject({
+      start: { offset: prefix.length },
+      end: { offset: example.length },
+    });
+    const tex = "a".repeat(16_000) + " _x_ b";
+    const repeated = wordsHtml(`$${tex}$ and \`${tex}\``);
+    expect(repeated).toContain(`$${tex}$ and `);
+    expect(repeated).toContain(`>${tex}</code>`);
+    expect(wordsHtml("Set $HOME and ~~$PATH~~ now.")).toContain("<del>$PATH</del>");
+    const indented = wordsHtml("$$\na_{b} + g_{c}\n\n    c_{d}\n$$");
+    expect(indented).toContain("a_{b} + g_{c}");
+    expect(indented).toContain("<pre><code>c_{d}\n</code></pre>");
+    expect(wordsHtml("$x$\n\n\\[\n- x\n\\]")).toContain("<li>x\n]</li>");
+    expect(wordsHtml("*$HOME* and _$PATH_")).toContain("<em>$HOME</em> and <em>$PATH</em>");
+    expect(wordsHtml("*$HOME* and *${PATH}*")).toContain("<em>$HOME</em> and <em>${PATH}</em>");
+    expect(wordsHtml("*$HOME* and *$1*")).toContain("<em>$HOME</em> and <em>$1</em>");
+    expect(wordsHtml("$x `a_b` y$")).toContain(">a_b</code>");
+    const withCode = wordsHtml("$$x_{a} + y_{b} and `a_b`$$");
+    expect(withCode).toContain("$$x_{a} + y_{b} and ");
+    expect(withCode).toContain(">a_b</code>");
+    const loss = String.raw`$\mathcal{L}_{\text{data}} + \lambda \mathcal{L}_{\text{physics}}$`;
+    expect(wordsHtml(`| Loss |\n| --- |\n| ${loss} |`)).toContain(`<td>${loss}</td>`);
+    const mixed = wordsHtml(`Set $HOME and **$PATH** now.\n\n${inline}`);
+    expect(mixed).toContain("<strong>$PATH</strong>");
+    expect(mixed).toContain(inline);
+    expect(wordsHtml("- > $$\n  > a_{b}\n  > $$")).toContain("$$\na_{b}\n$$");
+    expect(wordsHtml("$x$\n\n- > ```math\n  > x_1\n  > ```")).toContain(
+      '<code class="language-math">x_1\n</code>',
+    );
+    const quoted = `${inline}\n\n> \\[\n> - x\n> \\]`;
+    const items: number[] = [];
+    function visit(node: Root | Element) {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if (child.tagName === "li") items.push(child.position!.start.offset!);
+        visit(child);
+      }
+    }
+    visit(wordsHast(quoted, ASSISTANT));
+    expect(items).toEqual([quoted.indexOf("- x")]);
+  });
+
   it("renders math as SVG, and keeps money as text", () => {
     const html = toHtml(
       wordsHast("Costs $34.58 and $15.00, and $x^2 \\text{ for } n$ is math.\n\n$$\na\n$$", {
