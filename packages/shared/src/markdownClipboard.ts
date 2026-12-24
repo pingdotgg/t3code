@@ -578,6 +578,7 @@ const INLINE_RUN_MARKERS = new Map([
   ["I", "*"],
   ["DEL", "~~"],
   ["S", "~~"],
+  ["STRIKE", "~~"],
 ]);
 
 function serializeInlineCode(content: string, inTableCell: boolean): string {
