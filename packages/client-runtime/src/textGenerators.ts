@@ -426,7 +426,9 @@ export async function saveTextGenerator(
     // The last try can have failed on an environment this one leaves out.
     had: [
       ...new Set([
-        ...(choice.attempt?.draft.had ?? []),
+        ...(choice.attempt && sameTextGenerator(choice.attempt.draft.draft, generator)
+          ? choice.attempt.draft.had
+          : []),
         ...environments.flatMap(({ environmentId }) =>
           Object.values(settings(environmentId)?.textGenerators ?? {}).some((held) =>
             sameTextGenerator(held, generator),
