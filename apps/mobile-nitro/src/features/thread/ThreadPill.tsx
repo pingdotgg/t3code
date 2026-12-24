@@ -26,6 +26,7 @@ export function ThreadPill(props: {
       ? theme.muted
       : theme.secondaryButtonForeground;
   const height = 44 * scale;
+  const minTapSize = Platform.OS === "android" ? 48 : 44;
   const padding = (status ? 12 : 24) * scale;
   const layout = {
     flexDirection: "row",
@@ -55,10 +56,13 @@ export function ThreadPill(props: {
       onPress={props.onPress}
       disabled={props.disabled === true}
       layout={{
-        minHeight: Platform.OS === "android" ? 48 : 44,
+        minWidth: minTapSize,
+        minHeight: minTapSize,
+        alignItems: "center",
         justifyContent: "center",
         flexShrink: 1,
       }}
+      style={{ cornerRadius: Math.max(height, minTapSize) / 2 }}
     >
       {status ? (
         <GlassSurface interactive cornerRadius={height / 2} layout={layout}>

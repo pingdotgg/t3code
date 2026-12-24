@@ -217,6 +217,11 @@ const MAX_INPUT_HEIGHT = 140;
 const EXPANDED_TEXT_INSET = 14;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 
+// Compact attachments can leave a valid 48 pt slot even at the largest text size.
+function minMeasurableWidth(fontSize: number) {
+  return Math.min(3 * fontSize, 48);
+}
+
 type Selection = { readonly start: number; readonly end: number };
 
 function triggerAt(text: string, selection: Selection | null): ComposerTrigger | null {
@@ -632,8 +637,6 @@ export const Composer = memo(function Composer(props: {
   const fontSize = appearance.baseFontSize;
   const lineHeight = bodyLineHeight(fontSize);
   const textInset = (BUTTON - lineHeight) / 2;
-  // Compact attachments can leave a valid 48 pt slot even at the largest text size.
-  const minMeasurableWidth = Math.min(3 * fontSize, 48);
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
@@ -1568,7 +1571,7 @@ export const Composer = memo(function Composer(props: {
     const handle = editor.current;
     const row = pillRow.current;
     if (offeredPromptSuggestion === null || handle === null || row === null) return;
-    if (textSize.inlineWidth < minMeasurableWidth) return;
+    if (textSize.inlineWidth < minMeasurableWidth(fontSize)) return;
     const inline = handle.measurePlaceholder(
       offeredPromptSuggestion,
       suggestionHint,
@@ -1588,7 +1591,7 @@ export const Composer = memo(function Composer(props: {
         ? size
         : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
     );
-  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth, minMeasurableWidth]);
+  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth, fontSize]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -2126,7 +2129,7 @@ export const Composer = memo(function Composer(props: {
                       size,
                       { width, height, viewWidth },
                       draftRef.current || (offeredPromptSuggestion ?? ""),
-                      { lineHeight, minMeasurableWidth },
+                      { lineHeight, minMeasurableWidth: minMeasurableWidth(fontSize) },
                     ),
                   );
                 }}
