@@ -1026,6 +1026,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     loginGuests.add(wc);
     const webContentsId = wc.id;
     wc.on("login", (event, details, authInfo, callback) => {
+      // Only documents ask, as in the server browser; a page handles its own fetch and image 401s.
+      if (details.isRequestForNavigation === false) return;
       event.preventDefault();
       const challenge: DesktopPreviewAuthChallenge = {
         id: String(++nextAuthChallengeId),

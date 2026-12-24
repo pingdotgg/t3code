@@ -504,13 +504,17 @@ const makeFaviconWebContents = (options?: {
 const askToSignIn = (
   guest: Pick<ReturnType<typeof makeFaviconWebContents>, "listeners">,
   callback: (username?: string, password?: string) => void,
-) =>
+  isRequestForNavigation = true,
+) => {
+  const preventDefault = vi.fn();
   (guest.listeners.get("login") as unknown as (...args: ReadonlyArray<unknown>) => void)(
-    { preventDefault: vi.fn() },
-    { url: "http://127.0.0.1:18714/", pid: 1 },
+    { preventDefault },
+    { url: "http://127.0.0.1:18714/", pid: 1, isRequestForNavigation },
     { isProxy: false, scheme: "basic", host: "127.0.0.1", port: 18714, realm: "test" },
     callback,
   );
+  return preventDefault;
+};
 
 // Electron mocks and state subscribers call `notify`, so a wait re-checks its
 // predicate exactly when the state it reads changes.
@@ -1139,6 +1143,12 @@ describe("PreviewManager", () => {
         askToSignIn(preview, first);
         expect(first.mock.calls).toEqual([["tester", "secret"]]);
         yield* changes.until(() => challenge === null);
+
+        // A fetch or image stays with Electron, which cancels it so the page gets its 401.
+        const subresource = vi.fn();
+        expect(askToSignIn(preview, subresource, false)).not.toHaveBeenCalled();
+        expect(subresource).not.toHaveBeenCalled();
+        expect(challenge).toBeNull();
 
         const abandoned = vi.fn();
         askToSignIn(preview, abandoned);
