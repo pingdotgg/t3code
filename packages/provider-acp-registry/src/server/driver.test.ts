@@ -742,6 +742,130 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
+  // Logs where each process started and the workspace each session was given.
+  const directoryLoggingAgentSource = `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+const log = (entry) => appendFileSync(process.argv[2], JSON.stringify(entry) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") {
+    log({ launched: process.cwd() });
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+  } else if (method === "session/new") {
+    log({ workspace: params.cwd });
+    send({
+      id,
+      result: {
+        sessionId: "probe-session",
+        models: {
+          currentModelId: "probed",
+          availableModels: ["probed", "other"].map((modelId) => ({ modelId, name: modelId })),
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "probe-session",
+        update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+      },
+    });
+  } else {
+    send({ id, result: {} });
+  }
+});
+`;
+  const probeDirectories = Effect.fn("probeDirectories")(function* (
+    config: Parameters<typeof decodeSettings>[0],
+    distribution: "local" | "npx",
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-cwd-" });
+    const agentPath = path.join(directory, "agent.mjs");
+    const logPath = path.join(directory, "directories.log");
+    yield* fileSystem.writeFileString(agentPath, directoryLoggingAgentSource);
+    const instance = yield* AcpRegistryDriver.create({
+      instanceId: identity.instanceId,
+      displayName: identity.displayName,
+      enabled: true,
+      environment: [],
+      config: decodeSettings(config),
+    }).pipe(
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+        ...catalogWithInspection({
+          status: "ready",
+          agentId: "test-agent",
+          version: distribution === "local" ? null : "1.0.0",
+          distribution,
+        }),
+        resolve: (_settings, cwd) =>
+          Effect.succeed({
+            distribution,
+            spawn: { command: process.execPath, args: [agentPath, logPath], cwd },
+          }),
+      }),
+    );
+    const probed = yield* instance.snapshot.streamChanges.pipe(
+      Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "probed")),
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* instance.snapshot.refresh;
+    yield* Fiber.join(probed);
+    // Sign-in discovery starts the agent again, without opening a session.
+    yield* instance.auth!.refreshMethods!;
+    const entries = (yield* fileSystem.readFileString(logPath))
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map(
+        (line) => JSON.parse(line) as { readonly launched?: string; readonly workspace?: string },
+      );
+    const realPaths = (paths: ReadonlyArray<string | undefined>) =>
+      Effect.forEach(
+        paths.filter((entry) => entry !== undefined),
+        (entry) => fileSystem.realPath(entry),
+      ).pipe(Effect.map((resolved) => [...new Set(resolved)]));
+    const workspaces = yield* realPaths(entries.map((entry) => entry.workspace));
+    return {
+      launches: entries.filter((entry) => entry.launched !== undefined).length,
+      launched: yield* realPaths(entries.map((entry) => entry.launched)),
+      workspaces,
+      workspaceEntries: yield* fileSystem.readDirectory(workspaces[0]!),
+      serverCwd: yield* fileSystem.realPath((yield* ProviderHost.ProviderHost).paths.cwd),
+    };
+  });
+
+  it.effect("starts a registry agent in an empty directory for status and sign-in checks", () =>
+    Effect.gen(function* () {
+      const seen = yield* probeDirectories({ agentId: "test-agent" }, "npx");
+      expect(seen.launches).toBeGreaterThan(1);
+      expect(seen.workspaces).not.toContain(seen.serverCwd);
+      expect(seen.workspaceEntries).toEqual([]);
+      expect(seen.launched).toEqual(seen.workspaces);
+    }),
+  );
+
+  // Its arguments or wrapper script may name files relative to where the server started.
+  it.effect("starts a user's command where the server started, with an empty workspace", () =>
+    Effect.gen(function* () {
+      for (const config of [
+        { source: "local", commandPath: "/local/agent" },
+        { source: "local", commandPath: "node", commandArgs: ["./agent.mjs"] },
+        { agentId: "test-agent", commandPath: "/local/wrapper" },
+      ] as const) {
+        const seen = yield* probeDirectories(config, "local");
+        expect(seen.launches).toBeGreaterThan(1);
+        expect(seen.workspaces).not.toContain(seen.serverCwd);
+        expect(seen.workspaceEntries).toEqual([]);
+        expect(seen.launched).toEqual([seen.serverCwd]);
+      }
+    }),
+  );
+
   it.effect("drops cached and session-reported models when its caches are invalidated", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

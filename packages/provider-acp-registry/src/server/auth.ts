@@ -90,6 +90,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
+  /** Where the agent process starts when that is not the workspace in `cwd`. */
+  readonly launchCwd?: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
   readonly makeRuntime?: (
@@ -118,13 +120,13 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       try: module,
       catch: (cause) => failure(operation, "Could not load the ACP runtime.", cause),
     });
-  const resolve = catalog
-    .resolve(options.settings, options.cwd, options.environment)
-    .pipe(
-      Effect.mapError((cause) =>
-        failure("start", "Could not prepare the selected ACP agent.", cause),
-      ),
-    );
+  const launchCwd = options.launchCwd ?? options.cwd;
+  const resolve = catalog.resolve(options.settings, options.cwd, options.environment).pipe(
+    Effect.mapError((cause) =>
+      failure("start", "Could not prepare the selected ACP agent.", cause),
+    ),
+    Effect.map((agent) => ({ ...agent, spawn: { ...agent.spawn, cwd: launchCwd } })),
+  );
   const makeRuntime =
     options.makeRuntime ??
     ((spawn) =>
@@ -237,7 +239,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       .spawn({
         shell: resolved.spawn.command,
         args: [...resolved.spawn.args, ...(method.args ?? [])],
-        cwd: options.cwd,
+        cwd: launchCwd,
         cols: 80,
         rows: 24,
         env: { ...options.environment, ...resolved.spawn.env, ...method.env },

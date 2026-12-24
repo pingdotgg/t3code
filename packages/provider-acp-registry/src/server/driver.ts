@@ -552,6 +552,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
     input: SnapshotIdentity & {
       readonly settings: AcpRegistrySettings;
       readonly cwd: string;
+      readonly launchCwd?: string;
       readonly environment: NodeJS.ProcessEnv;
       readonly modelDiscovery?: Omit<AcpRegistryModelDiscovery, "onProbed"> & {
         readonly onProbed: (provider: ServerProvider) => Effect.Effect<ReadonlyArray<string>>;
@@ -589,6 +590,7 @@ const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.checkProvide
         instanceId: input.instanceId,
         settings: input.settings,
         cwd: input.cwd,
+        ...(input.launchCwd === undefined ? {} : { launchCwd: input.launchCwd }),
         environment: providerProbeEnvironment(input.environment),
         ...(modelDiscovery === undefined
           ? {}
@@ -723,6 +725,21 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           config,
         }),
     });
+    // Status checks and sign-in run without a project. An agent that indexes its workspace gets
+    // an empty one instead of the directory the server started in, which is often the home folder.
+    const backgroundCwd = path.join(
+      host.paths.stateDir,
+      "providers",
+      "acp-registry",
+      "background-workspace",
+    );
+    yield* fileSystem.makeDirectory(backgroundCwd, { recursive: true }).pipe(Effect.ignore);
+    // A command the user configured can name files relative to where the server started, in its
+    // arguments or inside a wrapper script, so only its workspace moves.
+    const backgroundLaunchCwd =
+      effectiveConfig.source === "local" || effectiveConfig.commandPath.trim().length > 0
+        ? { launchCwd: host.paths.cwd }
+        : {};
     const readinessInput = {
       ...identity,
       settings: effectiveConfig,
@@ -761,7 +778,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
     // The model a live session reported as current, kept after a fresh probe clears that session's
-    // configuration: the probe runs in the server's directory, which may not choose the same model.
+    // configuration: the probe runs in its own empty workspace, which may not choose the same model.
     const lastLiveModelId = yield* Ref.make<string | null>(null);
     const forgetAcceptedCatalog = Ref.set(lastAcceptedCatalog, null).pipe(
       Effect.andThen(Ref.set(lastLiveModelId, null)),
@@ -882,7 +899,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          cwd: host.paths.cwd,
+          cwd: backgroundCwd,
+          ...backgroundLaunchCwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -1290,7 +1308,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
-      cwd: host.paths.cwd,
+      cwd: backgroundCwd,
+      ...backgroundLaunchCwd,
       environment: processEnvironment,
       onChanged: (authenticated) =>
         confirmedAuthentication

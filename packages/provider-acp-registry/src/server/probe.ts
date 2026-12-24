@@ -400,6 +400,8 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
+  /** Where the agent process starts when that is not the workspace in `cwd`. */
+  readonly launchCwd?: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
 }
@@ -520,9 +522,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
 
     // Downloads and package installs have their own bounded timeouts inside AcpRegistryCatalog.
-    const resolved = yield* catalog
-      .resolve(input.settings, input.cwd, input.environment)
-      .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
+    const resolved = yield* catalog.resolve(input.settings, input.cwd, input.environment).pipe(
+      Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError),
+      Effect.map((agent) =>
+        input.launchCwd === undefined
+          ? agent
+          : { ...agent, spawn: { ...agent.spawn, cwd: input.launchCwd } },
+      ),
+    );
 
     const openSession = Effect.gen(function* () {
       const spawn = yield* isolateDeepSeekProbeHistory(
