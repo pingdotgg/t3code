@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { settingsJumpAtom } from "@t3tools/client-runtime/mobile-settings-search";
 import { useRoute } from "@react-navigation/native";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -10,6 +12,7 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useCompactWorkspaceTabs } from "../../layout/workspace/useSystemWorkspaceTabBar";
 import { useSettingsPageBack } from "../useSettingsPageBack";
 import {
+  ScreenScrollResetContext,
   ScreenScrollViewBottomInset,
   ScreenScrollViewSurface,
 } from "../../../components/ui/ScreenScrollView";
@@ -26,6 +29,7 @@ export function SettingsScreen(
   },
 ) {
   const route = useRoute();
+  const jump = useAtomValue(settingsJumpAtom);
   const workspace = useWorkspaceTabControls();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
@@ -53,7 +57,10 @@ export function SettingsScreen(
       <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>
         <ScreenScrollViewSurface value={surfaceClassName}>
           <SettingsScreenContent avoidsKeyboard={Boolean(props.search)}>
-            {props.children}
+            {/* The list the search is on stays where it is. */}
+            <ScreenScrollResetContext value={route.name === "Settings" ? null : jump}>
+              {props.children}
+            </ScreenScrollResetContext>
           </SettingsScreenContent>
         </ScreenScrollViewSurface>
       </ScreenScrollViewBottomInset>

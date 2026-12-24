@@ -327,22 +327,24 @@ export function ThemeAppearanceSection() {
 
   return (
     <View className="gap-6">
-      <View className="gap-2">
-        <SectionLabel>{gt`Color scheme`}</SectionLabel>
-        <View accessibilityRole="radiogroup" className="flex-row gap-2">
-          {APPEARANCE_MODES.map((mode) => (
-            <ModeCard
-              disabled={!isReady}
-              key={mode.id}
-              label={m(mode.label)}
-              mode={mode.id}
-              onPress={() => setThemeMode(mode.id)}
-              selected={mode.id === themeMode}
-              themeIds={themeIds}
-            />
-          ))}
+      <SettingsJumpTarget title={gt`Color scheme`}>
+        <View className="gap-2">
+          <SectionLabel>{gt`Color scheme`}</SectionLabel>
+          <View accessibilityRole="radiogroup" className="flex-row gap-2">
+            {APPEARANCE_MODES.map((mode) => (
+              <ModeCard
+                disabled={!isReady}
+                key={mode.id}
+                label={m(mode.label)}
+                mode={mode.id}
+                onPress={() => setThemeMode(mode.id)}
+                selected={mode.id === themeMode}
+                themeIds={themeIds}
+              />
+            ))}
+          </View>
         </View>
-      </View>
+      </SettingsJumpTarget>
 
       <SettingsJumpTarget title={gt`Themes`}>
         <View className="gap-3">
