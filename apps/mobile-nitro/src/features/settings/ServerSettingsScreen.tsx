@@ -634,6 +634,7 @@ export function ServerSettingsScreen() {
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
+    icon: string,
     label: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
     denial?: (value: ServerSettings[K]) => string | undefined,
@@ -647,6 +648,7 @@ export function ServerSettingsScreen() {
       : m(msg({ context: "values differ across targets" })`Mixed`);
     return (
       <ValueRow
+        icon={icon}
         label={label}
         value={value}
         chevron="down"
@@ -675,18 +677,18 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description?: string) => {
+  const toggle = (key: BooleanSettingKey, title: string, description: string, icon?: string) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
         ? m(msg("Environment-wide setting. Select All projects to change it."))
         : description;
-    const line = lockedReason ?? envOnlyNote;
     return (
       <ToggleRow
+        {...(icon === undefined ? {} : { icon })}
         title={title}
-        {...(line === undefined ? {} : { description: line })}
+        description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
         mixed={uniform(key) === null}
         disabled={disabledFor(key)}
@@ -695,8 +697,9 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const modelRow = (setting: ModelSettingKey, label: string) => (
+  const modelRow = (setting: ModelSettingKey, icon: string, label: string) => (
     <ModelSettingRow
+      icon={icon}
       setting={setting}
       label={label}
       targets={displayTargets}
@@ -704,8 +707,9 @@ export function ServerSettingsScreen() {
       onChange={write}
     />
   );
-  const textRow = (setting: TextSettingKey) => (
+  const textRow = (setting: TextSettingKey, icon: string) => (
     <ValueRow
+      icon={icon}
       label={m(TEXT_SETTINGS[setting].title)}
       value={textSettingValue(displayTargets, setting, m)}
       chevron="right"
@@ -774,6 +778,7 @@ export function ServerSettingsScreen() {
         {page === "threads" ? (
           <>
             <GroupedSection
+              separated
               title={m(msg("New threads"))}
               {...footerOf(
                 managed(
@@ -787,13 +792,18 @@ export function ServerSettingsScreen() {
                     : m(msg("The fallback is used when the model's provider is out of usage."))),
               )}
             >
-              {modelRow("defaultModelSelection", m(msg("Model")))}
+              {modelRow("defaultModelSelection", "brain", m(msg("Model")))}
               {projectSelected
                 ? null
-                : modelRow("fallbackModelSelection", m(msg("Fallback model")))}
-              {choiceRow("defaultThreadEnvMode", m(msg("Workspace")), WORKSPACE_CHOICES)}
+                : modelRow(
+                    "fallbackModelSelection",
+                    "arrow.triangle.2.circlepath",
+                    m(msg("Fallback model")),
+                  )}
+              {choiceRow("defaultThreadEnvMode", "folder", m(msg("Workspace")), WORKSPACE_CHOICES)}
               {choiceRow(
                 "defaultRuntimeMode",
+                "exclamationmark.shield",
                 m(msg("Permissions")),
                 RUNTIME_MODE_CHOICES,
                 (mode) =>
@@ -805,6 +815,7 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <GroupedSection
+              separated
               title={m(msg("Agents"))}
               {...footerOf(
                 [
@@ -819,45 +830,67 @@ export function ServerSettingsScreen() {
             >
               {choiceRow(
                 "responseStreamingMode",
+                "text.alignleft",
                 m(msg({ context: "when an agent's answer appears" })`Streaming`),
                 STREAMING_CHOICES,
               )}
               {projectSelected
                 ? null
-                : toggle("promptSuggestionsEnabled", m(msg("Suggest next prompt")))}
-              {toggle("enableAgentBrowserAccess", m(msg("Browser access")))}
+                : toggle(
+                    "promptSuggestionsEnabled",
+                    m(msg("Suggest next prompt")),
+                    m(msg("After each turn")),
+                    "text.bubble",
+                  )}
+              {toggle(
+                "enableAgentBrowserAccess",
+                m(msg("Agent browser access")),
+                m(msg("Let agents use the browser")),
+                "globe",
+              )}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection
+                separated
                 title={m(msg("Usage limits"))}
-                footer={m(msg("Snoozing alone does not continue the agent."))}
+                footer={m(
+                  msg(
+                    "Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.",
+                  ),
+                )}
               >
-                {toggle("autoResumeLimitedThreads", m(msg("Resume after reset")))}
-                {toggle("snoozeLimitedThreads", m(msg("Snooze until reset")))}
+                {toggle(
+                  "autoResumeLimitedThreads",
+                  m(msg("Resume threads")),
+                  m(msg("When their limits reset")),
+                  "clock",
+                )}
+                {toggle(
+                  "snoozeLimitedThreads",
+                  m(msg("Snooze threads")),
+                  m(msg("Until their limits reset")),
+                  "alarm",
+                )}
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
-              <GroupedSection
-                title={m(msg("Auto-settle"))}
-                {...footerOf(
-                  managed(
-                    "sidebarAutoSettleOnMerge",
-                    "sidebarAutoSettleAfterDays",
-                    "sidebarAutoSettleKeepPullRequests",
-                  ) ??
-                    (offersKeepPullRequests && uniform("sidebarAutoSettleKeepPullRequests") === true
-                      ? m(msg("Threads with a pull request settle when it merges or closes."))
-                      : undefined),
-                )}
-              >
+              <GroupedSection separated title={m(msg("Auto-settle"))}>
                 <ToggleRow
+                  icon="arrow.triangle.merge"
                   title={m(msg("Merged threads"))}
+                  description={
+                    managed("sidebarAutoSettleOnMerge") ?? m(msg("When the pull request merges"))
+                  }
                   value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
                   disabled={disabledFor("sidebarAutoSettleOnMerge")}
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
                 <ToggleRow
+                  icon="clock"
                   title={m(msg("Inactive threads"))}
+                  description={
+                    managed("sidebarAutoSettleAfterDays") ?? m(msg("After days without activity"))
+                  }
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
                   onChange={(value) =>
@@ -871,13 +904,18 @@ export function ServerSettingsScreen() {
                       alignItems: "center",
                       gap: 12,
                       minHeight: 52,
-                      paddingLeft: 18,
+                      paddingLeft: 54,
                       paddingRight: 18,
                       paddingTop: 8,
                       paddingBottom: 8,
                     }}
                   >
-                    <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                    <Text
+                      fontSize={17}
+                      color={theme.foreground}
+                      numberOfLines={1}
+                      layout={{ flex: 1 }}
+                    >
                       {m(msg("Inactive days"))}
                     </Text>
                     <AutoSettleDaysField
@@ -887,15 +925,14 @@ export function ServerSettingsScreen() {
                     />
                   </View>
                 ) : null}
-                {offersKeepPullRequests ? (
-                  <ToggleRow
-                    title={m(msg("Keep threads with a PR"))}
-                    value={uniform("sidebarAutoSettleKeepPullRequests")}
-                    mixed={uniform("sidebarAutoSettleKeepPullRequests") === null}
-                    disabled={disabledFor("sidebarAutoSettleKeepPullRequests")}
-                    onChange={(value) => write({ sidebarAutoSettleKeepPullRequests: value })}
-                  />
-                ) : null}
+                {offersKeepPullRequests
+                  ? toggle(
+                      "sidebarAutoSettleKeepPullRequests",
+                      m(msg("Keep threads with a PR")),
+                      m(msg("Until it merges or closes")),
+                      "arrow.triangle.pull",
+                    )
+                  : null}
               </GroupedSection>
             ) : null}
             {!pending && autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (
@@ -920,18 +957,19 @@ export function ServerSettingsScreen() {
               </GroupedSection>
             ) : null}
             <GroupedSection
+              separated
               title={m(msg("Text generation"))}
               {...footerOf(managed("textGenerationModelSelection", "threadTitleInstructions"))}
             >
-              {modelRow("textGenerationModelSelection", m(msg("Model")))}
-              {textRow("threadTitleInstructions")}
+              {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
+              {textRow("threadTitleInstructions", "textformat")}
             </GroupedSection>
             {projectSelected ? null : (
               <GroupedSection
                 title={m(msg("New projects"))}
                 {...footerOf(managed("addProjectBaseDirectory"))}
               >
-                {textRow("addProjectBaseDirectory")}
+                {textRow("addProjectBaseDirectory", "folder")}
               </GroupedSection>
             )}
           </>
@@ -1039,7 +1077,12 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <GroupedSection {...footerOf(managed("worktreeSubmodules"))}>
-              {choiceRow("worktreeSubmodules", m(msg("Submodules")), SUBMODULE_CHOICES)}
+              {choiceRow(
+                "worktreeSubmodules",
+                "folder.badge.plus",
+                m(msg("Submodules")),
+                SUBMODULE_CHOICES,
+              )}
             </GroupedSection>
             <BranchNamingSettings
               key={targetsKey}

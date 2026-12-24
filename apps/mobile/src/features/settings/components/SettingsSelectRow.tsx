@@ -1,15 +1,16 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
-import { SymbolView } from "../../../components/ui/AppSymbol";
+import { type AppSymbolName, SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 import { cn } from "../../../lib/cn";
 
 /** A label and its value, opening a menu to pick another; plain text while `actions` is empty. */
 export function SettingsSelectRow(props: {
+  readonly icon?: AppSymbolName;
   readonly label: string;
   readonly value: string;
   readonly valueIcon?: ReactNode;
@@ -27,6 +28,16 @@ export function SettingsSelectRow(props: {
   );
   const content = (
     <>
+      {props.icon ? (
+        <View className="size-6 items-center justify-center">
+          <SymbolView
+            name={props.icon}
+            size={Platform.OS === "android" ? 24 : 22}
+            tintColorClassName="accent-icon"
+            type="monochrome"
+          />
+        </View>
+      ) : null}
       <Text textRole="body" className="text-foreground">
         {props.label}
       </Text>

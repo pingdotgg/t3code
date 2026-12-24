@@ -50,6 +50,7 @@ export function useSettingsSave() {
   };
 }
 
+/** Saves to each environment and resolves to whether all of them took it. */
 export function useSettingsWriter() {
   const gt = useGT();
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -61,13 +62,16 @@ export function useSettingsWriter() {
     targets: readonly ScopedMobileSettingsTarget[],
     writes: readonly SettingsWrite[],
   ) => {
+    let saved = true;
     const outcomes = await Promise.all(
       writes.map(async (entry) => {
         const result = await updateSettings({
           environmentId: entry.environmentId,
           input: { patch: entry.patch },
         });
-        if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+        if (result._tag !== "Failure") return null;
+        saved = false;
+        if (isAtomCommandInterrupted(result)) return null;
         const label = environmentLabel(targets, entry.environmentId);
         const error = squashAtomCommandFailure(result);
         return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
@@ -77,6 +81,6 @@ export function useSettingsWriter() {
     if (failures.length > 0) {
       Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
     }
-    return failures.length === 0;
+    return saved;
   };
 }

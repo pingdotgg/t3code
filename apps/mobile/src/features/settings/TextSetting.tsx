@@ -8,6 +8,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
 
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
@@ -22,6 +23,7 @@ import { useSettingsSave } from "./useSettingsWriter";
 
 /** The text saved on every target, opening its form. */
 export function TextSettingRow(props: {
+  readonly icon: AppSymbolName;
   readonly setting: TextSettingKey;
   readonly targets: readonly ScopedMobileSettingsTarget[];
   readonly disabled: boolean;
@@ -30,6 +32,7 @@ export function TextSettingRow(props: {
   const m = useMessages();
   return (
     <ListRow
+      icon={props.icon}
       label={m(TEXT_SETTINGS[props.setting].title)}
       detail={textSettingValue(props.targets, props.setting, m)}
       disabled={props.disabled}

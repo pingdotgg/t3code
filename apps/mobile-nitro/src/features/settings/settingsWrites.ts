@@ -19,21 +19,28 @@ export async function saveSettingsWrites(
     readonly patch: ServerSettingsPatch;
   }>,
 ) {
-  const outcome = await writeToEnvironments(
-    writes.map(({ environmentId, patch }) => ({
-      environmentId,
-      label:
-        targets.find(({ environment }) => environment.environmentId === environmentId)?.environment
-          .label ?? environmentId,
-      patch,
-    })),
-    ({ environmentId, patch }) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        { reportFailure: false },
-      ),
+  const environments = writes.map(({ environmentId, patch }) => ({
+    environmentId,
+    label:
+      targets.find(({ environment }) => environment.environmentId === environmentId)?.environment
+        .label ?? environmentId,
+    patch,
+  }));
+  const outcome = await writeToEnvironments(environments, ({ environmentId, patch }) =>
+    runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.updateSettings,
+      { environmentId, input: { patch } },
+      { reportFailure: false },
+    ),
   );
-  return environmentWriteFailure(outcome, m);
+  const failure = environmentWriteFailure(outcome, m);
+  // A write to one of several selected environments, such as revoking an approval, names it.
+  const [only] = environments;
+  return failure !== null &&
+    only !== undefined &&
+    environments.length === 1 &&
+    targets.some(({ environment }) => environment.environmentId !== only.environmentId)
+    ? { ...failure, message: `${only.label}: ${failure.message}` }
+    : failure;
 }

@@ -200,6 +200,7 @@ export function Switch(props: {
 
 /** A row with a drawn switch. `null` is unknown, and cannot be changed unless it is `mixed`. */
 export function ToggleRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
@@ -219,6 +220,7 @@ export function ToggleRow(props: {
   const disabled = props.disabled === true || (props.value === null && !mixed);
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
@@ -623,6 +625,7 @@ export function TextBlock(props: {
 
 /** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
 export function ValueRow(props: {
+  readonly icon?: string;
   readonly label: string;
   readonly value: string;
   /** One line under the label, such as why the value has no effect. */
@@ -639,13 +642,16 @@ export function ValueRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: props.icon === undefined ? 12 : 14,
         minHeight: 52,
         paddingLeft: 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
+      {props.icon === undefined ? null : (
+        <Icon name={props.icon} size={22} color={theme.iconMuted} />
+      )}
       {props.line === undefined ? (
         <Text fontSize={17} color={theme.foreground}>
           {props.label}

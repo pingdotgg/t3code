@@ -33,7 +33,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -292,6 +292,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   /** One setting with a few choices: its value, and a menu that explains each of them. */
   const choiceRow = <K extends keyof ServerSettings>(
     key: K,
+    icon: AppSymbolName,
     label: string,
     choices: ReadonlyArray<{
       readonly mode: ServerSettings[K];
@@ -306,6 +307,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     const offered = choices.filter((choice) => choice.mode !== null || !projectSelected);
     return (
       <SettingsSelectRow
+        icon={icon}
         label={label}
         value={
           selected ? m(selected.label) : gt({ context: "values differ across targets" })`Mixed`
@@ -360,6 +362,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "threads" ? (
               <>
                 <SettingsSection
+                  separated
                   title={gt`New threads`}
                   footer={
                     managed(
@@ -374,6 +377,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   }
                 >
                   <ModelSettingRow
+                    icon="brain"
                     setting="defaultModelSelection"
                     label={gt`Model`}
                     targets={displayTargets}
@@ -381,16 +385,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                   {projectSelected ? null : (
                     <ModelSettingRow
+                      icon="arrow.triangle.2.circlepath"
                       setting="fallbackModelSelection"
                       label={gt`Fallback model`}
                       targets={displayTargets}
                       disabled={disabledFor("fallbackModelSelection")}
                     />
                   )}
-                  {choiceRow("defaultThreadEnvMode", gt`Workspace`, WORKSPACE_CHOICES)}
-                  {choiceRow("defaultRuntimeMode", gt`Permissions`, runtimeModeChoices)}
+                  {choiceRow("defaultThreadEnvMode", "folder", gt`Workspace`, WORKSPACE_CHOICES)}
+                  {choiceRow(
+                    "defaultRuntimeMode",
+                    "exclamationmark.shield",
+                    gt`Permissions`,
+                    runtimeModeChoices,
+                  )}
                 </SettingsSection>
                 <SettingsSection
+                  separated
                   title={gt`Agents`}
                   footer={
                     [
@@ -405,21 +416,24 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 >
                   {choiceRow(
                     "responseStreamingMode",
+                    "text.alignleft",
                     gt({ context: "when an agent's answer appears" })`Streaming`,
                     STREAMING_CHOICES,
                   )}
                   {projectSelected ? null : (
                     <SettingsSwitchRow
+                      icon="text.bubble"
                       label={gt`Suggest next prompt`}
-                      subtitle={managed("promptSuggestionsEnabled")}
+                      subtitle={managed("promptSuggestionsEnabled") ?? gt`After each turn`}
                       value={uniform("promptSuggestionsEnabled")}
                       disabled={disabledFor("promptSuggestionsEnabled")}
                       onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
                     />
                   )}
                   <SettingsSwitchRow
-                    label={gt`Browser access`}
-                    subtitle={managed("enableAgentBrowserAccess")}
+                    icon="globe"
+                    label={gt`Agent browser access`}
+                    subtitle={managed("enableAgentBrowserAccess") ?? gt`Let agents use the browser`}
                     value={uniform("enableAgentBrowserAccess")}
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
@@ -427,16 +441,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 <SettingsSection
+                  separated
                   title={gt`Text generation`}
                   footer={managed("textGenerationModelSelection", "threadTitleInstructions")}
                 >
                   <ModelSettingRow
+                    icon="brain"
                     setting="textGenerationModelSelection"
                     label={gt`Model`}
                     targets={displayTargets}
                     disabled={disabledFor("textGenerationModelSelection")}
                   />
                   <TextSettingRow
+                    icon="textformat"
                     setting="threadTitleInstructions"
                     targets={displayTargets}
                     disabled={disabledFor("threadTitleInstructions")}
@@ -449,6 +466,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     footer={managed("addProjectBaseDirectory")}
                   >
                     <TextSettingRow
+                      icon="folder"
                       setting="addProjectBaseDirectory"
                       targets={displayTargets}
                       disabled={disabledFor("addProjectBaseDirectory")}
@@ -615,7 +633,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <SettingsSection footer={managed("worktreeSubmodules")}>
-                  {choiceRow("worktreeSubmodules", gt`Submodules`, SUBMODULE_CHOICES)}
+                  {choiceRow(
+                    "worktreeSubmodules",
+                    "folder.badge.plus",
+                    gt`Submodules`,
+                    SUBMODULE_CHOICES,
+                  )}
                 </SettingsSection>
                 <BranchNamingSettings
                   key={targetsKey}

@@ -27,6 +27,7 @@ const providersAtom = Atom.family((environmentIds: string) =>
 
 /** The model saved on every target, opening the picker. */
 export function ModelSettingRow(props: {
+  readonly icon: string;
   readonly setting: ModelSettingKey;
   readonly label: string;
   readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
@@ -45,16 +46,18 @@ export function ModelSettingRow(props: {
     providers: providers[index] ?? null,
   }));
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
-  // The picker stays open over later renders, and its picks must save onto the newest settings.
-  const onChange = useRef(props.onChange);
+  // The picker stays open over later renders. Its picks are checked for and saved to the
+  // environments selected by then.
+  const latest = useRef({ modelTargets, onChange: props.onChange });
   useLayoutEffect(() => {
-    onChange.current = props.onChange;
+    latest.current = { modelTargets, onChange: props.onChange };
   });
   const shown = targets[0];
   const shownModels = modelTargets[0];
   const textGeneration = setting === "textGenerationModelSelection";
   return (
     <ValueRow
+      icon={props.icon}
       label={props.label}
       value={value}
       {...(note === null ? {} : { line: note })}
@@ -70,14 +73,19 @@ export function ModelSettingRow(props: {
           noModel: {
             label: m(UNSET_MODEL_LABELS[setting]),
             selected: unset,
-            onSelect: () => onChange.current({ [setting]: unsetModelSetting(setting) }),
+            onSelect: () => latest.current.onChange({ [setting]: unsetModelSetting(setting) }),
           },
           refuseModel: (next) =>
             modelSettingRefusal(
-              { targets: modelTargets, shown: shownModels, selection: next, textGeneration },
+              {
+                targets: latest.current.modelTargets,
+                shown: shownModels,
+                selection: next,
+                textGeneration,
+              },
               m,
             ),
-          onSelectModel: (next) => onChange.current({ [setting]: next }),
+          onSelectModel: (next) => latest.current.onChange({ [setting]: next }),
         });
       }}
     />
