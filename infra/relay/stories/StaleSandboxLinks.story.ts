@@ -74,6 +74,21 @@ const linkAsSandbox = (user: Story.UserRef, host: Story.HostRef): Story.StorySte
     }),
   );
 
+/** What sbxctl asks on a wake: whether the relay still holds the sandbox's link. */
+const expectSandboxLinkStatus = (host: Story.HostRef, linked: boolean): Story.StoryStep =>
+  Story.do(`sbxctl sees ${host.id} as ${linked ? "linked" : "unlinked"}`, (state) =>
+    Effect.gen(function* () {
+      const res = yield* state.http("GET", `/v1/client/environment-links/${host.id}`, {
+        headers: {
+          authorization: `Bearer ${SERVICE_LINK_TOKEN_PREFIX}${SERVICE_SECRET}`,
+          [SERVICE_LINK_FOR_HEADER]: SANDBOX_EMAIL,
+        },
+      });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ linked });
+    }),
+  );
+
 const readLink = (state: Story.StoryState, user: Story.UserRef, host: Story.HostRef) =>
   Effect.promise(() =>
     state.ctx.db
@@ -126,6 +141,7 @@ describe("Spec: unused sandbox links are unlinked; manual links never are", () =
         expectLink(alice, idle, { linkKind: "sandbox", active: true }),
         expectLink(alice, busy, { linkKind: "sandbox", active: true }),
         expectLink(alice, laptop, { linkKind: "manual", active: true }),
+        expectSandboxLinkStatus(idle, true),
         Story.do("record the idle sandbox's tunnel", (state) => {
           idleTunnelId = state.getLinkedHost(idle).tunnelId!;
         }),
@@ -145,6 +161,8 @@ describe("Spec: unused sandbox links are unlinked; manual links never are", () =
         expectLink(alice, idle, { linkKind: "sandbox", active: false }),
         expectLink(alice, busy, { linkKind: "sandbox", active: true }),
         expectLink(alice, laptop, { linkKind: "manual", active: true }),
+        expectSandboxLinkStatus(idle, false),
+        expectSandboxLinkStatus(busy, true),
         Story.expect("the idle sandbox's tunnel, DNS and credentials are gone", (state) =>
           Effect.gen(function* () {
             expect(state.ctx.cloudflare.tunnels.get(idleTunnelId)?.deletedAt).not.toBeNull();
@@ -179,6 +197,7 @@ describe("Spec: unused sandbox links are unlinked; manual links never are", () =
         // Pairing again starts a fresh window.
         linkAsSandbox(alice, idle),
         expectLink(alice, idle, { linkKind: "sandbox", active: true }),
+        expectSandboxLinkStatus(idle, true),
         Story.cron(),
         expectLink(alice, idle, { linkKind: "sandbox", active: true }),
         Story.User.connect(alice, idle, { dpop: Story.Dpop.ref("after-sweep") }),

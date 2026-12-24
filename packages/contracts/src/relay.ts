@@ -1026,6 +1026,11 @@ export const RelayOkResponse = Schema.Struct({
 });
 export type RelayOkResponse = typeof RelayOkResponse.Type;
 
+export const RelayEnvironmentLinkStatusResponse = Schema.Struct({
+  linked: Schema.Boolean,
+});
+export type RelayEnvironmentLinkStatusResponse = typeof RelayEnvironmentLinkStatusResponse.Type;
+
 export const RelayT3ChatPlan = Schema.Literals(["free", "pro", "premier"]);
 export type RelayT3ChatPlan = typeof RelayT3ChatPlan.Type;
 
@@ -1227,6 +1232,17 @@ const RelayClientGroup = HttpApiGroup.make("client")
       success: RelayOkResponse,
       error: RelayAuthAndInternalErrors,
     }).annotate(OpenApi.Summary, "Unlink an environment"),
+    HttpApiEndpoint.get("getEnvironmentLinkStatus", "/v1/client/environment-links/:environmentId", {
+      headers: RelayBearerRequestHeaders,
+      params: RelayEnvironmentUnlinkParams,
+      success: RelayEnvironmentLinkStatusResponse,
+      error: RelayAuthAndInternalErrors,
+    })
+      .annotate(OpenApi.Summary, "Whether an environment is still linked")
+      .annotate(
+        OpenApi.Description,
+        "Answers whether this account still holds an active link for the environment, and nothing else about it. A service that links sandboxes asks this on wake, so a sandbox whose link the relay took away pairs again.",
+      ),
     HttpApiEndpoint.delete(
       "releaseEnvironmentTunnel",
       "/v1/client/environment-links/:environmentId/tunnel",

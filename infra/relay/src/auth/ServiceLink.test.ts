@@ -52,7 +52,11 @@ describe("service links", () => {
       expect(
         yield* resolve({ method: "DELETE", pathname: "/v1/client/environment-links/env-1" }),
       ).toBe("user:user_ada");
+      expect(
+        yield* resolve({ method: "GET", pathname: "/v1/client/environment-links/env-1" }),
+      ).toBe("user:user_ada");
       expect(allowsServiceLink("GET", "/v1/environments")).toBe(false);
+      expect(allowsServiceLink("GET", "/v1/client/environment-links/env-1/tunnel")).toBe(false);
       expect(allowsServiceLink("DELETE", "/v1/client/environment-links/env-1/tunnel")).toBe(false);
     }),
   );

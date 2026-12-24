@@ -1,6 +1,7 @@
 /**
  * A trusted service (an sbxctl control plane) links environments for listed accounts: only the
- * three link requests, only for RELAY_SERVICE_LINK_USERS, with RELAY_SERVICE_LINK_SECRET.
+ * link requests and one link's status, only for RELAY_SERVICE_LINK_USERS, with
+ * RELAY_SERVICE_LINK_SECRET.
  */
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -18,6 +19,8 @@ const ALLOWED = [
   { method: "POST", path: /^\/v1\/client\/environment-link-challenges$/ },
   { method: "POST", path: /^\/v1\/client\/environment-links$/ },
   { method: "DELETE", path: /^\/v1\/client\/environment-links\/[^/]+$/ },
+  // Whether one link is still active, so a woken sandbox the relay unlinked pairs again.
+  { method: "GET", path: /^\/v1\/client\/environment-links\/[^/]+$/ },
 ] as const;
 
 export class ServiceLinkRefused extends Schema.TaggedError<ServiceLinkRefused>()(

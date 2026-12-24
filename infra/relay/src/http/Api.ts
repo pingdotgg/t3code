@@ -1249,6 +1249,16 @@ export const layerClientApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
+        "getEnvironmentLinkStatus",
+        Effect.fn("relay.api.client.getEnvironmentLinkStatus")(function* (args) {
+          const { userId } = yield* RelayClientPrincipal;
+          const link = yield* links
+            .getForUser({ userId, environmentId: args.params.environmentId })
+            .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+          return { linked: link !== null };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "releaseEnvironmentTunnel",
         Effect.fn("relay.api.client.releaseEnvironmentTunnel")(function* (args) {
           const { params } = args;

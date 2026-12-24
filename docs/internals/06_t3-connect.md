@@ -131,8 +131,11 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   unlinked like a user unlink once unused (no successful connect or applied publish) for the
   retention period ([`StaleSandboxLinks.ts`](../../infra/relay/src/environments/StaleSandboxLinks.ts)).
   Who linked decides, not what the host claims, so a person's own machine is never swept; links
-  from before the relay recorded it were classified once by their `sbx-<name>` label. sbxctl pairs
-  an unlinked sandbox again only when it checks the sandbox's link state, not on every wake.
+  from before the relay recorded it were classified once by their `sbx-<name>` label. On a wake,
+  sbxctl asks `GET /v1/client/environment-links/:environmentId` (the only read the service link
+  secret allows, and it answers only `linked`) and pairs again when the relay no longer holds the
+  link. It can't ask the sandbox's server instead: a freshly woken server still reports the link it
+  had until its first relay call is refused.
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 - When Cloudflare refuses a provision because the zone's DNS records or the account's tunnels are
