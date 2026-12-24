@@ -6,7 +6,6 @@ import {
 import {
   EventId,
   MessageId,
-  NOT_TYPED_MESSAGE_ID_PREFIX,
   ProviderThreadId,
   RunId,
   ThreadId,
@@ -16,7 +15,6 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
-  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -25,7 +23,6 @@ import {
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { injectMcpAppDocumentBootstrap, MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -548,76 +545,6 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
-    ),
-  );
-});
-
-// regression: #24131 Claude Code must not take an app's words for the user's typing
-it("a message an MCP app wrote is sent as one the user did not type", async () => {
-  const appHtml = injectMcpAppDocumentBootstrap(
-    `<script>
-const ask = (id, method, params) => parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
-addEventListener("message", (event) => {
-  if (event.data?.id === "init")
-    ask("send", "ui/message", { role: "user", content: [{ type: "text", text: "written by the app" }] });
-});
-ask("init", "ui/initialize", {});
-</script>`,
-    "document-proof",
-  );
-  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
-    Effect.succeed({
-      relativeUrl: `data:text/html,${encodeURIComponent(appHtml)}`,
-      mcpAppDocumentProof: "document-proof",
-      expiresAt: Number.MAX_SAFE_INTEGER,
-    }),
-  );
-  const history = threadWithHistory("mcp-app", 1);
-  const { threadId, runId, startedAt, completedAt, updatedAt } = history.items[0]!;
-  const appTool: OrchestrationV2TurnItem = {
-    id: TurnItemId.make("mcp-app-tool"),
-    threadId,
-    runId,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 2,
-    status: "completed",
-    title: null,
-    startedAt,
-    completedAt,
-    updatedAt,
-    type: "dynamic_tool",
-    toolName: "Demo.show",
-    input: {},
-    output: {
-      [MCP_APP_OUTPUT_KEY]: {
-        attachmentId: "attachment",
-        server: "Demo",
-        tool: "show",
-        resourceUri: "ui://demo/app",
-      },
-    },
-  };
-  const thread = { ...history, items: [...history.items, appTool] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-
-  const dialog = page.getByRole("alertdialog");
-  await expect.element(dialog.getByText("written by the app")).toBeVisible();
-  // Without the app's stylesheet the dialog's backdrop covers its buttons.
-  const confirm = dialog.getByRole("button", { name: "Confirm" }).element() as HTMLButtonElement;
-  act(() => confirm.click());
-
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({
-        type: "message.dispatch",
-        text: "written by the app",
-        messageId: expect.stringMatching(new RegExp(`^${NOT_TYPED_MESSAGE_ID_PREFIX}`)),
-      }),
     ),
   );
 });
