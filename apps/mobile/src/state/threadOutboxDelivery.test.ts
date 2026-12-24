@@ -1001,6 +1001,7 @@ describe("thread outbox recovery rollback", () => {
       expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]).toEqual({
         message: "rejected",
         messageId: message.messageId,
+        blockedByBackgroundWork: false,
       });
     }),
   );
@@ -1017,7 +1018,11 @@ describe("thread outbox recovery rollback", () => {
         appAtomRegistry.get(threadComposerErrorsAtom)[
           `${message.environmentId}:${message.threadId}`
         ],
-      ).toEqual({ message: "rejected", messageId: message.messageId });
+      ).toEqual({
+        message: "rejected",
+        messageId: message.messageId,
+        blockedByBackgroundWork: false,
+      });
     }),
   );
 

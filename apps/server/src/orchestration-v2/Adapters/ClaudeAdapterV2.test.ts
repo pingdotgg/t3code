@@ -28322,10 +28322,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const refused = yield* switchTurn("attempt-claude-model-change-running-subagent-b").pipe(
         Effect.flip,
       );
+      const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
       assert.equal(
-        makeProviderFailure({ cause: refused, class: "provider_error" }).message,
+        failure.message,
         new ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
       );
+      // Mobile opens its hidden background line, which holds Stop, for this code.
+      assert.equal(failure.code, "background_work_running");
       assert.lengthOf(processQueues, 1);
 
       yield* runtime.interruptTurn({
