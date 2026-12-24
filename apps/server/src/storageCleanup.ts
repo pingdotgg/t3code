@@ -1018,6 +1018,15 @@ const make = Effect.gen(function* () {
   );
 
   type Gitlink = { readonly repository: string; readonly file: string };
+  /** One sweep's knowledge of submodule tags that a remote also holds. */
+  type SubmoduleTags = {
+    /** Per submodule Git directory, `rev-list` exclusions for its tags a remote has unchanged. */
+    readonly published: Map<string, string>;
+    /** Submodule repositories whose history kept a checkout in the current removal attempt. */
+    readonly blocked: Array<{ readonly cwd: string; readonly directory: string }>;
+    /** `ls-remote` tag lines per remote URL; null when the remote could not be listed. */
+    readonly remotes: Map<string, ReadonlySet<string> | null>;
+  };
 
   // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
   const hiddenTrackedChange = Effect.fn("StorageCleanup.hiddenTrackedChange")(function* (
@@ -1248,11 +1257,100 @@ const make = Effect.gen(function* () {
     return nested;
   });
 
+  const unpushedSubmoduleCommits = (cwd: string, directory: string, published?: string) =>
+    git.execute({
+      operation: "StorageCleanup.submodules",
+      cwd,
+      args: [
+        "--git-dir",
+        directory,
+        "--work-tree",
+        cwd,
+        "rev-list",
+        "--max-count=1",
+        ...(published === undefined ? [] : ["--stdin"]),
+        "HEAD",
+        // Checkpoint refs hold workspace snapshots, not commits a user could lose.
+        "--exclude=refs/t3/*",
+        "--all",
+        "--reflog",
+        "--not",
+        "--remotes",
+      ],
+      ...(published === undefined ? {} : { stdin: published }),
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+    });
+
+  // Runs without the workspace lease: provider startup must not wait for a submodule's remote.
+  const publishedSubmoduleTags = Effect.fn("StorageCleanup.publishedSubmoduleTags")(
+    function* ({ cwd, directory }: SubmoduleTags["blocked"][number], tags: SubmoduleTags) {
+      if (tags.published.has(directory)) return false;
+      const inspect = (args: string[], timeoutMs?: number) =>
+        git.execute({
+          operation: "StorageCleanup.submoduleTags",
+          cwd,
+          args: ["--git-dir", directory, "--work-tree", cwd, ...args],
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+          maxOutputBytes: 16 * 1024 * 1024,
+          appendTruncationMarker: true,
+        });
+      // The same line format as ls-remote, so a tag is published when a remote prints its line.
+      const local = yield* inspect([
+        "for-each-ref",
+        "--format=%(objectname)%09%(refname)",
+        "refs/tags",
+      ]);
+      const localTags = local.stdout.split(/\r?\n/).filter(Boolean);
+      if (local.stdoutTruncated || localTags.length === 0) return false;
+      const exclude = (lines: string[]) =>
+        lines.map((line) => `^${line.slice(0, line.indexOf("\t"))}\n`).join("");
+      const clears = Effect.fnUntraced(function* (lines: string[]) {
+        const unpushed = yield* unpushedSubmoduleCommits(cwd, directory, exclude(lines));
+        return !unpushed.stdoutTruncated && unpushed.stdout.trim() === "";
+      });
+      // Commits that no tag reaches are unpushed work, and no remote is asked about those.
+      if (!(yield* clears(localTags))) return false;
+      const remoteTags: Array<ReadonlySet<string>> = [];
+      for (const line of (yield* inspect(["remote", "-v"])).stdout.split(/\r?\n/)) {
+        const tab = line.indexOf("\t");
+        const end = line.lastIndexOf(" (fetch)");
+        if (tab < 1 || end < tab) continue;
+        const url = line.slice(tab + 1, end);
+        // A relative path names a different repository from each submodule.
+        const key = url.includes(":") || path.isAbsolute(url) ? url : `${directory}\0${url}`;
+        let listed = tags.remotes.get(key);
+        if (listed === undefined) {
+          // Failures are cached too, so one unreachable remote costs one timeout per sweep.
+          listed = yield* inspect(
+            ["ls-remote", "--refs", "--tags", "--", line.slice(0, tab)],
+            20_000,
+          ).pipe(
+            Effect.map((result) =>
+              result.stdoutTruncated ? null : new Set(result.stdout.split(/\r?\n/)),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+          tags.remotes.set(key, listed);
+        }
+        if (listed !== null) remoteTags.push(listed);
+      }
+      // A local-only tag, or one the remote holds at another object, is never counted as published.
+      const published = localTags.filter((line) => remoteTags.some((listed) => listed.has(line)));
+      if (published.length === 0) return false;
+      if (published.length < localTags.length && !(yield* clears(published))) return false;
+      tags.published.set(directory, exclude(published));
+      return true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
     function* (
       cwd: string,
       rules: WorktreeCleanupRules,
       gitlinks: Gitlink[],
+      tags: SubmoduleTags,
       nestedCheckouts?: ReadonlySet<string>,
     ) {
       const inspect = (args: string[]) =>
@@ -1302,25 +1400,17 @@ const make = Effect.gen(function* () {
         if ((yield* fs.stat(directory)).type !== "Directory")
           return { force: false, reason: "submodule repository could not be inspected" };
         if (yield* fs.exists(path.join(directory, "HEAD"))) {
-          const unpushed = yield* inspect([
-            "--git-dir",
-            directory,
-            "--work-tree",
-            cwd,
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
-            "--all",
-            "--reflog",
-            "--not",
-            "--remotes",
-          ]);
+          let unpushed = yield* unpushedSubmoduleCommits(cwd, directory);
+          // `--all` counts tags and `--remotes` only branches, so tags the remote holds are named.
+          const published = tags.published.get(canonical);
+          if (published !== undefined && unpushed.stdout.trim() !== "")
+            unpushed = yield* unpushedSubmoduleCommits(cwd, directory, published);
           if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
             return { force: false, reason: "submodule inspection exceeded the limit" };
-          if (unpushed.stdout.trim() !== "")
+          if (unpushed.stdout.trim() !== "") {
+            if (published === undefined) tags.blocked.push({ cwd, directory: canonical });
             return { force: false, reason: "submodule has commits not on a remote-tracking ref" };
+          }
           pending.push(path.join(directory, "modules"));
         } else {
           for (const name of yield* fs.readDirectory(directory))
@@ -1604,6 +1694,33 @@ const make = Effect.gen(function* () {
       });
       return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
     });
+    const submoduleTags: SubmoduleTags = { published: new Map(), blocked: [], remotes: new Map() };
+    // A submodule kept for its history may hold only tags its remote has. The remote is asked
+    // after the lease is released, and the removal then runs once more with what it listed.
+    const withRemovalLease = Effect.fnUntraced(function* <E, R>(
+      worktreePath: string,
+      removal: Effect.Effect<void, E, R>,
+    ) {
+      while (true) {
+        const reported = entries.length;
+        const keptBefore = kept.length;
+        submoduleTags.blocked.length = 0;
+        yield* withWorkspaceLease(worktreePath, removal);
+        let published = false;
+        for (const blocked of new Map(
+          submoduleTags.blocked.map((blocked) => [blocked.directory, blocked]),
+        ).values())
+          published = (yield* publishedSubmoduleTags(blocked, submoduleTags)) || published;
+        if (!published) return;
+        // The next attempt reports the checkouts this one kept.
+        kept.length = keptBefore;
+        entries.splice(
+          reported,
+          Infinity,
+          ...entries.slice(reported).filter((entry) => entry.outcome === "removed"),
+        );
+      }
+    });
     // The checks a single worktree passes before removal, for one checkout of a task folder.
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
@@ -1639,6 +1756,7 @@ const make = Effect.gen(function* () {
           checkoutPath,
           rules,
           gitlinks,
+          submoduleTags,
           phase === "teardown" ? nestedCheckouts : undefined,
         );
         if (submodules.reason !== null)
@@ -2104,7 +2222,7 @@ const make = Effect.gen(function* () {
         ) {
           const blockedTaskFolder = yield* blockedSinceCheck(false);
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
-          return yield* withWorkspaceLease(
+          return yield* withRemovalLease(
             worktreePath,
             Effect.gen(function* () {
               const blockedSinceLease = yield* blockedSinceCheck(true);
@@ -2461,7 +2579,7 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
-        yield* withWorkspaceLease(
+        yield* withRemovalLease(
           worktreePath,
           Effect.gen(function* () {
             const pathReason = yield* worktreePathReason(worktreePath);
@@ -2484,7 +2602,12 @@ const make = Effect.gen(function* () {
             );
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
-            const submodules = yield* submoduleRemoval(worktreePath, settings, gitlinks);
+            const submodules = yield* submoduleRemoval(
+              worktreePath,
+              settings,
+              gitlinks,
+              submoduleTags,
+            );
             if (submodules.reason !== null) return keep(submodules.reason);
             if (submodules.force) {
               const changes = yield* localChangesReason(worktreePath, settings);

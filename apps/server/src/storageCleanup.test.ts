@@ -1901,6 +1901,106 @@ it.live("removes submodules whose off-branch tag the remote also has", () =>
   ),
 );
 
+it.live("keeps submodules whose off-branch commits the remote's tags do not hold", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, repo, worktree, submodule, command } = yield* submoduleCleanupFixture();
+      const offBranch = (message: string) =>
+        command(repo, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", message]).pipe(
+          Effect.map((result) => result.stdout.trim()),
+        );
+      const release = yield* offBranch("release");
+      yield* command(repo, ["tag", "v0.9.1", release]);
+      yield* command(submodule, ["fetch", "origin", "--tags"]);
+      const outcome = service.runNow.pipe(
+        Effect.map((report) => report.entries.find((entry) => entry.path === worktree)?.outcome),
+      );
+
+      const other = yield* offBranch("other");
+      yield* command(submodule, ["fetch", "origin", other]);
+      yield* command(submodule, ["tag", "local-only", other]);
+      expect(yield* outcome).toBe("kept");
+      yield* command(submodule, ["tag", "-d", "local-only"]);
+
+      yield* command(submodule, ["tag", "-f", "v0.9.1", other]);
+      expect(yield* outcome).toBe("kept");
+      yield* command(submodule, ["tag", "-f", "-a", "-m", "private", "v0.9.1", release]);
+      expect(yield* outcome).toBe("kept");
+      yield* command(submodule, ["tag", "-f", "v0.9.1", release]);
+
+      yield* command(submodule, ["commit", "--allow-empty", "-m", "abandoned"]);
+      yield* command(submodule, ["reset", "--hard", "HEAD~1"]);
+      expect(yield* outcome).toBe("kept");
+      yield* command(submodule, ["reflog", "expire", "--expire=now", "--all"]);
+      expect(yield* outcome).toBe("removed");
+    }),
+  ),
+);
+
+it.live("removes a task folder checkout whose submodule tag the remote also has", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const api = `${repo}/dist/api`;
+      yield* fs.makeDirectory(api, { recursive: true });
+      yield* command(api, ["init", "-b", "main"]);
+      yield* command(api, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(api, ["config", "user.name", "Cleanup test"]);
+      yield* command(api, ["commit", "--allow-empty", "-m", "initial"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: api }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const checkout = `${taskFolder.root}/dist/api`;
+      yield* command(checkout, [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        repo,
+        "module",
+      ]);
+      yield* command(checkout, ["commit", "-am", "record module"]);
+      const release = (yield* command(repo, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "release",
+      ])).stdout.trim();
+      yield* command(repo, ["tag", "v0.9.1", release]);
+      yield* command(`${checkout}/module`, ["fetch", "origin", "--tags"]);
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: taskFolder.root })]);
+
+      const report = yield* service.runNow;
+
+      expect(
+        report.entries
+          .filter((entry) => entry.path?.startsWith(taskFolder.root))
+          .map(({ path, outcome }) => ({ path, outcome })),
+      ).toEqual([
+        { path: checkout, outcome: "removed" },
+        { path: taskFolder.root, outcome: "removed" },
+      ]);
+      expect(yield* fs.exists(checkout)).toBe(false);
+    }),
+  ),
+);
+
 it.live("keeps nested submodule files protected by the current keep rule", () =>
   runCleanupTest(
     Effect.gen(function* () {
