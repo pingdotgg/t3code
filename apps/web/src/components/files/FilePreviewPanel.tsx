@@ -124,7 +124,12 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
+import {
+  attachmentPositionKey,
+  createPositionMemory,
+  PreviewPositionKey,
+  previewPositionKey,
+} from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
@@ -1563,9 +1568,11 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
       : props.relativePath;
   const positionKey =
-    props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
-      : null;
+    props.attachment !== undefined
+      ? attachmentPositionKey(props.environmentId, props.threadRef.threadId, props.attachment.id)
+      : relativePath !== null
+        ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
+        : null;
   return (
     <PreviewPositionKey value={positionKey}>
       <FilePreviewPanelContent {...props} />
@@ -2198,30 +2205,34 @@ function FilePreviewPanelContent({
           {keptDocuments.map((path) => {
             const shown = path === previewPath;
             return (
-              <KeptWorkspaceDocument
+              <PreviewPositionKey
                 key={path}
-                shown={shown}
-                workspaceMutationId={workspaceMutationId}
-                refreshRevision={fileRefreshRevision}
+                value={previewPositionKey(environmentId, threadRef.threadId, cwd, path)}
               >
-                {(revision) => (
-                  <WorkspaceDocumentPreview
-                    key={`${environmentId}:${threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                    draft={draft}
-                    document
-                    sourceOnly={false}
-                    absolutePath={resolvePathLinkTarget(path, cwd)}
-                    workspaceRoot={cwd}
-                    name={path.split(/[\\/]/).at(-1) || path}
-                    workspaceMutationId={revision.workspaceMutationId}
-                    refreshRevision={revision.refreshRevision}
-                    // Only the shown document draws its actions in the panel's header.
-                    actionsTarget={showsHeader ? (shown ? documentActionsSlot : null) : undefined}
-                  />
-                )}
-              </KeptWorkspaceDocument>
+                <KeptWorkspaceDocument
+                  shown={shown}
+                  workspaceMutationId={workspaceMutationId}
+                  refreshRevision={fileRefreshRevision}
+                >
+                  {(revision) => (
+                    <WorkspaceDocumentPreview
+                      key={`${environmentId}:${threadRef.threadId}:${resolvePathLinkTarget(path, cwd)}`}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                      draft={draft}
+                      document
+                      sourceOnly={false}
+                      absolutePath={resolvePathLinkTarget(path, cwd)}
+                      workspaceRoot={cwd}
+                      name={path.split(/[\\/]/).at(-1) || path}
+                      workspaceMutationId={revision.workspaceMutationId}
+                      refreshRevision={revision.refreshRevision}
+                      // Only the shown document draws its actions in the panel's header.
+                      actionsTarget={showsHeader ? (shown ? documentActionsSlot : null) : undefined}
+                    />
+                  )}
+                </KeptWorkspaceDocument>
+              </PreviewPositionKey>
             );
           })}
           {mayOpenEditor ? (

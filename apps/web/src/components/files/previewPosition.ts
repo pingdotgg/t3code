@@ -9,6 +9,12 @@ export function previewPositionKey(
   return JSON.stringify(parts);
 }
 
+export function attachmentPositionKey(
+  ...parts: readonly [environmentId: string, threadId: string, attachmentId: string]
+): string {
+  return JSON.stringify(parts);
+}
+
 /** Reading positions outlive the preview, which unmounts when the file or thread changes. */
 export function createPositionMemory<T>(limit = 100) {
   const positions = new Map<string, T>();

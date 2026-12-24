@@ -8,7 +8,7 @@ import {
   RotateCcwIcon,
 } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   Select,
   SelectItem,
@@ -18,6 +18,7 @@ import {
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
 import { externalUrl } from "./office/links";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { FileSurfaceAction, FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { EpubLocation, EpubPage, OfficeWorkerResult } from "./officePreviewProtocol";
@@ -27,8 +28,17 @@ import { EpubMediaDialog } from "./EpubMediaDialog";
 import { Button } from "~/components/ui/button";
 import { hasRightToLeftLetter, textDirection } from "~/textDirection";
 import { previewFailureText } from "./previewFailureMessages";
+import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
+type ReadingScroll = { readonly left: number; readonly top: number };
+
+const savedPositions = createPositionMemory<{
+  readonly location: EpubLocation;
+  readonly zoom: number;
+  readonly scroll: ReadingScroll | null;
+}>();
+
 type PageResponse = Extract<OfficeWorkerResult, { type: "epub-page" }>;
 
 function goToAnchor(doc: Document, anchor: string | undefined) {
@@ -42,6 +52,9 @@ function ReadingFrame(props: {
   readonly location: EpubLocation;
   readonly zoom: number;
   readonly navigate: (location: EpubLocation) => void;
+  /** Where the reader is in this chapter; null until they scroll it. */
+  readonly scroll: RefObject<ReadingScroll | null>;
+  readonly onScroll: (scroll: ReadingScroll) => void;
 }) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
@@ -62,6 +75,15 @@ function ReadingFrame(props: {
   const scale = fixed
     ? Math.min(size.width / fixed.width, size.height / fixed.height) * props.zoom
     : 1;
+  // A fixed page pans in the container, which can only take its saved position once sized.
+  const restoringPan = useRef(fixed ? props.scroll.current : null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return an enlarged fixed-layout page to where the reader had panned it.
+  useLayoutEffect(() => {
+    const position = restoringPan.current;
+    if (!position || size.width === 0) return;
+    restoringPan.current = null;
+    container.current?.scrollTo({ ...position, behavior: "instant" });
+  }, [size]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Change the sandboxed document's reading size without reloading or losing position.
   useEffect(() => {
     if (!fixed)
@@ -105,7 +127,17 @@ function ReadingFrame(props: {
         </div>
       ) : null}
       {openMedia ? <EpubMediaDialog media={openMedia} onClose={() => setOpenMedia(null)} /> : null}
-      <div ref={container} className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
+      <div
+        ref={container}
+        className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both"
+        onScroll={(event) => {
+          if (fixed && !restoringPan.current)
+            props.onScroll({
+              left: event.currentTarget.scrollLeft,
+              top: event.currentTarget.scrollTop,
+            });
+        }}
+      >
         <div
           className={fixed ? "mx-auto" : "size-full"}
           style={
@@ -141,7 +173,17 @@ function ReadingFrame(props: {
               }
               if (!fixed)
                 doc.documentElement.style.setProperty("zoom", String(props.zoom), "important");
-              goToAnchor(doc, props.location.anchor);
+              const position = props.scroll.current;
+              if (fixed) {
+                if (!position) goToAnchor(doc, props.location.anchor);
+              } else {
+                if (position) doc.defaultView?.scrollTo({ ...position, behavior: "instant" });
+                else goToAnchor(doc, props.location.anchor);
+                doc.onscroll = () => {
+                  const view = doc.defaultView;
+                  if (view) props.onScroll({ left: view.scrollX, top: view.scrollY });
+                };
+              }
               doc.onclick = (click) => {
                 const target = click.target;
                 if (!(target instanceof doc.defaultView!.Element)) return;
@@ -179,8 +221,26 @@ export default function EpubViewer(props: {
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const [location, setLocation] = useState<EpubLocation>({ index: props.book.first });
-  const [zoom, setZoom] = useState(1);
+  const positionKey = useContext(PreviewPositionKey);
+  const [saved] = useState(() => {
+    const position = savedPositions.get(positionKey);
+    return position && position.location.index < props.book.chapters.length ? position : undefined;
+  });
+  const [location, setLocation] = useState<EpubLocation>(
+    saved?.location ?? { index: props.book.first },
+  );
+  const [zoom, setZoom] = useState(saved?.zoom ?? 1);
+  const scroll = useRef(saved?.scroll ?? null);
+  // The loaded chapter keeps these callbacks across zoom and anchor changes, so they must stay current.
+  const navigate = useStableCallback((next: EpubLocation) => {
+    scroll.current = null;
+    savedPositions.set(positionKey, { location: next, zoom, scroll: null });
+    setLocation(next);
+  });
+  const saveScroll = useStableCallback((position: ReadingScroll) => {
+    scroll.current = position;
+    savedPositions.set(positionKey, { location, zoom, scroll: position });
+  });
   const { index, anchor } = location;
   const loadPage = props.loadPage;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request the selected section from the EPUB worker.
@@ -215,10 +275,11 @@ export default function EpubViewer(props: {
         (chapter, i) => chapter.linear && (forward ? i > target : i < target),
       ),
     );
-    setLocation({ index: target });
+    navigate({ index: target });
   };
   const changeZoom = (value: number, limit: number) => {
     keepFocusIf(value === limit);
+    savedPositions.set(positionKey, { location, zoom: value, scroll: scroll.current });
     setZoom(value);
   };
   return (
@@ -243,7 +304,7 @@ export default function EpubViewer(props: {
             <Select
               value={selected < 0 ? null : selected}
               onValueChange={(value) => {
-                if (value !== null && options[value]) setLocation(options[value]);
+                if (value !== null && options[value]) navigate(options[value]);
               }}
             >
               <SelectTrigger
@@ -330,7 +391,9 @@ export default function EpubViewer(props: {
             name={`${props.name}: ${chapterLabel(index)}`}
             location={location}
             zoom={zoom}
-            navigate={setLocation}
+            navigate={navigate}
+            scroll={scroll}
+            onScroll={saveScroll}
           />
         ) : result && "message" in result ? (
           <div
