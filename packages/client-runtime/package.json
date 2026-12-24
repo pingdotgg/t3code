@@ -50,6 +50,7 @@
     "./handoff": "./src/handoff.ts",
     "./device/stream": "./src/device/stream.ts",
     "./device/hub-access": "./src/device/hubAccess.ts",
+    "./preview/epub-location": "./src/preview/epubLocation.ts",
     "./preview/server-browser-stream": "./src/preview/serverBrowserStream.ts",
     "./worktree-setup": "./src/worktreeSetup.ts",
     "./load-balancing": "./src/load-balancing.ts",
