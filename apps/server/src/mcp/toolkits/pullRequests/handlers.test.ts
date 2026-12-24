@@ -867,7 +867,7 @@ describe("pull request guide tools", () => {
       });
       expect(result.guides.map((guide) => guide.outcome)).toEqual(["failed", "failed", "started"]);
       expect(result.guides[0]?.detail).toContain("not a recognised pull request URL");
-      expect(result.guides[1]?.detail).toContain("Pass either url");
+      expect(result.guides[1]?.detail).toContain("Pass url");
       expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.number)).toEqual([5]);
     }),
   );
@@ -1749,6 +1749,32 @@ describe("source control tools", () => {
         });
         // Dropping the row or saying the host did not search both satisfy this.
         expect(yield* listWith(false)).not.toEqual(yield* listWith(true));
+      }),
+    );
+
+    it.effect("reads the branch PR's guide when the call names none", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: branchThread });
+        expect(yield* harness.call("read_pull_request_guide", {})).toMatchObject({
+          repository: "t3tools/t3code",
+          number: 42,
+        });
+
+        const none = yield* makeHarness();
+        expect(yield* none.call("read_pull_request_guide", {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestBranchHasNoneError",
+        });
+
+        // Unlinking and starting a run must not guess, and a client outside a thread has no branch.
+        const unlink = yield* harness.call("unlink_pull_request", {}).pipe(Effect.flip);
+        const outside = yield* harness
+          .call("read_pull_request_guide", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(outside.message).toBe(unlink.message);
+        const { guides } = yield* harness.call("write_pull_request_guides", { pullRequests: [{}] });
+        expect(guides).toMatchObject([{ outcome: "failed", detail: unlink.message }]);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
       }),
     );
 

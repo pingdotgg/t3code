@@ -59,7 +59,10 @@ function makeProject(
   };
 }
 
-function makeThread(pullRequests: ReadonlyArray<ThreadPullRequestLink>): PullRequestTestThread {
+function makeThread(
+  pullRequests: ReadonlyArray<ThreadPullRequestLink>,
+  overrides: Partial<PullRequestTestThread> = {},
+): PullRequestTestThread {
   return {
     id: THREAD_ID,
     projectId: PROJECT_ID,
@@ -76,6 +79,7 @@ function makeThread(pullRequests: ReadonlyArray<ThreadPullRequestLink>): PullReq
     settledOverride: null,
     settledAt: null,
     latestUserMessageAt: "2026-08-20T00:00:00.000Z",
+    ...overrides,
   };
 }
 
@@ -338,6 +342,38 @@ describe("PullRequestWatchService", () => {
           repository: "t3tools/t3code",
           number: 9,
           wasWatching: true,
+        });
+      }),
+    ),
+  );
+
+  it.effect("watches and unwatches the branch's PR when the call names none", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(7)], {
+            branch: "feature",
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "t3tools/t3code",
+              number: 9,
+              url: "https://github.com/t3tools/t3code/pull/9",
+            },
+          }),
+        });
+        expect(yield* harness.setWatching(true, {})).toMatchObject({ number: 9, watching: true });
+        expect(yield* harness.setWatching(false, {})).toMatchObject({
+          number: 9,
+          wasWatching: true,
+        });
+        // A repository alone names no pull request, and may not be the branch's.
+        expect(
+          yield* harness.setWatching(false, { repository: "acme/web" }).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+
+        const none = yield* makeHarness({ thread: makeThread([makeLink(7)]) });
+        expect(yield* none.setWatching(false, {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestBranchHasNoneError",
         });
       }),
     ),
