@@ -980,6 +980,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
+    [
+      "provider_error",
+      {
+        type: "provider.rate-limit",
+        message: "The inference service is overloaded. Please try again later.",
+        status: 429,
+        response: { body: JSON.stringify({ error: { type: "server_error" } }) },
+      },
+      undefined,
+    ],
   ] as const)("classifies quota/rate-limit failure as %s", ([failureClass, error, resetAt]) =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
@@ -2237,7 +2247,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["delivered", "pending"] as const)(
+  it.effect.each(["delivered", "pending", "cancelled"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>
       Effect.gen(function* () {
@@ -2260,6 +2270,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ? [...req("rpc.call", "<any>", { output: { unreadable: true } }), ...emptyShells]
               : []),
             ...reconnect.slice(2),
+            ...(delivery === "cancelled"
+              ? [
+                  out("session.inbox.list", { sessionID: SESSION }),
+                  reply("session.inbox.list", { data: [] }),
+                  out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+                  reply("message.list", {
+                    data: [
+                      {
+                        id: "msg_idle_gap",
+                        time: { created: 3 },
+                        type: "idle",
+                        outcome: "succeeded",
+                      },
+                    ],
+                    cursor: {},
+                  }),
+                ]
+              : []),
             ...(delivery === "pending"
               ? [
                   execStart(),
@@ -2268,7 +2296,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   textEnded("msg_delayed_steer", "Steer processed"),
                   execOk(),
                 ]
-              : [execInt(SESSION, { reason: "user" })]),
+              : []),
           ],
           delivery === "pending" ? { version: "2.2.5" } : undefined,
         );
@@ -2281,12 +2309,227 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [
             [STEER_MSG_ID, "pending", undefined],
             [nextId, "pending", undefined],
-            [STEER_MSG_ID, "completed", true],
-            [nextId, "completed", true],
+            [
+              STEER_MSG_ID,
+              delivery === "cancelled" ? "cancelled" : "completed",
+              delivery === "cancelled" ? undefined : true,
+            ],
+            [
+              nextId,
+              delivery === "cancelled" ? "cancelled" : "completed",
+              delivery === "cancelled" ? undefined : true,
+            ],
           ],
         );
         if (delivery === "pending") assert.include(asstTexts(harness), "Steer processed");
       }),
+  );
+
+  it.effect.each([
+    "missing cancellation",
+    "pending steer",
+    "newer execution",
+    "stalled prompt reply",
+    "missing inbox events",
+    "failed execution",
+  ] as const)("settles a steered turn with a %s", (scenario) =>
+    Effect.gen(function* () {
+      const steerId = STEER_ID;
+      const steer = {
+        id: steerId,
+        sessionID: SESSION,
+        time: { created: 2 },
+        type: "user",
+        payload: { text: "steered" },
+        delivery: "steer",
+      };
+      const inboxRequest = out("session.inbox.list", { sessionID: SESSION });
+      const historyRequest = out("message.list", {
+        sessionID: SESSION,
+        order: "desc",
+        limit: "50",
+      });
+      const inboxReads = yield* Queue.unbounded<void>();
+      const retryDelays = [2, 4, 8, 16, 30, 30, 30];
+      let reads = 0;
+      const cancelled = scenario === "missing cancellation";
+      const pending = scenario === "pending steer";
+      const delayed = scenario === "stalled prompt reply";
+      const missingEvents = scenario === "missing inbox events";
+      const failed = scenario === "failed execution";
+      const continues = pending || scenario === "newer execution";
+      let holdPromptResponse = false;
+      const gate = makeProviderReplayGate(["next-execution"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          out("session.prompt", { sessionID: SESSION, id: steerId, text: "steered" }),
+          reply("session.prompt", { data: steer }),
+          ...(delayed
+            ? [
+                ev("session.inbox.enqueued", {
+                  sessionID: SESSION,
+                  inboxID: steerId,
+                  item: { type: "user", delivery: "steer", payload: { text: "steered" } },
+                }),
+              ]
+            : []),
+          failed
+            ? ev("session.execution.failed", {
+                sessionID: SESSION,
+                error: { type: "provider.unknown", message: "Execution failed" },
+              })
+            : execOk(),
+          ...(cancelled
+            ? [
+                inboxRequest,
+                reply("session.inbox.list", { data: [steer] }),
+                ...retryDelays.flatMap(() => [
+                  inboxRequest,
+                  reply("session.inbox.list", { data: [] }),
+                  ev("server.heartbeat", {}),
+                ]),
+              ]
+            : []),
+          ...(failed
+            ? []
+            : [inboxRequest, reply("session.inbox.list", { data: pending ? [steer] : [] })]),
+          ...(pending || failed
+            ? []
+            : [
+                historyRequest,
+                reply("message.list", {
+                  data: [
+                    ...(scenario === "newer execution"
+                      ? [{ id: steerId, time: { created: 5 }, type: "user", text: "steered" }]
+                      : []),
+                    {
+                      id: "msg_sessionexecutionsucceeded0000",
+                      time: { created: 4 },
+                      type: "idle",
+                      outcome: "succeeded",
+                    },
+                    ...(missingEvents
+                      ? [{ id: steerId, time: { created: 2 }, type: "user", text: "steered" }]
+                      : []),
+                  ],
+                  cursor: {},
+                }),
+              ]),
+          ...(continues
+            ? [
+                ev("session.execution.started", { sessionID: SESSION }, "next-execution"),
+                ev("session.inbox.delivered", { sessionID: SESSION, inboxID: steerId }),
+                ev("session.text.ended", {
+                  sessionID: SESSION,
+                  assistantMessageID: "msg_pending_steer_reply",
+                  ordinal: 0,
+                  text: "Pending steer processed",
+                }),
+                execOk(),
+              ]
+            : []),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) => {
+            if (holdPromptResponse && path === `/api/session/${SESSION}/prompt`) {
+              return Effect.never;
+            }
+            if (cancelled && path === `/api/session/${SESSION}/inbox`) {
+              reads += 1;
+              const stalled = reads > 1 && reads <= 1 + retryDelays.length;
+              const respond = stalled ? Effect.never : Effect.void;
+              return Queue.offer(inboxReads, undefined).pipe(Effect.andThen(respond));
+            }
+            return Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      holdPromptResponse = delayed || missingEvents || cancelled || failed;
+      const steering = yield* turn.steer("steered").pipe(Effect.result, Effect.forkScoped);
+      if (cancelled) {
+        yield* Queue.take(inboxReads);
+        assert.deepInclude(yield* Fiber.join(steering), { _tag: "Success" });
+        yield* TestClock.adjust("2 seconds");
+        for (const delay of retryDelays) {
+          yield* Queue.take(inboxReads);
+          // The stalled read times out after five seconds, then the backoff runs.
+          yield* TestClock.adjust(`${5 + delay} seconds`);
+        }
+      } else if (continues) {
+        yield* Effect.promise(() => gate.waitForReached("next-execution"));
+        yield* TestClock.adjust(0);
+        gate.release("next-execution");
+      }
+      const terminal = yield* turn.awaitTerminal();
+      assert.deepInclude(yield* Fiber.join(steering), { _tag: failed ? "Failure" : "Success" });
+      assert.deepInclude(terminal, { status: failed ? "failed" : "completed" });
+      if (continues) {
+        assert.include(asstTexts(harness), "Pending steer processed");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((event) => event.status),
+          ["pending", "completed"],
+        );
+      }
+    }),
+  );
+
+  it.effect("checks a second steer without restarting the current inbox read", () =>
+    Effect.gen(function* () {
+      const inboxRead = yield* Deferred.make<void>();
+      const releaseInbox = yield* Deferred.make<void>();
+      const firstMessage = MessageId.make("message:opencode2-adapter:first-steer");
+      const secondMessage = MessageId.make("message:opencode2-adapter:second-steer");
+      const inbox = [
+        out("session.inbox.list", { sessionID: SESSION }),
+        reply("session.inbox.list", { data: [] }),
+      ];
+      const history = [
+        out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+        reply("message.list", {
+          data: [
+            {
+              id: "msg_sessionexecutionsucceeded0000",
+              time: { created: 4 },
+              type: "idle",
+              outcome: "succeeded",
+            },
+          ],
+          cursor: {},
+        }),
+      ];
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...steerSeq(`msg_t3_steer_${SESSION}:${firstMessage}`, "steered"),
+          execOk(),
+          ...inbox,
+          ...steerSeq(`msg_t3_steer_${SESSION}:${secondMessage}`, "steered"),
+          ...history,
+          ...inbox,
+          ...history,
+        ],
+        {
+          beforeResponse: (path) =>
+            path !== `/api/session/${SESSION}/inbox`
+              ? Effect.void
+              : Deferred.succeed(inboxRead, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseInbox)),
+                ),
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const send = (messageId: MessageId) => turn.steer("steered", { messageId });
+      yield* send(firstMessage);
+      yield* Deferred.await(inboxRead);
+      yield* send(secondMessage);
+      yield* Deferred.succeed(releaseInbox, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
   );
 
   it.effect(

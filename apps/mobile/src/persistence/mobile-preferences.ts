@@ -138,6 +138,7 @@ export interface Preferences {
   readonly pullRequestHideViewedFiles?: boolean;
   /** Which hidden-by-default PR activity is shown: bot comments and resolved or dismissed ones. */
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
+  readonly pullRequestNewestFirst?: boolean;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
@@ -162,7 +163,6 @@ export interface Preferences {
   readonly connectionTracesEnabled?: boolean;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
-  readonly dismissedDatabaseStorageNotices?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
   readonly hostPressureDismissals?: HostPressureDismissals;
@@ -271,6 +271,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestHideTestFiles?: boolean;
     pullRequestHideViewedFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
+    pullRequestNewestFirst?: boolean;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
@@ -292,7 +293,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
-    dismissedDatabaseStorageNotices?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
     dismissedStoreUpdate?: string;
@@ -362,6 +362,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (isPullRequestActivityVisibility(parsed.pullRequestActivityVisibility)) {
     preferences.pullRequestActivityVisibility = parsed.pullRequestActivityVisibility;
+  }
+  if (typeof parsed.pullRequestNewestFirst === "boolean") {
+    preferences.pullRequestNewestFirst = parsed.pullRequestNewestFirst;
   }
 
   if (isPullRequestMergeMethod(parsed.pullRequestMergeMethod)) {
@@ -435,11 +438,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.collapsedProjectGroups)) {
     preferences.collapsedProjectGroups = parsed.collapsedProjectGroups.filter(
       (key): key is string => typeof key === "string",
-    );
-  }
-  if (Array.isArray(parsed.dismissedDatabaseStorageNotices)) {
-    preferences.dismissedDatabaseStorageNotices = parsed.dismissedDatabaseStorageNotices.filter(
-      (value): value is string => typeof value === "string",
     );
   }
   if (

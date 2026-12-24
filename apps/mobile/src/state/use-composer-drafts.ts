@@ -1,3 +1,5 @@
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
@@ -53,7 +55,11 @@ import {
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
-import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  createComposerContextHistory,
+  referencedComposerContext,
+} from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -1624,6 +1630,20 @@ export function setComposerDraftText(draftKey: string, value: string): void {
     return withComposerDraft(current, draftKey, draft);
   });
   scheduleUnusedComposerAttachmentCleanup(removed);
+}
+
+/** Where the quote landed in the draft, or null when it would not fit. */
+export function insertComposerCitation(
+  draftKey: string,
+  citation: AssistantCitation,
+): { readonly source: string; readonly start: number } | null {
+  const target = captureComposerDraftInsertion(draftKey);
+  const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
+  const source = serializeAssistantCitation(citation);
+  const value = `${prefix}${source} `;
+  const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
+  if (!assistantCitationDraftWithinLimit(text)) return null;
+  return { source, start: insertComposerDraftText(draftKey, value, target) + prefix.length };
 }
 
 export function insertComposerDraftText(

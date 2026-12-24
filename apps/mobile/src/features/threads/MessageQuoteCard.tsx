@@ -2,7 +2,7 @@ import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
-import { requestThreadMessageJump } from "./threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
