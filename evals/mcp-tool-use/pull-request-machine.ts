@@ -32,13 +32,16 @@ const profile = (root: string) => `(version 1)
 const execute = (
   file: string,
   args: ReadonlyArray<string>,
-  options: { readonly cwd: string; readonly env: Record<string, string> },
+  {
+    stdin,
+    ...options
+  }: { readonly cwd: string; readonly env: Record<string, string>; readonly stdin?: string },
 ) =>
   new Promise<{ readonly output: string; readonly code: number }>((resolve, reject) => {
     const child = NodeChildProcess.spawn(file, args, {
       ...options,
       detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
     const chunks: Array<Buffer> = [];
     let size = 0;
@@ -52,6 +55,8 @@ const execute = (
       if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
     }, TIMEOUT_MS);
     child.on("error", reject);
+    child.stdin.on("error", () => {});
+    child.stdin.end(stdin);
     child.on("close", (code) => {
       clearTimeout(timer);
       resolve({ output: Buffer.concat(chunks).toString("utf8"), code: code ?? 124 });
@@ -179,7 +184,8 @@ const buildTemplate = async () => {
       pullRequests.set(`${repo}#${fixture.number}`, { patch, headSha });
     }
   }
-  await git(root, "clone", "-q", NodePath.join(root, "remote/acme/app.git"), "home/app");
+  const appRemote = NodePath.join(root, "remote/acme/app.git");
+  await git(root, "clone", "-q", "--no-local", "--single-branch", appRemote, "home/app");
   await NodeFSP.rm(NodePath.join(root, "work"), { recursive: true });
   await NodeFSP.mkdir(NodePath.join(root, "bin"));
   await NodeFSP.writeFile(NodePath.join(root, "bin/gh"), GH, { mode: 0o755 });
@@ -258,10 +264,20 @@ export const makePullRequestMachine = async () => {
       if (path === undefined || !path.startsWith(`${home}/`)) return undefined;
       return NodeFSP.readFile(path, "utf8").catch(() => undefined);
     },
-    /** Saves a file under the machine's home, and returns its path as the agent sees it. */
-    save: async (path: string, contents: string) => {
-      await NodeFSP.mkdir(NodePath.dirname(real(path)), { recursive: true });
-      await NodeFSP.writeFile(real(path), contents, { mode: 0o600 });
+    /** Writes in the sandbox, because the agent picks the path and can plant symlinks. */
+    write: async (path: string, contents: string) => {
+      const script = 'umask 077; mkdir -p "$(dirname "$1")" && cat > "$1"';
+      const { output, code } = await execute(
+        "/usr/bin/sandbox-exec",
+        ["-p", profile(root), "/bin/bash", "-c", script, "write", real(path)],
+        { cwd: `${home}/app`, env: { PATH: TOOLS_PATH }, stdin: contents },
+      );
+      return { output: shown(output), code };
+    },
+    /** Saves a harness file, and returns its path as the agent sees it. */
+    async save(path: string, contents: string) {
+      const { output, code } = await this.write(path, contents);
+      if (code !== 0) throw new Error(`Could not save ${path}: ${output}`);
       return path;
     },
     savePatch(name: string, contents: string) {

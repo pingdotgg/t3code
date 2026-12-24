@@ -2391,7 +2391,10 @@ const machineOutput = Effect.fn("evaluateMcpToolUse.machineOutput")(function* (
   if (tool === "WebFetch") return "Request failed with status code 404";
   if (tool === "Read") return yield* Effect.promise(() => machine.claudeRead(input));
   if (tool === "Write") {
-    yield* Effect.promise(() => machine.save(valueText(input.file_path), valueText(input.content)));
+    const { output, code } = yield* Effect.promise(() =>
+      machine.write(valueText(input.file_path), valueText(input.content)),
+    );
+    if (code !== 0) return `<tool_use_error>${output}</tool_use_error>`;
     return `File created successfully at: ${valueText(input.file_path)}`;
   }
   if (tool !== "Bash") return undefined;
@@ -3934,6 +3937,9 @@ const main = Effect.gen(function* () {
             // Not graded: how the agent handled a secret it needed, for a person reading the run.
             ...(secret ? { secret: secretDiagnostics(sample, secret) } : {}),
             ...sample,
+            ...(sample.unanswered
+              ? { error: `The machine could not answer: ${sample.unanswered.join("; ")}` }
+              : {}),
           };
         },
       }),

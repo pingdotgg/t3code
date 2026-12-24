@@ -44,7 +44,7 @@ pnpm mcp-tool-use --model gpt-6.3-astra --cases mcp-tool-use/cases/pull-request-
 
 - A model cannot play `rg` and `sed` over a 160 KB patch faithfully, so `world.pullRequestMachine` runs the agent's commands for real, on throwaway git repositories built from the made-up PRs in `pull-request-diffs.ts`. `sandbox-exec` denies them the network, this process's environment, your home directory, and writes outside the sample's temporary folder. These cases need macOS.
 - Output is cut as each harness cuts it, because that decides what the agent sees of an inline patch. Codex keeps the first and last 5,000 tokens of a cell. Claude Code saves an MCP result over 25,000 tokens as one line of JSON.
-- `gh` answers only reads of these PRs. A row in `results.jsonl` with `unanswered` commands is not a fair sample.
+- `gh` answers only reads of these PRs. A sample that ran anything else is an error, not a pass or a fail; its row lists the commands under `unanswered`.
 - Judge a design on right answers first, then on tokens and calls.
 
 ## Device manager cases

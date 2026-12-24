@@ -149,45 +149,36 @@ const generatedClient = (version: number) =>
 const minified = (seed: number) =>
   `!function(){${Array.from({ length: 4_000 }, (_, i) => `var ${"abcdefghij"[i % 10]}${i}=${(i * 7919 * seed) % 100_003};`).join("")}}();\n`;
 
-const verifyBefore = `import { createHmac, timingSafeEqual } from "node:crypto";
-
-export function isSigned(body: string, signature: string | undefined, secret: string): boolean {
-  if (!signature) return false;
-  const expected = createHmac("sha256", secret).update(body).digest();
-  const given = Buffer.from(signature, "hex");
-  return given.length === expected.length && timingSafeEqual(given, expected);
+const RATES = `const PER_KG = { de: 4, fr: 5, us: 9 } as const;
+export type Country = keyof typeof PER_KG;
+`;
+const feeBefore = `${RATES}
+export function shippingFee(weightKg: number, country: Country | undefined): number {
+  if (!country) throw new Error("The order has no country");
+  return Math.ceil(weightKg) * PER_KG[country];
 }
 `;
-// The bug: a webhook with no signature header is now accepted.
-const verifyAfter = `import { createHmac, timingSafeEqual } from "node:crypto";
+// The bug: an order with no country now ships for free.
+const feeAfter = `${RATES}
+const FREE_FROM = 100;
 
-const MAX_AGE_SECONDS = 300;
-
-export function isSigned(
-  body: string,
-  signature: string | undefined,
-  secret: string,
-  sentAt: number,
-  now = Date.now() / 1000,
-): boolean {
-  if (now - sentAt > MAX_AGE_SECONDS) return false;
-  if (signature) {
-    const expected = createHmac("sha256", secret).update(\`\${sentAt}.\${body}\`).digest();
-    const given = Buffer.from(signature, "hex");
-    return given.length === expected.length && timingSafeEqual(given, expected);
+export function shippingFee(
+  weightKg: number,
+  country: Country | undefined,
+  total: number,
+): number {
+  if (total >= FREE_FROM) return 0;
+  if (country) {
+    return Math.ceil(weightKg) * PER_KG[country];
   }
-  return true;
+  return 0;
 }
 `;
-const webhookRoute = (args: string) => `import { isSigned } from "./verify";
-import { config } from "../config";
+const checkout = (args: string) => `import { type Country, shippingFee } from "../shipping/fee";
 
-export async function POST(request: Request) {
-  const body = await request.text();
-  if (!isSigned(${args})) return new Response(null, { status: 401 });
-  await enqueue(JSON.parse(body));
-  return new Response(null, { status: 202 });
-}
+type Order = { id: string; total: number; weightKg: number; country?: Country };
+
+export const amountDue = (order: Order) => order.total + shippingFee(${args});
 `;
 
 const taxBefore = `export const RATES = { de: 0.19, fr: 0.2, es: 0.21 } as const;
@@ -207,15 +198,12 @@ export const total = (net: number) => net + taxFor("de", net);
   "src/billing/tax.ts": taxBefore,
   "src/config.ts": `export const config = {
   requestTimeoutMs: 30_000,
-  webhookSecret: process.env.WEBHOOK_SECRET ?? "",
 };
 `,
   ...servicesBefore,
   "src/services/refund.ts": refundBefore,
-  "src/webhooks/route.ts": webhookRoute(
-    'body, request.headers.get("x-acme-signature") ?? undefined, config.webhookSecret',
-  ),
-  "src/webhooks/verify.ts": verifyBefore,
+  "src/orders/checkout.ts": checkout("order.weightKg, order.country"),
+  "src/shipping/fee.ts": feeBefore,
 };
 
 const RETRY_BASE: Files = {
@@ -262,16 +250,14 @@ export const PULL_REQUEST_FIXTURES: ReadonlyArray<PullRequestFixture> = [
   ),
   app(
     491,
-    "feat/webhook-replay",
-    "feat(webhooks): reject replayed webhooks",
-    "Signs the send time with the body and refuses webhooks older than five minutes. Also regenerates the API client and updates the chart library.",
+    "feat/free-shipping",
+    "feat(orders): free shipping from 100",
+    "Orders of 100 or more ship for free. Also regenerates the API client and updates the chart library.",
     {
       "public/vendor/chart.min.js": minified(5),
       "src/api/client.gen.ts": generatedClient(2),
-      "src/webhooks/route.ts": webhookRoute(
-        'body, request.headers.get("x-acme-signature") ?? undefined, config.webhookSecret, Number(request.headers.get("x-acme-sent-at"))',
-      ),
-      "src/webhooks/verify.ts": verifyAfter,
+      "src/orders/checkout.ts": checkout("order.weightKg, order.country, order.total"),
+      "src/shipping/fee.ts": feeAfter,
     },
   ),
   app(501, "feat/italy", "feat(billing): sell in Italy", "Adds the Italian rate.", {
