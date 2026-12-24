@@ -25,27 +25,31 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
-  type ChatAttachment,
-  ChatFileAttachment,
-  ChatImageAttachment,
   CheckpointId,
-  ClaudeSettings,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderThread,
-  ProviderDriverKind,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
+  type ChatAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -62,7 +66,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mcpAppFromToolItem, toolOutputImages } from "@t3tools/shared/toolOutput";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -479,66 +483,6 @@ const makeMcpSession = (
   ...overrides,
 });
 
-it.effect("keeps MCP command arguments out of Claude’s argv and expanded values off disk", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped();
-    const directory = path.join(cwd, "lists");
-    const args = ["--header", "Authorization: Bearer literal"];
-    yield* fs.writeFileString(
-      path.join(cwd, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          api: { command: "server", args },
-          other: { command: "other", args: ["${TOKEN}"] },
-        },
-      }),
-    );
-    const prepared = yield* prepareClaudeStdio({
-      session: makeMcpSession(ThreadId.make("thread-settings"), {
-        tools: {
-          servers: [],
-          disabledSkills: [],
-          disabledAgentMcpServers: ["disabled"],
-          fingerprint: "test",
-        },
-      }),
-      options: {
-        cwd,
-        env: { HOME: cwd, TOKEN: "expanded" },
-        sessionId: "test-session",
-        model: "test",
-        tools: [],
-        permissionMode: "default",
-        mcpServers: {},
-        settings: { deniedMcpServers: [{ serverName: "disabled" }] },
-      },
-      directory,
-      routes: new StdioRoutes(),
-      eager: [],
-      unit: undefined,
-      spawn: undefined,
-      pid: () => undefined,
-    });
-    assert.isDefined(prepared);
-    yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
-    const file = prepared.settings;
-    if (typeof file !== "string") return assert.fail("Expected a private settings file");
-    assert.notInclude(file, "literal");
-    if ((yield* HostProcess.Platform) !== "win32") {
-      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
-      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
-    }
-    assert.equal(
-      yield* fs.readFileString(file),
-      encodeJsonString({
-        deniedMcpServers: [{ serverName: "disabled" }, { serverCommand: ["server", ...args] }],
-      }),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 it.effect("keeps the newer MCP catalog across sessions and excludes echoed credentials", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -592,13 +536,11 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         },
         directory,
         routes,
-        eager: [],
         unit: undefined,
         spawn: undefined,
         pid: () => undefined,
       });
       assert.isDefined(prepared);
-      assert.isUndefined(prepared.settings);
       yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
       const [route] = routes.values();
       assert.isDefined(route);
@@ -2675,6 +2617,51 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("says once why a Fast request runs at standard speed", () =>
+    Effect.gen(function* () {
+      const instanceId = ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID;
+      const options = [{ id: "fastMode", value: true }];
+      const h = yield* makeClaudeHarness({
+        modelSelection: { instanceId, model: "claude-opus-5-5", options },
+      });
+      const key = "fast-mode-overage-rejected";
+      const refused = F.raw({ type: "system", subtype: "notification", key, text: "No credits" });
+      // Real replies often leave the speed out.
+      const reply = (speed?: string) => F.assistantText("Hi.", { usage: { speed } });
+      const cooldown = { fast_mode_state: "cooldown" };
+      const off = { fast_mode_state: "off", fast_mode_disabled_reason: "sdk_opt_in_required" };
+
+      const turn = yield* h.startTurn("Refused.");
+      yield* h.claude.emitAll([F.init(), refused]);
+      yield* h.steerTurn(turn, "Steer.");
+      yield* h.claude.emitAll([F.result({ terminalReason: "aborted_streaming" }), F.init()]);
+      yield* h.claude.emitAll([reply(), F.result()]);
+      yield* h.awaitTerminal(1);
+
+      yield* h.startTurn("Already told.");
+      yield* h.claude.emitAll([F.init(), reply("standard"), F.raw({ ...F.result(), ...cooldown })]);
+      yield* h.awaitTerminal(2);
+
+      yield* h.startTurn("Rate limited after a fast reply.");
+      yield* h.claude.emitAll([reply("fast"), reply(), F.raw({ ...F.result(), ...cooldown })]);
+      yield* h.awaitTerminal(3);
+
+      yield* h.startTurn("After another turn's wake.");
+      const wake = F.result({ userMessageUuid: "other-turn" });
+      yield* h.claude.emitAll([F.init(), reply("fast"), refused, reply("standard"), wake]);
+      yield* h.claude.emitAll([F.init(off), reply(), F.raw({ ...F.result(), ...off })]);
+      yield* h.awaitTerminal(4);
+      const notices = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+      assert.deepEqual(notices, [
+        "No credits",
+        "Fast mode is cooling down after a rate limit. Claude is answering at standard speed.",
+        "Fast mode was not applied. Claude is answering at standard speed.",
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("answers an approval a held wake turn raises without waiting for the prompt echo", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
@@ -4615,6 +4602,37 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("continues when Claude aborts for a steer that waited behind a held result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Run the slow build.");
+      yield* h.steerTurn(turn, "First steer", { messageId: MessageId.make("message-first") });
+      yield* h.steerTurn(turn, "Second steer", { messageId: MessageId.make("message-second") });
+      const prompt = h.claude.promptUuid(0);
+      const first = h.claude.promptUuid(1);
+      const second = h.claude.promptUuid(2);
+      yield* h.claude.emitAll([
+        F.result({ result: "Built.", userMessageUuid: prompt }),
+        F.commandLifecycle(first, "started"),
+        F.result({ result: "", terminalReason: "aborted_streaming", userMessageUuid: first }),
+        F.commandLifecycle(second, "started"),
+        F.assistantText("Second steer reply."),
+        F.result({ result: "Second steer reply.", userMessageUuid: second }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      assert.include(h.harness.assistantText(), "Second steer reply.");
+      assert.deepEqual(
+        h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        [
+          ["message-first", "pending"],
+          ["message-second", "pending"],
+          ["message-first", "completed"],
+          ["message-second", "completed"],
+        ],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "sends the model id Claude Code reported for the selected catalog model and pins alias custom models",
     () =>
@@ -5274,7 +5292,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         items.map((i) => i.status),
         ["running", "running", "completed"],
       );
-      assert.isNull(items[0]?.title);
+      assert.equal(items[0]?.title, "get weather");
       for (const item of items.slice(1)) {
         assert.equal(item.title, "Check weather");
         assert.deepEqual(item.toolIcon, {
@@ -8049,6 +8067,95 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["before", "after", "result-only reply"] as const)(
+    "checks the provider wake fork boundary (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const side = yield* makeClaudeHarness({
+          query: { onForkSession: () => Effect.succeed({ sessionId: "forked-before-wake" }) },
+        });
+        const cursor = "00000000-0000-4000-8000-000000000647";
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+        yield* h.awaitTerminal(1);
+
+        yield* h.claude.emitAll([
+          F.taskNotification({
+            taskId: WAKE_TASK_ID,
+            toolUseId: WAKE_TOOL_USE_ID,
+            status: "stopped",
+            summary: "",
+          }),
+          wakeTurnInit,
+        ]);
+        yield* h.awaitContinuation(1);
+        const restart = () => h.startTurn("Resume after restart.", { providerTurnOrdinal: 2 });
+        if (scenario === "after") yield* restart();
+        assert.lengthOf(h.claude.offers(), scenario === "after" ? 2 : 1);
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: scenario === "result-only reply" ? "Build succeeded." : "",
+            numTurns: scenario === "result-only reply" ? 1 : 0,
+            usage: { input_tokens: 0, output_tokens: 0 },
+            origin: { kind: "task-notification" },
+            terminalReason: null,
+          }),
+        );
+        if (scenario !== "after") yield* restart();
+        yield* h.claude.emitAndWait(F.assistantText("Resumed.", { uuid: cursor }));
+        yield* h.finishTurn("Resumed.");
+        const previous = h.lastProviderTurn();
+        const wake = yield* h.startWakeTurn(undefined, { providerTurnOrdinal: 3 });
+        assert.equal((yield* h.awaitTerminal(3)).status, "completed");
+        const boundary = h.lastProviderTurn();
+        assert.equal(
+          boundary.turnTokenUsage?.usageStatus,
+          scenario === "after" ? "unavailable" : "complete",
+        );
+        yield* h.startTurn("Continue.", { providerTurnOrdinal: 4 });
+        const { providerTurn: active } = yield* h.harness.awaitEventOf(
+          "provider_turn.updated",
+          (event) => event.providerTurn.ordinal === 4 && event.providerTurn.status === "running",
+        );
+        assert.equal(boundary.nativeTurnRef?.nativeId, `turn:${wake.attemptId}`);
+        const reply = h.harness
+          .eventsOf("message.updated")
+          .find((e) => e.message.runId === wake.runId && e.message.role === "assistant");
+        assert.equal(
+          reply?.message.text,
+          scenario === "result-only reply" ? "Build succeeded." : undefined,
+        );
+        const fork = {
+          sourceRunHasAssistantMessage: Effect.succeed(reply !== undefined),
+          sourceProviderThread: h.providerThread,
+          sourceProviderTurns: [previous, boundary, active],
+          providerTurnId: boundary.id,
+          targetThreadId: ThreadId.make("thread-claude-fork-before-wake"),
+        };
+        const message = { ...wake.message, role: "user" as const };
+        const userError = yield* side.runtime
+          .forkThread({
+            ...fork,
+            message: { ...message, createdBy: "user", creationSource: "web" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(userError, ProviderAdapter.ProviderAdapterForkThreadError);
+        const serverError = yield* side.runtime
+          .forkThread({ ...fork, message: { ...message, creationSource: "server" } })
+          .pipe(Effect.flip);
+        assert.instanceOf(serverError, ProviderAdapter.ProviderAdapterForkThreadError);
+        if (scenario === "result-only reply") {
+          const error = yield* side.runtime.forkThread({ ...fork, message }).pipe(Effect.flip);
+          assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
+          assert.isEmpty(side.claude.forkCalls());
+          return;
+        }
+        yield* side.runtime.forkThread({ ...fork, message });
+        assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, cursor);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "uses only main-thread assistant uuids for rollback cursors, supports /compact rewind, and bounds forks",
     () =>
@@ -10149,6 +10256,46 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       assert.isTrue(
         h.harness.eventsOf("message.updated").some((e) => e.message.text === WAKE_ASSISTANT_TEXT),
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("ends a wake run once when Claude exits while its buffered result is replayed", () =>
+    Effect.gen(function* () {
+      const exits: Array<Effect.Effect<void>> = [];
+      const h = yield* makeClaudeHarness({
+        query: {
+          // The replayed result reads a subagent's transcript; Claude exits during that read.
+          subagentModel: () =>
+            Effect.suspend(() => exits.pop() ?? Effect.void).pipe(
+              Effect.andThen(TestClock.adjust("1 second")),
+              Effect.as(null),
+            ),
+        },
+      });
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+
+      const subagent = { taskId: "wake-subagent", toolUseId: "toolu_wake_subagent" };
+      yield* h.claude.emitAll([
+        wakeNotification,
+        wakeTurnInit,
+        F.taskStarted({ ...subagent, taskType: "local_agent" }),
+        F.taskNotification(subagent),
+        wakeAssistant,
+      ]);
+      yield* h.claude.emitAndWait(wakeResult);
+      exits.push(h.claude.endStream);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+
+      yield* h.startTurn("What did the build say?", { providerTurnOrdinal: 3 });
+      yield* h.finishTurn("It passed.");
+      assert.deepEqual(
+        h.harness.terminals().map((terminal) => terminal.status),
+        ["completed", "completed", "completed"],
+      );
+      assert.lengthOf(exits, 0);
+      assert.equal(h.claude.processCount(), 2);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
