@@ -52,6 +52,7 @@ describe("ssh auth", () => {
         ["(julius@duo.example.com) Password: ", "", "cacheable-secret"],
         ["(julius@devbox) TOTP: ", "", "ephemeral-secret"],
         ["HOTP: ", "", "ephemeral-secret"],
+        ["(julius@devbox) One Time Password: ", "", "ephemeral-secret"],
       ] as const;
       for (const [prompt, mode, kind] of cases) {
         assert.equal(classifyAskpassPrompt(prompt, mode), kind, prompt);

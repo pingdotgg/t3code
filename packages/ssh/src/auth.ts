@@ -44,7 +44,7 @@ const NOTICE_PROMPT_PATTERN = /^Confirm user presence for key /u;
 const REUSABLE_SECRET_PROMPT_PATTERN = /^Enter passphrase for |'s password:\s*$/u;
 
 const ONE_TIME_SECRET_PROMPT_PATTERN =
-  /\b(?:pin|code|one-time|otp|totp|hotp|passcode|token|2fa|mfa|authenticator|duo|challenge|response)\b/iu;
+  /\b(?:pin|code|one[- ]time|otp|totp|hotp|passcode|token|2fa|mfa|authenticator|duo|challenge|response)\b/iu;
 
 // OpenSSH puts the login in front of a keyboard-interactive prompt.
 const KEYBOARD_INTERACTIVE_PREFIX_PATTERN = /^\([^)]*\) /u;
