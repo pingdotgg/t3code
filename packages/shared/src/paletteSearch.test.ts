@@ -888,6 +888,30 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: together.indexOf("vp run dev"),
     });
+    expect(scoreMessageMatch("Then run `vp test` before you push", '"run vp test"')).toEqual({
+      quality: 1.25,
+      offset: 5,
+    });
+    for (const formatted of [
+      "Then **run** vp test before you push",
+      "Then run **vp** test before you push",
+      "Then run _vp_ test before you push",
+      "Then run ~~vp~~ test before you push",
+    ]) {
+      expect(scoreMessageMatch(formatted, '"run vp test"'), formatted).toMatchObject({
+        quality: 1.25,
+      });
+    }
+    expect(scoreMessageMatch("Then run foo_bar test before you push", '"run foo bar"')).toBeNull();
+    expect(scoreMessageMatch("Then run *.ts test before you push", '"run ts test"')).toBeNull();
+    expect(findSearchTokenRanges("Then run `vp test` before you push", '"run vp test"')).toEqual([
+      { start: 5, end: 8 },
+      { start: 10, end: 12 },
+      { start: 13, end: 17 },
+    ]);
+    expect(findSearchTokenRanges("Then run vp test before you push", '"run vp test"')).toEqual([
+      { start: 5, end: 16 },
+    ]);
     // Find searches each paragraph apart, so a blank line parts the words.
     expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
     expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);

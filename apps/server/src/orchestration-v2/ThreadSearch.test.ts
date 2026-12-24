@@ -372,6 +372,27 @@ it.layer(layerTest)("ThreadSearch", (it) => {
     }),
   );
 
+  it.effect("finds a formatted phrase after the server strips inline-code marks", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-markdown-phrase");
+      const threadId = ThreadId.make("thread:search-markdown-phrase");
+      yield* createProject(project);
+      yield* projections.apply(thread(threadId, project));
+      yield* projections.apply(
+        message(threadId, "formatted-phrase", "assistant", "Then run `vp test` before you push"),
+      );
+
+      const result = yield* search.search({ query: '"run vp test"' });
+      // The server's first indexing step removes the inline-code delimiters from the snippet.
+      assert.deepEqual(
+        result.matches.map((match) => match.snippet),
+        ["Then run vp test before you push"],
+      );
+    }),
+  );
+
   it.effect("indexes a message when it finishes streaming and follows later edits", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

@@ -1398,9 +1398,10 @@ function wordsTogether(
   // A word that folds to nothing would match anywhere.
   if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map((word) => accentedWordPattern(word, voiced));
+  const formatting = String.raw`[*_~\x60]*`;
   return exact
     ? new RegExp(
-        `${escaped.join(`${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`,
+        `${escaped.join(`${formatting}${between}${NO_BLANK_LINE}\\s{1,${EXACT_PHRASE_GAP}}${formatting}`)}${formatting}${accents("")}`,
         "giu",
       )
     : new RegExp(
@@ -1810,7 +1811,24 @@ export function findSearchTokenRanges(
         found !== null;
         found = findPhrase(text, searched, phrase, found.end)
       ) {
-        ranges.push(found);
+        if (!/[*_~`]/.test(text.slice(found.start, found.end))) {
+          ranges.push(found);
+          continue;
+        }
+        for (const word of phraseWords) {
+          const wordPattern = new RegExp(accentedWordPattern(word, voiced), "gu");
+          for (const hit of tokenHits(searched.slice(found.start, found.end), wordPattern)) {
+            const start = found.start + hit.start;
+            const end = found.start + hit.end;
+            ranges.push({
+              start,
+              end:
+                end > start && ALPHANUMERIC.test(text[end - 1] ?? "")
+                  ? skipAccents(text, end)
+                  : end,
+            });
+          }
+        }
       }
     }
     return separateExactRanges(ranges);
