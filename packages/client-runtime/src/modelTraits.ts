@@ -122,6 +122,7 @@ export function buildTraitsTriggerDisplay(
 } {
   let speedIcon: "fast" | "ultrafast" | null = null;
   let speedLabel: string | null = null;
+  let standardAccessLabel: string | null = null;
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
   const labels: Array<string> = [];
@@ -148,6 +149,19 @@ export function buildTraitsTriggerDisplay(
         continue;
       }
     }
+    // Beside other options, a default "Standard" would read as the speed.
+    if (descriptor.id === "cyberAccessProgram" && descriptor.type === "select") {
+      const currentValue = getProviderOptionCurrentValue(
+        descriptor,
+        input.modelSelection,
+        input.reportedModelSelection,
+      );
+      const choice = descriptor.options.find(({ id }) => id === currentValue);
+      if (choice?.id === "standard" && choice.isDefault) {
+        standardAccessLabel = choice.label;
+        continue;
+      }
+    }
     const label =
       input.ultrathinkPromptControlled && descriptor.id === input.primarySelectDescriptorId
         ? "Ultrathink"
@@ -169,8 +183,8 @@ export function buildTraitsTriggerDisplay(
   }
 
   const ultracode = ultracodeLabelIndex >= 0;
-  if (labels.length === 0 && speedLabel !== null) {
-    return { label: speedLabel, speedIcon, ultracode };
+  if (labels.length === 0) {
+    return { label: speedLabel ?? standardAccessLabel ?? "", speedIcon, ultracode };
   }
   if (speedIcon && speedLabel) {
     if (reasoningLabelIndex >= 0) {
