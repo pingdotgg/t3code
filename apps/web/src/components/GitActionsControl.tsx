@@ -1174,12 +1174,8 @@ function CheckoutGitActionsControl({
     setSelectionBranch(commitFilesStatus.refName);
     setFeatureCommitSelection(null);
     if (featureCommitSelection?.createdBranch !== commitFilesStatus.refName) {
-      const isUnedited =
-        failedCommit !== null &&
-        (!dialogCommitMessage || dialogCommitMessage === failedCommit.message);
-      const restored =
-        isUnedited && failedCommit.branch === commitFilesStatus.refName ? failedCommit : null;
-      if (isUnedited) setDialogCommitMessage(restored?.message ?? "");
+      const restored = failedCommit?.branch === commitFilesStatus.refName ? failedCommit : null;
+      if (failedCommit) setDialogCommitMessage(restored?.message ?? "");
       setExcludedFiles(restored?.excludedFiles ?? new Set());
     }
   }
@@ -1431,10 +1427,14 @@ function CheckoutGitActionsControl({
     });
   };
 
-  const closeCommitDialog = () => {
-    // Status can still name an old branch, so only a dialog on the commit's own branch uses it up.
+  // An edit or a close ends the restoration, and uses the saved commit up only if it was shown.
+  const releaseFailedCommit = () => {
     if (failedCommit?.branch === selectionBranch) failedCommits.delete(failedCommitKey);
     setFailedCommit(null);
+  };
+
+  const closeCommitDialog = () => {
+    releaseFailedCommit();
     setIsCommitDialogOpen(false);
     setDialogCommitMessage("");
     setIsEditingFiles(false);
@@ -1536,11 +1536,13 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
-    const saved = failedCommits.get(failedCommitKey) ?? null;
-    setFailedCommit(saved);
-    if (saved?.branch === selectionBranch && !dialogCommitMessage && excludedFiles.size === 0) {
-      setDialogCommitMessage(saved.message);
-      setExcludedFiles(saved.excludedFiles);
+    const saved = failedCommits.get(failedCommitKey);
+    if (saved && !dialogCommitMessage && excludedFiles.size === 0) {
+      setFailedCommit(saved);
+      if (saved.branch === selectionBranch) {
+        setDialogCommitMessage(saved.message);
+        setExcludedFiles(saved.excludedFiles);
+      }
     }
     setIsEditingFiles(false);
     setIsCommitDialogOpen(true);
@@ -1990,6 +1992,7 @@ function CheckoutGitActionsControl({
                         checked={allSelected}
                         indeterminate={!allSelected && !noneSelected}
                         onCheckedChange={() => {
+                          releaseFailedCommit();
                           setExcludedFiles(
                             allSelected ? new Set(allFiles.map((f) => f.path)) : new Set(),
                           );
@@ -2052,6 +2055,7 @@ function CheckoutGitActionsControl({
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
                             const toggleExcluded = () => {
+                              releaseFailedCommit();
                               setExcludedFiles((prev) => {
                                 const next = new Set(prev);
                                 if (next.has(file.path)) {
@@ -2152,7 +2156,10 @@ function CheckoutGitActionsControl({
               </p>
               <Textarea
                 value={dialogCommitMessage}
-                onChange={(event) => setDialogCommitMessage(event.target.value)}
+                onChange={(event) => {
+                  releaseFailedCommit();
+                  setDialogCommitMessage(event.target.value);
+                }}
                 placeholder={gt`Leave empty to auto-generate`}
                 size="sm"
               />

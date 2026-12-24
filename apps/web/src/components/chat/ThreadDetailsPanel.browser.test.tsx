@@ -489,6 +489,22 @@ it.each([
     left: true,
     kept: true,
   },
+  {
+    name: "keeps it for later if the message changed under an old status",
+    branch: "feature/new",
+    oldStatus: true,
+    edit: "message",
+    left: true,
+    kept: false,
+  },
+  {
+    name: "keeps it for later if the files changed under an old status",
+    branch: "feature/new",
+    oldStatus: true,
+    edit: "files",
+    left: true,
+    kept: false,
+  },
   { name: "leaves it out on another branch", branch: "other", left: true, kept: false },
   {
     name: "takes it back once an old status names another branch",
@@ -498,7 +514,7 @@ it.each([
     kept: false,
   },
   { name: "keeps a commit that failed on the page", branch: "feature", left: false, kept: true },
-])("commit dialog: $name", async ({ name, branch, left, kept, oldStatus = false }) => {
+])("commit dialog: $name", async ({ name, branch, left, kept, oldStatus = false, edit }) => {
   const folder = `/work/${name}`;
   const open = (currentBranch: string) =>
     setup({
@@ -547,10 +563,19 @@ it.each([
   await openCommitDialog();
   if (oldStatus) {
     await expect.element(message).toHaveValue(createsBranch ? "" : "Explain the change");
+    if (edit === "message") {
+      await message.fill("Typed and cleared");
+      await message.fill("");
+    }
+    if (edit === "files") {
+      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await page.getByRole("checkbox", { name: "Include now.txt" }).click();
+    }
     appAtomRegistry.update(
       state.statusAtom as Atom.Writable<AsyncResult.AsyncResult<{ refName: string }, never>>,
       AsyncResult.map((status) => ({ ...status, refName: branch })),
     );
+    await expect.element(page.getByRole("dialog").getByText(branch)).toBeInTheDocument();
   }
   await expect.element(message).toHaveValue(kept ? "Explain the change" : "");
   await expect.element(page.getByText("Excluded", { exact: true })).toHaveLength(kept ? 1 : 0);
@@ -558,7 +583,7 @@ it.each([
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(message).not.toBeInTheDocument();
   await openCommitDialog();
-  await expect.element(message).toHaveValue("");
+  await expect.element(message).toHaveValue(edit ? "Explain the change" : "");
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {
