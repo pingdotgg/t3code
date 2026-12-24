@@ -1,3 +1,4 @@
+import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -354,7 +355,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         navigation.replace("Thread", {
           environmentId,
           threadId: draft.threadId,
-          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+          title:
+            truncate(threadTitleTextFromPrompt(text.split("\n")[0]!, mNow), 60) ||
+            mNow(msg("New thread")),
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
         });
       }

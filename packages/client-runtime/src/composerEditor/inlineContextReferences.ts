@@ -215,7 +215,7 @@ export function voiceReferenceInsertion(
     mapCapturedTextRange({ text: captured?.text ?? text, start: caret, end: caret }, text)?.start ??
     text.length;
   // A reference inside a closed code fence is plain text, which would lose the recording's place.
-  const probe = { kind: "file", contextId: "voice-probe", label: "Voice" } as const;
+  const probe = { kind: "file", contextId: "voice-probe", label: "-" } as const;
   const { prompt } = insertInlineContextReference(text, start, probe);
   const at = collectInlineContextIds(prompt).includes(probe.contextId) ? start : text.length;
   return { text, start: at, end: at };

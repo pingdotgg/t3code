@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
 import { uploadedComposerContext } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   formatComposerModelMention,
@@ -670,6 +671,7 @@ export const Composer = memo(function Composer(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const pillRow = useRef<ViewRef | null>(null);
+  const environmentId = props.threadRef.environmentId;
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
@@ -740,7 +742,10 @@ export const Composer = memo(function Composer(props: {
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
-      records: readComposerDraft(draftKey).records,
+      // A queued message's own attachments keep their records on the edit.
+      records: queuedEdit?.context
+        ? [...readComposerDraft(draftKey).records, ...queuedEdit.context.records]
+        : readComposerDraft(draftKey).records,
       skillLabels,
       modelLabels,
       theme,
@@ -860,7 +865,6 @@ export const Composer = memo(function Composer(props: {
     shownDraftKey.current = draftKey;
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
   }, [draftKey]);
-  const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));
   const connected = useAtomValue(
@@ -1479,7 +1483,7 @@ export const Composer = memo(function Composer(props: {
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
-        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+        threadTitleTextFromPrompt(reviewComments.text.split("\n")[0] ?? "", m).slice(0, 60),
       );
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);

@@ -408,7 +408,7 @@ it("saves without the queued file after deleting its last inline chip", async ()
 });
 
 it("keeps a recording at its captured caret and its audio with its chip", async () => {
-  const { environmentId } = environment("voice-inline", "connected");
+  const { environmentId } = environment("voice-inline", "connected", null);
   const key = `${environmentId}:thread`;
   const record = async (text: string, caret: number) => {
     await addVoiceRecording({
