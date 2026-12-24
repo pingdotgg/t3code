@@ -526,8 +526,9 @@ export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem
 
 /**
  * A listed thread. Clients outside a thread (the CLI, linked environments on other versions) get
- * every `OrchestratorMcpThreadListItem` field. An agent's rows leave out unset and default ones, a
- * `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns.
+ * every `OrchestratorMcpThreadListItem` field. An agent's rows leave out most unset and default ones,
+ * a `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns. They
+ * always have `settledAt` and `snoozedUntil`, null when it is neither, so not the matching booleans.
  */
 export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFields(
   Struct.mapPick(
@@ -537,9 +538,7 @@ export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFie
       "interactionMode",
       "linkedPullRequest",
       "settled",
-      "settledAt",
       "snoozed",
-      "snoozedUntil",
       "parentThreadId",
       "relationshipToParent",
     ],

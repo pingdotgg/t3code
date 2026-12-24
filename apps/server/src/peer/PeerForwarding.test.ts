@@ -651,7 +651,15 @@ it.effect("an agent here works on a linked environment's threads within its own 
       expect(threads.isError).toBe(false);
       expect(threads.structuredContent).toMatchObject({
         projectId: boxProject,
-        threads: [{ threadId: boxThread, runtimeMode: "auto", link: expect.any(String) }],
+        threads: [
+          {
+            threadId: boxThread,
+            runtimeMode: "auto",
+            link: expect.any(String),
+            settledAt: null,
+            snoozedUntil: null,
+          },
+        ],
       });
       const projects = yield* a.call("thread:laptop-full", "t3_project_list", {
         environmentId: box.environmentId,
@@ -660,7 +668,9 @@ it.effect("an agent here works on a linked environment's threads within its own 
         projects: [{ id: boxProject, title: "t3code", workspaceRoot: "/box/t3code" }],
         nextCursor: null,
       });
-      expect(JSON.stringify(threads.structuredContent)).not.toMatch(/latestRunId|snoozed|pinned/);
+      expect(JSON.stringify(threads.structuredContent)).not.toMatch(
+        /"(latestRunId|settled|snoozed|pinned)"/,
+      );
 
       // An older version there or here refuses a row without every field, so the link carries them.
       const overLink = <S extends Schema.Decoder<unknown>>(tool: string, success: S) =>
