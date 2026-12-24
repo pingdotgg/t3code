@@ -1486,12 +1486,18 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(layerLauncher),
       Layer.provide(
-        BootService.layer({
-          baseDir: config.baseDir,
-          logsDir: config.logsDir,
-          cliVersion: packageJson.version,
-          deferTargetResolution: true,
-        }).pipe(Layer.provide(ProcessRunner.layer)),
+        Layer.unwrap(
+          ServiceLauncherClient.ServiceLauncherClient.pipe(
+            Effect.map((launcher) =>
+              BootService.layer({
+                baseDir: config.baseDir,
+                logsDir: config.logsDir,
+                cliVersion: packageJson.version,
+                deferTargetResolution: launcher.relaunchAfterTrialCommit !== true,
+              }),
+            ),
+          ),
+        ).pipe(Layer.provide(layerLauncher), Layer.provide(ProcessRunner.layer)),
       ),
     );
 

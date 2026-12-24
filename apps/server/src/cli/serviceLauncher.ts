@@ -20,6 +20,8 @@ export function parseServiceLauncherArgs(args: ReadonlyArray<string>): LauncherO
 export async function runServiceLauncherCli(options?: LauncherOptions): Promise<void> {
   try {
     await runServiceLauncher(options);
+    // Do not let a detached background backup removal keep the launcher process alive during restarts.
+    process.exit(0);
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
     process.stderr.write(`[service-launcher] ${message}\n`);

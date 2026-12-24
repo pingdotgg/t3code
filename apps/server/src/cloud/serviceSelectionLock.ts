@@ -12,8 +12,13 @@ const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
 /** Serialize durable selection and unit writes, never manager stop/start commands. */
 export async function acquireServiceSelectionLock(
   selectionPath: string,
-  options?: { readonly waitForRetry?: () => Promise<void>; readonly signal?: AbortSignal },
+  options?: {
+    readonly waitForRetry?: () => Promise<void>;
+    readonly signal?: AbortSignal;
+    readonly retryMs?: number;
+  },
 ): Promise<() => void> {
+  const retryMs = options?.retryMs ?? 50;
   const waitForRetry =
     options?.waitForRetry ??
     (() =>
@@ -29,7 +34,7 @@ export async function acquireServiceSelectionLock(
         const timer = setTimeout(() => {
           options?.signal?.removeEventListener("abort", onAbort);
           resolve();
-        }, 50);
+        }, retryMs);
         options?.signal?.addEventListener("abort", onAbort, { once: true });
       }));
   const directory = NodePath.dirname(selectionPath);

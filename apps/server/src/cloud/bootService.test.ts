@@ -124,6 +124,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     systemdMainPid?: number;
     systemdExecStart?: string;
     systemdExecStartAfterReload?: string;
+    systemdActiveState?: string;
     /** Loaded launchd state returned by `launchctl print`. */
     launchdProgram?: string;
     launchdPid?: number;
@@ -259,6 +260,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                           ? [
                               `MainPID=${control.systemdMainPid ?? process.ppid}`,
                               `ExecStart={ path=${control.systemdExecStart ?? ""} ; argv[]=${control.systemdExecStart ?? ""} __service-launcher ; }`,
+                              `ActiveState=${control.systemdActiveState ?? "active"}`,
                             ].join("\n")
                           : input.args[1] === "is-enabled"
                             ? control.enabled
@@ -1561,17 +1563,24 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       );
       expect(commands).not.toContain("systemctl --user restart --no-block t3code.service");
 
-      // Matching MainPID reloads once when ExecStart is stale, never calls enable, and queues restart.
+      // Matching MainPID reloads once when ExecStart is stale, skips reset-failed when active, and queues restart.
       control.systemdMainPid = 12345;
       control.systemdExecStart = plan.program[0]!;
       control.systemdExecStartAfterReload = nextRuntime;
       commands.length = 0;
       expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe("queued");
       expect(commands).toContain("systemctl --user daemon-reload");
-      expect(commands).toContain("systemctl --user reset-failed t3code.service");
+      expect(commands).not.toContain("systemctl --user reset-failed t3code.service");
       expect(commands).toContain("systemctl --user restart --no-block t3code.service");
       expect(commands).not.toContain("systemctl --user enable t3code.service");
       expect(markersAtStop.at(-1)).toBe(true);
+
+      // Failed unit runs reset-failed before queueing restart.
+      control.systemdActiveState = "failed";
+      commands.length = 0;
+      expect(yield* inside.relaunch({ targetVersion: "1.2.4", launcherPid: 12345 })).toBe("queued");
+      expect(commands).toContain("systemctl --user reset-failed t3code.service");
+      expect(commands).toContain("systemctl --user restart --no-block t3code.service");
     }),
   );
 

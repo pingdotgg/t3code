@@ -1110,14 +1110,19 @@ setInterval(() => {}, 1_000);
           },
         );
         const running = launcher.run();
-        yield* Effect.promise(() => Promise.all([committed.promise, removeStarted.promise]));
-        // Unit is already repointed and reloaded while the slow unlink is still blocked,
-        // and stopping the launcher does not wait for the unlink to finish.
-        assert.equal(unit.reloads, 1);
-        assert.equal(unit.loadedContents, renderBootServiceUnit(unitPlan(root, "1.1.0")));
-        yield* Effect.promise(() => launcher.stop("SIGTERM"));
-        yield* Effect.promise(() => running);
-        releaseRemove.resolve();
+        try {
+          yield* Effect.promise(() => Promise.all([committed.promise, removeStarted.promise]));
+          // Unit is already repointed and reloaded while the slow unlink is still blocked,
+          // and stopping the launcher does not wait for the unlink to finish.
+          assert.equal(unit.reloads, 1);
+          assert.equal(unit.loadedContents, renderBootServiceUnit(unitPlan(root, "1.1.0")));
+          yield* Effect.promise(() => launcher.stop("SIGTERM"));
+          yield* Effect.promise(() => running);
+        } finally {
+          releaseRemove.resolve();
+          yield* Effect.promise(() => launcher.stop("SIGTERM")).pipe(Effect.ignore);
+          yield* Effect.promise(() => running).pipe(Effect.ignore);
+        }
       }),
   );
 

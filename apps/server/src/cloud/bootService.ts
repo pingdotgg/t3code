@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1922,7 +1923,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       while (!meetsTarget(repointed)) {
         const remainingMs = deadlineMs - (yield* Clock.currentTimeMillis);
         if (remainingMs <= 0) return yield* skip("repoint-timeout", { unitPath, repointed });
-        yield* Effect.sleep(Duration.millis(Math.min(50, remainingMs)));
+        yield* Effect.sleep(Duration.millis(Math.min(10, remainingMs)));
         repointed = yield* readRepointed;
       }
       if (repointed === undefined) return yield* skip("unit-not-repointed");
@@ -1933,7 +1934,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       const leaseTimeoutMs = Math.max(100, deadlineMs - (yield* Clock.currentTimeMillis));
       const leaseSettled = yield* Effect.tryPromise({
         try: (signal) =>
-          acquireServiceSelectionLock(unitPath, { signal }).then((release) => release()),
+          acquireServiceSelectionLock(unitPath, { signal, retryMs: 10 }).then((release) =>
+            release(),
+          ),
         catch: (cause) => new BootServiceInstallError({ cause }),
       }).pipe(Effect.timeoutOption(Duration.millis(leaseTimeoutMs)), Effect.option);
       if (Option.isNone(leaseSettled) || Option.isNone(leaseSettled.value)) {
@@ -1945,6 +1948,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         return yield* skip("unit-changed-after-lease");
       }
 
+      const relaunchCommandTimeout = Duration.seconds(15);
+
       if (manager.kind === "systemd") {
         const readSystemdState = Effect.gen(function* () {
           const shown = yield* probe("systemctl", [
@@ -1952,6 +1957,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             "show",
             "--property=MainPID",
             "--property=ExecStart",
+            "--property=ActiveState",
             BOOT_SERVICE_UNIT_FILE,
           ]);
           if (Option.isNone(shown) || shown.value.code !== 0) return undefined;
@@ -1959,7 +1965,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           const execStartPath = /^ExecStart=\{\s*path=(.*?)\s*;\s*argv\[\]=/m.exec(
             shown.value.stdout,
           )?.[1];
-          return { mainPid, execStartPath };
+          const activeState = /^ActiveState=(.+)$/m.exec(shown.value.stdout)?.[1]?.trim();
+          return { mainPid, execStartPath, activeState };
         });
         const expectedPid = String(options.launcherPid ?? process.ppid);
         let systemdState = yield* readSystemdState;
@@ -1993,28 +2000,27 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           manager: manager.kind,
           targetVersion: options.targetVersion,
         });
-        yield* Effect.uninterruptible(
-          runSteps([
+        if (systemdState.activeState === "failed") {
+          yield* runSteps([
             {
               step: "clearing the service's failed state",
               optional: true,
               command: "systemctl",
               args: ["--user", "reset-failed", BOOT_SERVICE_UNIT_FILE],
+              timeout: relaunchCommandTimeout,
             },
-          ]).pipe(
-            Effect.andThen(
-              stopForRestart(
-                [
-                  {
-                    step: "restarting the service",
-                    command: "systemctl",
-                    args: ["--user", "restart", "--no-block", BOOT_SERVICE_UNIT_FILE],
-                  },
-                ],
-                true,
-              ),
-            ),
-          ),
+          ]);
+        }
+        yield* stopForRestart(
+          [
+            {
+              step: "restarting the service",
+              command: "systemctl",
+              args: ["--user", "restart", "--no-block", BOOT_SERVICE_UNIT_FILE],
+              timeout: relaunchCommandTimeout,
+            },
+          ],
+          true,
         );
         return "queued" as const;
       }
@@ -2052,17 +2058,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             manager: manager.kind,
             targetVersion: options.targetVersion,
           });
-          yield* Effect.uninterruptible(
-            stopForRestart(
-              [
-                {
-                  step: "restarting the launch agent",
-                  command: "launchctl",
-                  args: ["kill", "SIGTERM", serviceTarget],
-                },
-              ],
-              true,
-            ),
+          yield* stopForRestart(
+            [
+              {
+                step: "restarting the launch agent",
+                command: "launchctl",
+                args: ["kill", "SIGTERM", serviceTarget],
+                timeout: relaunchCommandTimeout,
+              },
+            ],
+            true,
           );
           return "queued" as const;
         }
@@ -2070,11 +2075,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           manager: manager.kind,
           targetVersion: options.targetVersion,
         });
-        yield* Effect.uninterruptible(
-          handOffToLaunchAgent(
-            ["/bin/sh", "-c", LAUNCHD_RELAUNCH_SCRIPT, "_", serviceTarget, domainTarget, unitPath],
-            (steps) => stopForRestart(steps, true),
-          ),
+        yield* handOffToLaunchAgent(
+          ["/bin/sh", "-c", LAUNCHD_RELAUNCH_SCRIPT, "_", serviceTarget, domainTarget, unitPath],
+          (steps) =>
+            stopForRestart(
+              steps.map((step) => ({ ...step, timeout: relaunchCommandTimeout })),
+              true,
+            ),
         );
         return "queued" as const;
       }
@@ -2101,13 +2108,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         manager: manager.kind,
         targetVersion: options.targetVersion,
       });
+      // Fork an interruptible fiber so each schtasks timeout still fires, while joining
+      // uninterruptibly ensures SIGTERM from `/End` cannot abort the paired `/Run`.
       let taskEnded = false;
-      yield* Effect.uninterruptible(
+      const windowsRelaunch = yield* Effect.forkDetach(
         stopForRestart(
           [
             {
               step: "ending the scheduled task",
-              run: runStep("ending the scheduled task", schtasks, ["/End", ...windowsTask]).pipe(
+              timeout: relaunchCommandTimeout,
+              run: runStep("ending the scheduled task", schtasks, ["/End", ...windowsTask], {
+                timeout: relaunchCommandTimeout,
+              }).pipe(
                 Effect.tap(() =>
                   Effect.sync(() => {
                     taskEnded = true;
@@ -2118,7 +2130,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             },
             {
               step: "restarting the service",
-              run: runStep("restarting the service", schtasks, ["/Run", ...windowsTask]).pipe(
+              timeout: relaunchCommandTimeout,
+              run: runStep("restarting the service", schtasks, ["/Run", ...windowsTask], {
+                timeout: relaunchCommandTimeout,
+              }).pipe(
                 Effect.catchIf(
                   () => taskEnded,
                   (error) =>
@@ -2133,6 +2148,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           true,
         ),
       );
+      yield* Effect.uninterruptible(Fiber.join(windowsRelaunch));
       return "queued" as const;
     },
   );
