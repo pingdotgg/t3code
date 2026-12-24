@@ -108,7 +108,9 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
         result:
           request.operation === "open"
             ? { available: true, tabId: openedTabIds[openIndex++] }
-            : { url: "http://localhost:3200" },
+            : request.operation === "evaluate"
+              ? { tabId: "page-data" }
+              : { url: "http://localhost:3200" },
       });
     }).pipe(Effect.forkScoped);
     yield* Effect.yieldNow;
@@ -118,8 +120,15 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     yield* broker.invoke({ scope, operation: "snapshot", input: {} });
     yield* broker.invoke({ scope, operation: "snapshot", input: {}, tabId: appTabId });
     yield* broker.invoke({ scope, operation: "snapshot", input: {} });
+    yield* broker.invoke({
+      scope,
+      operation: "evaluate",
+      input: { expression: "data" },
+      tabId: simulatorTabId,
+    });
+    yield* broker.invoke({ scope, operation: "snapshot", input: {} });
 
-    expect(routedRequests).toHaveLength(5);
+    expect(routedRequests).toHaveLength(7);
     expect(routedRequests[0]?.tabId).toBeUndefined();
     expect(routedRequests[1]?.tabId).toBe(appTabId);
     expect(routedRequests[2]?.tabId).toBe(simulatorTabId);
@@ -127,69 +136,8 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
     expect(routedRequests[3]?.tabId).toBe(appTabId);
     expect(routedRequests[3]?.tabIdExplicit).toBe(true);
     expect(routedRequests[4]?.tabId).toBe(appTabId);
-  }),
-);
-
-it.effect("keeps the active tab when evaluate returns a tabId in page data", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const activeTabId = PreviewTabId.make("tab-active");
-    const routedRequests: RoutedRequest[] = [];
-    const requests = requestsFrom(yield* broker.connect(makeHost()));
-    yield* Stream.runForEach(requests, (request) => {
-      routedRequests.push(request);
-      return broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result:
-          request.operation === "open"
-            ? { tabId: activeTabId }
-            : request.operation === "evaluate"
-              ? { tabId: "page-data", value: 3 }
-              : { url: "http://localhost:3200" },
-      });
-    }).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    yield* broker.invoke({ scope, operation: "open", input: { reuseExistingTab: false } });
-    yield* broker.invoke({ scope, operation: "evaluate", input: { expression: "data" } });
-    yield* broker.invoke({ scope, operation: "snapshot", input: {} });
-
-    expect(routedRequests[2]?.tabId).toBe(activeTabId);
-  }),
-);
-
-it.effect("does not remember an explicitly targeted evaluate tab", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const activeTabId = PreviewTabId.make("tab-active");
-    const explicitTabId = PreviewTabId.make("tab-explicit");
-    const routedRequests: RoutedRequest[] = [];
-    const requests = requestsFrom(yield* broker.connect(makeHost()));
-    yield* Stream.runForEach(requests, (request) => {
-      routedRequests.push(request);
-      return broker.respond({
-        clientId: "client-1",
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: true,
-        result: request.operation === "open" ? { tabId: activeTabId } : { value: 3 },
-      });
-    }).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    yield* broker.invoke({ scope, operation: "open", input: { reuseExistingTab: false } });
-    yield* broker.invoke({
-      scope,
-      operation: "evaluate",
-      input: { expression: "data" },
-      tabId: explicitTabId,
-    });
-    yield* broker.invoke({ scope, operation: "snapshot", input: {} });
-
-    expect(routedRequests[2]?.tabId).toBe(activeTabId);
+    expect(routedRequests[5]?.tabId).toBe(simulatorTabId);
+    expect(routedRequests[6]?.tabId).toBe(appTabId);
   }),
 );
 
