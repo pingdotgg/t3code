@@ -2771,8 +2771,6 @@ export const SidebarNoDeps = SidebarDef.make({
                     shownUndoNotice !== null
                       ? UndoNotice(h, m, shownUndoNotice, undoShortcut)
                       : null,
-                    // In a browser it shows only while connected machines or providers can update.
-                    SidebarUpdatePill(h, {}),
                     model.hostPressures.length > 0 &&
                       SidebarHostPressureWarning(h, {
                         key: "host-pressure",
@@ -2801,6 +2799,8 @@ export const SidebarNoDeps = SidebarDef.make({
                                 shift: false,
                               }),
                       }),
+                    // In a browser it shows only while connected machines or providers can update.
+                    SidebarUpdatePill(h, {}),
                   ),
             }),
           ),

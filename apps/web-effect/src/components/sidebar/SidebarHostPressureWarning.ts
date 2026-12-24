@@ -374,7 +374,8 @@ export const SidebarHostPressureWarning = Html.component({
               "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--control-radius)] text-warning-foreground ring-ring transition-colors hover:bg-sidebar-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset",
             )
             .children(LucideIcon(h, TriangleAlert, { size: 16 }));
-          return h.div.class("ms-auto shrink-0").children(
+          // The update button after it keeps the far end; this sits beside it.
+          return h.div.class("ms-auto shrink-0 [&+*]:ml-0").children(
             Tooltip.Trigger(h, {
               key: "host-pressure-tip",
               label: fullTitle,
