@@ -8268,7 +8268,10 @@ describe("ClaudeAdapter rollback", () => {
       yield* h.startTurn("Move to a worktree.");
       yield* h.claude.emitAndWait(F.assistantText("Moving.", { uuid }));
       // No terminal follows a detach, so RunExecutionService settles the last running snapshot.
-      const live = h.lastProviderTurn();
+      const { providerTurn: live } = yield* h.harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.tokenUsage !== undefined,
+      );
       const settled = {
         ...live,
         status: "interrupted" as const,
