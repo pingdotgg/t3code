@@ -293,15 +293,6 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
   return viewer !== null && normalize(entry.author?.login) === viewer;
 }
 
-export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
-  if (normalizedQuery.length === 0) return true;
-  const haystack = foldPullRequestCompletionSearch(
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
-  );
-  return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
-}
-
 export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
   entries: ReadonlyArray<Entry>,
   viewers: PullRequestViewers,
