@@ -3311,6 +3311,7 @@ describe("AcpAdapter", () => {
     Effect.gen(function* () {
       const open = (initialNativeThreadId?: string) =>
         openAcpHarness({
+          ensureThread: initialNativeThreadId === undefined,
           ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
           runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
         });
@@ -3337,9 +3338,15 @@ describe("AcpAdapter", () => {
       assert.notInclude(prompt, "<t3_code_instructions>");
       assert.notInclude(prompt, "<runtime_info>");
 
-      // A compaction while idle must survive the next reopen too.
-      yield* reopened.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
-      const compacted = yield* reopened.harness.awaitEventOf(
+      // A compaction before the reopened session's first prompt must survive the next reopen too.
+      const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      yield* idle.harness.session.resumeThread({
+        providerThread: delivered,
+        modelSelection: idle.modelSelection,
+        runtimePolicy: idle.runtimePolicy,
+      });
+      yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
+      const compacted = yield* idle.harness.awaitEventOf(
         "provider_thread.updated",
         (e) => e.sessionScoped === true,
       );

@@ -3148,6 +3148,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const deliveredInstructions = yield* Ref.make(new Map<string, AcpDeliveredInstructions>());
         // Sessions whose persisted record was read. After that only this adapter's own record counts.
         const restoredInstructionSessions = new Set<string>();
+        // Compactions before the first prompt have no published thread to update.
+        let resumedProviderThread: OrchestrationV2ProviderThread | undefined;
+        const restoreDeliveredInstructions = Effect.fnUntraced(function* (
+          sessionId: string,
+          providerThread: OrchestrationV2ProviderThread,
+        ) {
+          if (restoredInstructionSessions.has(sessionId)) return;
+          restoredInstructionSessions.add(sessionId);
+          const recorded = providerThread.nativeMetadata?.deliveredInstructions;
+          if (recorded?.nativeThreadId !== sessionId) return;
+          const { nativeThreadId: _recordedFor, ...digests } = recorded;
+          yield* Ref.update(deliveredInstructions, (current) =>
+            new Map(current).set(sessionId, digests),
+          );
+        });
         const deliveredAppContext = yield* Ref.make(new Map<string, ReadonlyMap<string, string>>());
         // Unique markers keep delayed prompt completions from clearing later compactions.
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
@@ -3193,6 +3208,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             !(yield* Ref.get(compactionMarkers)).has(sessionId);
           yield* markSessionCompacted(sessionId, compactionId);
           if (!recorded || !(yield* Ref.get(compactionMarkers)).has(sessionId)) return;
+          if (
+            !(yield* Ref.get(providerThreadByNativeSessionId)).has(sessionId) &&
+            resumedProviderThread?.nativeThreadRef?.nativeId === sessionId
+          ) {
+            yield* emitProviderEvent({
+              type: "provider_thread.updated",
+              driver,
+              providerThread: { ...resumedProviderThread, updatedAt: yield* DateTime.now },
+              sessionScoped: true,
+            });
+            return;
+          }
           const currentTurn = yield* Ref.get(activeTurn);
           yield* publishProviderThreadState(
             sessionId,
@@ -11411,16 +11438,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
-          if (!restoredInstructionSessions.has(sessionId)) {
-            restoredInstructionSessions.add(sessionId);
-            const recorded = turnInput.providerThread.nativeMetadata?.deliveredInstructions;
-            if (recorded?.nativeThreadId === sessionId) {
-              const { nativeThreadId: _recordedFor, ...digests } = recorded;
-              yield* Ref.update(deliveredInstructions, (current) =>
-                new Map(current).set(sessionId, digests),
-              );
-            }
-          }
+          yield* restoreDeliveredInstructions(sessionId, turnInput.providerThread);
           const delivered = (yield* Ref.get(deliveredInstructions)).get(sessionId);
           const instructionsDigest = instructionDigest(t3AcpInstructions(instructionState));
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
@@ -12981,13 +12999,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
+                  yield* restoreDeliveredInstructions(sessionId, threadInput.providerThread);
                   const now = yield* DateTime.now;
-                  return {
+                  // The load itself can report a compaction, so the record may already be lost.
+                  resumedProviderThread = withDeliveredInstructions({
                     ...threadInput.providerThread,
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
                     updatedAt: now,
-                  };
+                  });
+                  return resumedProviderThread;
                 }),
               );
             },
