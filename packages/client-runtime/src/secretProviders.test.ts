@@ -1,7 +1,7 @@
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import { secretProviderFromDraft } from "./SecretProviderDialog.logic";
+import { secretProviderFromDraft } from "./secretProviders.ts";
 
 describe("secretProviderFromDraft", () => {
   it("adds a provider keyed by its name and reports every field that blocks it", () => {
@@ -25,7 +25,7 @@ describe("secretProviderFromDraft", () => {
       new Set(["1password"]),
       { mode: "add" },
     );
-    expect(Result.isFailure(blocked) && Object.keys(blocked.failure).toSorted()).toEqual([
+    expect(Result.isFailure(blocked) && Object.keys(blocked.failure).sort()).toEqual([
       "account",
       "name",
     ]);

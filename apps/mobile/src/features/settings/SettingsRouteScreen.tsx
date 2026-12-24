@@ -1,3 +1,4 @@
+import { hasSecretProviders } from "@t3tools/client-runtime/secret-providers";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
@@ -180,6 +181,10 @@ function accessRow(label: string, environmentCount: number): SettingsListRow {
   };
 }
 
+function secretsRow(label: string): SettingsListRow {
+  return { id: "SettingsSecrets", icon: "key", label, target: "SettingsSecrets" };
+}
+
 function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
   const gt = useGT();
   const m = useMessages();
@@ -194,8 +199,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const connections = selectedTargets.some(({ serverConfig }) => hasSecretProviders(serverConfig))
+    ? [...props.connections, secretsRow(gt`Secrets`)]
+    : props.connections;
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [{ rows: overflowRows }, { title: gt`Connections`, rows: connections }, ...indexSections],
     query,
     m,
   );

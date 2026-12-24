@@ -22,7 +22,7 @@ import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { SecretInput } from "./SecretInput";
-import { classifySecretProvider } from "./SecretProviderDialog.logic";
+import { classifySecretProvider } from "@t3tools/client-runtime/secret-providers";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SecretSource {

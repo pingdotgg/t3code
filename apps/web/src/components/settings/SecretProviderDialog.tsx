@@ -22,7 +22,7 @@ import {
   draftFromSecretProvider,
   secretProviderFromDraft,
   type SecretProviderDraft,
-} from "./SecretProviderDialog.logic";
+} from "@t3tools/client-runtime/secret-providers";
 
 /** Mounted per open, so each open starts from a fresh draft. */
 export function SecretProviderDialog({
