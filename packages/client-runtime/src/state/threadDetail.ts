@@ -629,17 +629,21 @@ export function makeQueueWorkflowSelector() {
 
 /** @public */
 export function makeRunStopSelector() {
-  let previous: Pick<ThreadStructure, "runs" | "turnItems"> | null = null;
+  let previous: Pick<ThreadStructure, "runs" | "turnItems" | "providerTurns"> | null = null;
   let stop: RunStopPresentation | null = null;
   return (
-    projection: Pick<ThreadStructure, "runs" | "turnItems"> | null,
+    projection: Pick<ThreadStructure, "runs" | "turnItems" | "providerTurns"> | null,
   ): RunStopPresentation | null => {
     if (projection === null) {
       previous = null;
       stop = null;
-    } else if (projection.runs !== previous?.runs || projection.turnItems !== previous?.turnItems) {
-      const { runs, turnItems } = projection;
-      previous = { runs, turnItems };
+    } else if (
+      projection.runs !== previous?.runs ||
+      projection.turnItems !== previous?.turnItems ||
+      projection.providerTurns !== previous?.providerTurns
+    ) {
+      const { runs, turnItems, providerTurns } = projection;
+      previous = { runs, turnItems, providerTurns };
       const next = presentRunStop(previous);
       if (
         next?.state !== stop?.state ||

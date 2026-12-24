@@ -802,7 +802,7 @@ export interface RunStopPresentation {
   readonly state: "stopping" | "unresponsive";
   readonly runId: ThreadStructure["runs"][number]["id"];
   readonly requestedAt: string;
-  /** The run already ended; the Stop targeted its background work. */
+  /** The run already ended and so did its turn; the Stop targeted its background work. */
   readonly background: boolean;
 }
 
@@ -812,7 +812,7 @@ export interface RunStopPresentation {
  * already ended, only an unanswered Stop of its background work counts.
  */
 export function presentRunStop(
-  projection: Pick<ThreadStructure, "runs" | "turnItems">,
+  projection: Pick<ThreadStructure, "runs" | "turnItems" | "providerTurns">,
 ): RunStopPresentation | null {
   let active: ThreadStructure["runs"][number] | null = null;
   let latest: ThreadStructure["runs"][number] | null = null;
@@ -842,7 +842,11 @@ export function presentRunStop(
     state: request.unresponsiveAt === undefined ? "stopping" : "unresponsive",
     runId: run.id,
     requestedAt: DateTime.formatIso(request.startedAt ?? request.updatedAt),
-    background: active === null,
+    background:
+      active === null &&
+      !projection.providerTurns.some(
+        (turn) => turn.status === "running" && turn.providerThreadId === run.providerThreadId,
+      ),
   };
 }
 

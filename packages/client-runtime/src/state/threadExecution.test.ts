@@ -22,6 +22,7 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
@@ -488,8 +489,20 @@ describe("presentRunStop", () => {
       turnItems: [{ ...request, unresponsiveAt: now }],
       state: "unresponsive",
     },
-  ])("presents $name", ({ runs, turnItems, state }) => {
-    expect(presentRunStop({ runs, turnItems })?.state ?? null).toBe(state);
+    {
+      name: "a failed run held up by an earlier turn that ignored Stop",
+      runs: [{ ...running, status: "failed" as const, completedAt: now }],
+      turnItems: [{ ...request, unresponsiveAt: now }],
+      providerTurns: [
+        { providerThreadId: null, status: "running" },
+      ] as unknown as ThreadStructure["providerTurns"],
+      state: "unresponsive",
+      background: false,
+    },
+  ])("presents $name", ({ runs, turnItems, providerTurns = [], state, background }) => {
+    const stop = presentRunStop({ runs, turnItems, providerTurns });
+    expect(stop?.state ?? null).toBe(state);
+    if (background !== undefined) expect(stop?.background).toBe(background);
   });
 });
 

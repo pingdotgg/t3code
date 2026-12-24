@@ -2057,7 +2057,7 @@ const make = Effect.gen(function* () {
               reason: "superseded",
             });
           }
-          const providerTurn =
+          const targetTurn =
             target === undefined
               ? undefined
               : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
@@ -2065,6 +2065,17 @@ const make = Effect.gen(function* () {
                 })).providerTurns.findLast(
                   (turn) => !isActiveRun(target) || turn.status === "running",
                 );
+          // A run that failed because an earlier turn ignored Stop has no turn of its own.
+          const providerTurn =
+            targetTurn !== undefined ||
+            target === undefined ||
+            isActiveRun(target) ||
+            target.providerThreadId === null
+              ? targetTurn
+              : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
+                  providerTurnThreadIds: [target.providerThreadId],
+                  runningProviderTurnsOnly: true,
+                })).providerTurns.at(-1);
           // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
           const killed = yield* agentScope.kill(input.threadId);
           return { providerThreads: records.providerThreads, providerTurn, target, killed };
