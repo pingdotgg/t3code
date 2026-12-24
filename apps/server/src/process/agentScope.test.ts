@@ -25,7 +25,6 @@ import * as ProviderProcesses from "./providerProcesses.ts";
 import { make, ownedAgentSlice } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
-const SCOPE_REFUSED = "Failed to start transient scope unit: No space left on device";
 
 interface FakeUnit {
   activeState: string;
@@ -95,7 +94,7 @@ const withFakeSystemd = <A, E>(
             return output("", 1);
           }
           const [, verb, unit = ""] = args;
-          if (failingVerbs.has(verb!)) return { ...output("", 1), stderr: `${SCOPE_REFUSED}\n` };
+          if (failingVerbs.has(verb!)) return output("", 1);
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
           }
@@ -470,42 +469,29 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect.each([
-    {
-      broken: "systemd refuses scopes",
-      refused: true,
-      logs: { reason: "systemd refused the scope", exitCode: 1, cause: SCOPE_REFUSED },
-    },
-    {
-      broken: "a nearly full runtime directory refuses only some",
-      refused: false,
-      logs: { reason: "XDG_RUNTIME_DIR is almost full" },
-    },
-  ])("launches without a scope only while $broken", ({ refused, logs }) => {
+  it.effect("launches without a scope only while the runtime directory is almost full", () => {
     const logged: Array<unknown> = [];
-    return withFakeSystemd(({ scope, units, calls, failingVerbs, runtimeDir, stateDir }) =>
+    return withFakeSystemd(({ scope, units, runtimeDir }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: ["go"], name: "t", threadId: "a" });
         const scoped = yield* launch;
         units.set(unitOf(scoped), { activeState: "failed", result: "oom-kill" });
         expect(yield* scope.oomKilled("a")).toBe(true);
 
-        if (refused) failingVerbs.add("--scope");
-        else runtimeDir.freeBytes = 4096;
+        runtimeDir.freeBytes = 4096;
         const unscoped = yield* launch;
         const agentPath = String(scoped.args.at(-2));
         expect(unscoped).toEqual(
           agentScopeCommand({ command: agentPath, args: ["go"], shell: "/bin/sh" }),
         );
-        // The slice the agent itself would have used, which can fail on its own.
-        const check = calls.findLast(([, verb]) => verb === "--scope")!;
-        expect(sliceOf({ args: check })).toBe(ownedAgentSlice(stateDir));
-        expect(logged).toContainEqual([expect.any(String), { name: "t", threadId: "a", ...logs }]);
+        expect(logged).toContainEqual([
+          expect.any(String),
+          { name: "t", threadId: "a", reason: "XDG_RUNTIME_DIR is almost full" },
+        ]);
         // Nothing may still answer for the thread's earlier, scoped agent.
         expect(yield* scope.oomKilled("a")).toBe(false);
         expect(yield* scope.kill("a")).toBe(false);
 
-        failingVerbs.clear();
         runtimeDir.freeBytes = GiB;
         const recovered = yield* launch;
         expect(recovered.unit).toBe(unitOf(recovered));
@@ -613,8 +599,7 @@ describe("AgentScope service", () => {
 
           expect(yield* Fiber.join(reading)).toBe(3);
           expect(unitOf(yield* Fiber.join(launching))).toMatch(/^t3code-t-/);
-          // The three setup calls, then the launch's own scope check.
-          expect(setupOf(calls)).toHaveLength(4);
+          expect(setupOf(calls)).toHaveLength(3);
         }),
       { slow: true },
     ),
