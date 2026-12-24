@@ -1,5 +1,5 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Component from "effect/ui/Component";
@@ -11,6 +11,7 @@ import { Toast } from "../../ui/index.ts";
 import {
   CheckPageInView,
   CloseThreadNotification,
+  parseThreadToastId,
   PlaySound,
   ShowSystemNotification,
   ThreadNotificationsMessage,
@@ -175,5 +176,63 @@ it.effect(
         }),
       );
       s.resolve(ShowSystemNotification, Component.noop);
+    }),
+);
+
+it.effect(
+  "a finished side chat notifies, and opens in its parent's panel, while its requests stay with the parent, as apps/web (#63999)",
+  () =>
+    Effect.gen(function* () {
+      const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+      const parent = SHELL_STATE.threads[0]!;
+      const side = {
+        ...parent,
+        id: ThreadId.make("side-chat"),
+        title: "Side question",
+        sideChatParentId: parent.id,
+      };
+      const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: side.id };
+      const withSide = (fields: Partial<typeof side>) => ({
+        ...SHELL_STATE,
+        unlistedThreads: [{ ...side, ...fields }],
+      });
+      const s = yield* Story.make(ThreadNotificationsNoDeps, {
+        environments: [env],
+        activeThread: null,
+        scopedProjects: null,
+        inAppNotifications: true,
+        notificationMode: "off",
+      });
+      s.shared(I18n, { locale: "en" }).loaded("shells", env, withSide({}));
+      // Its approval notifies through the parent's row, not as its own.
+      s.loaded("shells", env, withSide({ hasPendingApproval: true })).expectNone();
+      const notification = {
+        thread,
+        projectId: side.projectId,
+        title: side.title,
+        kind: "completion" as const,
+        sideChatOf: parent.id,
+      };
+      s.loaded("shells", env, withSide({ latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }))
+        .expectExact(CheckPageInView.make({ notification }))
+        .resolve(
+          CheckPageInView,
+          ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+        );
+      const id = `completion|${threadKey(thread)}|${parent.id}`;
+      s.sent(
+        Toast.Owner,
+        Toast.add({
+          id,
+          variant: "success",
+          title: "Thread completed",
+          description: "Side question",
+        }),
+      );
+      assert.deepStrictEqual(parseThreadToastId(id), {
+        kind: "completion",
+        thread,
+        sideChatOf: parent.id,
+      });
     }),
 );

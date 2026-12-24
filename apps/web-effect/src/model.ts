@@ -242,6 +242,8 @@ export const ThreadItem = Schema.Struct({
   delegatedFromEnvironmentId: Schema.optional(EnvironmentId),
   /** The thread there that delegated it, whose tag filter it follows. */
   delegatedFromThreadId: Schema.optional(ThreadId),
+  /** A side chat's parent: it shows as that thread's panel tab, not a sidebar row. */
+  sideChatParentId: Schema.optional(ThreadId),
 });
 export type ThreadItem = typeof ThreadItem.Type;
 
@@ -681,6 +683,9 @@ const projectShellProject = (environmentId: EnvironmentId, project: ShellProject
 const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): ThreadItem => ({
   id: thread.id,
   ...(thread.group ? { group: thread.group } : {}),
+  ...(thread.lineage.sideChat === true && thread.lineage.parentThreadId !== null
+    ? { sideChatParentId: thread.lineage.parentThreadId }
+    : {}),
   environmentId,
   projectId: thread.projectId,
   title: thread.title,

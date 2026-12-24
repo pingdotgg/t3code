@@ -1468,6 +1468,30 @@ export const AppNoDeps = Html.component({
           Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
         );
       },
+      // apps/web resolveThreadOpenRoute: a side chat opens as its parent's panel tab, unless the
+      // parent is in its own window.
+      RequestedOpenSideChat: ($, { thread, parentThreadId }) => {
+        const parent = { environmentId: thread.environmentId, threadId: parentThreadId };
+        if (threadPopoutOf($.model, parent) !== undefined) {
+          return $.evolve({ lastActiveThread: thread }).run(
+            Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
+          );
+        }
+        const key = scopedThreadKey(parent);
+        return $.evolve({
+          lastActiveThread: parent,
+          ...ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: key,
+              ask: ThreadAsk.Panel({ ask: PanelAsk.OpenSideChat({ threadId: thread.threadId }) }),
+            }),
+          ),
+        }).run(
+          RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+          Router.push(AppRoute, threadRoute(parent)).pipe(Command.asNoop),
+        );
+      },
       RequestedShowSubagents: ($, { thread }) => {
         const key = scopedThreadKey(thread);
         return $.evolve({
@@ -2504,9 +2528,14 @@ export const AppNoDeps = Html.component({
                         label: messagesFor(model.locale)(msg("Open thread")),
                         // apps/web: a thread in its own window is raised there.
                         onPress:
-                          threadPopoutOf(model, ref.thread) === undefined
-                            ? AppMessage.SelectedThread({ thread: ref.thread })
-                            : AppMessage.PressedShowThreadPopout({ thread: ref.thread }),
+                          threadPopoutOf(model, ref.thread) !== undefined
+                            ? AppMessage.PressedShowThreadPopout({ thread: ref.thread })
+                            : ref.sideChatOf !== undefined
+                              ? AppMessage.RequestedOpenSideChat({
+                                  thread: ref.thread,
+                                  parentThreadId: ref.sideChatOf,
+                                })
+                              : AppMessage.SelectedThread({ thread: ref.thread }),
                       };
                 },
                 children: (toasts, expanded) => [

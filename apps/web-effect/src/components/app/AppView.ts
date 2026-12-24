@@ -145,6 +145,21 @@ const panelCopyOf = (
   return { title: target.paletteTitle, description: target.description, keywords: target.keywords };
 };
 
+/** The side chat in front of the open thread's right panel, shown in the main window. */
+const shownSideChatOf = (
+  model: AppState & { readonly panels: PanelStores },
+  thread: ScopedThreadRef | null,
+): ScopedThreadRef | null => {
+  if (thread === null || model.threadPopouts.some((item) => sameThreadRef(item.thread, thread)))
+    return null;
+  const key = scopedThreadKey(thread);
+  if (!rightPanelOpenIn(model.panels, key)) return null;
+  const surface = rightPanelFrontSurface(model.panels.rightPanel, key);
+  return surface?.kind === "thread"
+    ? { environmentId: thread.environmentId, threadId: surface.path }
+    : null;
+};
+
 /** The open thread's browser tab in front of its right panel, whose page the palette reads. */
 const panelPreviewOf = (
   model: AppState & { readonly panels: PanelStores },
@@ -1115,6 +1130,7 @@ export function AppView(
           props: {
             environments: shellArgs(model),
             activeThread,
+            shownSideChat: shownSideChatOf(model, activeThread),
             poppedOut: model.threadPopouts.map((item) => item.thread),
             scopedProjects: scopedProjectMembers(model.projectScopeKeys, rows.projects),
             inAppNotifications: model.inAppNotifications,
@@ -1125,7 +1141,12 @@ export function AppView(
           onEmit: (event) =>
             poppedOut(event.thread)
               ? AppMessage.PressedShowThreadPopout({ thread: event.thread })
-              : AppMessage.SelectedThread({ thread: event.thread }),
+              : event.sideChatOf !== undefined
+                ? AppMessage.RequestedOpenSideChat({
+                    thread: event.thread,
+                    parentThreadId: event.sideChatOf,
+                  })
+                : AppMessage.SelectedThread({ thread: event.thread }),
         }),
 
         // Keyed: they hold state across sign-in, which changes the siblings before them.
