@@ -1,47 +1,72 @@
-import { useGT } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+  applyPendingScopedWrites,
+  createScopedSettingsWriter,
+  type EnvironmentSettingsChange,
+  pendingScopedWritesAtom,
+  saveEnvironmentSettingsWith,
+  scopedSettingsSaveFailure,
+  type ScopedSettingsWriter,
+} from "@t3tools/client-runtime/state/scoped-settings-writer";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { getMessages, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { readEnvironmentScope } from "../../state/session";
 
+const saveScopedSettings = createScopedSettingsWriter({
+  registry: appAtomRegistry,
+  updateSettings: serverEnvironment.updateSettings,
+  readSettings: (environmentId) =>
+    appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)?.serverConfig
+      ?.settings ?? null,
+  hasScope: readEnvironmentScope,
+});
+
+const readEnvironment = (environmentId: EnvironmentId): ScopedSettingsEnvironment | null => {
+  const found = appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
+  return found === undefined
+    ? null
+    : {
+        environmentId,
+        label: found.entry.target.label,
+        connection: found.connection,
+        serverConfig: found.serverConfig,
+      };
+};
+
+/** One environment's save, for a row or form that shows its own error. */
+export const saveEnvironmentSettings = async (
+  environmentId: EnvironmentId,
+  change: EnvironmentSettingsChange,
+) =>
+  saveEnvironmentSettingsWith(
+    saveScopedSettings,
+    readEnvironment(environmentId),
+    change,
+    await getMessages(),
+  );
+
+/** Saves to each environment, and says which ones failed. Resolves whether all of them saved. */
 export function useSettingsWriter() {
-  const gt = useGT();
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "environment settings update",
-    reportFailure: true,
-  });
-
+  const m = useMessages();
   return async (
-    targets: readonly ScopedMobileSettingsTarget[],
-    writes: readonly {
-      readonly environmentId: EnvironmentId;
-      readonly patch: ServerSettingsPatch;
-    }[],
+    environments: Parameters<ScopedSettingsWriter>[0],
+    plan: Parameters<ScopedSettingsWriter>[1],
   ) => {
-    const outcomes = await Promise.all(
-      writes.map(async (entry) => {
-        const result = await updateSettings({
-          environmentId: entry.environmentId,
-          input: { patch: entry.patch },
-        });
-        if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
-        const label =
-          targets.find((target) => target.environment.environmentId === entry.environmentId)
-            ?.environment.label ?? entry.environmentId;
-        const error = squashAtomCommandFailure(result);
-        return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
-      }),
-    );
-    const failures = outcomes.filter((outcome) => outcome !== null);
-    if (failures.length > 0) {
-      Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
-    }
+    const failure = scopedSettingsSaveFailure(await saveScopedSettings(environments, plan, m), m);
+    if (failure !== null) Dialog.alert(failure.title, failure.description);
+    return failure === null;
   };
+}
+
+/** The environments with every settings page's unfinished saves already in them. */
+export function useWithPendingSettings<T extends ScopedSettingsEnvironment>(
+  environments: readonly T[],
+): readonly T[] {
+  return applyPendingScopedWrites(environments, useAtomValue(pendingScopedWritesAtom));
 }

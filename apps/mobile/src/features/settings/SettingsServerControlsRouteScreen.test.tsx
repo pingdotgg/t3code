@@ -1,7 +1,8 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -10,18 +11,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
-    branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
     updateSettings: vi.fn(),
     alert: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
     projectSelected: false,
+    inputs: {} as Record<
+      string,
+      { accessibilityLabel: string; value: string; onChangeText: (text: string) => void }
+    >,
   },
 }));
 
 vi.mock("react-native", () => ({
   View: Children,
   Alert: { alert: mocks.alert },
+  Keyboard: { dismiss: () => {} },
   Pressable: ({
     children,
     disabled,
@@ -38,9 +43,8 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success({}),
-  useAtomSet: () => () => {},
+vi.mock("../../state/presentation", () => ({
+  environmentPresentations: { presentationsAtom: Atom.make(new Map()) },
 }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
@@ -54,7 +58,7 @@ vi.mock("./components/SourceControlProvidersSection", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../state/session", () => ({
-  readEnvironmentScope: () => true,
+  readEnvironmentScope: (environmentId: string) => !mocks.readOnly.has(environmentId),
   useEnvironmentsWithScope: () =>
     new Set(
       mocks.targets
@@ -62,17 +66,28 @@ vi.mock("../../state/session", () => ({
         .filter((environmentId) => !mocks.readOnly.has(environmentId)),
     ),
 }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
-vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mocks.updateSettings,
+vi.mock("../../state/server", () => ({
+  serverEnvironment: {
+    updateSettings: {
+      label: "update settings",
+      run: (_registry: unknown, request: unknown) =>
+        Effect.sync(() => mocks.updateSettings(request)),
+    },
+  },
 }));
+vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => () => {} }));
 vi.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
-  withManagedRuntimeModeLimits: (choices: readonly unknown[]) => choices,
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: Children,
+  AppTextInput: (props: (typeof mocks.inputs)[string]) => {
+    mocks.inputs[props.accessibilityLabel] = props;
+    return null;
+  },
+}));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/Notice", () => ({ Notice: () => null }));
 vi.mock("../../components/ui/Button", () => ({
@@ -90,7 +105,19 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+vi.mock("./components/SettingsScreen", () => ({
+  SettingsScreen: (props: {
+    children?: ReactNode;
+    confirm?: { label: string; onPress: () => void };
+  }) => (
+    <>
+      {props.confirm ? (
+        <button onClick={props.confirm.onPress}>{props.confirm.label}</button>
+      ) : null}
+      {props.children}
+    </>
+  ),
+}));
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => ({
     title: "Filter",
@@ -124,12 +151,6 @@ vi.mock("./components/SettingsSwitchRow", () => ({
   ),
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
-vi.mock("./components/BranchNamingSettings", () => ({
-  BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
-    mocks.branchNaming.onChange = props.onChange;
-    return null;
-  },
-}));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
@@ -183,7 +204,7 @@ beforeEach(() => {
   mocks.readOnly = new Set();
   mocks.alert.mockReset();
   mocks.updateSettings.mockReset();
-  mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
+  mocks.updateSettings.mockReturnValue(DEFAULT_SERVER_SETTINGS);
 });
 
 afterEach(() => {
@@ -191,38 +212,44 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
-  it("sends a draft saved during a pending write once that write settles", async () => {
-    const pending = Promise.withResolvers<AsyncResult.Success<void>>();
-    mocks.updateSettings.mockReturnValueOnce(pending.promise);
-    act(() => root.render(<SettingsWorktreesRouteScreen />));
-
-    act(() => mocks.branchNaming.onChange({ branchNamingMode: "custom" }));
-    act(() => mocks.branchNaming.onChange({ branchNameInstructions: "Use issue IDs." }));
-    expect(mocks.updateSettings).toHaveBeenCalledOnce();
-
-    await act(async () => pending.resolve(AsyncResult.success(undefined)));
-
-    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
-    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
-      environmentId: "local",
-      input: {
-        patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
-      },
-    });
-  });
-
-  it("disables auto-settle when a selected environment cannot save settings", () => {
-    const remote = environment("remote", "Remote");
-    // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.
-    remote.serverConfig.environment.capabilities.threadAutoSettlement = false;
-    mocks.targets = [environment("local", "Local"), remote];
+  it("saves a switch only where the connection can change settings", async () => {
+    mocks.targets = [environment("local", "Local"), environment("remote", "Remote")];
     mocks.readOnly = new Set(["remote"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const autoSettle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
-    expect(autoSettle.disabled).toBe(true);
+    await act(async () => autoSettle.click());
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { sidebarAutoSettleOnMerge: true } },
+    });
+  });
+
+  // regression: #18381 branch naming text saves when you leave the screen
+  it("keeps typed text after a failed save, to save again or on leaving the page", async () => {
+    mocks.updateSettings.mockImplementation(() => {
+      throw new Error("Disconnected");
+    });
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    const prefix = () => mocks.inputs["Branch prefix"]!;
+    const saveButton = () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent === "Save");
+    expect(saveButton()).toBeUndefined();
+    act(() => prefix().onChangeText("feat/"));
+    await act(async () => saveButton()!.click());
+
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    expect(prefix().value).toBe("feat/");
+    expect(saveButton()).toBeDefined();
+
+    await act(async () => root.render(null));
+    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      environmentId: "local",
+      input: { patch: { branchNamePrefix: "feat/" } },
+    });
   });
 
   it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {

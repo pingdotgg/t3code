@@ -4,6 +4,7 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
@@ -19,7 +20,6 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
   readonly environmentId: EnvironmentId;

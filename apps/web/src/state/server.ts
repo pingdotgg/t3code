@@ -15,13 +15,13 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
+import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
@@ -170,9 +170,9 @@ export function createShortcutKeybindingsAtom(input: {
     const localEnvironmentId = get(input.localEnvironmentIdAtom);
     const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
     const source =
-      local !== undefined && isConnectedWithConfig(local)
+      local !== undefined && supportsSharedSettingsSync(local)
         ? local
-        : [...environments.values()].find(isConnectedWithConfig);
+        : [...environments.values()].find(supportsSharedSettingsSync);
     return source?.serverConfig?.keybindings ?? null;
   });
   return Atom.make((get): ServerConfig["keybindings"] =>

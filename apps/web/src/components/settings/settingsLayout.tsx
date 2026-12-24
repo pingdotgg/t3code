@@ -38,7 +38,7 @@ import {
   scopedSettingsAreMixed,
   scopedSettingsSource,
   type SettingField,
-} from "./scopedSettings";
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
   isEnvironmentSettingCustomized,

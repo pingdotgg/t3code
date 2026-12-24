@@ -8,8 +8,6 @@ import { SettingsSection } from "./SettingsSection";
 export function SettingsProjectOverridesSection(props: {
   readonly projectLabel: string;
   readonly hasOverrides: boolean;
-  readonly pending: boolean;
-  readonly disabled?: boolean;
   readonly onClear: () => void;
 }) {
   const gt = useGT();
@@ -19,12 +17,11 @@ export function SettingsProjectOverridesSection(props: {
         <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={2}>
           {props.projectLabel}
         </Text>
-        {!props.pending && props.hasOverrides ? (
+        {props.hasOverrides ? (
           <Button
             label={gt`Use defaults`}
             accessibilityHint={gt`Use environment defaults for this project`}
             tone="text"
-            disabled={props.disabled}
             onPress={props.onClear}
           />
         ) : null}

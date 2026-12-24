@@ -13,11 +13,13 @@ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
-  applyPendingScopedWrites,
-  pendingScopedWritesAtom,
   resolveScopedSettingsTargets,
   selectScopedSettingsEnvironments,
-} from "./scopedSettings";
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import {
+  applyPendingScopedWrites,
+  pendingScopedWritesAtom,
+} from "@t3tools/client-runtime/state/scoped-settings-writer";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
 
