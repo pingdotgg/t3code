@@ -94,7 +94,8 @@ AdapterContract.suite("CopilotAdapter", {
     }),
   steerTurn: () =>
     fixture((session, message) => {
-      if (message.mode !== "immediate") return session.readPrompt(message);
+      if (!session.history.some((event) => event.type === "user.message"))
+        return session.readPrompt(message);
       session.emit("user.message", {
         content: message.prompt,
         clientTurnId: message.clientTurnId,

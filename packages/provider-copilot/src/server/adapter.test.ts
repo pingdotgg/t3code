@@ -7,7 +7,9 @@ import { ProviderContinuationRequests } from "@t3tools/provider-core/server/Prov
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   COPILOT_TEST_LAYER,
@@ -234,11 +236,46 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("keeps Stop pending until Copilot actually reads a delayed prompt", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let delayed: CopilotMessageOptions | undefined;
+          const { copilot, thread } = yield* open({
+            onSend: (_, message) => {
+              delayed = message;
+            },
+          });
+          const turn = yield* thread.startTurn("Slow start");
+          const stop = yield* turn
+            .interrupt({ requestRuntimeRestart: true })
+            .pipe(Effect.flip, Effect.forkScoped);
+          yield* TestClock.adjust("13 seconds");
+          assert.equal((yield* Fiber.join(stop))._tag, "ProviderAdapterInterruptTimeoutError");
+          assert.notInclude(copilot.session.calls, "abort");
+          assert.isDefined(delayed);
+          copilot.session.readPrompt(delayed);
+          assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+          assert.include(copilot.session.calls, "abort");
+        }),
+      ),
+    );
+
     it.effect("Stop ends the agents a turn left running and shows no wake for them", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
           const { turn } = yield* thread.turn("Launch an agent");
+          const stop = harness.session.stopSubagent;
+          assert.isDefined(stop);
+          copilot.session.canCancelTask = false;
+          yield* Effect.flip(
+            stop({
+              providerThread: thread.currentProviderThread(),
+              nativeTaskId: "agent-1",
+            }),
+          );
+          assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
+          copilot.session.canCancelTask = true;
           yield* turn.interrupt({ requestRuntimeRestart: true });
           yield* harness.awaitEventOf(
             "subagent.updated",

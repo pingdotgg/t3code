@@ -9,7 +9,12 @@ import * as Schema from "effect/Schema";
 import type { CopilotSettings } from "../settings.ts";
 import { copilotImages } from "./images.ts";
 import { copilotAutoTier, copilotInference, copilotModel } from "./models.ts";
-import { copilotCall, CopilotSdk, type CopilotSessionOptions } from "./sdk.ts";
+import {
+  copilotCall,
+  copilotFailureMessage,
+  CopilotSdk,
+  type CopilotSessionOptions,
+} from "./sdk.ts";
 
 const TIMEOUT = "3 minutes";
 
@@ -99,7 +104,11 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
         Effect.mapError((cause) =>
           isTextGenerationError(cause)
             ? cause
-            : new TextGenerationError({ operation, detail: cause.message, cause }),
+            : new TextGenerationError({
+                operation,
+                detail: copilotFailureMessage(cause),
+                cause,
+              }),
         ),
       ),
   );

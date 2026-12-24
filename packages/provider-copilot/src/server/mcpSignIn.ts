@@ -9,6 +9,8 @@ import * as HttpClient from "effect/http/HttpClient";
 
 import { copilotCall, type CopilotSessionHandle } from "./sdk.ts";
 
+type PendingSignIns = Map<string, { readonly redirectUri: string; readonly state: string }>;
+
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /** Copilot runs the sign-in and takes the browser's answer on a local port of its own machine. */
@@ -17,12 +19,15 @@ export function makeMcpSignIn(
     providerThread: OrchestrationV2ProviderThread,
   ) => Effect.Effect<CopilotSessionHandle, ProviderAdapter.ProviderAdapterProtocolError>,
 ): ProviderAdapter.ProviderAdapterMcpSignIn {
-  const pending = new Map<string, { readonly redirectUri: string; readonly state: string }>();
+  const sessions = new WeakMap<CopilotSessionHandle, PendingSignIns>();
   const fail = (server: string, detail: string) => new ProviderMcpSignInError({ server, detail });
 
   return {
     start: Effect.fn("CopilotMcpSignIn.start")(function* ({ providerThread, server }) {
       const session = yield* sessionFor(providerThread);
+      const pending: PendingSignIns = sessions.get(session) ?? new Map();
+      sessions.set(session, pending);
+      pending.delete(server);
       const refused = () => fail(server, `GitHub Copilot couldn't start the sign-in to ${server}.`);
       const authorizationUrl = yield* copilotCall("mcp.oauth.login", () =>
         session.signInToMcp(server),
@@ -47,8 +52,12 @@ export function makeMcpSignIn(
         Effect.orElseSucceed(() => false),
       );
       // A browser on this machine may already have reached Copilot's own page.
-      if (yield* connected) return;
-      const signIn = pending.get(server);
+      const pending = sessions.get(session);
+      const signIn = pending?.get(server);
+      if (yield* connected) {
+        if (pending?.get(server) === signIn) pending?.delete(server);
+        return;
+      }
       if (signIn === undefined) return yield* fail(server, `Start the sign-in to ${server} again.`);
       const callback = yield* Effect.try({
         try: () => oauthCallbackUrl(callbackUrl, signIn.redirectUri, signIn.state),
@@ -78,7 +87,7 @@ export function makeMcpSignIn(
       if (!signedIn) {
         return yield* fail(server, `${server} didn't accept the sign-in. Start again.`);
       }
-      pending.delete(server);
+      if (pending?.get(server) === signIn) pending?.delete(server);
     }),
   };
 }

@@ -30,6 +30,7 @@ export class FakeCopilotSession {
   todos: ReadonlyArray<CopilotTodo> = [];
   skills: Readonly<Record<string, string>> = {};
   disconnected = false;
+  canCancelTask = true;
   readonly sessionId: string;
   readonly options: CopilotSessionOptions;
   private readonly runtime: FakeCopilotRuntime;
@@ -126,6 +127,7 @@ export class FakeCopilotSession {
       setPermissionMode: async (mode) => {
         await call("setPermissionMode");
         this.permissionModes.push(mode);
+        return mode;
       },
       setAgentMode: (mode) => call(`setAgentMode:${mode}`),
       selectAgent: async (id) => {
@@ -137,7 +139,7 @@ export class FakeCopilotSession {
       tasks: async () => this.tasks,
       cancelTask: async (id) => {
         await call(`cancelTask:${id}`);
-        return true;
+        return this.canCancelTask;
       },
       truncate: async (eventId) => {
         await call(`truncate:${eventId}`);

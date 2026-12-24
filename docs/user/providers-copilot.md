@@ -27,7 +27,7 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 
 ### Your Copilot settings
 
-T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply from the next message.
+T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the next message after background commands and agents finish. Use **Stop** to end that work sooner.
 
 - **Sandbox**: When Copilot needs to run a command outside its sandbox, it asks first, even in **Full access**.
 - **Repository hooks**: Hooks in a project's `.github/hooks` run in **Full access**, or in any mode if you have trusted that folder in the Copilot CLI.

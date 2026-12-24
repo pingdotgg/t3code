@@ -33,7 +33,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
@@ -92,7 +91,7 @@ import { copilotTodoSteps, isHiddenTool } from "./toolItems.ts";
 import { copilotUserSettings, type CopilotUserSettings } from "./userSettings.ts";
 
 const OPEN_TIMEOUT = "30 seconds";
-const INTERRUPT_TIMEOUT = "10 seconds";
+const INTERRUPT_TIMEOUT_MS = 10_000;
 const TEXT_FLUSH_INTERVAL = "50 millis";
 // The SDK reports a dead runtime only to requests, so running work needs one to notice.
 const LIVENESS_INTERVAL = "4 seconds";
@@ -167,6 +166,7 @@ type RuntimeInput =
       readonly type: "todos";
       readonly state: ThreadState;
       readonly turn: ActiveTurn;
+      readonly revision: number;
       readonly todos: ReadonlyArray<CopilotTodo>;
     }
   | {
@@ -188,7 +188,7 @@ interface ActiveTurn {
   readonly startedAt: DateTime.Utc;
   readonly completed: Deferred.Deferred<void>;
   /** Done once Copilot reads the prompt; earlier output belongs to work it had already begun. */
-  readonly prompted: Deferred.Deferred<void>;
+  prompted: boolean;
   readonly compacting: boolean;
   readonly unreadSteers: Set<ProviderAdapter.ProviderAdapterTurnMessage["messageId"]>;
   readonly models: Set<string>;
@@ -202,6 +202,7 @@ interface ActiveTurn {
         readonly reasoningTokens: number;
       }
     | undefined;
+  todoRevision: number;
   todoPlanId: Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>["planId"] | null;
   compaction: { readonly id: string; readonly startedAt: DateTime.Utc } | undefined;
   hasSubagents: boolean;
@@ -658,6 +659,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
       });
 
+      const stopTask = Effect.fn("CopilotAdapter.stopTask")(function* (
+        state: ThreadState,
+        taskId: string,
+      ) {
+        const { session } = state;
+        const detail = "GitHub Copilot did not confirm stopping the task.";
+        if (session === null) return yield* protocolError(detail);
+        const cancelled = yield* copilotCall("tasks.cancel", () => session.cancelTask(taskId)).pipe(
+          Effect.timeout(INTERRUPT_TIMEOUT_MS),
+          Effect.mapError((cause) => protocolError(detail, { cause })),
+        );
+        if (!cancelled) return yield* protocolError(detail);
+      });
+
       const cancelTasks = (state: ThreadState, ids: ReadonlyArray<string>) => {
         const { session } = state;
         return session === null
@@ -899,10 +914,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       const readTodos = (state: ThreadState, turn: ActiveTurn) => {
         const { session } = state;
+        const revision = ++turn.todoRevision;
         return session === null
           ? Effect.void
           : copilotCall("plan.readSqlTodos", () => session.todos()).pipe(
-              Effect.flatMap((todos) => Queue.offer(inputs, { type: "todos", state, turn, todos })),
+              Effect.flatMap((todos) =>
+                Queue.offer(inputs, { type: "todos", state, turn, revision, todos }),
+              ),
               Effect.ignore({ log: true }),
               Effect.forkIn(scope),
               Effect.asVoid,
@@ -1028,6 +1046,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* handleOutput(agent.lane, event);
       });
 
+      const interruptAnswer = (session: CopilotSessionHandle, turn: ActiveTurn) =>
+        copilotCall("abort", () =>
+          turn.preserveBackgroundAgents ? session.interruptAnswer() : session.abort(),
+        ).pipe(Effect.ignore({ log: true }), Effect.forkIn(scope), Effect.asVoid);
+
       const handleTurnEvent = Effect.fnUntraced(function* (
         state: ThreadState,
         turn: ActiveTurn,
@@ -1067,7 +1090,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           case "user.message": {
             const { clientTurnId } = event.data;
             if (clientTurnId === turn.nativeTurnId) {
-              yield* Deferred.succeed(turn.prompted, undefined);
+              if (!turn.prompted && turn.interrupted && state.session !== null) {
+                yield* interruptAnswer(state.session, turn);
+              }
+              turn.prompted = true;
               return;
             }
             const steer = [...turn.unreadSteers].find((messageId) => messageId === clientTurnId);
@@ -1085,7 +1111,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           }
           case "assistant.idle":
             // Work begun before the prompt ends with its own idle.
-            if (!(yield* Deferred.isDone(turn.prompted)) || turn.compacting) return;
+            if (!turn.prompted || turn.compacting) return;
             // Copilot runs a steer that came too late as the next prompt, which still answers it.
             if (turn.unreadSteers.size > 0 && !turn.interrupted) {
               return yield* settleTurnAfter(
@@ -1363,8 +1389,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           }
           case "todos": {
             const { state, turn } = next;
+            if (state.turn !== turn || turn.todoRevision !== next.revision) return;
             const steps = copilotTodoSteps(next.todos);
-            if (state.turn !== turn || (steps.length === 0 && turn.todoPlanId === null)) return;
+            if (steps.length === 0 && turn.todoPlanId === null) return;
             turn.todoPlanId ??= yield* idAllocator.allocate.plan({
               threadId: turn.input.threadId,
               runId: turn.input.runId,
@@ -1545,7 +1572,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 if (
                   own === undefined &&
                   request.mode !== "url" &&
-                  state.policy.runtimeMode === "full-access"
+                  state.applied.permissionMode === "full-access"
                 ) {
                   return { action: "accept", content: {} };
                 }
@@ -1778,16 +1805,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         if (state.applied.permissionMode !== policy.runtimeMode) {
           state.applied.permissionMode = "";
-          yield* copilotCall("permissions.setMode", () =>
-            session.setPermissionMode(
-              copilotPermissionMode(policy.runtimeMode),
-              state.rules,
-              policy.runtimeMode === "auto-accept-edits"
-                ? (policy.workspace?.extraRoots ?? [])
-                : undefined,
-            ),
+          const requested = copilotPermissionMode(policy.runtimeMode);
+          const effective = yield* copilotCall("permissions.setMode", () =>
+            session.setPermissionMode(requested, state.rules, {
+              autoAcceptEdits: policy.runtimeMode === "auto-accept-edits",
+              extraRoots: policy.workspace?.extraRoots ?? [],
+              attachmentsDir: host.paths.attachmentsDir,
+            }),
           );
-          state.applied.permissionMode = policy.runtimeMode;
+          state.applied.permissionMode =
+            effective === requested ? policy.runtimeMode : "approval-required";
         }
         const agentMode = copilotAgentMode(policy.interactionMode);
         if (state.applied.agentMode !== agentMode) {
@@ -1972,12 +1999,13 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           },
           startedAt: yield* DateTime.now,
           completed: yield* Deferred.make<void>(),
-          prompted: yield* Deferred.make<void>(),
+          prompted: false,
           compacting,
           unreadSteers: new Set(),
           models: new Set(),
           taskCalls: new Map(),
           usage: undefined,
+          todoRevision: 0,
           todoPlanId: null,
           compaction: undefined,
           hasSubagents: false,
@@ -2001,7 +2029,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ),
           );
         } else {
-          yield* Deferred.succeed(turn.prompted, undefined);
+          turn.prompted = true;
         }
         yield* publishTurn(state, turn, "running");
         state.providerThread = {
@@ -2273,7 +2301,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 turn.interrupted = true;
                 turn.preserveBackgroundAgents = !stopsAll;
                 yield* cancelRequests(turn.lane);
-                return { state, turn, session };
+                // Copilot ignores an early abort. Its user.message event delivers a pending Stop.
+                if (turn.prompted) yield* interruptAnswer(session, turn);
+                return turn;
               }),
             );
             if (active === undefined) {
@@ -2282,46 +2312,39 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 `GitHub Copilot turn ${interrupt.providerTurnId} is not active`,
               );
             }
-            const { state, turn, session } = active;
-            // An abort before Copilot reads the prompt stops nothing.
-            yield* Deferred.await(turn.prompted).pipe(Effect.timeoutOption("2 seconds"));
-            yield* copilotCall("abort", () =>
-              stopsAll ? session.abort() : session.interruptAnswer(),
-            ).pipe(Effect.ignore({ log: true }), Effect.forkIn(scope));
-            if (!turn.compacting) {
-              const stopped = yield* Deferred.await(turn.completed).pipe(
-                Effect.timeoutOption(INTERRUPT_TIMEOUT),
-              );
-              if (Option.isSome(stopped)) return;
-              yield* Effect.logWarning("copilot.interrupt-timeout", {
-                providerTurnId: turn.providerTurnId,
-              });
-            }
-            yield* permit.withPermit(
-              Effect.suspend(() => {
-                if (state.turn !== turn) return Effect.void;
-                state.discarding = true;
-                return finalizeTurn(state, turn, "interrupted");
+            yield* Deferred.await(active.completed).pipe(
+              Effect.timeoutOrElse({
+                duration: INTERRUPT_TIMEOUT_MS,
+                orElse: () =>
+                  Effect.fail(
+                    new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                      driver: COPILOT_PROVIDER,
+                      providerThreadId: interrupt.providerThread.id,
+                      providerTurnId: interrupt.providerTurnId,
+                      timeoutMs: INTERRUPT_TIMEOUT_MS,
+                    }),
+                  ),
               }),
             );
           },
           (effect, interrupt) =>
             effect.pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterInterruptError({
-                    driver: COPILOT_PROVIDER,
-                    providerThreadId: interrupt.providerThread.id,
-                    providerTurnId: interrupt.providerTurnId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterInterruptTimeoutError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterInterruptError({
+                      driver: COPILOT_PROVIDER,
+                      providerThreadId: interrupt.providerThread.id,
+                      providerTurnId: interrupt.providerTurnId,
+                      cause,
+                    }),
               ),
             ),
         ),
         stopTask: ({ providerThread, taskId }) =>
           Effect.suspend(() => {
             const state = stateFor(providerThread);
-            return state?.shells.has(taskId) === true ? cancelTasks(state, [taskId]) : Effect.void;
+            return state?.shells.has(taskId) === true ? stopTask(state, taskId) : Effect.void;
           }),
         awaitBackgroundTasks: ({ providerThread, taskIds, awaited, needsUserAction }) =>
           permit.withPermit(
@@ -2338,15 +2361,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               return { matched };
             }),
           ),
-        stopSubagent: ({ providerThread, nativeTaskId }) =>
-          permit.withPermit(
-            Effect.suspend(() => {
-              const state = stateFor(providerThread);
-              return state === undefined || !state.agents.has(nativeTaskId)
-                ? Effect.void
-                : cancelTasks(state, [nativeTaskId]);
-            }),
-          ),
+        stopSubagent: ({ providerThread, nativeTaskId, requestedAt }) =>
+          Effect.suspend(() => {
+            const state = stateFor(providerThread);
+            const agent = state?.agents.get(nativeTaskId);
+            if (state === undefined || agent === undefined) return Effect.void;
+            if (
+              requestedAt !== undefined &&
+              agent.task.startedAt !== null &&
+              DateTime.isGreaterThan(agent.task.startedAt, requestedAt)
+            )
+              return Effect.void;
+            return stopTask(state, nativeTaskId);
+          }),
         unloadThread: ({ providerThread }) =>
           permit.withPermit(
             Effect.gen(function* () {

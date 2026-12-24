@@ -123,8 +123,12 @@ export interface CopilotSessionHandle {
   readonly setPermissionMode: (
     mode: CopilotPermissionMode,
     rules: CopilotSessionRules | undefined,
-    editRoots: ReadonlyArray<string> | undefined,
-  ) => Promise<void>;
+    workspace: {
+      readonly autoAcceptEdits: boolean;
+      readonly extraRoots: ReadonlyArray<string>;
+      readonly attachmentsDir: string;
+    },
+  ) => Promise<CopilotPermissionMode>;
   readonly setAgentMode: (mode: "interactive" | "plan") => Promise<void>;
   /** Loads a repository's own hooks when the user has trusted its folder in Copilot. */
   readonly loadHooksIfTrusted: (cwd: string) => Promise<void>;
@@ -195,18 +199,22 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    switch (this.reason) {
-      case "not_installed":
-        return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
-      case "unsupported_version":
-        return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
-      case "not_signed_in":
-        return "GitHub Copilot is not signed in. Run `copilot login` in a terminal, then try again.";
-      case "session_missing":
-        return "GitHub Copilot no longer has this conversation.";
-      case "request_failed":
-        return `GitHub Copilot request failed (${this.operation}).`;
-    }
+    return copilotFailureMessage(this);
+  }
+}
+
+export function copilotFailureMessage({ reason, operation }: CopilotSdkError): string {
+  switch (reason) {
+    case "not_installed":
+      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
+    case "unsupported_version":
+      return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
+    case "not_signed_in":
+      return "GitHub Copilot is not signed in. Run `copilot login` in a terminal, then try again.";
+    case "session_missing":
+      return "GitHub Copilot no longer has this conversation.";
+    case "request_failed":
+      return `GitHub Copilot request failed (${operation}).`;
   }
 }
 export const isCopilotSdkError = Schema.is(CopilotSdkError);
@@ -342,7 +350,7 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
         .authorizationUrl,
     events: () => session.getEvents(),
     disconnect: () => session.disconnect(),
-    setPermissionMode: async (mode, rules, editRoots) => {
+    setPermissionMode: async (mode, rules, { autoAcceptEdits, extraRoots, attachmentsDir }) => {
       const result = await session.rpc.permissions.setMode({ mode });
       if (result.mode !== mode && result.mode !== "manual") {
         throw new Error("GitHub Copilot could not apply the requested permission mode.");
@@ -351,21 +359,19 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
         ...(result.mode === "allow-all"
           ? {}
           : {
-              approveAllReadPermissionRequests: true,
-              approveReadOnlyShellPermissionRequests: true,
-            }),
-        // Copilot normally trusts all of the temp directory. Only workspace roots may inherit write.
-        ...(editRoots === undefined
-          ? {}
-          : {
+              // The CLI checks paths separately from read prompts. Its default roots include all of temp.
               paths: {
                 unrestricted: false,
                 includeTempDirectory: false,
-                additionalDirectories: [...editRoots],
+                additionalDirectories: autoAcceptEdits
+                  ? [...extraRoots]
+                  : [...extraRoots, attachmentsDir],
               },
+              approveAllReadPermissionRequests: true,
+              approveReadOnlyShellPermissionRequests: true,
             }),
         rules: {
-          approved: editRoots === undefined ? [] : [{ kind: "write", argument: null }],
+          approved: autoAcceptEdits ? [{ kind: "write", argument: null }] : [],
           denied: (rules?.deniedUrls ?? []).map((argument) => ({ kind: "url", argument })),
         },
         ...(rules?.allowedUrls.length ? { urls: { initialAllowed: [...rules.allowedUrls] } } : {}),
@@ -376,6 +382,7 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
             }),
       });
       if (!success) throw new Error("GitHub Copilot could not apply the session permission rules.");
+      return result.mode;
     },
     setAgentMode: async (mode) => {
       await session.rpc.mode.set({ mode });
