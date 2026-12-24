@@ -7274,7 +7274,7 @@
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
   "2cc08647bf57a097": [["count", "plural", { "one": [["count"], " ambiente"], "other": [["count"], " ambientes"] }]],
   "934dbff92115ad4d": "Eles estão nas configurações dos próprios agentes, que o T3 Code nunca altera.",
-  "9d4d6599f0fad84d": "Ao desativá-lo em um ambiente, o Claude e o Codex deixam de carregá-lo nele. Os outros agentes continuam carregando.",
+  "169e4fc028407576": "Ao desativá-lo em um ambiente, o Claude, o Codex e o GitHub Copilot deixam de carregá-lo nele. Os outros agentes continuam carregando.",
   "be76cdbc306079a9": ["O Gateway MCP está desativado em: ", ["environments"], ". Os logins não são usados neles."],
   "02696cd6db3aca1f": "Todos os ambientes conectados",
   "a5e29a3587e3625c": [["project"], " · Arquivado"],

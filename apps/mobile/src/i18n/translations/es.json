@@ -7308,7 +7308,7 @@
   "cad1b4daa85f3b10": "Filtrar los entornos y proyectos de los ajustes",
   "2cc08647bf57a097": [["count", "plural", { "one": [["count"], " entorno"], "other": [["count"], " entornos"] }]],
   "934dbff92115ad4d": "Están en las configuraciones propias de los agentes, que T3 Code nunca cambia.",
-  "9d4d6599f0fad84d": "Al desactivarlo en un entorno, Claude y Codex dejan de cargarlo allí. Los demás agentes siguen haciéndolo.",
+  "169e4fc028407576": "Al desactivarlo en un entorno, Claude, Codex y GitHub Copilot dejan de cargarlo allí. Los demás agentes siguen haciéndolo.",
   "be76cdbc306079a9": ["La pasarela MCP está desactivada en: ", ["environments"], ". Los inicios de sesión no se usan allí."],
   "02696cd6db3aca1f": "Todos los entornos conectados",
   "a5e29a3587e3625c": [["project"], " · Archivado"],
