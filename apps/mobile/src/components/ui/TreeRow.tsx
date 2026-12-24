@@ -4,7 +4,12 @@ import { Pressable, View } from "react-native";
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { RowPressable } from "./RowPressable";
-import { TreeRowBody, TreeRowControls, TreeRowDisclosure } from "./TreeRow.shared";
+import {
+  TreeRowBody,
+  TreeRowControls,
+  TreeRowDeleteMenu,
+  TreeRowDisclosure,
+} from "./TreeRow.shared";
 import type { TreeRowProps, TreeRowStop } from "./TreeRow.types";
 
 export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
@@ -14,7 +19,7 @@ export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
  * action. Its 44pt box is a real layout box, so a touch anywhere in it never reaches the row.
  */
 export function TreeRow(props: TreeRowProps) {
-  const { onPress, stop } = props;
+  const { onPress, stop, onDelete } = props;
   const body = (
     <TreeRowBody
       {...props}
@@ -36,13 +41,16 @@ export function TreeRow(props: TreeRowProps) {
     accessibilityActions: [
       ...(onPress ? [{ name: "activate" }] : []),
       ...(stop && !stop.disabled ? [{ name: "stop", label: stop.accessibilityLabel }] : []),
+      ...(onDelete ? [{ name: "delete", label: onDelete.label }] : []),
     ],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
       if (event.nativeEvent.actionName === "activate") onPress?.();
       if (event.nativeEvent.actionName === "stop" && stop && !stop.disabled) stop.onPress();
+      if (event.nativeEvent.actionName === "delete") onDelete?.onPress();
     },
   };
-  return onPress ? (
+  if (!onPress) return <View {...accessibility}>{body}</View>;
+  const row = (
     <RowPressable
       {...accessibility}
       accessibilityRole={props.accessibilityRole ?? "link"}
@@ -51,8 +59,13 @@ export function TreeRow(props: TreeRowProps) {
     >
       {body}
     </RowPressable>
+  );
+  return onDelete ? (
+    <TreeRowDeleteMenu title={props.title} onDelete={onDelete}>
+      {row}
+    </TreeRowDeleteMenu>
   ) : (
-    <View {...accessibility}>{body}</View>
+    row
   );
 }
 
