@@ -53,6 +53,7 @@ import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { WorkspaceEmptyDetail } from "./WorkspaceEmptyDetail";
 import { NativeColumnContent as ColumnContent } from "../../native/NativeColumnContent.ios";
 import {
+  envelopeNavigation,
   modalEnvelopeOptions,
   V5CardStackView,
   V5StackView,
@@ -612,6 +613,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     <NativeStackView
       presentationEnvelope
       {...props}
+      navigation={envelopeNavigation(props.navigation, overlays)}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
       descriptors={{
         ...Object.fromEntries(

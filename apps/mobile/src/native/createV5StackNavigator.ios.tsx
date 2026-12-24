@@ -36,6 +36,7 @@ import {
   isPresentedRoute,
   nativeStackPopAction,
   partitionStackPresentations,
+  popWholePresentation,
   reconcileStackScreens,
 } from "./workspace-stack-projection";
 
@@ -52,6 +53,20 @@ export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
       ),
     ),
     headerShown: false,
+  };
+}
+
+/** The navigation a presentation envelope gets, so a sheet swiped away takes all its pages. */
+export function envelopeNavigation(
+  navigation: V5StackViewProps["navigation"],
+  groups: Parameters<typeof popWholePresentation>[1],
+): V5StackViewProps["navigation"] {
+  return {
+    ...navigation,
+    dispatch: (action) =>
+      navigation.dispatch(
+        typeof action === "function" ? action : popWholePresentation(action, groups),
+      ),
   };
 }
 
@@ -327,6 +342,7 @@ export function V5StackView(props: V5StackViewProps) {
     <NativeStackView
       presentationEnvelope
       {...props}
+      navigation={envelopeNavigation(props.navigation, groups)}
       descriptors={descriptors}
       state={{ ...props.state, routes, index: routes.length - 1, preloadedRoutes: [] }}
     />
