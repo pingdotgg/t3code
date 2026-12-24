@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  type SpeechSynthesisTimings,
+} from "@t3tools/contracts/readAloud";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
   appleSystemSpeechRate,
@@ -687,6 +690,70 @@ it("follows the environment's word timings on the audio clock and estimates them
     // Estimated times only highlight; a seek reads again from the word instead of guessing.
     expect(estimated.secondsAt(4)).toBeUndefined();
     estimated.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("estimates the words the environment has yet to time, then follows its timings", async () => {
+  vi.useFakeTimers();
+  try {
+    const text = "Done. I updated the server so that every time you open a thread it restores.";
+    let seconds = 0;
+    const clock = () => ({ seconds, rate: 1, playing: true });
+    const answers: Array<(timings: SpeechSynthesisTimings) => void> = [];
+    const load = () =>
+      new Promise<SpeechSynthesisTimings>((resolve) => {
+        answers.push(resolve);
+      });
+    const timed = createTimedWords({ text, load, clock, pace: 1 });
+    const heard: Array<string | null> = [];
+    timed.subscribe((word) => heard.push(word && text.slice(word.start, word.end)));
+    // The audio plays while its first stretch is still arriving, with no word timed.
+    answers.shift()!({ words: [], done: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toEqual(["Done."]);
+    seconds = 1;
+    timed.refresh();
+    expect(heard.at(-1)).toBe("updated");
+    // A guessed time shows a word but is no place to seek to.
+    expect(timed.secondsAt(0)).toBeUndefined();
+
+    // The stretch's real times replace the guesses, and the words after it keep its pace.
+    let at = 0.4;
+    const words = [...text.matchAll(/\S+/g)].slice(0, 9).map((match) => {
+      const word = {
+        start: match.index,
+        end: match.index + match[0].length,
+        startSeconds: at,
+        endSeconds: at + 0.5,
+      };
+      at += 0.6;
+      return word;
+    });
+    answers.shift()!({ words, done: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard.at(-1)).toBe("I");
+    expect(timed.secondsAt(text.indexOf("updated"))).toBe(1.6);
+    seconds = 5.75;
+    timed.refresh();
+    expect(heard.at(-1)).toBe("you");
+    expect(timed.secondsAt(text.indexOf("you"))).toBeUndefined();
+
+    // Once every word is timed, nothing is guessed.
+    answers.shift()!({ words: [], done: true, durationSeconds: 9 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard.at(-1)).toBe("time");
+    timed.stop();
+
+    // Words that come with the audio are never guessed ahead of.
+    const provided = createTimedWords({ text, load, clock });
+    const shown: Array<SpokenWord | null> = [];
+    provided.subscribe((word) => shown.push(word));
+    answers.shift()!({ words: [], done: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(shown).toEqual([]);
+    provided.stop();
   } finally {
     vi.useRealTimers();
   }

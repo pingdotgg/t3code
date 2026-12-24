@@ -213,8 +213,6 @@ export type SpeechSynthesisPart =
       readonly startSeconds: number;
       /** The request text this audio speaks, which word timing aligns it to. */
       readonly span: { readonly start: number; readonly end: number };
-      /** More of this text's audio follows while this plays, so its words are timed as it comes. */
-      readonly streaming?: boolean;
     };
 
 // gpt-4o-mini-tts accepts 2,000 tokens, which Chinese or Japanese reaches near 2,000 characters,
@@ -673,7 +671,6 @@ export const layer = Layer.effect(
                   rate: format.rate,
                   startSeconds: seconds,
                   span: { start: 0, end: input.text.length },
-                  streaming: true,
                 });
                 seconds += pcm.length / format.rate;
               }

@@ -112,13 +112,14 @@ function wordIndexAt(words: ReadonlyArray<SpeechSynthesisWord>, seconds: number)
   return found;
 }
 
+/** How long a word takes to say next to others: its length, and a pause after punctuation. */
+const wordWeight = (word: string) =>
+  word.length + 1 + (/[.!?。！？]$/u.test(word) ? 4 : /[,;:，、；：]$/u.test(word) ? 2 : 0);
+
 /** Spreads the words of `text` over its audio by length, with longer pauses after punctuation. */
 function estimateWordTimings(text: string, durationSeconds: number): SpeechSynthesisWord[] {
   const matches = [...text.matchAll(/\S+/g)];
-  const weights = matches.map(
-    ([word]) =>
-      word.length + 1 + (/[.!?。！？]$/u.test(word) ? 4 : /[,;:，、；：]$/u.test(word) ? 2 : 0),
-  );
+  const weights = matches.map(([word]) => wordWeight(word));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   let elapsed = 0;
   return matches.map((match, index) => {
@@ -158,10 +159,50 @@ function levelAt(levels: ReadonlyArray<SpeechSynthesisLevel>, seconds: number) {
   return !before || after.seconds - seconds < seconds - before.seconds ? after.level : before.level;
 }
 
+// What a voice says in a second at 1×, in `wordWeight` units, until timed words give its pace.
+const ASSUMED_PACE = 16;
+// Fewer timed words than this say too little about a voice's pace.
+const PACED_WORDS = 8;
+
+/**
+ * Guesses when the words after `timed` are spoken, at the pace of the timed words or `pace` when
+ * there are too few. The environment times a stretch of speech only once all of its audio has
+ * arrived, which can be well after the stretch starts playing.
+ */
+function estimateComingWords(
+  text: string,
+  timed: ReadonlyArray<SpeechSynthesisWord>,
+  pace: number,
+): SpeechSynthesisWord[] {
+  const first = timed[0];
+  const last = timed.at(-1);
+  let rate = pace;
+  if (first && last && timed.length >= PACED_WORDS && last.endSeconds > first.startSeconds) {
+    let weight = 0;
+    for (const word of timed) weight += wordWeight(text.slice(word.start, word.end));
+    rate = weight / (last.endSeconds - first.startSeconds);
+  }
+  const coming: SpeechSynthesisWord[] = [];
+  const pattern = /\S+/g;
+  pattern.lastIndex = last?.end ?? 0;
+  let seconds = last?.endSeconds ?? 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const endSeconds = seconds + wordWeight(match[0]) / rate;
+    coming.push({
+      start: match.index,
+      end: pattern.lastIndex,
+      startSeconds: seconds,
+      endSeconds,
+    });
+    seconds = endSeconds;
+  }
+  return coming;
+}
+
 /**
  * Follows a synthesis' word timings on its audio clock; players call `refresh` when the clock
- * moves. Words missing from the environment are estimated once it reports the audio length.
- * `levels` also follows the loudness it measured, for players that cannot measure their audio.
+ * moves. Untimed words are estimated: at `pace` until the environment times them, and over the
+ * audio length when it never does. `levels` also follows the loudness it measured.
  */
 export function createTimedWords(input: {
   readonly text: string;
@@ -172,12 +213,15 @@ export function createTimedWords(input: {
   ) => Promise<SpeechSynthesisTimings>;
   readonly clock: () => PlaybackClock;
   readonly levels?: boolean;
+  /** How much faster than 1× the audio is spoken; absent when words arrive ahead of the audio. */
+  readonly pace?: number | undefined;
 }) {
   const loading = new AbortController();
   const listeners = new Set<(word: SpokenWord | null) => void>();
+  // The environment's words, and after them the ones estimated until it has timed them.
+  const received: SpeechSynthesisWord[] = [];
   let words: ReadonlyArray<SpeechSynthesisWord> = [];
   const levels: SpeechSynthesisLevel[] = [];
-  let estimated = false;
   let current = -1;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const refresh = () => {
@@ -206,7 +250,6 @@ export function createTimedWords(input: {
       );
   };
   const load = async () => {
-    const received: SpeechSynthesisWord[] = [];
     for (;;) {
       const timings = await input.load(
         received.length,
@@ -215,11 +258,17 @@ export function createTimedWords(input: {
       );
       received.push(...timings.words);
       levels.push(...(timings.levels ?? []));
-      words = received;
-      if (timings.done && words.length === 0 && timings.durationSeconds) {
-        words = estimateWordTimings(input.text, timings.durationSeconds);
-        estimated = true;
-      }
+      if (timings.done)
+        words =
+          received.length === 0 && timings.durationSeconds
+            ? estimateWordTimings(input.text, timings.durationSeconds)
+            : received;
+      else if (input.pace === undefined) words = received;
+      else
+        words = [
+          ...received,
+          ...estimateComingWords(input.text, received, ASSUMED_PACE * input.pace),
+        ];
       refresh();
       if (timings.done) return;
     }
@@ -257,8 +306,7 @@ export function createTimedWords(input: {
     /** When the word holding offset `at` starts, once its timing has arrived. */
     secondsAt: (at: number) => {
       // An estimate can land words early or late, so seeking to one skips or repeats speech.
-      if (estimated) return undefined;
-      const word = words.find((entry) => entry.end > at);
+      const word = received.find((entry) => entry.end > at);
       // Timings group only at spaces, so one can span sentences that no space separates; its start
       // is an earlier sentence's.
       return word && word.start >= spokenWordAt(input.text, at).start
@@ -361,6 +409,12 @@ export function createEnvironmentReadAloud(options: {
               options.run(getSpeechSynthesisTimings(prepared, token, after, levelsAfter), loading),
             clock,
             levels,
+            // A provider's own timings come with the audio. Speech picked up at a word starts
+            // where the environment decides, so nothing says which word its first audio speaks.
+            pace:
+              catalog.wordTimings === "provider" || from !== undefined
+                ? undefined
+                : synthesizedSpeed,
           }),
       };
     },

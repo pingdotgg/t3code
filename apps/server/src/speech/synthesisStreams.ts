@@ -269,17 +269,14 @@ const make = Effect.gen(function* () {
       // Opened on the first PCM, so providers with their own timings never load a model.
       const opened: { session?: SpeechAligner.AlignmentSession | undefined } = {};
       yield* Stream.fromQueue(pcm).pipe(
-        // All the audio that arrived during the last alignment, so the next one is not behind it.
-        Stream.runForEachArray((parts) =>
+        Stream.runForEach((part) =>
           Effect.gen(function* () {
             if (!("session" in opened)) {
               opened.session = yield* aligner.session(request.text, request.language);
               // Without a timing model the word is never timed; play from the lead-in instead.
               if (!opened.session) yield* release(true);
             }
-            if (!opened.session) return;
-            for (const [index, part] of parts.entries())
-              yield* addWords(yield* opened.session.push(part, index < parts.length - 1));
+            if (opened.session) yield* addWords(yield* opened.session.push(part));
           }),
         ),
       );
