@@ -32,7 +32,11 @@ import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
-import { TextGeneratorFormScreen, TextGeneratorScreen } from "./TextGeneratorScreens.tsx";
+import {
+  TextGeneratorFormScreen,
+  TextGeneratorModelsScreen,
+  TextGeneratorScreen,
+} from "./TextGeneratorScreens.tsx";
 import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
@@ -266,6 +270,11 @@ export function SettingsTab() {
         name="TextGenerator"
         component={TextGeneratorScreen}
         options={{ title: m(msg("Text generator")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGeneratorModels"
+        component={TextGeneratorModelsScreen}
+        options={{ title: m(msg("Models")) }}
       />
       <SettingsStack.Screen
         name="TextGeneratorForm"
