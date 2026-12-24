@@ -48,6 +48,7 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-definitions",
   "packages/source-control-azure-devops",
   "packages/source-control-bitbucket",
+  "packages/source-control-bitbucket-data-center",
   "packages/source-control-entire",
   "packages/source-control-forgejo",
   "packages/source-control-gitcafe",

@@ -5,7 +5,7 @@ import {
   matchingPairingScopePreset,
   pairingLinkUnavailableMessage,
   pairingScopePreset,
-  pairingScopeWarning,
+  pairingScopeHint,
   selectedPairingScopes,
   selectPairingShareOption,
   togglePairingScopeSelection,
@@ -134,11 +134,7 @@ export function PairingLinkScreen() {
           <GroupedSection
             key="label"
             problem={form.error ?? undefined}
-            footer={m(
-              msg(
-                "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
-              ),
-            )}
+            footer={m(msg("Works once, for one device."))}
           >
             <FieldRow
               label={m(msg("Label"))}
@@ -173,14 +169,14 @@ export function PairingLinkScreen() {
             problem={selected.length === 0 ? m(msg("Select at least one permission.")) : undefined}
           >
             {AUTH_SCOPE_OPTIONS.filter(({ scope }) => delegatable.includes(scope)).map(
-              ({ scope, title, description }) => {
+              ({ scope, title }) => {
                 const on = selected.includes(scope);
-                const warning = on ? pairingScopeWarning(scope, m) : null;
+                const hint = pairingScopeHint(scope, m);
                 return (
                   <ToggleRow
                     key={scope}
                     title={m(title)}
-                    description={[m(description), warning].filter(Boolean).join("\n")}
+                    {...(hint === undefined ? {} : { description: hint })}
                     value={on}
                     disabled={creating}
                     onChange={(checked) =>
@@ -309,7 +305,7 @@ function SharePairingLink({
             lines={[
               m(
                 msg(
-                  "No address that another device could use is known for this environment, so there is no link to share. Copy the code and enter it on the other device with an address where it reaches this machine.",
+                  "This environment has no address to share. Enter the code on the other device.",
                 ),
               ),
             ]}
@@ -336,36 +332,12 @@ function SharePairingLink({
         </>
       )}
       {canRead && error === null ? null : (
-        <Note>
-          {option === null
-            ? m(
-                msg(
-                  "This connection cannot see when the code is used or revoked, so it may already have stopped working.",
-                ),
-              )
-            : m(
-                msg(
-                  "This connection cannot see when the link is used or revoked, so it may already have stopped working.",
-                ),
-              )}
-        </Note>
+        <Note>{m(msg("It may have been used already. This connection can't tell."))}</Note>
       )}
       <GroupedSection
         separated
         title={formatExpiresInLabel(created.expiresAt, nowMs, m)}
-        footer={
-          option === null
-            ? m(
-                msg(
-                  "Anyone with this code can connect. It works once and is not shown again after you leave this page.",
-                ),
-              )
-            : m(
-                msg(
-                  "Anyone with this link can connect. It works once and is not shown again after you leave this page.",
-                ),
-              )
-        }
+        footer={m(msg("Anyone with it can connect, once. Shown only here."))}
       >
         {option === null ? null : (
           <ActionRow

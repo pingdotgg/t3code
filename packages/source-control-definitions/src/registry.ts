@@ -1,5 +1,6 @@
 import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/definition";
 import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
+import * as BitbucketDataCenter from "@t3tools/source-control-bitbucket-data-center/shared/definition";
 import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
 import * as CursorOrigin from "@t3tools/source-control-cursor-origin/shared/definition";
 import * as Entire from "@t3tools/source-control-entire/shared/definition";
@@ -26,6 +27,7 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     TanStackSource.definition,
     Forgejo.definition,
     Bitbucket.definition,
+    BitbucketDataCenter.definition,
     AzureDevOps.definition,
     Entire.definition,
   ],
@@ -46,6 +48,8 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       GitHub.definition.kind,
       GitLab.definition.kind,
       AzureDevOps.definition.kind,
+      // Bitbucket Cloud also claims self-hosted names, for a server too old to tell them apart.
+      BitbucketDataCenter.definition.kind,
       Bitbucket.definition.kind,
     ],
   },

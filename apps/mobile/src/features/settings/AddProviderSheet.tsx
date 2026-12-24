@@ -394,18 +394,23 @@ export function AddProviderSheet(props: {
       ? undefined
       : () => {
           closing.asked();
-          Dialog.alert(m(question.title), m(question.message), [
-            { text: m(question.stay), style: "cancel" },
-            {
-              text: m(question.leave),
-              style: "destructive",
-              onPress: () => {
-                const missed = closing.close();
-                setDiscarded(true);
-                if (missed !== null && view !== null) reportFailure(missed, view.title);
+          Dialog.alert(
+            m(question.title),
+            m(question.message),
+            [
+              { text: m(question.stay), style: "cancel" },
+              {
+                text: m(question.leave),
+                style: "destructive",
+                onPress: () => {
+                  const missed = closing.close();
+                  setDiscarded(true);
+                  if (missed !== null && view !== null) reportFailure(missed, view.title);
+                },
               },
-            },
-          ]);
+            ],
+            { cancelable: true },
+          );
         };
   const { featured, more, agents } = newProviderOptions(environments);
 
