@@ -757,11 +757,22 @@ export const Composer = memo(function Composer(props: {
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
   const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
+  // Only attachments: the edit draft holds the message's other records, which can be newer there.
+  const queuedRecords = useMemo(
+    () =>
+      queuedEdit?.context &&
+      new Map(
+        queuedEdit.context.records.flatMap((record) =>
+          "attachmentId" in record ? [[record.contextId, record] as const] : [],
+        ),
+      ),
+    [queuedEdit?.context],
+  );
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
       records: readComposerDraft(draftKey).records,
-      queuedRecords: queuedEdit?.context?.records,
+      queuedRecords,
       skillLabels,
       modelLabels,
       theme,
