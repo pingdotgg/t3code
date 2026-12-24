@@ -109,6 +109,16 @@ function mcpElicitationFieldOptions(field: typeof McpElicitationFormField.Type) 
   }));
 }
 
+// A server asking for an explicit allow/deny decision needs a person's answer,
+// even when Codex can run the tool without asking for local permission.
+export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
+  const form = mcpElicitationFormFields(payload);
+  return Object.values(form?.properties ?? {}).some((field) => {
+    const values = mcpElicitationFieldOptions(field).map((option) => option.value);
+    return values.includes("ALLOW_ONCE") && values.includes("DENY_ONCE");
+  });
+}
+
 function isMcpElicitationPersistenceField(
   key: string,
   field: typeof McpElicitationFormField.Type,
@@ -329,26 +339,30 @@ export function toMcpElicitationResponse(
         : undefined;
   const form = mcpElicitationFormFields(payload);
   const content: Record<string, Schema.Json> = {};
+  let persistenceChoices = 0;
 
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     const options = mcpElicitationFieldOptions(field);
-    const chosenOption = options.find((option) =>
+    const matchingOptions = options.filter((option) =>
       persist
         ? mcpElicitationPersistenceDecision(option.value) === decision
         : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
             option.value.trim(),
           ) && mcpElicitationPersistenceDecision(option.value) === null,
     );
-    if (chosenOption) {
-      content[key] = chosenOption.value;
+    if (matchingOptions[0]) {
+      if (persist) persistenceChoices += matchingOptions.length;
+      content[key] = matchingOptions[0].value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
+      if (decision === "acceptAlways") persistenceChoices++;
       content[key] = decision === "acceptAlways";
     } else if (field.default !== undefined && field.default !== null) {
       content[key] = field.default;
     }
   }
 
-  if (form?.required?.some((key) => !Object.hasOwn(content, key))) {
+  // One card decision cannot identify which of several persistence scopes was chosen.
+  if (persistenceChoices > 1 || form?.required?.some((key) => !Object.hasOwn(content, key))) {
     return { action: "cancel" };
   }
 
