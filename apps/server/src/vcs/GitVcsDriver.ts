@@ -242,8 +242,6 @@ export interface GitDeleteLocalBranchInput {
   readonly cwd: string;
   readonly refName: string;
   readonly force?: boolean;
-  /** Without `force`, a branch with no upstream must be merged here instead of into `cwd`'s HEAD. */
-  readonly mergedInto?: { readonly remoteName: string; readonly remoteBranch: string };
 }
 
 export interface GitPushResult {

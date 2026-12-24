@@ -74,6 +74,7 @@ import {
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
+import { deletedBranchRef } from "./workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1145,9 +1146,22 @@ const make = Effect.gen(function* () {
       repository: string,
       branch: string,
       commit: string,
-      mergedInto: NonNullable<GitVcsDriver.GitDeleteLocalBranchInput["mergedInto"]>,
       members: ReadonlyArray<{ readonly id: ThreadId }>,
     ) {
+      const ref = `refs/heads/${branch}`;
+      const run = (args: ReadonlyArray<string>, options?: Partial<GitVcsDriver.ExecuteGitInput>) =>
+        git.execute({
+          operation: "StorageCleanup.deleteShippedBranch",
+          cwd: repository,
+          args,
+          ...options,
+        });
+      // Git refuses this while a worktree has the branch checked out or is rebasing it.
+      const inUse = run(
+        ["fetch", "--dry-run", "--no-tags", "--no-recurse-submodules", ".", `+HEAD:${ref}`],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.map(({ exitCode }) => exitCode !== 0));
+      if (yield* inUse) return;
       // Matched by name alone, so a same-named branch of another repository also keeps this one.
       const { threads } = yield* readThreads();
       if (
@@ -1156,10 +1170,18 @@ const make = Effect.gen(function* () {
         )
       )
         return;
-      const tip = yield* git.resolveCommit({ cwd: repository, revision: `refs/heads/${branch}` });
-      if (tip.commitSha !== commit) return;
-      yield* git.deleteLocalBranch({ cwd: repository, refName: branch, mergedInto });
+      // `git branch -D` would also drop a commit made since the check; this refuses a moved branch.
+      yield* run(["update-ref", "--stdin"], {
+        stdin: `update ${deletedBranchRef(branch)} ${commit}\ndelete ${ref} ${commit}\n`,
+      });
+      // It does not refuse a branch checked out since, so that one is put back.
+      if (yield* inUse) yield* run(["update-ref", ref, commit, ""]);
+      else
+        yield* run(["config", "--remove-section", `branch.${branch}`], {
+          writesSharedConfig: true,
+        });
     },
+    Effect.uninterruptible,
     Effect.ignoreCause({ log: true }),
   );
 
@@ -1768,33 +1790,33 @@ const make = Effect.gen(function* () {
       string,
       Exit.Exit<Effect.Success<ReturnType<typeof fetchCurrentDefault>>, GitCommandError>
     >();
-    // Where a branch T3 created shipped to, or null to keep it, as any failed read does.
-    const branchShippedTo = Effect.fnUntraced(
+    // Whether T3 created the branch and the remote's default has it. A failed read keeps it.
+    const branchShipped = Effect.fnUntraced(
       function* (repository: string, branch: string, commit: string) {
         const config = (key: string) => git.readConfigValue(repository, `branch.${branch}.${key}`);
-        if ((yield* config("t3-created")) !== "true") return null;
+        if ((yield* config("t3-created")) !== "true") return false;
         // Deletion drops this key, and a resumed thread could then pick another pushed copy.
-        if ((yield* config("pushRemote")) !== null) return null;
+        if ((yield* config("pushRemote")) !== null) return false;
         const current =
           currentDefaults.get(repository) ?? (yield* Effect.exit(fetchCurrentDefault(repository)));
         currentDefaults.set(repository, current);
         const target = yield* current;
-        if (target === null || target.remoteBranch === branch) return null;
+        if (target === null || target.remoteBranch === branch) return false;
         // A resumed thread rebuilds its branch from the pushed copy, so that must be current too.
         const pushed = yield* git.resolvePublishedBranchRef(repository, branch);
         for (const ref of [`refs/remotes/${target.remoteName}/${target.remoteBranch}`, pushed]) {
           if (ref === null) continue;
           const contained = yield* git.execute({
-            operation: "StorageCleanup.branchShippedTo",
+            operation: "StorageCleanup.branchShipped",
             cwd: repository,
             args: ["merge-base", "--is-ancestor", commit, ref],
             allowNonZeroExit: true,
           });
-          if (contained.exitCode !== 0) return null;
+          if (contained.exitCode !== 0) return false;
         }
-        return target;
+        return true;
       },
-      Effect.orElseSucceed(() => null),
+      Effect.orElseSucceed(() => false),
     );
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
@@ -2527,10 +2549,10 @@ const make = Effect.gen(function* () {
         // The project can have moved to another clone, whose branches say nothing about this one.
         const repository = yield* worktreeRepository(worktreePath);
         // Before the lease too: this can fetch.
-        const shippedTo =
-          thread.branch === null || detached
-            ? null
-            : yield* branchShippedTo(repository, thread.branch, head.commitSha);
+        const shipped =
+          thread.branch !== null &&
+          !detached &&
+          (yield* branchShipped(repository, thread.branch, head.commitSha));
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
@@ -2572,14 +2594,8 @@ const make = Effect.gen(function* () {
               run: cleanupGit,
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
-            if (thread.branch !== null && shippedTo !== null)
-              yield* deleteShippedBranch(
-                repository,
-                thread.branch,
-                head.commitSha,
-                shippedTo,
-                members,
-              );
+            if (thread.branch !== null && shipped)
+              yield* deleteShippedBranch(repository, thread.branch, head.commitSha, members);
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // The thread keeps its branch and path so ProviderTurnStartService can recreate the
             // checkout on resume.

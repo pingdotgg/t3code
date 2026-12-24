@@ -170,6 +170,9 @@ const resolveRecreateBase = Effect.fn("restoreMissingWorktree.resolveRecreateBas
   return null;
 });
 
+/** Where storage cleanup keeps the last commit of a branch it deleted. */
+export const deletedBranchRef = (branch: string) => `refs/t3/deleted-branches/${branch}`;
+
 /** Checks a removed worktree out again, also when cleanup deleted its branch. */
 export const addCheckout = Effect.fn("restoreMissingWorktree.addCheckout")(function* (
   gitWorkflow: GitWorkflowService.GitWorkflowService["Service"],
@@ -202,10 +205,13 @@ export const addCheckout = Effect.fn("restoreMissingWorktree.addCheckout")(funct
   if (base === null) {
     return yield* new WorktreeRecreateNoBaseError({ worktreePath, branch });
   }
+  const deletedRef = deletedBranchRef(branch);
   yield* gitWorkflow.createWorktree(
     {
       cwd,
-      refName: base.refName,
+      refName: (yield* gitWorkflow.hasCommit({ cwd, refName: deletedRef }))
+        ? deletedRef
+        : base.refName,
       newRefName: branch,
       ...(base.baseRefName === undefined ? {} : { baseRefName: base.baseRefName }),
       path: worktreePath,
