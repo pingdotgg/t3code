@@ -177,10 +177,12 @@ function RetentionRow({
 
 export function StorageCleanupSections({
   environments,
+  pending,
   writable,
   ...section
 }: SectionProps & {
   readonly environments: readonly SettingsTarget[];
+  readonly pending: boolean;
   readonly writable: ReadonlySet<EnvironmentId>;
 }) {
   const gt = useGT();
@@ -249,7 +251,8 @@ export function StorageCleanupSections({
             tone="danger"
             label={running ? gt`Deleting…` : gt`Delete now`}
             loading={running}
-            disabled={runnable.length === 0}
+            // A run started now would use the rules from before the save.
+            disabled={pending || runnable.length === 0}
             onPress={() =>
               void Dialog.confirm({
                 ...storageCleanupConfirmation(

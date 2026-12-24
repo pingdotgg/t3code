@@ -1162,6 +1162,7 @@ export function ServerSettingsScreen() {
             targets={selectedTargets}
             scoped={displayTargets}
             disabled={!canWrite || pending}
+            pending={pending}
             write={write}
           />
         ) : null}
@@ -1182,6 +1183,7 @@ function MaintenanceSections(props: {
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly scoped: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
   readonly disabled: boolean;
+  readonly pending: boolean;
   readonly write: (patch: ServerSettingsPatch) => void;
   readonly toggle: (
     key:
@@ -1257,6 +1259,7 @@ function MaintenanceSections(props: {
           <StorageCleanupSections
             targets={props.scoped}
             environments={props.targets}
+            pending={props.pending}
             disabled={props.disabled}
             write={props.write}
           />
