@@ -251,7 +251,7 @@ const OPTION_WRAPPERS: ReadonlyMap<
       valued: /^--(?:config-file|dbus-daemon)$/u,
     },
   ],
-  ["doas", { complete: /^-(?:n+|n*[Cu].+)$/u, valued: /^-n*[Cu]$/u }],
+  ["doas", { complete: /^-(?:n+|n*u.+)$/u, valued: /^-n*u$/u }],
   ["taskset", { complete: /^(?:-[ac]+|--(?:all-tasks|cpu-list))$/u, valued: /^$/u, operand: true }],
 ]);
 
