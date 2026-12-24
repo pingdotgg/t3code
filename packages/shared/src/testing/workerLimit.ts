@@ -1,7 +1,8 @@
 import * as NodeOS from "node:os";
 
-// Vitest starts a worker per core. On a 32-core host that costs 2.5x the memory of 8 workers and
-// more CPU, and agents often test in several worktrees at once. CI's 8 vCPUs stay on the default.
-// VITEST_MAX_WORKERS still overrides this.
+// Vitest starts a worker per core; on 32 cores that uses ~2.5x the RAM of 8 workers and more CPU,
+// and agents often test in several worktrees at once. Starting at 16 cores never raises watch mode
+// (already 8 workers there), and 8-vCPU CI is unaffected. VITEST_MAX_WORKERS overrides this for
+// direct `vp test` runs, not cached `vp run test` tasks (which do not receive that variable).
 export const testWorkerLimit = (cores = NodeOS.availableParallelism()) =>
-  cores > 9 ? { maxWorkers: 8 } : {};
+  cores >= 16 ? { maxWorkers: 8 } : {};
