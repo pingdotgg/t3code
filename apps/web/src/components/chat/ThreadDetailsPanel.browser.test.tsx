@@ -1,10 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { AuthSourceControlWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import type { AgentToolsList } from "@t3tools/contracts/agentTools";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -26,6 +28,8 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  toolsListAtom: null as unknown,
+  providersAtom: null as unknown,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -124,6 +128,8 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       configValueAtom: (() => state.configAtom) as never,
+      toolsList: (() => state.toolsListAtom) as never,
+      providersValueAtom: (() => state.providersAtom) as never,
     },
   };
 });
@@ -212,8 +218,14 @@ function setup(input: {
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   workingTree?: { insertions: number; deletions: number };
   draftId?: DraftId;
+  toolsList?: AgentToolsList;
+  providers?: ReadonlyArray<unknown>;
 }) {
   state.configLoaded = input.configLoaded ?? true;
+  state.toolsListAtom = Atom.make(
+    AsyncResult.success<AgentToolsList>(input.toolsList ?? { mcpServers: [], skills: [] }),
+  );
+  state.providersAtom = Atom.make(input.providers ?? []);
   if (state.configAtom === null) {
     state.configAtom = Atom.make<unknown>(undefined);
   }
@@ -296,6 +308,8 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  usage,
+  subagents,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -307,6 +321,8 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  usage?: unknown;
+  subagents?: ReadonlyArray<unknown>;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -364,7 +380,8 @@ function Panel({
           onAddProjectScript={scriptResult}
           onUpdateProjectScript={scriptResult}
           onDeleteProjectScript={scriptResult}
-          usage={{} as never}
+          usage={(usage ?? {}) as never}
+          subagents={(subagents ?? []) as never}
           taskList={null}
         />
       </ChatCanvasContext>
@@ -467,4 +484,113 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("lists loaded skills for each used provider and loaded MCP servers", async () => {
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const codex = ProviderInstanceId.make("codex");
+  const remote = ProviderInstanceId.make("remote");
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    providers: [
+      {
+        instanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        availability: "available",
+        models: [],
+      },
+      {
+        instanceId: codex,
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        availability: "available",
+        models: [],
+      },
+    ],
+    toolsList: {
+      skills: [
+        {
+          name: "codex-only",
+          description: "Review changes",
+          providers: [codex],
+          settingsEnabled: true,
+          enabled: true,
+        },
+        {
+          name: "claude-only",
+          providers: [claude],
+          settingsEnabled: true,
+          enabled: true,
+        },
+        {
+          name: "shared",
+          providers: [claude, codex],
+          settingsEnabled: true,
+          enabled: true,
+        },
+        {
+          name: "other-provider",
+          providers: [remote],
+          settingsEnabled: true,
+          enabled: true,
+        },
+        {
+          name: "hidden",
+          providers: [claude],
+          settingsEnabled: false,
+          enabled: false,
+        },
+      ],
+      mcpServers: [
+        {
+          name: "docs",
+          summary: "node docs.mjs",
+          definedBy: "settings",
+          settingsEnabled: true,
+          enabled: true,
+        },
+        {
+          name: "off",
+          summary: "https://off.example/mcp",
+          definedBy: "settings",
+          settingsEnabled: false,
+          enabled: false,
+        },
+      ],
+    },
+  });
+
+  await using _screen = await render(
+    <Panel
+      fixture={fixture}
+      usage={{ providerInstanceId: codex }}
+      subagents={[
+        { providerInstanceId: claude },
+        { providerInstanceId: remote, remoteChild: "env" },
+      ]}
+    />,
+  );
+
+  const section = page.getByRole("region", { name: "Loaded skills and MCP servers" });
+  await expect.element(section).toBeVisible();
+  await expect.element(section.getByRole("button", { name: /Codex/ })).toBeVisible();
+  await expect.element(section.getByRole("button", { name: /Claude/ })).toBeVisible();
+  await expect.element(section.getByRole("button", { name: /MCP servers/ })).toBeVisible();
+  await expect.element(section.getByText("codex-only")).toBeVisible();
+  await expect.element(section.getByText("claude-only")).toBeVisible();
+  await expect.element(section.getByText("shared").first()).toBeVisible();
+  await expect.element(section.getByText("docs")).toBeVisible();
+  await expect.element(section.getByText("other-provider")).not.toBeInTheDocument();
+  await expect.element(section.getByText("hidden")).not.toBeInTheDocument();
+  await expect.element(section.getByText("off")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("img", { name: "Claude" }).first()).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "Codex" }).first()).toBeVisible();
 });

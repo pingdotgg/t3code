@@ -16,6 +16,8 @@ import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
+import { ThreadDetailsLoadedTools } from "./ThreadDetailsLoadedTools";
+import type { ThreadToolSubagent } from "./threadToolProviders";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
@@ -99,6 +101,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  subagents?: ReadonlyArray<ThreadToolSubagent>;
   taskList: TaskListPlan | null;
 }
 
@@ -204,6 +207,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
+          loadedTools: props.isServerThread && props.draftId === undefined && visible.loadedTools,
           environment: visible.environment,
           workspace: visible.workspace,
           openIn: visible.openIn && props.showOpenInPicker,
@@ -231,6 +235,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           showGitControls: props.offersWorkspaceModes,
         } satisfies ComponentProps<typeof BranchToolbar>;
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
+          loadedTools: show.loadedTools ? (
+            <ThreadDetailsLoadedTools
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              providerInstanceId={props.usage.providerInstanceId}
+              subagents={props.subagents}
+            />
+          ) : null,
           environment: show.environment ? (
             <BranchToolbar
               {...runContextProps}
