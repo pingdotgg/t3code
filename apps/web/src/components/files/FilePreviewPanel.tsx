@@ -192,6 +192,7 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
+  onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
@@ -1440,6 +1441,7 @@ function FilePreviewPanelContent({
   openInShortcutEnabled,
   revealLine,
   revealRequestId,
+  onSettleReveal,
   onOpenFile,
   onNavigateFolder,
   folderTrail,
@@ -1856,10 +1858,14 @@ function FilePreviewPanelContent({
                     : null,
                 );
                 // The local flag resets on remount; settle the stored reveal so the choice sticks.
-                if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
-                  useRightPanelStore
-                    .getState()
-                    .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                if (pressed && requestedPath !== null && attachment === undefined) {
+                  if (onSettleReveal) {
+                    onSettleReveal(requestedPath, revealRequestId);
+                  } else if (!dialog) {
+                    useRightPanelStore
+                      .getState()
+                      .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                  }
                 }
               }}
             >
