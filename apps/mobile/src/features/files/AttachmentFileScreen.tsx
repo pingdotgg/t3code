@@ -297,12 +297,14 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
                   params.citeItemId!,
                   text,
                 );
-                if (insertComposerCitation(citeDraft, citation)) handleBack();
+                const inserted = insertComposerCitation(citeDraft, citation);
+                if (inserted) handleBack();
                 else
                   Dialog.alert(
                     gt`Could not add quote`,
                     gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
                   );
+                return inserted;
               }
             : undefined
         }

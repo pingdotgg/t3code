@@ -111,7 +111,7 @@ const withoutFragment = (url: string) => url.split("#", 1)[0];
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
-  readonly onCite?: ((text: string) => void) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
@@ -249,8 +249,7 @@ export function HtmlRenderWebView(props: {
               );
               return;
             }
-            props.onCite?.(selected);
-            setSelected("");
+            if (props.onCite?.(selected)) setSelected("");
           }}
         >
           <Text className="text-foreground">{gt({
@@ -277,7 +276,7 @@ function NewSessionListener(props: {
 }
 
 export function ThreadHtmlRender(props: {
-  readonly onCite?: ((text: string) => void) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly citeItemId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;

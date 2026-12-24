@@ -625,7 +625,7 @@ export function HtmlRenderDocument(props: {
             menu.style.left = `${(position.x - box.left) / zoom}px`;
             menu.style.top = `${(position.y - box.top) / zoom}px`;
           }}
-          style={{ position: "absolute", width: "max-content", maxWidth: "100%" }}
+          className="absolute w-max max-w-full"
           onBlur={(event) => {
             if (
               event.relatedTarget !== frameRef.current &&

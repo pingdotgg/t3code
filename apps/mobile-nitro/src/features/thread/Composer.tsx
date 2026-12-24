@@ -1637,7 +1637,10 @@ export const Composer = memo(function Composer(props: {
   };
 
   const insertCitation = (citation: AssistantCitation) => {
-    if (!editable) return false;
+    if (!editable) {
+      void showAlert(m(msg("Could not add quote")), m(msg("Try again in a moment.")));
+      return false;
+    }
     const current = draftRef.current;
     const range = selection.current ?? { start: current.length, end: current.length };
     const prefix = range.start > 0 && !/\s/.test(current[range.start - 1]!) ? " " : "";

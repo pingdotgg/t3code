@@ -1716,15 +1716,16 @@ function ThreadDetailBody(
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return;
+    if (!canCiteAssistantText || props.composerDraftKey === null) return false;
     if (!insertComposerCitation(props.composerDraftKey, citation)) {
       Dialog.alert(
         gt`Could not add quote`,
         gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
       );
-      return;
+      return false;
     }
     composerEditorRef.current?.focus();
+    return true;
   });
 
   const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {

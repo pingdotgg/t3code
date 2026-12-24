@@ -37,7 +37,7 @@ export function AttachmentDocumentBody(props: {
     Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
-  readonly onCite?: ((text: string) => void) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;

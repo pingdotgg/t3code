@@ -6,7 +6,7 @@ import { HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionMenu({
   ref,
-  style,
+  className = "fixed",
   onBlur,
   citeButtonRef,
   tooLong,
@@ -14,7 +14,7 @@ export function AssistantSelectionMenu({
   onAskInSideChat,
   onRead,
   dismiss,
-}: Pick<ComponentPropsWithRef<"div">, "ref" | "style" | "onBlur"> & {
+}: Pick<ComponentPropsWithRef<"div">, "ref" | "className" | "onBlur"> & {
   citeButtonRef?: Ref<HTMLButtonElement>;
   tooLong: boolean;
   onCite: MouseEventHandler<HTMLButtonElement> | undefined;
@@ -27,11 +27,10 @@ export function AssistantSelectionMenu({
   return (
     <div
       ref={ref}
-      style={style}
       onBlur={onBlur}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className={`${className} z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg`}
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
