@@ -603,7 +603,7 @@ describe("merge request reads", () => {
                     command: "glab",
                     cwd: "/w",
                     exitCode: 1,
-                    detail: "glab: 404 Not Found (HTTP 404)",
+                    detail: "glab: 404 Not Found (HTTP 404) private-marker",
                     failureKind: "not-found",
                   }),
                 }),
@@ -617,7 +617,11 @@ describe("merge request reads", () => {
 
       expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
         _tag: "Failure",
-        failure: { operation: "getChangeRequest", reason: "not-found" },
+        failure: {
+          operation: "getChangeRequest",
+          reason: "not-found",
+          detail: "GitLab project or resource not found.",
+        },
       });
     }),
   );
