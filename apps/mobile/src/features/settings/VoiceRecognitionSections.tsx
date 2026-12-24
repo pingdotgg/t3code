@@ -266,7 +266,10 @@ export function VoiceCleanupSection() {
       {reference ? (
         <SettingsSwitchRow
           label={gt`Separate cleanup model`}
-          value={separate}
+          {...(separate === null
+            ? { subtitle: gt({ context: "values differ across targets" })`Mixed` }
+            : {})}
+          value={separate === true}
           disabled={locked !== undefined}
           onValueChange={(enabled) =>
             void write(({ textGenerationModelSelection: { instanceId, model, options } }) => ({

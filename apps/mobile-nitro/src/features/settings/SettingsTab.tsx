@@ -85,7 +85,11 @@ import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SecretProviderScreen, SecretsScreen } from "./SecretsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlHostScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import {
+  IssueTrackerScreen,
+  SourceControlHostScreen,
+  SourceControlProviderScreen,
+} from "./SourceControlScreens.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";

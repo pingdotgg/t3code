@@ -51,6 +51,7 @@ vi.mock("../../state/preferences", () => ({
   saveMobilePreferences: {},
 }));
 vi.mock("./MaintenanceSections", () => ({
+  AgentFeedbackSection: () => null,
   BackgroundActivitySection: () => null,
   StorageCleanupSections: () => null,
 }));
@@ -240,7 +241,7 @@ describe("SettingsServerControlsRouteScreen", () => {
 
     act(() => mocks.selects.get("Naming")!("custom"));
     act(() => mocks.worktree.texts!.field("branchNameInstructions").setText("Use issue IDs."));
-    act(() => mocks.worktree.texts!.save());
+    await act(async () => mocks.worktree.texts!.save());
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
 
     await act(async () => pending.resolve(AsyncResult.success(undefined)));
