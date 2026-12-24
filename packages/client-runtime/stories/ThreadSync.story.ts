@@ -200,7 +200,7 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       const silentSocket = [
         Story.Host.setProbeBehavior(box, { mode: "silent" }),
         Connection.setEndpoint(box, { socketOpenDelay: "2 seconds" }),
-        Story.Network.wakeup("network-changed"),
+        Story.Network.wakeup("application-active-probe"),
       ];
       let requests = 0;
 

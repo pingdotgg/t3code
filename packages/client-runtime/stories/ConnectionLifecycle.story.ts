@@ -219,6 +219,19 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectTransport(box, { socketCountUnchanged: true }),
         Story.advance("200 millis"),
         Story.Client.expectConnected(box, { generation: 5 }),
+
+        // The same once the replacement is already opening.
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "400 millis" }),
+        Connection.setEndpoint(box, { socketOpenDelay: "100 millis" }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("200 millis"),
+        Connection.pushDiscovery(box, { availableEditors: ["cursor"] }),
+        Story.settle(),
+        Story.advance("150 millis"),
+        Story.settle(),
+        Story.Client.expectConnected(box, { generation: 5 }),
+        Story.advance("100 millis"),
+        Story.Client.expectConnected(box, { generation: 5 }),
       );
     },
   );

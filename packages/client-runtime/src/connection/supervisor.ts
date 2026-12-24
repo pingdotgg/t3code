@@ -1430,6 +1430,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         );
       });
       yield* armReplacement(next);
+      // Only a resume can deliver frames that queued before the socket died. For any other
+      // signal a new frame leaves the decision to the silent socket check.
+      const deliversSinceArmed = Effect.suspend(() =>
+        resuming || upgradeConnected()
+          ? Effect.succeed(false)
+          : lease.session.inboundFrames.pipe(Effect.map((frames) => frames !== framesWhenArmed)),
+      );
       const stopSilentSocketCheck = Effect.suspend(() =>
         silentSocket ? Fiber.interrupt(silentSocket) : Effect.void,
       );
@@ -1468,14 +1475,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           replacementDue = undefined;
           // A better route connected meanwhile and takes over instead.
           if (replacement !== undefined) continue;
-          // Only a resume can deliver frames that queued before the socket died. For any other
-          // signal a new frame leaves the decision to the silent socket check.
-          if (!resuming && (yield* lease.session.inboundFrames) !== framesWhenArmed) continue;
+          if (yield* deliversSinceArmed) continue;
           yield* Ref.set(replacementSynchronizedRoutes, 0);
           replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
+          if (yield* deliversSinceArmed) {
+            yield* cancelLosingReplacement;
+            continue;
+          }
           yield* stopSilentSocketCheck;
           replacementReady = true;
           return true;
