@@ -70,6 +70,7 @@ import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import {
   addComposerDraftRecord,
+  composerDraftContext,
   readComposerDraft,
   removeComposerDraftRecords,
   setComposerDraftText,
@@ -414,6 +415,28 @@ const detachedVoiceAttachments = new Map<
   }
 >();
 
+function storeDetachedVoiceAttachments(
+  key: string,
+  environmentId: EnvironmentId,
+  incoming: Iterable<DraftAttachment>,
+): void {
+  const entries = detachedVoiceAttachments.get(key)?.entries ?? new Map<string, DraftAttachment>();
+  for (const attachment of incoming) {
+    entries.delete(attachment.id);
+    entries.set(attachment.id, attachment);
+  }
+  const evicted: DraftAttachment[] = [];
+  while (entries.size > COMPOSER_CONTEXT_MAX_RECORDS) {
+    const oldestId = entries.keys().next().value;
+    if (oldestId === undefined) break;
+    const oldest = entries.get(oldestId);
+    entries.delete(oldestId);
+    if (oldest) evicted.push(oldest);
+  }
+  detachedVoiceAttachments.set(key, { environmentId, entries });
+  if (evicted.length > 0) discardAttachmentFiles(evicted);
+}
+
 export function discardDetachedVoiceAttachments(key: string, ids?: ReadonlySet<string>): void {
   const bucket = detachedVoiceAttachments.get(key);
   if (!bucket) return;
@@ -516,30 +539,11 @@ export function pruneUnreferencedVoiceAttachments(
   const detached = attachments.filter((attachment) => droppedAttachmentIds.has(attachment.id));
   if (detached.length === 0 && restored.length === 0) return;
 
-  const evicted: DraftAttachment[] = [];
-  if (detached.length > 0) {
-    if (!bucket) {
-      bucket = { environmentId, entries: new Map() };
-      detachedVoiceAttachments.set(key, bucket);
-    }
-    for (const attachment of detached) {
-      bucket.entries.delete(attachment.id);
-      bucket.entries.set(attachment.id, attachment);
-    }
-    while (bucket.entries.size > COMPOSER_CONTEXT_MAX_RECORDS) {
-      const oldestId = bucket.entries.keys().next().value;
-      if (oldestId === undefined) break;
-      const oldest = bucket.entries.get(oldestId);
-      bucket.entries.delete(oldestId);
-      if (oldest) evicted.push(oldest);
-    }
-  }
-
   setDraft(key, environmentId, [
     ...attachments.filter((attachment) => !droppedAttachmentIds.has(attachment.id)),
     ...restored,
   ]);
-  if (evicted.length > 0) discardAttachmentFiles(evicted);
+  if (detached.length > 0) storeDetachedVoiceAttachments(key, environmentId, detached);
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -563,6 +567,11 @@ clearWhenEnvironmentRemoved((environmentId) => {
 /** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(from), []);
+  const sourceBucket = detachedVoiceAttachments.get(from);
+  if (sourceBucket) {
+    detachedVoiceAttachments.delete(from);
+    storeDetachedVoiceAttachments(to, environmentId, sourceBucket.entries.values());
+  }
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
   setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
@@ -774,7 +783,7 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  if (draft.records.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
+  if (composerDraftContext(input.key, draft.text).length >= COMPOSER_CONTEXT_MAX_RECORDS) {
     await t3Platform().removeCacheFiles(attachment.path);
     throw new VoiceTranscriptionError({
       code: "transcription-failed",

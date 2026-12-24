@@ -299,9 +299,11 @@ export function setComposerDraftText(key: string, text: string): void {
  * message can carry. A record already attached is replaced, so a renamed thread sends its new title.
  */
 export function addComposerDraftRecord(key: string, record: ComposerContextRecord): boolean {
-  const { records } = readComposerDraft(key);
+  const { records, text } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
-  if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  if (!attached && composerDraftContext(key, text).length >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    return false;
+  }
   update(key, (draft) => ({
     ...draft,
     records: attached
