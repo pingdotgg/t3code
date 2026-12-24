@@ -87,7 +87,7 @@ export function EnvironmentScreen() {
           title={m(msg("Sharing & access"))}
           subtitle={m(msg("Pairing links and the clients that can connect."))}
           chevron
-          onPress={() => navigation.push("Access", { environmentId })}
+          onPress={() => navigation.push("AccessEnvironment", { environmentId })}
         />
       </GroupedSection>
       {outdated ? (
