@@ -14,6 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import Constants from "expo-constants";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { use } from "react";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
@@ -22,6 +23,7 @@ import { Button } from "../../components/ui/Button";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { isSettingsRoute } from "../settings/settings-navigation";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 
@@ -65,13 +67,17 @@ export function usePairAgain(diagnosis: ConnectionDiagnosis | null): (() => void
   const navigation = useNavigation();
   const inSettings = isSettingsRoute(useRoute().name);
   const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
+  const closeInspectorSheet = use(InspectorSheetContext);
   const target = diagnosis?.pairAgain;
   if (!target) return null;
   return () => {
     setPrefill(target);
-    navigation.navigate(inSettings ? "SettingsEnvironmentNew" : "ConnectionsNew", {
-      linked: target.environmentId,
-    });
+    const open = () =>
+      navigation.navigate(inSettings ? "SettingsEnvironmentNew" : "ConnectionsNew", {
+        linked: target.environmentId,
+      });
+    if (closeInspectorSheet) closeInspectorSheet(open);
+    else open();
   };
 }
 
