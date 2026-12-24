@@ -104,6 +104,7 @@ export function SettingsVoiceModelsRouteScreen({
             catalog.length === 0 ? undefined : (
               <View className="pb-6">
                 <SettingsSection
+                  title={label}
                   footer={
                     !voice.canManage
                       ? gt`This connection can’t change settings on ${{ label }}.`

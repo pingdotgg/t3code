@@ -122,6 +122,7 @@ function RowBody(props: {
           color={props.disabled === true ? theme.tertiary : theme.iconMuted}
         />
       )}
+      {props.leading}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
@@ -410,6 +411,8 @@ export function ConfirmRow(props: {
 export function ActionRow(props: {
   /** Left out where the other rows of the section have none. */
   readonly icon?: string;
+  /** Drawn in the icon column for a mark that is no symbol, such as a logo. */
+  readonly leading?: ReactNode;
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
@@ -448,6 +451,7 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
+      {props.leading}
       {props.icon === undefined ? null : (
         <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
       )}

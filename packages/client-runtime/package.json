@@ -25,6 +25,8 @@
     "./project-entry-path": "./src/projectEntryPath.ts",
     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
     "./relative-time": "./src/relativeTime.ts",
+    "./picked-values": "./src/pickedValues.ts",
+    "./speech-key-form": "./src/speechKeyForm.ts",
     "./weekday-label": "./src/weekdayLabel.ts",
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",

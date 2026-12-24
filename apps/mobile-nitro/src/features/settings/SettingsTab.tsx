@@ -106,7 +106,8 @@ import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import { VoiceModelsScreen } from "./VoiceModelsScreen.tsx";
 import { VoiceDictionaryScreen, VoiceWordScreen } from "./VoiceDictionaryScreens.tsx";
-import { CloudVoiceScreen, VoiceAdvancedScreen, VoiceScreen } from "./VoiceScreens.tsx";
+import { CloudVoiceKeyScreen, CloudVoiceScreen } from "./CloudVoiceScreens.tsx";
+import { VoiceAdvancedScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
@@ -287,6 +288,11 @@ export function SettingsTab() {
         name="CloudVoice"
         component={StandardCloudVoiceScreen}
         options={{ title: m(msg("Cloud providers")) }}
+      />
+      <SettingsStack.Screen
+        name="CloudVoiceKey"
+        component={CloudVoiceKeyScreen}
+        options={{ title: m(msg("API key")) }}
       />
       <SettingsStack.Screen
         name="Providers"

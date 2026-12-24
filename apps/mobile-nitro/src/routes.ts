@@ -2,6 +2,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTaskWebhookDeliveryId } from "@t3tools/contracts/scheduledTask";
 import type { DeviceHostConfig } from "@t3tools/contracts/device";
+import type { CloudSpeechProvider } from "@t3tools/contracts/speech";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
@@ -363,6 +364,12 @@ export type SettingsRoutes = {
   Secrets: undefined;
   /** The form of one secret provider, by the id its references name. Null adds one. */
   SecretProvider: { readonly id: SecretProviderId | null };
+  /** One provider's key; `enable` also starts to use the provider once the key is saved. */
+  CloudVoiceKey: {
+    readonly environmentId: EnvironmentId;
+    readonly provider: CloudSpeechProvider;
+    readonly enable: boolean;
+  };
   Providers: undefined;
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };

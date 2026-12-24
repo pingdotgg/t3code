@@ -19,6 +19,8 @@ import museLight from "./muse-light.svg";
 import museDark from "./muse-dark.svg";
 import opencodeLight from "./opencode-light.svg";
 import opencodeDark from "./opencode-dark.svg";
+import elevenlabsLight from "./elevenlabs-light.svg";
+import elevenlabsDark from "./elevenlabs-dark.svg";
 import openrouterLight from "./openrouter-light.svg";
 import openrouterDark from "./openrouter-dark.svg";
 import piLight from "./pi-light.svg";
@@ -35,6 +37,7 @@ export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoad
   kiro: { light: kiroLight, dark: kiroDark },
   muse: { light: museLight, dark: museDark },
   opencode: { light: opencodeLight, dark: opencodeDark },
+  elevenlabs: { light: elevenlabsLight, dark: elevenlabsDark },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },
   antigravity: { light: antigravity, dark: antigravity },

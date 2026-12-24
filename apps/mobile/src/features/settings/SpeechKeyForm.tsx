@@ -1,24 +1,17 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { isBlankSecretDraft } from "@t3tools/client-runtime/secret-request";
 import {
-  isBlankSecretDraft,
-  type SecretRequestSource,
-  type SecretSettingDraft,
-  secretSettingDraft,
-  secretSettingDraftValue,
-} from "@t3tools/client-runtime/secret-request";
+  EMPTY_SPEECH_KEY_DRAFT,
+  settleSpeechKey,
+  speechKeyChanged,
+  speechKeyDraft,
+  speechKeyRemovalQuestion,
+  type SpeechKeyTarget,
+} from "@t3tools/client-runtime/speech-key-form";
 import { setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
-import {
-  CLOUD_SPEECH_LABELS,
-  CLOUD_SPEECH_PROVIDER_NAMES,
-  CloudSpeechApiKey,
-  type CloudSpeechProvider,
-} from "@t3tools/contracts/speech";
-import * as Schema from "effect/Schema";
-import { useGT } from "gt-react-native";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { CLOUD_SPEECH_LABELS } from "@t3tools/contracts/speech";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard } from "react-native";
 
@@ -33,29 +26,13 @@ import { runSpeech } from "../voice-input/voiceDestination";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { OpenRouterSignInSection, useOpenRouterSignIn } from "./OpenRouterSignIn";
 
-const isApiKey = Schema.is(CloudSpeechApiKey);
 const TYPED = "";
 
-/** The key an environment uses for one speech provider. */
-export interface SpeechKeyTarget {
-  readonly provider: CloudSpeechProvider;
-  readonly environment: string;
-  /** Whether the environment holds a key, which it doesn't send. */
-  readonly stored: boolean;
-  /** What is saved, as far as the environment tells: a secret's reference, or nothing. */
-  readonly saved: SettingsSecretValue;
-  readonly sources: ReadonlyArray<SecretRequestSource>;
+/** What the sheet is opened with. */
+export interface SpeechKeyFormTarget extends SpeechKeyTarget {
   /** Asked before a new key is used, such as where recordings will go. */
   readonly consent: Omit<ConfirmDialogRequest, "onConfirm" | "onCancel"> | null;
 }
-
-/** What the field starts from: a reference it can show, or nothing. */
-const initialDraft = ({ saved, sources }: SpeechKeyTarget): SecretSettingDraft =>
-  secretSettingDraft(
-    isSecretReference(saved) && sources.some(({ id }) => id === saved.provider) ? saved : "",
-  );
-
-const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
 /**
  * The form for a speech key: its rows, and what the sheet around it shows. The text stays until the
@@ -64,16 +41,17 @@ const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 export function useSpeechKeyForm(props: {
   readonly prepared: PreparedConnection | null;
   /** Opens the form with this at once. */
-  readonly initial?: SpeechKeyTarget;
+  readonly initial?: SpeechKeyFormTarget;
   /** Called as a key is about to change; what it returns runs once that is done. */
   readonly begin: (removing: boolean) => () => void;
   readonly onDone: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { prepared, begin, onDone } = props;
-  const [target, setTarget] = useState<SpeechKeyTarget | null>(props.initial ?? null);
+  const [target, setTarget] = useState<SpeechKeyFormTarget | null>(props.initial ?? null);
   const [draft, setDraft] = useState(() =>
-    props.initial ? initialDraft(props.initial) : EMPTY_DRAFT,
+    props.initial ? speechKeyDraft(props.initial) : EMPTY_SPEECH_KEY_DRAFT,
   );
   const [code, setCode] = useState("");
   const [saving, setSaving] = useState(false);
@@ -87,19 +65,18 @@ export function useSpeechKeyForm(props: {
   const close = () => {
     signIn.leave();
     setTarget(null);
-    setDraft(EMPTY_DRAFT);
+    setDraft(EMPTY_SPEECH_KEY_DRAFT);
     setCode("");
     setProblem(undefined);
   };
-  const open = (next: SpeechKeyTarget) => {
-    setDraft(initialDraft(next));
+  const open = (next: SpeechKeyFormTarget) => {
+    setDraft(speechKeyDraft(next));
     setTarget(next);
   };
   if (target === null) return { open, close, active: null };
 
   const { provider, sources, consent } = target;
-  const initial = initialDraft(target);
-  const changed = draft.sourceId !== initial.sourceId || draft.text !== initial.text;
+  const changed = speechKeyChanged(target, draft);
   const source = sources.find(({ id }) => id === draft.sourceId);
   const agree = (action: () => void) => {
     if (consent === null) action();
@@ -121,31 +98,25 @@ export function useSpeechKeyForm(props: {
     }
     setSaving(false);
     // The sheet takes a moment to leave, and the key must not be on it.
-    setDraft(EMPTY_DRAFT);
+    setDraft(EMPTY_SPEECH_KEY_DRAFT);
     finish();
     onDone();
   };
   const save = () => {
     Keyboard.dismiss();
-    const value = secretSettingDraftValue(draft, sources);
-    if (value === undefined || (typeof value === "string" && !isApiKey(value.trim()))) {
-      setProblem(source?.invalidReferenceMessage ?? gt`Enter a valid API key.`);
-      return;
-    }
+    const settled = settleSpeechKey(draft, sources, m);
+    if ("problem" in settled) return setProblem(settled.problem);
     agree(
       () =>
         void write(
-          typeof value === "string" ? value.trim() : value,
+          settled.value,
           gt`Could not save the key. Check the connection and your permissions.`,
         ),
     );
   };
   const remove = () =>
     void Dialog.confirm({
-      title: gt`Remove the ${{ provider: CLOUD_SPEECH_PROVIDER_NAMES[provider] }} key from ${{ environment: target.environment }}?`,
-      message: gt`Everyone using it for dictation or read aloud will lose access.`,
-      confirmText: gt`Remove key`,
-      destructive: true,
+      ...speechKeyRemovalQuestion(target, m),
       onConfirm: () =>
         void write(null, gt`Could not remove the key. Check the connection and your permissions.`),
     });
@@ -268,7 +239,7 @@ export function useSpeechKeyForm(props: {
 /** The key form in a sheet of its own. */
 export function SpeechKeySheet(props: {
   readonly prepared: PreparedConnection | null;
-  readonly target: SpeechKeyTarget;
+  readonly target: SpeechKeyFormTarget;
   /** The key was saved or removed. */
   readonly onChanged: () => void;
   readonly onClose: () => void;

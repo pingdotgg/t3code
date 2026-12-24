@@ -3,45 +3,29 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  configuredSecretSources,
-  secretRequestReference,
-} from "@t3tools/client-runtime/secret-request";
-import {
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { THIS_DEVICE, voiceDestinationMenu } from "@t3tools/client-runtime/voice-destination-menu";
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SecretProviderId } from "@t3tools/contracts/secretReference";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@t3tools/contracts/settingsSecretValue";
 import {
   CLOUD_SPEECH_LABELS,
-  CLOUD_SPEECH_PROVIDER_NAMES,
-  CloudSpeechApiKey,
   CloudSpeechModelId,
   CloudSpeechProvider,
-  DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
-  type CloudSpeechModel,
   type EnvironmentSpeechModel,
   type SpeechBenchmarkTier,
 } from "@t3tools/contracts/speech";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Schema from "effect/Schema";
-import { msg, part, plural, type Msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -59,13 +43,9 @@ import {
   cancelVoiceModelDownload,
   chooseVoiceDestination,
   cloudVoiceConnectionAtom,
-  cloudVoiceKeysAtom,
-  cloudVoiceModelsAtom,
   type CloudVoiceDestination,
   getNativeVoice,
   installVoiceModel,
-  pendingCloudVoiceChoice,
-  setCloudVoiceKey,
   voiceBenchmarksAtom,
   voiceConnectionAtom,
   voiceDestinationEnvironmentsAtom,
@@ -74,12 +54,12 @@ import {
   voiceStatusAtom,
 } from "../../state/voice.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, chooseOption, confirmAlert, promptSecret } from "../../ui/uikit.ts";
+import { alert, chooseOption, confirmAlert } from "../../ui/uikit.ts";
 import {
   isMicrophoneDevice,
   type MicrophoneEntry,
@@ -103,7 +83,6 @@ import {
   ValueRow,
 } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
-import { OpenRouterSignInRows, useOpenRouterSignIn } from "./OpenRouterSignInRows.tsx";
 import { TestMicrophoneRow, TestModelRow } from "./VoiceTests.tsx";
 import {
   deviceSpeechLanguage,
@@ -116,10 +95,6 @@ import {
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
-
-const isApiKey = Schema.is(CloudSpeechApiKey);
-const isModelId = Schema.is(CloudSpeechModelId);
-const MODEL_ROWS = 6;
 
 const MICROPHONE_KINDS: Record<
   MicrophoneKind,
@@ -229,9 +204,9 @@ function TranscribeOnRow(props: {
       menu={
         <MenuOverlay
           accessibilityTitle={`${title}, ${value}`}
-          items={items.map(({ selected, ...item }) => ({
+          items={items.map(({ machine, selected, ...item }) => ({
             ...item,
-            systemImage: item.id === THIS_DEVICE ? "iphone" : symbolOf(item.id),
+            systemImage: machine === null ? "iphone" : ENVIRONMENT_MACHINE_SYMBOLS[machine],
             group: "on",
             on: selected,
           }))}
@@ -907,547 +882,5 @@ export function VoiceAdvancedScreen() {
         </GroupedSection>
       </SettingsPage>
     </View>
-  );
-}
-
-function CloudModelPickerSection(props: {
-  readonly models: ReadonlyArray<CloudSpeechModel>;
-  readonly value: string;
-  readonly current: string | undefined;
-  readonly disabled: boolean;
-  readonly onChange: (model: CloudSpeechModelId) => void;
-}) {
-  const m = useMessages();
-  const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
-  const needle = foldSearchText(query.trim());
-  const selected = props.models.find((model) => model.id === props.value);
-  const matches = props.models.filter((model) =>
-    foldSearchText(`${model.name} ${model.id}`).includes(needle),
-  );
-  const shown = showAll ? matches : matches.slice(0, MODEL_ROWS);
-  const delisted =
-    props.current !== undefined && !props.models.some((model) => model.id === props.current);
-
-  return (
-    <GroupedSection
-      title={m(msg("Model"))}
-      {...(delisted
-        ? {
-            footer: m(
-              msg`${{ provider: "OpenRouter" }} no longer lists ${{ model: props.current }}. Dictation stays off until you choose another model.`,
-            ),
-          }
-        : {})}
-    >
-      <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}>
-        <TextInput
-          defaultValue={query}
-          placeholder={m(msg("Search transcription models"))}
-          onTextChanged={(change) => setQuery(change.text)}
-          layout={{ height: 40 }}
-        />
-      </View>
-      {selected && !shown.some((model) => model.id === selected.id) ? (
-        <ChoiceRow
-          title={selected.name}
-          description={selected.id}
-          selected
-          disabled={props.disabled}
-          onPress={() => {}}
-        />
-      ) : null}
-      {shown.map((model) => (
-        <ChoiceRow
-          key={model.id}
-          title={model.name}
-          description={model.id}
-          selected={model.id === props.value}
-          disabled={props.disabled}
-          onPress={() => props.onChange(model.id)}
-        />
-      ))}
-      {matches.length === 0 ? (
-        <TextBlock lines={[m(msg("No transcription model matches."))]} />
-      ) : matches.length > shown.length ? (
-        <ActionRow
-          icon="chevron.down"
-          title={m(
-            msg`${plural(
-              { count: matches.length },
-              {
-                one: part`Show all ${{ count: matches.length }} models`,
-                other: part`Show all ${{ count: matches.length }} models`,
-              },
-            )}`,
-          )}
-          onPress={() => setShowAll(true)}
-        />
-      ) : null}
-    </GroupedSection>
-  );
-}
-
-export function CloudVoiceScreen() {
-  const m = useMessages();
-  const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const { environmentId } = useRoute().params as SettingsRoutes["CloudVoice"];
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
-  const grant = useAtomValue(voiceGrantAtom);
-  const active =
-    grant?.destination.kind === "cloud" && grant.destination.environmentId === environmentId
-      ? grant.destination
-      : null;
-
-  const connection = useAtomValue(cloudVoiceConnectionAtom(environmentId));
-  const keysAtom = cloudVoiceKeysAtom(environmentId);
-  const keysResult = useAtomValue(keysAtom);
-  const reloadKeys = useAtomRefresh(keysAtom);
-  const canManage = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const canUseReferences = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-
-  const [editing, setEditing] = useState<{
-    readonly provider: CloudSpeechProvider;
-    readonly enable: boolean;
-  } | null>(null);
-  const catalogAtom = cloudVoiceModelsAtom(
-    editing?.provider === "openrouter" ? environmentId : null,
-  );
-  const modelsResult = useAtomValue(catalogAtom);
-  const reloadModels = useAtomRefresh(catalogAtom);
-
-  const [draft, setDraft] = useState("");
-  const [model, setModel] = useState("");
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const envLabel = presentation?.entry.target.label ?? String(environmentId);
-  const serverConfig = presentation?.serverConfig ?? null;
-  const sources =
-    canUseReferences &&
-    hasFeatureFlag(serverConfig, "secretProviders") &&
-    serverConfig?.secretReferences
-      ? configuredSecretSources(serverConfig.settings.secretProviders, m)
-      : [];
-  const source = sources.find((candidate) => candidate.id === sourceId);
-  const credential =
-    sourceId !== null
-      ? source && secretRequestReference(source, draft)
-      : isApiKey(draft.trim())
-        ? draft.trim()
-        : undefined;
-  const activeModel = active?.provider === "openrouter" ? active.model : undefined;
-
-  const commitGrant = async (commit: () => Promise<void>) => {
-    try {
-      await commit();
-    } catch {
-      alert(
-        m(msg("Could not enable cloud dictation")),
-        m(msg("Check device storage and choose the provider again.")),
-      );
-    }
-  };
-
-  const beginEdit = (provider: CloudSpeechProvider, enable: boolean) => {
-    const stored = serverConfig?.settings.cloudSpeechCredentials?.[provider];
-    const ref =
-      isSecretReference(stored) && sources.some((candidate) => candidate.id === stored.provider)
-        ? stored
-        : null;
-    setSourceId(ref?.provider ?? null);
-    setDraft(ref?.reference ?? "");
-    setModel(
-      provider === "openrouter" ? (activeModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL) : "",
-    );
-    setEditing({ provider, enable });
-  };
-
-  const signIn = useOpenRouterSignIn(connection, () => {
-    reloadKeys();
-    if ((editing?.enable || model !== (activeModel ?? "")) && isModelId(model)) {
-      void commitGrant(pendingCloudVoiceChoice(environmentId, "openrouter", model));
-    }
-    navigation.goBack();
-  });
-  // Finishing a sign-in writes the key too, and the later of two writes would win.
-  const busy = saving || signIn.phase === "finishing";
-
-  const changeKey = async (
-    provider: CloudSpeechProvider,
-    value: SettingsSecretValue | null,
-    chosen?: CloudSpeechModelId,
-  ) => {
-    if (!connection || !canManage || busy) return;
-    const commit =
-      value !== null && (editing?.enable || (chosen !== undefined && chosen !== activeModel))
-        ? pendingCloudVoiceChoice(environmentId, provider, chosen)
-        : null;
-    setSaving(true);
-    const result = await runAtomCommand(appAtomRegistry, setCloudVoiceKey, {
-      prepared: connection,
-      provider,
-      value,
-    });
-    setSaving(false);
-    if (result._tag === "Failure") {
-      alert(
-        m(msg("Could not update the API key")),
-        m(msg("Check the environment connection and your settings permissions.")),
-      );
-      return;
-    }
-    if (commit) await commitGrant(commit);
-    reloadKeys();
-    navigation.goBack();
-  };
-
-  if (!AsyncResult.isSuccess(keysResult) || !keysResult.value || !connection) {
-    return (
-      <SettingsPage lazy>
-        <GroupedSection>
-          <ActionRow
-            icon="arrow.clockwise"
-            title={
-              !connection
-                ? m(msg("Environment not connected"))
-                : keysResult._tag === "Failure"
-                  ? m(msg("Could not load keys · Retry"))
-                  : m(msg("Checking API keys…"))
-            }
-            disabled={!connection || keysResult._tag !== "Failure"}
-            onPress={reloadKeys}
-          />
-        </GroupedSection>
-      </SettingsPage>
-    );
-  }
-
-  const saved = keysResult.value;
-  if (editing === null) {
-    return (
-      <SettingsPage lazy>
-        <GroupedSection
-          footer={m(msg`Audio is sent through ${{ environment: envLabel }} using its API key.`)}
-        >
-          {CloudSpeechProvider.literals.map((provider) => {
-            const label = CLOUD_SPEECH_LABELS[provider];
-            const routed = provider === "openrouter";
-            const key = saved[provider];
-            const isActive = active?.provider === provider;
-            const description =
-              key === undefined
-                ? m(msg("Update the environment first"))
-                : isActive && routed
-                  ? (activeModel ?? "")
-                  : isActive && key && canManage
-                    ? m(msg("Tap to change the key"))
-                    : key
-                      ? routed
-                        ? m(msg("Key saved · Choose a model"))
-                        : m(msg("API key saved"))
-                      : canManage
-                        ? m(msg("Needs an API key"))
-                        : m(msg("An administrator must add a key"));
-            return (
-              <ChoiceRow
-                key={provider}
-                title={label}
-                description={description}
-                selected={isActive}
-                disabled={key === undefined || (!key && !canManage) || saving}
-                onPress={() => {
-                  if (routed) {
-                    beginEdit(provider, !isActive);
-                    return;
-                  }
-                  if (!key) {
-                    beginEdit(provider, true);
-                    return;
-                  }
-                  if (isActive) {
-                    if (canManage) beginEdit(provider, false);
-                    return;
-                  }
-                  void confirmAlert({
-                    title: m(msg`Use ${{ provider: label }} for dictation?`),
-                    message: m(
-                      msg`${{ disclosure: cloudSpeechDisclosure(provider, envLabel, m) }} Select This device to stop sharing.`,
-                    ),
-                    confirmTitle: m(msg`Use ${{ provider: label }}`),
-                  }).then((confirmed) => {
-                    if (confirmed) {
-                      void commitGrant(pendingCloudVoiceChoice(environmentId, provider)).then(() =>
-                        navigation.goBack(),
-                      );
-                    }
-                  });
-                }}
-              />
-            );
-          })}
-        </GroupedSection>
-      </SettingsPage>
-    );
-  }
-
-  const { provider } = editing;
-  const label = CLOUD_SPEECH_LABELS[provider];
-  const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
-  const routed = provider === "openrouter";
-  const key = saved[provider];
-  const isActive = active?.provider === provider;
-  const catalog = AsyncResult.isSuccess(modelsResult) ? (modelsResult.value?.models ?? null) : null;
-  const modelChosen = isModelId(model) && (catalog?.some((entry) => entry.id === model) ?? false);
-  const modelChanged = model !== (activeModel ?? "");
-  const original = serverConfig?.settings.cloudSpeechCredentials?.[provider];
-  const keyChanged =
-    credential !== undefined &&
-    !(
-      isSecretReference(credential) &&
-      isSecretReference(original) &&
-      original.provider === credential.provider &&
-      original.reference === credential.reference
-    );
-  const routedReady =
-    modelChosen &&
-    (draft.trim() ? credential !== undefined : Boolean(key)) &&
-    (!isActive || modelChanged || keyChanged);
-
-  /** A provider that isn't in use yet starts receiving recordings, so this asks first. */
-  const agree = (action: () => void) => {
-    if (isActive) {
-      action();
-      return;
-    }
-    void confirmAlert({
-      title: m(msg`Use ${{ provider: label }} for dictation?`),
-      message: m(
-        msg`${{ disclosure: cloudSpeechDisclosure(provider, envLabel, m) }} Select This device to stop sharing.`,
-      ),
-      confirmTitle: m(msg`Use ${{ provider: label }}`),
-    }).then((confirmed) => {
-      if (confirmed) action();
-    });
-  };
-
-  const submit = () => {
-    if (routed) {
-      if (!routedReady || !isModelId(model)) return;
-      const grantChanges = !isActive || modelChanged;
-      if (credential !== undefined && keyChanged) {
-        void changeKey(provider, credential, model);
-        return;
-      }
-      if (grantChanges) {
-        void commitGrant(() => chooseVoiceDestination(environmentId, provider, model)).then(() =>
-          navigation.goBack(),
-        );
-      } else {
-        navigation.goBack();
-      }
-      return;
-    }
-    if (credential) void changeKey(provider, credential);
-  };
-
-  const keyFooter =
-    draft && !credential
-      ? (source?.invalidReferenceMessage ?? m(msg("Enter a valid API key.")))
-      : routed
-        ? key && !credential
-          ? m(
-              msg(
-                "Uses the API key saved on this environment. The model choice applies only to this device.",
-              ),
-            )
-          : m(msg`Anyone with dictation access to ${{ environment: envLabel }} can bill this key.`)
-        : editing.enable
-          ? m(msg`Anyone with dictation access to ${{ environment: envLabel }} can bill this key.`)
-          : m(
-              msg`Updates the ${{ company }} key on ${{ environment: envLabel }}. Your dictation destination stays the same.`,
-            );
-
-  return (
-    <SettingsPage lazy>
-      {routed ? (
-        catalog ? (
-          <CloudModelPickerSection
-            models={catalog}
-            value={model}
-            current={activeModel}
-            disabled={busy}
-            onChange={setModel}
-          />
-        ) : (
-          <GroupedSection title={m(msg("Model"))}>
-            <ActionRow
-              icon="arrow.clockwise"
-              title={
-                AsyncResult.isFailure(modelsResult)
-                  ? m(msg("Could not load models · Retry"))
-                  : m(msg("Loading transcription models…"))
-              }
-              disabled={!AsyncResult.isFailure(modelsResult)}
-              onPress={reloadModels}
-            />
-          </GroupedSection>
-        )
-      ) : null}
-
-      {canManage ? (
-        <GroupedSection title={m(msg("API key"))} footer={keyFooter}>
-          {routed ? (
-            <OpenRouterSignInRows
-              signIn={signIn}
-              disabled={saving}
-              onStart={() => agree(() => void signIn.start())}
-            />
-          ) : null}
-          {sources.length > 0 ? (
-            <View
-              layout={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
-                paddingLeft: 16,
-                paddingRight: 16,
-                paddingTop: 10,
-                paddingBottom: 4,
-              }}
-            >
-              <Pressable
-                onPress={() => {
-                  setDraft("");
-                  setSourceId(null);
-                }}
-                layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
-                style={{
-                  background: sourceId === null ? theme.primary : theme.screen,
-                  cornerRadius: 12,
-                }}
-              >
-                <Text
-                  fontSize={13}
-                  color={sourceId === null ? theme.primaryForeground : theme.muted}
-                >
-                  {m(msg({ context: "enter the secret value directly" })`Value`)}
-                </Text>
-              </Pressable>
-              {sources.map((candidate) => (
-                <Pressable
-                  key={candidate.id}
-                  onPress={() => {
-                    setDraft("");
-                    setSourceId(candidate.id);
-                  }}
-                  layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
-                  style={{
-                    background: sourceId === candidate.id ? theme.primary : theme.screen,
-                    cornerRadius: 12,
-                  }}
-                >
-                  <Text
-                    fontSize={13}
-                    color={sourceId === candidate.id ? theme.primaryForeground : theme.muted}
-                  >
-                    {candidate.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
-          {sourceId === null ? (
-            <ActionRow
-              icon="key"
-              title={
-                draft.trim().length > 0
-                  ? m(msg("API key entered · Tap to edit"))
-                  : key
-                    ? m(msg("Replace saved API key"))
-                    : m(msg("Enter API key"))
-              }
-              disabled={busy}
-              onPress={() =>
-                void promptSecret({
-                  title: m(msg`${{ provider: label }} API key`),
-                  message: keyFooter,
-                  placeholder: m(msg("API key")),
-                  confirmText: m(msg("Use key")),
-                }).then((entered) => {
-                  if (entered !== undefined) setDraft(entered);
-                })
-              }
-            />
-          ) : (
-            <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 6, paddingBottom: 6 }}>
-              <TextInput
-                key={sourceId}
-                defaultValue={draft}
-                placeholder={source?.referencePlaceholder ?? m(msg("Secret reference"))}
-                onTextChanged={(change) => setDraft(change.text)}
-                layout={{ height: 42 }}
-              />
-            </View>
-          )}
-        </GroupedSection>
-      ) : null}
-
-      {canManage || routed ? (
-        <GroupedSection>
-          {routed && !key && !canManage ? (
-            <ActionRow
-              icon="lock"
-              title={m(msg`Ask an administrator to add an ${{ provider: "OpenRouter" }} key`)}
-              disabled
-              onPress={() => {}}
-            />
-          ) : (
-            <ActionRow
-              icon="checkmark.circle"
-              title={
-                routed
-                  ? isActive
-                    ? m(msg("Save"))
-                    : m(msg("Save and enable"))
-                  : editing.enable
-                    ? m(msg("Save and enable"))
-                    : m(msg("Save key"))
-              }
-              busy={saving}
-              disabled={busy || (routed ? !routedReady : !credential)}
-              onPress={() => agree(submit)}
-            />
-          )}
-          {key && canManage ? (
-            <ConfirmRow
-              icon="trash"
-              title={m(msg("Remove key from environment"))}
-              confirmTitle={m(
-                msg`Remove the ${{ provider: label }} key from ${{ environment: envLabel }}?`,
-              )}
-              destructive
-              disabled={busy}
-              onConfirm={() => void changeKey(provider, null)}
-            />
-          ) : null}
-        </GroupedSection>
-      ) : null}
-
-      <GroupedSection>
-        <ActionRow
-          icon="chevron.left"
-          title={m(msg("Back to providers"))}
-          disabled={busy}
-          onPress={() => {
-            signIn.leave();
-            setDraft("");
-            setModel("");
-            setEditing(null);
-          }}
-        />
-      </GroupedSection>
-    </SettingsPage>
   );
 }
