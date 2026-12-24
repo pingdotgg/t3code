@@ -1,0 +1,12 @@
+{"type":"transcript_start","provider":"acpRegistry","protocol":"acp.ndjson-jsonrpc","version":"1","scenario":"workbench_read_only","metadata":{"generatedBy":"Concord ACP bridge with read-only HTTP fixture","nativeSessionId":"10000000-0000-4000-8000-000000000007"}}
+{"type":"expect_outbound","frame":{"kind":"request","method":"initialize","params":"<any>"}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}},"agentInfo":{"name":"concord-acp","title":"Concord Workbench","version":"0.0.0"},"authMethods":[]}}}
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/load","params":{"sessionId":"10000000-0000-4000-8000-000000000007","cwd":"<workspace>","mcpServers":"<any>"}}}
+{"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000007","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Please check the release notes."}}}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/load","result":{}}}
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/prompt","params":{"sessionId":"10000000-0000-4000-8000-000000000007","prompt":"<any>"}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/prompt","error":{"code":-32000,"message":"Token is read-only","data":{"status":403,"code":"insufficient_scope"}}}}
+{"type":"expect_outbound","frame":{"kind":"request","method":"session/load","params":{"sessionId":"10000000-0000-4000-8000-000000000007","cwd":"<workspace>","mcpServers":"<any>"}}}
+{"type":"emit_inbound","frame":{"kind":"notification","method":"session/update","params":{"sessionId":"10000000-0000-4000-8000-000000000007","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Please check the release notes."}}}}}
+{"type":"emit_inbound","frame":{"kind":"response","method":"session/load","result":{}}}
+{"type":"runtime_exit","status":"success"}

@@ -1,7 +1,10 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  type ActiveTurnComposerAction,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -41,7 +44,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
@@ -85,6 +88,7 @@ import {
   sendApprovalFeedback,
   type ApprovalResponder,
   type ThreadUserInputQuestion,
+  DISCONNECTED_SESSION_GUIDANCE,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
@@ -96,16 +100,14 @@ import {
   splitPendingBackgroundWork,
   presentProviderGoal,
   providerGoalControls,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
-import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
+  type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { getQueuedRunEdit, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
 import {
   useCallback,
@@ -118,7 +120,6 @@ import {
   type ComponentProps,
 } from "react";
 import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
-
 import {
   AppState,
   Keyboard,
@@ -134,20 +135,6 @@ import {
   useKeyboardState,
   useReanimatedKeyboardAnimation,
 } from "react-native-keyboard-controller";
-import Animated, {
-  Easing,
-  FadeInDown,
-  FadeOut,
-  measure,
-  ReduceMotion,
-  useAnimatedReaction,
-  useAnimatedRef,
-  useAnimatedStyle,
-  useDerivedValue,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
@@ -206,7 +193,6 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
-import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -235,6 +221,23 @@ import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
+import { Notice } from "../../components/ui/Notice";
+
+import Animated, {
+  Easing,
+  FadeInDown,
+  FadeOut,
+  measure,
+  ReduceMotion,
+  useAnimatedReaction,
+  useAnimatedRef,
+  useAnimatedStyle,
+  useDerivedValue,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
@@ -328,6 +331,7 @@ export interface ThreadDetailScreenProps {
   readonly activePendingApprovals: ReadonlyArray<PendingApproval>;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly activePendingUserInput: PendingUserInput | null;
+  readonly answerDisconnected: boolean;
   readonly activePendingUserInputDrafts: Record<string, PendingUserInputDraftAnswer>;
   readonly activePendingUserInputAnswers: Record<string, string | ReadonlyArray<string>> | null;
   readonly respondingUserInputId: RuntimeRequestId | null;
@@ -685,6 +689,7 @@ function ThreadDetailBody(
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
+  const disconnected = isProviderSessionDisconnected(props.selectedThread.runtime);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
     if (editingRunId === null) return;
@@ -2072,6 +2077,11 @@ function ThreadDetailBody(
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
                   >
+                    {disconnected ? (
+                      <View className="px-4 pb-3">
+                        <Notice message={messages(DISCONNECTED_SESSION_GUIDANCE)} floating />
+                      </View>
+                    ) : null}
                     {props.queuedRunEdit !== null ? (
                       <Animated.View
                         className="shrink-0"
@@ -2231,6 +2241,7 @@ function ThreadDetailBody(
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
                             pendingUserInput={props.activePendingUserInput}
+                            answerDisconnected={props.answerDisconnected}
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
@@ -2351,12 +2362,14 @@ function ThreadDetailBody(
                         sendBlockedReason={
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
-                            : props.missingWorkspace && props.queuedRunEdit === null
-                              ? gt`Workspace folder missing`
-                              : props.creationState?.kind === "preparing" &&
-                                  !props.creationState.serverOwned
-                                ? gt`Starting the task…`
-                                : null
+                            : props.queuedRunEdit === null && disconnected
+                              ? gt`Reconnect`
+                              : props.missingWorkspace && props.queuedRunEdit === null
+                                ? gt`Workspace folder missing`
+                                : props.creationState?.kind === "preparing" &&
+                                    !props.creationState.serverOwned
+                                  ? gt`Starting the task…`
+                                  : null
                         }
                         interactionLocked={props.draftMode?.interactionLocked}
                         draftKey={props.composerDraftKey ?? undefined}

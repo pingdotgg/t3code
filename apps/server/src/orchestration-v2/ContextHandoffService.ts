@@ -13,11 +13,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
-
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -37,6 +35,7 @@ import type {
   ProjectionStoreV2Shape,
   ProviderSwitchHistoryItem,
 } from "./ProjectionStore.ts";
+import { withoutDeniedAttempts } from "@t3tools/shared/orchestrationV2ThreadError";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -186,7 +185,10 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
       turnItems: items.flatMap((item) => ("unread" in item ? [] : [item])),
     });
     const visible = new Set<HandoffHistoryItem>(
-      visibleConversationItems({ runs: throughRuns, attempts: source.attempts }, turnItems),
+      visibleConversationItems(
+        { runs: throughRuns, attempts: source.attempts },
+        withoutDeniedAttempts(turnItems),
+      ),
     );
     const clearedRunIds = new Set(
       throughRuns.filter((run) => run.ordinal < boundary).map((run) => run.id),

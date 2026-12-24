@@ -3,7 +3,18 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
-import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import {
+  ThreadTerminalStatusButton,
+  ThreadLinkedIssueBadgeControl,
+  ThreadPullRequestBadgeControl,
+  ThreadPullRequestsMiniList,
+  ThreadWorktreeIndicator,
+  prStatusIndicator,
+  terminalStatusFromRunningIds,
+  type TerminalStatusIndicator,
+  useLinkedThreadPullRequestWithSupport,
+  ThreadSearchPullRequestNumber,
+} from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { projectIconTintClassName } from "../../projectIconColors";
@@ -24,7 +35,7 @@ import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
@@ -37,7 +48,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
-
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -73,9 +83,7 @@ import {
   type ReactNode,
 } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
-
 import type { MessageResolver } from "../../i18n/messages";
-
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
@@ -124,17 +132,6 @@ import {
   setFileDragActive,
 } from "../Sidebar.logic";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
-import {
-  ThreadLinkedIssueBadgeControl,
-  ThreadPullRequestBadgeControl,
-  ThreadPullRequestsMiniList,
-  ThreadWorktreeIndicator,
-  prStatusIndicator,
-  terminalStatusFromRunningIds,
-  type TerminalStatusIndicator,
-  useLinkedThreadPullRequestWithSupport,
-  ThreadSearchPullRequestNumber,
-} from "../ThreadStatusIndicators";
 import {
   pickSnoozePreset,
   resolveSnoozePresets,
@@ -827,14 +824,19 @@ export function resolveSidebarThreadStatus(
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
   const topStatus =
-    status === "connecting" || status === "reconnecting" || status === "offline"
+    status === "connecting" ||
+    status === "reconnecting" ||
+    status === "offline" ||
+    status === "disconnected"
       ? {
           label:
             status === "connecting"
               ? gt`Connecting`
               : status === "reconnecting"
                 ? gt`Reconnecting`
-                : gt`Offline`,
+                : status === "disconnected"
+                  ? gt`Disconnected`
+                  : gt`Offline`,
           icon: "connection" as const,
           className: "text-muted-foreground",
         }

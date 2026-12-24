@@ -50,6 +50,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
 const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -572,7 +573,7 @@ export class AcpRegistryCatalog extends Context.Service<
 const layer = (options: AcpRegistryCatalogOptions) =>
   Layer.effect(AcpRegistryCatalog, makeAcpRegistryCatalog(options));
 
-export const layerFromHost = Layer.merge(
+export const layerFromHost = Layer.mergeAll(
   Layer.unwrap(
     Effect.gen(function* () {
       const { paths, isBaseDirShared } = yield* ProviderHost.ProviderHost;
@@ -588,6 +589,7 @@ export const layerFromHost = Layer.merge(
     }),
   ),
   AcpRegistryRuntimeCoordinator.layer,
+  ProviderSessionAccessChanges.layer,
 );
 
 export interface AcpRegistryCatalogOptions {

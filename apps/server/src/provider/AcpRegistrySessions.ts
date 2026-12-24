@@ -7,7 +7,12 @@ import {
   type AcpRegistryListSessionsInput,
   type AcpRegistryListSessionsResult,
 } from "@t3tools/contracts/acpRegistry";
-import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type ThreadId,
+  type ProjectId,
+  type ProviderThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { Project } from "@t3tools/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -21,7 +26,6 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
@@ -29,6 +33,11 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import {
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import * as ProviderAuthService from "./ProviderAuthService.ts";
 
 const encodeSessionIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
@@ -42,6 +51,34 @@ export const importedThreadId = (input: {
     providerInstanceId: input.instanceId,
     nativeThreadId: input.sessionId,
   });
+
+interface SessionOwner {
+  readonly threadId: ThreadId;
+  readonly bindingId: ProviderThreadId;
+}
+
+function isDisconnectedSession(
+  owner: SessionOwner | null,
+  thread: OrchestrationV2ThreadShell | null,
+) {
+  return (
+    owner !== null &&
+    thread?.activeProviderThreadId === owner.bindingId &&
+    thread.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+  );
+}
+
+function isHistoryPending(owner: SessionOwner | null, thread: OrchestrationV2ThreadShell) {
+  return (
+    (!owner ||
+      !thread.activeProviderThreadId ||
+      owner.bindingId === thread.activeProviderThreadId) &&
+    AgentSessionImporter.isNativeHistoryPending({
+      historyOrigin: thread.historyOrigin,
+      hasRun: thread.latestRunId !== null,
+    })
+  );
+}
 
 export class AcpRegistrySessions extends Context.Service<
   AcpRegistrySessions,
@@ -58,7 +95,7 @@ export class AcpRegistrySessions extends Context.Service<
       readonly driver: ProviderDriverKind;
       readonly instanceId: ProviderInstanceId;
       readonly sessionId: string;
-    }) => Effect.Effect<ThreadId | null, AcpRegistryOperationError>;
+    }) => Effect.Effect<SessionOwner | null, AcpRegistryOperationError>;
     readonly listSessions: (
       input: AcpRegistryListSessionsInput,
     ) => Effect.Effect<AcpRegistryListSessionsResult, AcpRegistryOperationError>;
@@ -76,6 +113,7 @@ export class AcpRegistrySessions extends Context.Service<
 >()("t3/provider/AcpRegistrySessions") {}
 
 const make = Effect.gen(function* () {
+  const auth = yield* ProviderAuthService.ProviderAuthService;
   const projectService = yield* ProjectService.ProjectService;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -92,8 +130,12 @@ const make = Effect.gen(function* () {
     readonly instanceId: ProviderInstanceId;
     readonly sessionIds: ReadonlyArray<string>;
   }) {
-    const rows = yield* sql<{ readonly session_id: string; readonly thread_id: string }>`
-      SELECT wanted.value AS session_id, provider.thread_id
+    const rows = yield* sql<{
+      readonly session_id: string;
+      readonly thread_id: ThreadId;
+      readonly binding_id: ProviderThreadId;
+    }>`
+      SELECT wanted.value AS session_id, provider.thread_id,provider.provider_thread_id as binding_id
       FROM json_each(${encodeSessionIds(input.sessionIds)}) AS wanted
       CROSS JOIN orchestration_v2_projection_provider_threads AS provider
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = provider.thread_id
@@ -107,7 +149,7 @@ const make = Effect.gen(function* () {
           END
         ) = wanted.value
         AND thread.deleted_at IS NULL
-      ORDER BY thread.updated_at DESC
+      ORDER BY (provider.provider_thread_id = thread.active_provider_thread_id) DESC, thread.updated_at DESC, provider.provider_thread_id
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(
@@ -119,9 +161,10 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const owners = new Map<string, ThreadId>();
+    const owners = new Map<string, SessionOwner>();
     for (const row of rows) {
-      if (!owners.has(row.session_id)) owners.set(row.session_id, ThreadId.make(row.thread_id));
+      if (!owners.has(row.session_id))
+        owners.set(row.session_id, { threadId: row.thread_id, bindingId: row.binding_id });
     }
     return owners;
   });
@@ -196,7 +239,7 @@ const make = Effect.gen(function* () {
       sessionId: input.sessionId,
     };
     const owner = yield* findOwner(sessionKey);
-    const threadId = owner ?? importedThreadId(sessionKey);
+    const threadId = owner?.threadId ?? importedThreadId(sessionKey);
     const existing = yield* threadManagement.getThreadShell(threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -211,23 +254,47 @@ const make = Effect.gen(function* () {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
         return { threadId, imported: false } as const;
-      const repairing = AgentSessionImporter.isNativeHistoryPending({
-        historyOrigin: existing.historyOrigin,
-        hasRun: existing.latestRunId !== null,
-      });
-      if (!repairing) return { threadId, imported: false } as const;
-      yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message: "Could not import the ACP session history.",
-              threadId,
-              cause,
-            }),
-        ),
-      );
-      return { threadId, imported: true } as const;
+      const repairing = isHistoryPending(owner, existing);
+      const verifyRead = isDisconnectedSession(owner, existing)
+        ? instance.orchestrationAdapter.verifySessionRead
+        : undefined;
+      if (!repairing && !verifyRead) return { threadId, imported: false } as const;
+      const historyDirectory =
+        existing.worktreePath ??
+        (existing.projectId === input.projectId
+          ? workspaceRoot
+          : (yield* project(existing.projectId)).workspaceRoot);
+      if (verifyRead) {
+        const readable = yield* verifyRead(input.sessionId, historyDirectory, threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not verify access to this conversation. Try again.",
+                cause,
+              }),
+          ),
+        );
+        if (!readable) {
+          return yield* new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not reconnect to this conversation.",
+          });
+        }
+        yield* auth.recordSessionRead(instance, input.sessionId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message: "Could not update the reconnected conversation.",
+                cause,
+              }),
+          ),
+        );
+      }
+      if (!repairing) return yield* resultAfterRead(threadId, false);
+      yield* importHistory(threadId, historyDirectory);
+      return yield* resultAfterRead(threadId, true);
     }
 
     const provider = (yield* providerRegistry.getProviders).find(
@@ -276,7 +343,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-      if (racedOwner !== null) return { threadId: racedOwner, imported: false } as const;
+      if (racedOwner !== null) return { threadId: racedOwner.threadId, imported: false } as const;
       return yield* new AcpRegistryOperationError({
         reason: "session_import_failed",
         message: "Could not create a T3 thread for the ACP session.",
@@ -285,21 +352,56 @@ const make = Effect.gen(function* () {
     }
     const launchedThreadId = launched.success.threadId;
     // The launched thread stays history-pending, so importing this session again repairs it.
-    yield* agentSessionImporter
-      .importNativeHistory({ threadId: launchedThreadId, workspaceRoot })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message: "Could not import the ACP session history.",
-              threadId: launchedThreadId,
-              cause,
-            }),
-        ),
-      );
-    return { threadId: launchedThreadId, imported: true } as const;
+    yield* importHistory(launchedThreadId, workspaceRoot);
+    return yield* resultAfterRead(launchedThreadId, true);
   }, coordinator.withSessionMutation);
+
+  const resultAfterRead = Effect.fn("AcpRegistrySessions.resultAfterRead")(function* (
+    threadId: ThreadId,
+    imported: boolean,
+  ) {
+    const shell = yield* threadManagement.getThreadShell(threadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not inspect the imported ACP conversation.",
+            cause,
+          }),
+      ),
+    );
+    return {
+      threadId,
+      imported,
+      ...(shell?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+        ? { disconnected: true }
+        : {}),
+    };
+  });
+
+  const importHistory = Effect.fn("AcpRegistrySessions.importHistory")(function* (
+    threadId: ThreadId,
+    workspaceRoot: string,
+  ) {
+    yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          const shell = yield* threadManagement
+            .getThreadShell(threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          return yield* new AcpRegistryOperationError({
+            reason: "session_import_failed",
+            message: "Could not import the ACP session history.",
+            threadId,
+            ...(shell
+              ? { disconnected: shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE }
+              : {}),
+            cause,
+          });
+        }),
+      ),
+    );
+  });
 
   const listSessions = Effect.fn("AcpRegistrySessions.listSessions")(function* (
     input: AcpRegistryListSessionsInput,
@@ -327,7 +429,7 @@ const make = Effect.gen(function* () {
     const candidates = listed.sessions.map((session) => ({
       session,
       threadId:
-        owners.get(session.sessionId) ??
+        owners.get(session.sessionId)?.threadId ??
         importedThreadId({
           driver: instance.driverKind,
           instanceId: input.instanceId,
@@ -357,11 +459,10 @@ const make = Effect.gen(function* () {
       return {
         ...session,
         importedThreadId: thread === undefined ? null : threadId,
-        ...(thread !== undefined &&
-        AgentSessionImporter.isNativeHistoryPending({
-          historyOrigin: thread.historyOrigin,
-          hasRun: thread.latestRunId !== null,
-        })
+        ...(isDisconnectedSession(owners.get(session.sessionId) ?? null, thread ?? null)
+          ? { disconnected: true }
+          : {}),
+        ...(thread && isHistoryPending(owners.get(session.sessionId) ?? null, thread)
           ? { nativeHistoryPending: true }
           : {}),
       };
@@ -386,7 +487,7 @@ const make = Effect.gen(function* () {
       instanceId: input.instanceId,
       sessionId: input.sessionId,
     };
-    const threadId = (yield* findOwner(idInput)) ?? importedThreadId(idInput);
+    const threadId = (yield* findOwner(idInput))?.threadId ?? importedThreadId(idInput);
     const importedThread = yield* threadManagement.getThreadShell(threadId).pipe(
       Effect.mapError(
         (cause) =>

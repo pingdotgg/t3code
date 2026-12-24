@@ -10,8 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as AcpSchema from "effect-acp/compat";
-import { AcpRequestError } from "effect-acp/errors";
+import { AcpRequestError, AcpTransportError } from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { makeAcpRegistryAuth } from "./auth.ts";
@@ -61,15 +62,19 @@ const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
 
 const makeHarness = (
   method: AcpSchema.AuthMethod,
-  failVerification = false,
+  failVerification: boolean | "transient" | "timeout" | "first read times out" = false,
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
+  recoverySessionId?: string,
+  canList: boolean | "denied" | "stalled" | "closed" = true,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
     const changed: boolean[] = [];
+    const reads = new Map<string, "readable" | "denied" | "missing">();
     const closed: number[] = [];
+    const activeAtOpen: number[] = [];
     const authenticated: string[] = [];
     const started: number[] = [];
     let runtimes = 0;
@@ -86,13 +91,30 @@ const makeHarness = (
       settings,
       cwd: "/workspace",
       environment: { PATH: "/tools", OVERRIDE: "base" },
+      recoverySessionIds: Effect.succeed(
+        recoverySessionId
+          ? canList === "closed"
+            ? [recoverySessionId]
+            : ["deleted", recoverySessionId, "restricted", "other"]
+          : [],
+      ),
+      sessionDirectory: (id) => `/worktrees/${id}`,
+      beginVerification: (id) =>
+        Effect.succeed((value) =>
+          Effect.sync(() => {
+            reads.set(id, value);
+            return value === "readable";
+          }),
+        ),
       onChanged: (value) =>
         Effect.sync(() => {
           changed.push(value);
         }),
       makeRuntime: () =>
         Effect.gen(function* () {
+          activeAtOpen.push(runtimes - closed.length);
           const id = ++runtimes;
+          let retired = false;
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               closed.push(id);
@@ -100,7 +122,14 @@ const makeHarness = (
           );
           const initialized: AcpSchema.InitializeResponse = {
             protocolVersion: 2,
-            agentCapabilities: {},
+            agentCapabilities: recoverySessionId
+              ? {
+                  loadSession: method !== terminalMethod || terminalSpawn !== undefined,
+                  sessionCapabilities: canList ? { list: {} } : {},
+                }
+              : method === browserMethod && !failVerification
+                ? { sessionCapabilities: { list: {} } }
+                : {},
             authMethods: [{ ...method, name: `${method.name} ${version}` }],
           };
           let elicitation:
@@ -108,6 +137,59 @@ const makeHarness = (
             | undefined;
           return {
             initialize: () => Effect.succeed(initialized),
+            verifyReadAccess: (nativeId, cwd) =>
+              cwd === `/worktrees/${nativeId}` &&
+              (nativeId === recoverySessionId || nativeId === "other")
+                ? Deferred.await(verify).pipe(
+                    Effect.andThen((): Effect.Effect<void, AcpTransportError | AcpRequestError> => {
+                      if (
+                        retired ||
+                        failVerification === "timeout" ||
+                        (failVerification === "first read times out" &&
+                          nativeId === recoverySessionId)
+                      ) {
+                        retired = true;
+                        return Effect.fail(
+                          new AcpTransportError({ detail: "Read timed out", cause: undefined }),
+                        );
+                      }
+                      return failVerification && failVerification !== "first read times out"
+                        ? Effect.fail(
+                            new AcpRequestError({
+                              method: "session/load",
+                              code: failVerification === "transient" ? -32603 : -32000,
+                              errorMessage: "https://private.example/?token=test",
+                            }),
+                          )
+                        : Effect.void;
+                    }),
+                  )
+                : Effect.fail(
+                    new AcpRequestError({
+                      method: failVerification === "transient" ? "initialize" : "session/load",
+                      code: nativeId === "restricted" ? -32000 : -32002,
+                      errorMessage: nativeId === "restricted" ? "Read denied" : "Missing session",
+                    }),
+                  ),
+            listSessions: () => {
+              if (canList === "closed") {
+                retired = true;
+                return Effect.fail(
+                  new AcpTransportError({ detail: "Listing connection closed", cause: undefined }),
+                );
+              }
+              return retired || canList === "denied"
+                ? Effect.fail(
+                    new AcpRequestError({
+                      method: "session/list",
+                      code: -32000,
+                      errorMessage: "Listing unavailable",
+                    }),
+                  )
+                : canList === "stalled"
+                  ? Effect.never
+                  : Deferred.await(verify).pipe(Effect.as({ sessions: [] }));
+            },
             handleElicitation: (handler) =>
               Effect.sync(() => {
                 elicitation = handler;
@@ -134,11 +216,11 @@ const makeHarness = (
               Effect.gen(function* () {
                 started.push(id);
                 yield* Deferred.await(verify);
-                if (failVerification)
+                if (failVerification || recoverySessionId)
                   return yield* new AcpRequestError({
                     method: "session/new",
                     code: -32000,
-                    errorMessage: "Authentication required",
+                    errorMessage: "Authentication required: https://private.example/?token=test",
                   });
                 return {
                   sessionId: "verified",
@@ -203,7 +285,9 @@ const makeHarness = (
       controller,
       verify,
       changed,
+      reads,
       closed,
+      activeAtOpen,
       authenticated,
       started,
       phase,
@@ -242,15 +326,34 @@ it.effect("keeps local credentials separate from a matching registry agent ID", 
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect(
-  "discovers methods without signing in, then waits for browser consent and session verification",
-  () =>
+it.effect.each(["list", "load", "load after listing timeout"] as const)(
+  "discovers methods without signing in, then verifies browser sign-in with session/%s",
+  (method) =>
     Effect.gen(function* () {
-      const h = yield* makeHarness(browserMethod);
+      const h = yield* makeHarness(
+        browserMethod,
+        false,
+        undefined,
+        instanceId,
+        undefined,
+        method === "list" ? undefined : "original",
+        method === "load after listing timeout" ? "stalled" : true,
+      );
       assert.deepEqual(h.authenticated, []);
       assert.deepEqual(h.started, []);
       assert.deepEqual(h.closed, [1]);
-      const flow = yield* h.controller.start("owner", Effect.void, "browser");
+      const verified: string[] = [];
+      const flow = yield* h.controller.start(
+        "owner",
+        Effect.void,
+        "browser",
+        undefined,
+        undefined,
+        (id) =>
+          Effect.sync(() => {
+            verified.push(id);
+          }),
+      );
       const waiting = yield* h.phase("waiting");
       assert.deepEqual(waiting.interaction, {
         type: "browser",
@@ -267,8 +370,11 @@ it.effect(
       yield* h.phase("verifying");
       assert.deepEqual(h.changed, []);
       yield* Deferred.succeed(h.verify, undefined);
+      if (method === "load after listing timeout") yield* TestClock.adjust("30 seconds");
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
+      assert.deepEqual(verified, method === "list" ? [] : ["original", "other"]);
+      assert.deepEqual(h.started, []);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);
       yield* h.controller.logout(Effect.void);
@@ -360,9 +466,62 @@ it.effect("does not report authentication when post-login verification fails", (
     assert.isTrue(h.killed());
     assert.strictEqual(
       failed.message,
-      "The provider could not create a session after terminal sign-in. Authentication required",
+      "The provider could not create a session after terminal sign-in.",
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each([
+  { canList: false, failure: true },
+  { canList: true, failure: true },
+  { canList: true, failure: "transient" },
+  { canList: true, failure: "timeout" },
+  { canList: true, failure: "first read times out" },
+  { canList: false, failure: "first read times out" },
+  { canList: "denied", failure: "transient" },
+  { canList: "closed", failure: false },
+] as const)(
+  "checks workspace sign-in independently of failed reads (listing: $canList, failure: $failure)",
+  ({ canList, failure }) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness(
+        terminalMethod,
+        failure,
+        undefined,
+        instanceId,
+        undefined,
+        "original",
+        canList,
+      );
+      const verified: string[] = [];
+      yield* h.controller.start("owner", Effect.void, undefined, undefined, undefined, (id) =>
+        Effect.sync(() => {
+          verified.push(id);
+        }),
+      );
+      yield* h.phase("waiting");
+      h.exit(0);
+      yield* h.phase("verifying");
+      yield* Deferred.succeed(h.verify, undefined);
+      if (canList === true || canList === "closed" || failure === "first read times out") {
+        yield* h.phase("succeeded");
+        assert.deepEqual(h.changed, [true]);
+      } else {
+        assert.equal(
+          (yield* h.phase("failed")).message,
+          canList === "denied"
+            ? "The provider could not list sessions after sign-in."
+            : "The provider could not reopen the conversation after sign-in.",
+        );
+        assert.deepEqual(h.changed, []);
+      }
+      assert.deepEqual(
+        verified,
+        canList === "closed" ? ["original"] : failure === "first read times out" ? ["other"] : [],
+      );
+      if (failure === "transient") assert.equal(h.reads.size, 0);
+      assert.isTrue(h.activeAtOpen.every((count) => count === 0));
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("surfaces what the login command printed when it exits non-zero", () =>
@@ -445,10 +604,7 @@ it.effect(
       yield* h.phase("verifying");
       yield* Deferred.succeed(h.verify, undefined);
       const failed = yield* h.phase("failed");
-      assert.strictEqual(
-        failed.message,
-        "The provider could not create a session after sign-in. Authentication required",
-      );
+      assert.strictEqual(failed.message, "The provider could not create a session after sign-in.");
       assert.deepEqual(h.changed, []);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

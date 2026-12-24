@@ -12,13 +12,6 @@ import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
 import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  type DerivedValue,
-  type SharedValue,
-} from "react-native-reanimated";
-
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
@@ -43,6 +36,12 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type DerivedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -50,6 +49,7 @@ export interface PendingUserInputCardProps {
   readonly workspaceRoot: string | null;
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
+  readonly answerDisconnected: boolean;
   readonly maxHeight: DerivedValue<number>;
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
@@ -385,7 +385,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             label={count === 1 ? gt`Submit answer` : gt`Submit answers`}
             fullWidth
             tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+            disabled={
+              !props.canOperateThread ||
+              props.answerDisconnected ||
+              responseDisabled ||
+              props.answers === null
+            }
             onPress={() => void props.onSubmit()}
           />
         </View>

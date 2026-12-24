@@ -17,6 +17,7 @@ import * as McpServer from "effect/ai/McpServer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -163,6 +164,7 @@ const layerCloudManagedEndpointRuntime = Layer.succeed(
 );
 
 const layerRoot = Layer.mergeAll(
+  ProviderSessionAccessChanges.layer,
   NodeServices.layer,
   NodeCrypto.layer,
   layerOfflineHttpClient,

@@ -1,4 +1,8 @@
 import {
+  ExplicitProviderRefresh,
+  type ProviderRefreshIntent,
+} from "@t3tools/provider-core/server/managedProvider";
+import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstanceId,
@@ -73,16 +77,19 @@ export class ProviderRegistry extends Context.Service<
 
     readonly refresh: (
       provider?: ProviderDriverKind,
+      refreshModels?: boolean,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Unknown instance ids return the cached list without error. */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
+      refreshModels?: boolean,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
     readonly reloadSecretsAndRefresh: (
       instanceId?: ProviderInstanceId,
+      refreshModels?: boolean,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -915,7 +922,11 @@ export const layer = Layer.effect(
     );
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
-      Option.Option<{ readonly completion: RefreshAllCompletion; readonly generation: number }>
+      Option.Option<{
+        readonly completion: RefreshAllCompletion;
+        readonly generation: number;
+        readonly explicit: ProviderRefreshIntent;
+      }>
     >(Option.none());
 
     // What the last full pass could see; a later manifest fetch does not reach providers by itself.
@@ -924,6 +935,7 @@ export const layer = Layer.effect(
     const refreshAll = Effect.fn("refreshAll")(function* () {
       yield* refreshHostPath;
       const targetGeneration = yield* Ref.get(cacheGenerationRef);
+      const explicit = yield* ExplicitProviderRefresh;
       while (true) {
         const currentGeneration = yield* Ref.get(cacheGenerationRef);
         const claimed = yield* Ref.modify(
@@ -938,12 +950,17 @@ export const layer = Layer.effect(
             Option.Option<{
               readonly completion: RefreshAllCompletion;
               readonly generation: number;
+              readonly explicit: ProviderRefreshIntent;
             }>,
           ] => {
             if (Option.isSome(inFlight)) {
               return [
                 {
-                  kind: inFlight.value.generation >= targetGeneration ? "join" : "wait-stale",
+                  kind:
+                    inFlight.value.generation >= targetGeneration &&
+                    (explicit === "passive" || inFlight.value.explicit === explicit)
+                      ? "join"
+                      : "wait-stale",
                   completion: inFlight.value.completion,
                 },
                 inFlight,
@@ -952,7 +969,7 @@ export const layer = Layer.effect(
             const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
             return [
               { kind: "owner", completion },
-              Option.some({ completion, generation: currentGeneration }),
+              Option.some({ completion, generation: currentGeneration, explicit }),
             ];
           },
         );
@@ -1748,17 +1765,29 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
-      refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
-      refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
-      reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
-        reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refresh: (provider, refreshModels = false) =>
+        refresh(provider).pipe(
+          Effect.provideService(ExplicitProviderRefresh, refreshModels ? "models" : "passive"),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
+      refreshInstance: (instanceId, refreshModels = false) =>
+        refreshInstance(instanceId).pipe(
+          Effect.provideService(ExplicitProviderRefresh, refreshModels ? "models" : "passive"),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
+      reloadSecretsAndRefresh: (instanceId, refreshModels = false) =>
+        reloadSecretsAndRefresh(instanceId).pipe(
+          Effect.provideService(ExplicitProviderRefresh, refreshModels ? "models" : "credentials"),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(
         Effect.catchCause(recoverRefreshFailure),
       ),
       applySecretAndRefresh: (reference: SecretReference, value: string) =>
-        applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
+        applySecretAndRefresh(reference, value).pipe(
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+          Effect.catchCause(recoverRefreshFailure),
+        ),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
       rescanWorkspace,

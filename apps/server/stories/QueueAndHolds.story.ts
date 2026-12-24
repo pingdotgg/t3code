@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_PROMPT_ACCESS_DENIED_CODE } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -9,6 +10,29 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
+  it.effect("keeps replies held after a refused prompt until explicitly resumed", () => {
+    const story = Story.make({ name: "queue-prompt-denied" });
+    const thread = Thread.ref("read-only");
+    return story(
+      Story.runningTurn(thread, "active"),
+      Story.when(Thread.queue(thread, "held")),
+      Story.emit(
+        Provider.turnFailed(thread, {
+          message: "Read-only access",
+          class: "provider_error",
+          code: PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+        }),
+      ),
+      Story.runs(thread, ["failed", "queued:held"]),
+      Story.when(Thread.send(thread, "fresh")),
+      Story.turnStarts(thread, "fresh"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["failed", "queued:held", "completed"]),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.turnStarts(thread, "held"),
+    );
+  });
+
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {

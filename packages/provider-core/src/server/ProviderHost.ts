@@ -6,9 +6,10 @@ import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export interface ProviderHostPaths {
   readonly cwd: string;
@@ -31,6 +32,22 @@ export class ProviderHost extends Context.Service<
   ProviderHost,
   {
     readonly paths: ProviderHostPaths;
+    readonly nativeSessionExtraRoots?: (
+      instanceId: ProviderInstanceId,
+      nativeId: string,
+      threadId?: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<string> | null>;
+    readonly queuedNativeSessionRuns?: (
+      instanceId: ProviderInstanceId,
+      nativeId: string,
+    ) => Effect.Effect<ReadonlyArray<RunId> | null>;
+    readonly viewedNativeSessions?: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<ReadonlyArray<{
+      readonly nativeId: string;
+      readonly cwd: string;
+      readonly threadId?: ThreadId;
+    }> | null>;
     readonly settings: {
       readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
       /** Runs `use` on a settings snapshot that no settings write can change until it finishes. */

@@ -38,6 +38,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -148,6 +149,7 @@ const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
+  const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
@@ -552,6 +554,21 @@ const make = Effect.gen(function* () {
           ? records
           : null,
     );
+    const records = yield* pendingThread;
+    if (records === null) return 0;
+    const { thread, providerThreads } = records;
+    const providerThread = providerThreads.find(
+      (candidate) =>
+        candidate.appThreadId === input.threadId &&
+        candidate.nativeThreadRef !== null &&
+        (thread.activeProviderThreadId === null || candidate.id === thread.activeProviderThreadId),
+    );
+    const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+    if (providerThread === undefined || nativeThreadId == null) return 0;
+    const currentDenial = registry.get(providerThread.providerInstanceId).pipe(
+      Effect.map((adapter) => adapter.isSessionAccessDenied?.(nativeThreadId)),
+      Effect.orElseSucceed(() => undefined),
+    );
     // Thread commands write whole thread rows, so hold their lock from the
     // re-read through the write to keep both this marker and their changes.
     const commit = (messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>) =>
@@ -559,7 +576,13 @@ const make = Effect.gen(function* () {
         input.threadId,
         Effect.gen(function* () {
           const current = yield* pendingThread;
-          if (current === null) return 0;
+          if (
+            current === null ||
+            current.thread.activeProviderThreadId !== records.thread.activeProviderThreadId
+          )
+            return 0;
+          const { deniedNativeHistoryBinding: _denial, ...thread } = current.thread;
+          const denied = yield* currentDenial;
           yield* eventSink.write({
             events: [
               ...messages.flatMap((message, index) =>
@@ -571,38 +594,48 @@ const make = Effect.gen(function* () {
                 threadId: input.threadId,
                 providerInstanceId: current.thread.providerInstanceId,
                 occurredAt: yield* DateTime.now,
-                payload: { ...current.thread, historyOrigin: "v1_import" },
+                payload: {
+                  ...thread,
+                  historyOrigin: "v1_import",
+                  ...((denied ?? _denial === providerThread.id)
+                    ? { deniedNativeHistoryBinding: providerThread.id }
+                    : {}),
+                },
               },
             ],
           });
           return messages.length;
         }),
       );
-    const records = yield* pendingThread;
-    if (records === null) return 0;
-    const { thread, providerThreads } = records;
-    const providerThread = providerThreads.find(
-      (candidate) => candidate.appThreadId === input.threadId && candidate.nativeThreadRef !== null,
-    );
-    const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
-    if (providerThread === undefined || nativeThreadId == null) return 0;
     const providerSessionId = yield* idAllocator.allocate.providerSession({
       providerInstanceId: providerThread.providerInstanceId,
       threadId: input.threadId,
     });
     // The registry admits this open against sign-in changes, like any other open.
-    const adapter = yield* registry.get(thread.modelSelection.instanceId);
+    const adapter = yield* registry.get(providerThread.providerInstanceId);
+    const workspace = yield* workspaceFolders.forThread({
+      projectId: thread.projectId,
+      worktreePath: thread.worktreePath,
+    });
     const snapshot = yield* adapter
       .openSession({
         threadId: input.threadId,
         providerSessionId,
-        modelSelection: thread.modelSelection,
+        modelSelection:
+          thread.modelSelection.instanceId === providerThread.providerInstanceId
+            ? thread.modelSelection
+            : {
+                instanceId: providerThread.providerInstanceId,
+                model: DEFAULT_MODEL_BY_PROVIDER[providerThread.driver] ?? DEFAULT_MODEL,
+              },
         runtimePolicy: {
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
           cwd: thread.worktreePath ?? input.workspaceRoot,
+          ...(workspace.folders.length ? { workspace } : {}),
         },
         initialNativeThreadId: nativeThreadId,
+        preserveImportedSession: true,
         ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
           ? {}
           : {
@@ -613,6 +646,33 @@ const make = Effect.gen(function* () {
         Effect.flatMap((session) => session.readThreadSnapshot({ providerThread })),
         Effect.timeout(NATIVE_HISTORY_READ_TIMEOUT),
         Effect.scoped,
+        Effect.tapError(() =>
+          threadCommands.withLock(
+            input.threadId,
+            Effect.gen(function* () {
+              if (!(yield* currentDenial)) return;
+              const current = yield* pendingThread;
+              if (
+                !current ||
+                current.thread.activeProviderThreadId !== providerThread.id ||
+                current.thread.deniedNativeHistoryBinding === providerThread.id
+              )
+                return;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+                    type: "thread.metadata-updated",
+                    threadId: input.threadId,
+                    providerInstanceId: providerThread.providerInstanceId,
+                    occurredAt: yield* DateTime.now,
+                    payload: { ...current.thread, deniedNativeHistoryBinding: providerThread.id },
+                  },
+                ],
+              });
+            }),
+          ),
+        ),
       );
     const reasoningIds = new Set(snapshot.reasoningMessageIds);
     const messages = snapshot.messages.flatMap((message) =>

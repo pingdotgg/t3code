@@ -2616,10 +2616,10 @@ export const layerServerConfigWsRpc = (options: {
                   fresh: input.fresh === true,
                 })
               : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId, input.refreshModels)
                 : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
+                  ? providerRegistry.refreshInstance(input.instanceId, input.refreshModels)
+                  : providerRegistry.refresh(undefined, input.refreshModels);
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
               for (const instance of instances) {
@@ -2644,7 +2644,7 @@ export const layerServerConfigWsRpc = (options: {
                       }),
                   ),
                 );
-                providers = yield* providerRegistry.refreshInstance(instance.instanceId);
+                providers = yield* providerRegistry.refreshInstance(instance.instanceId, true);
               }
             }
             const { instanceId, cwd } = input;

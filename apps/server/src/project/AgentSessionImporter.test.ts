@@ -4,10 +4,11 @@ import { expect, it } from "@effect/vitest";
 import type { AgentSessionSource } from "@t3tools/contracts/agentSessions";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import { EventId, ProjectId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderThread,
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
@@ -52,6 +53,8 @@ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
+import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
@@ -187,6 +190,11 @@ const seedOwner = Effect.fn(function* (
   });
   return threadId;
 });
+
+const historyWorkspace = {
+  folders: [{ name: "Shared", path: "/workspace/shared", isGitRepository: false }],
+  extraRoots: ["/workspace/shared"],
+};
 
 const makeSnapshotRuntime = (
   input: ProviderAdapter.ProviderAdapterOpenSessionInput,
@@ -370,6 +378,9 @@ const makeImporter = Effect.fn(function* (
           layerAdapterRegistry,
           sinkLayer,
           settings,
+          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+            forThread: () => Effect.succeed(historyWorkspace),
+          }),
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
           Layer.succeed(
             ProjectionMaintenance.ProjectionMaintenanceV2,
@@ -767,6 +778,8 @@ it.effect(
       const opened: Array<ProviderAdapter.ProviderAdapterOpenSessionInput> = [];
       let closed = false;
       let failRead = true;
+      let accessDenied = false;
+      let replaced = false;
       const replayed = (role: "user" | "assistant", text: string) => ({
         createdBy: role === "user" ? ("user" as const) : ("agent" as const),
         creationSource: "provider" as const,
@@ -810,13 +823,14 @@ it.effect(
           () =>
             Effect.sync(() => {
               closed = true;
+              replaced = !failRead;
             }),
         ),
       );
       const importer = yield* makeImporter([], Effect.void, (instanceId) =>
         Effect.sync(() => {
           resolved.push(instanceId);
-          return adapter;
+          return { ...adapter, isSessionAccessDenied: () => replaced || accessDenied };
         }),
       );
 
@@ -833,23 +847,66 @@ it.effect(
         (yield* projections.getThreadRecords(threadId, [])).thread.historyOrigin,
       ).toBeUndefined();
 
+      accessDenied = true;
+      yield* Effect.flip(importHistory);
+      expect(yield* projections.getThreadShell(threadId)).toMatchObject({
+        status: "failed",
+        latestRunId: null,
+        lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      });
+      accessDenied = false;
+      const readVerified = yield* ProviderAuthService.makeRecordSessionRead.pipe(
+        Effect.provide(ThreadCommandExecutor.layer),
+      );
+      yield* readVerified(
+        CODEX_MODEL_SELECTION.instanceId,
+        source.source.providerSessionId,
+        Effect.sync(() => accessDenied),
+      );
+      expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBeNull();
+      const { thread } = yield* projections.getThreadRecords(threadId, []);
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("change-provider-before-repair"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              providerInstanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+            },
+          },
+        ],
+      });
       failRead = false;
       expect(yield* importHistory).toBe(3);
       expect(resolved).toEqual([
         CODEX_MODEL_SELECTION.instanceId,
         CODEX_MODEL_SELECTION.instanceId,
+        CODEX_MODEL_SELECTION.instanceId,
+        CODEX_MODEL_SELECTION.instanceId,
+        CODEX_MODEL_SELECTION.instanceId,
+        CODEX_MODEL_SELECTION.instanceId,
       ]);
-      expect(opened[1]).toMatchObject({
-        threadId,
-        initialNativeThreadId: source.source.providerSessionId,
-        runtimePolicy: { cwd: "/workspace/project" },
-      });
+      for (const attempt of opened)
+        expect(attempt).toMatchObject({
+          threadId,
+          initialNativeThreadId: source.source.providerSessionId,
+          modelSelection: { instanceId: CODEX_MODEL_SELECTION.instanceId },
+          preserveImportedSession: true,
+          runtimePolicy: { cwd: "/workspace/project", workspace: historyWorkspace },
+        });
       // Forks keep run-less history only for this origin.
       expect((yield* projections.getThreadRecords(threadId, [])).thread.historyOrigin).toBe(
         "v1_import",
       );
       expect(yield* importHistory).toBe(0);
-      expect(opened).toHaveLength(2);
+      expect(opened).toHaveLength(3);
+      expect((yield* projections.getThreadShell(threadId))?.lastErrorCode).toBe(
+        PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      );
       const page = yield* projections.getTimelinePage(threadId, { view: "activity", limit: 10 });
       expect(
         page.items.map(({ item }) => [

@@ -1,7 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- resolves fixture agent script paths from import.meta.url at module load
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -13,7 +11,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "effect-acp/errors";
-
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   acpRegistryProbeFailure,
@@ -27,6 +24,10 @@ import {
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+// oxlint-disable effecttsgo/node-builtin-import -- resolves fixture agent script paths from import.meta.url at module load
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -348,32 +349,106 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.provide(layerCatalog)),
   );
 
-  it.live(
-    "deletes its health-probe session when deletion is advertised even if deletion fails",
-    () =>
+  it.effect("stops probing after a denied read even if the agent advertises listing", () =>
+    Effect.gen(function* () {
+      const denied = yield* Deferred.make<void>();
+      const agent = `
+        require("node:readline").createInterface({input: process.stdin}).on("line", line => {
+          const {id, method} = JSON.parse(line);
+          if (id === undefined || method === "session/list") return;
+          const response = method === "initialize"
+            ? {result:{protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{list:{}}}}}
+            : {error:{code:-32000,message:"Denied"}};
+          console.log(JSON.stringify({jsonrpc:"2.0",id,...response}));
+        });
+      `;
+      const probe = yield* probeAcpRegistryConfiguration({
+        instanceId,
+        settings: decodeSettings({ agentId: "mock-agent" }),
+        cwd: process.cwd(),
+        environment: {},
+        existingSessionId: "original",
+        onSessionRead: (error) =>
+          error?._tag === "AcpRequestError" && error.code === -32000
+            ? Deferred.succeed(denied, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      }).pipe(
+        Effect.provide(
+          Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+            resolve: () =>
+              Effect.succeed({
+                distribution: "local" as const,
+                spawn: { command: process.execPath, args: ["-e", agent] },
+              }),
+          }),
+        ),
+        Effect.result,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(denied);
+      yield* TestClock.adjust("1 minute");
+      const result = yield* Fiber.join(probe);
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          reason: "probe_failed",
+          message: "The ACP agent could not reopen the conversation.",
+          nativeSessions: { canList: true, canLoad: true },
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live.each(["recovered", "temporary", "cannot delete"] as const)(
+    "reads models and only attempts cleanup for a temporary session: %s",
+    (session) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-probe-delete-" });
         const requestLogPath = NodePath.join(directory, "requests.ndjson");
 
+        let readable = false;
         const result = yield* probeAcpRegistryConfiguration({
+          requireDisposableSession: session !== "recovered",
+          ...(session === "recovered"
+            ? {
+                existingSessionId: "original",
+                onSessionRead: (error?: EffectAcpErrors.AcpError) =>
+                  Effect.sync(() => {
+                    readable = error === undefined;
+                  }),
+              }
+            : {}),
           instanceId,
           settings: localMockSettings,
           cwd: process.cwd(),
           environment: {
             ...process.env,
-            T3_ACP_V2_MANAGEMENT: "1",
+            T3_ACP_V2_MANAGEMENT: session === "cannot delete" ? "0" : "1",
             T3_ACP_REQUEST_LOG_PATH: requestLogPath,
             T3_ACP_FAIL_DELETE_SESSION: "1",
           },
-        });
-        expect(result.probe.ready).toBe(true);
-        expect(result.probe.sessionManagement.canDelete).toBe(true);
+        }).pipe(Effect.result);
 
         const requests = (yield* fs.readFileString(requestLogPath))
           .split("\n")
           .filter((line) => line.length > 0)
           .map((line) => JSON.parse(line));
+        if (session === "cannot delete") {
+          expect(result._tag).toBe("Failure");
+          expect(requests.map((request) => request.method)).not.toContain("session/new");
+          return;
+        }
+        if (result._tag === "Failure") return yield* result.failure;
+        expect(result.success.probe.ready).toBe(true);
+        expect(result.success.probe.sessionManagement.canDelete).toBe(true);
+        if (session === "recovered") {
+          expect(readable).toBe(true);
+          expect(result.success.probe.models.length).toBeGreaterThan(0);
+          expect(requests.map((request) => request.method)).not.toContain("session/new");
+          expect(requests.map((request) => request.method)).not.toContain("session/delete");
+          return;
+        }
         expect(requests.filter((request) => request.method === "session/delete")).toEqual([
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
@@ -482,8 +557,31 @@ describe("ACP Registry probe", () => {
       code: -32000,
       errorMessage: "login required",
     });
-    const authFailure = acpRegistryProbeFailure(cause, advertised);
+    const authFailure = acpRegistryProbeFailure(cause, {
+      authMethods: advertised,
+      initialized: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+      },
+    });
+    expect(authFailure.nativeSessions).toEqual({ canList: true, canLoad: true, canResume: false });
     expect(authFailure.reason).toBe("authentication_failed");
+    const readOnly = acpRegistryProbeFailure(
+      new EffectAcpErrors.AcpRequestError({
+        method: "session/new",
+        code: -32000,
+        errorMessage: "Insufficient credentials",
+      }),
+      {
+        initialized: {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+        },
+        canReadSessions: true,
+      },
+    );
+    expect(readOnly.reason).toBe("probe_failed");
+    expect(readOnly.nativeSessions).toEqual({ canList: true, canLoad: true, canResume: false });
     expect(authFailure.message).toBe("The ACP agent could not complete authentication.");
     expect(authFailure.cause).toBe(cause);
     expect(authFailure.authMethods).toEqual([
@@ -510,6 +608,9 @@ describe("ACP Registry probe", () => {
     expect(genericFailure.reason).toBe("probe_failed");
     expect(genericFailure.message).toBe("The ACP agent could not create a test session.");
     expect(genericFailure.cause).toBe(genericCause);
+    expect(acpRegistryProbeFailure(genericCause, { operation: "reopen" }).message).toBe(
+      "The ACP agent could not reopen the conversation.",
+    );
     expect(
       acpRegistryProbeFailure(
         new EffectAcpErrors.AcpTransportError({

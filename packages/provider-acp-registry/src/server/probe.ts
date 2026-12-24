@@ -345,14 +345,10 @@ export function acpRegistryProbeResult(
     instanceId,
     ready: true,
     icon,
-    ...(started.initializeResult.agentInfo?.version?.trim()
-      ? { agentVersion: boundedText(started.initializeResult.agentInfo.version, MAX_ID_LENGTH) }
-      : {}),
+    ...reportedAgentVersion(started.initializeResult),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
     sessionManagement: {
-      canList: started.initializeResult.agentCapabilities?.sessionCapabilities?.list != null,
-      canLoad: started.initializeResult.agentCapabilities?.loadSession === true,
-      canResume: started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null,
+      ...nativeSessionCapabilities(started.initializeResult),
       canLogout: started.initializeResult.agentCapabilities?.auth?.logout != null,
       canDelete: started.initializeResult.agentCapabilities?.sessionCapabilities?.delete != null,
       canConfigureProviders: started.initializeResult.agentCapabilities?.providers != null,
@@ -361,23 +357,69 @@ export function acpRegistryProbeResult(
   });
 }
 
+export function reportedAgentVersion(initialized: EffectAcpSchema.InitializeResponse) {
+  const version = initialized.agentInfo?.version;
+  return version?.trim() ? { agentVersion: boundedText(version, MAX_ID_LENGTH) } : {};
+}
+
+export function nativeSessionCapabilities(initialized: EffectAcpSchema.InitializeResponse) {
+  const capabilities = initialized.agentCapabilities;
+  return {
+    canList: capabilities?.sessionCapabilities?.list != null,
+    canLoad: capabilities?.loadSession === true,
+    canResume: capabilities?.sessionCapabilities?.resume != null,
+  };
+}
+
+function probeCapabilities(initialized: EffectAcpSchema.InitializeResponse | undefined) {
+  if (!initialized) return {};
+  const capabilities = initialized.agentCapabilities;
+  return {
+    ...reportedAgentVersion(initialized),
+    nativeSessions: {
+      ...nativeSessionCapabilities(initialized),
+      ...(capabilities?.sessionCapabilities?.delete != null ? { canDelete: true } : {}),
+    },
+    canLogout: capabilities?.auth?.logout != null,
+    configurableProviders: capabilities?.providers != null,
+  };
+}
+
 export function acpRegistryProbeFailure(
   error: EffectAcpErrors.AcpError,
-  authMethods: ReadonlyArray<AcpRegistryProbeAuthMethod> = [],
-  authAction?: AcpRegistryUrlAuthAction,
+  {
+    authMethods = [],
+    authAction,
+    initialized,
+    canReadSessions = false,
+    operation = "create",
+  }: {
+    authMethods?: ReadonlyArray<AcpRegistryProbeAuthMethod>;
+    authAction?: AcpRegistryUrlAuthAction | undefined;
+    initialized?: EffectAcpSchema.InitializeResponse | undefined;
+    canReadSessions?: boolean;
+    operation?: "create" | "reopen" | "list";
+  } = {},
 ): AcpRegistryOperationError {
   const detail = error._tag === "AcpTransportError" && error.detail ? error.detail : error.message;
   const authenticationFailed =
-    (error._tag === "AcpRequestError" && error.code === -32000) ||
-    /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail);
+    operation !== "reopen" &&
+    !canReadSessions &&
+    ((error._tag === "AcpRequestError" && error.code === -32000) ||
+      /\b(?:authenticat(?:e|ed|es|ing|ion)|credentials?|log(?:[\s-]+)?in)\b/iu.test(detail));
   return new AcpRegistryOperationError({
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
       ? "The ACP agent could not complete authentication."
-      : "The ACP agent could not create a test session.",
+      : operation === "list"
+        ? "The ACP agent could not list sessions."
+        : operation === "reopen"
+          ? "The ACP agent could not reopen the conversation."
+          : "The ACP agent could not create a test session.",
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),
+    ...probeCapabilities(initialized),
   });
 }
 
@@ -397,6 +439,10 @@ export interface AcpRegistryModelDiscovery {
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly sessionExtraRoots?: AcpSessionRuntime.AcpSessionRuntimeOptions["sessionExtraRoots"];
+  readonly requireDisposableSession?: boolean;
+  readonly existingSessionId?: string;
+  readonly onSessionRead?: (error?: EffectAcpErrors.AcpError) => Effect.Effect<void>;
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
@@ -404,7 +450,9 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
 }
 
-type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
+type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput & {
+  readonly terminalAuthentication?: boolean;
+};
 
 export interface AcpRegistryConfigurationProbeResult {
   readonly supportsAudioInput?: boolean;
@@ -524,22 +572,24 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
+    const initialization = yield* Ref.make<EffectAcpSchema.InitializeResponse | undefined>(
+      undefined,
+    );
+    const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
+    let listing = false;
     const openSession = Effect.gen(function* () {
-      const spawn = yield* isolateDeepSeekProbeHistory(
-        input.settings.commandPath,
-        resolved.spawn,
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: "Could not prepare temporary history for the DeepSeek Harness probe.",
-              cause,
-            }),
-        ),
-      );
-      const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
-      const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
+      const spawn = input.existingSessionId
+        ? resolved.spawn
+        : yield* isolateDeepSeekProbeHistory(input.settings.commandPath, resolved.spawn).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistryOperationError({
+                  reason: "probe_failed",
+                  message: "Could not prepare temporary history for the DeepSeek Harness probe.",
+                  cause,
+                }),
+            ),
+          );
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
@@ -548,6 +598,10 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           // Kilo persists session/new immediately and does not advertise session/delete.
           spawn: { ...spawn, env: { ...(spawn.env ?? input.environment), KILO_DB: ":memory:" } },
           cwd: input.cwd,
+          ...(input.sessionExtraRoots ? { sessionExtraRoots: input.sessionExtraRoots } : {}),
+          ...(input.existingSessionId
+            ? { resumeSessionId: input.existingSessionId, resumeMethod: "resume" as const }
+            : {}),
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
             elicitation: { url: {} },
@@ -556,14 +610,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           },
           clientInfo: { name: "t3-code-provider-test", version: "0.0.0" },
           authenticateOnAuthRequired: false,
-          onInitialized: (initializeResult) =>
-            Ref.set(
-              authMethodsRef,
-              normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
-                command: resolved.spawn.command,
-                args: resolved.spawn.args,
-              }),
-            ),
+          onInitialized: (result) => Ref.set(initialization, result),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
@@ -631,22 +678,50 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         }
         return Effect.void;
       });
+      if (input.requireDisposableSession) {
+        const initialized = yield* runtime.initialize();
+        if (initialized.agentCapabilities?.sessionCapabilities?.delete == null)
+          return yield* new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: "The ACP agent cannot delete a temporary discovery session.",
+          });
+      }
       const startResult = yield* Effect.result(runtime.start());
+      if (input.existingSessionId && input.onSessionRead)
+        yield* input.onSessionRead(Result.isFailure(startResult) ? startResult.failure : undefined);
       if (Result.isFailure(startResult)) {
+        const initialized = yield* Ref.get(initialization);
+        listing =
+          !input.existingSessionId &&
+          startResult.failure._tag === "AcpRequestError" &&
+          startResult.failure.code === -32000 &&
+          initialized?.agentCapabilities?.sessionCapabilities?.list != null;
+        const read = listing ? yield* Effect.result(runtime.listSessions()) : undefined;
         return yield* acpRegistryProbeFailure(
-          startResult.failure,
-          yield* Ref.get(authMethodsRef),
-          yield* Ref.get(authActionRef),
+          read && Result.isFailure(read) ? read.failure : startResult.failure,
+          {
+            authMethods: normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
+            authAction: yield* Ref.get(authActionRef),
+            initialized,
+            canReadSessions: read !== undefined && Result.isSuccess(read),
+            operation:
+              read && Result.isFailure(read)
+                ? "list"
+                : input.existingSessionId
+                  ? "reopen"
+                  : "create",
+          },
         );
       }
       const started = startResult.success;
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
       // The runtime only sends session/delete when the agent advertises it.
-      yield* Effect.addFinalizer(() =>
-        runtime
-          .deleteSession(started.sessionId)
-          .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
-      );
+      if (!input.existingSessionId)
+        yield* Effect.addFinalizer(() =>
+          runtime
+            .deleteSession(started.sessionId)
+            .pipe(Effect.timeoutOption(PROBE_SESSION_DELETE_TIMEOUT), Effect.ignore),
+        );
       const hasInitialModels = acpRegistryAdvertisesModelCatalog(
         started.sessionSetupResult.configOptions,
         started.sessionSetupResult.models,
@@ -683,13 +758,17 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     }).pipe(
       Effect.timeoutOrElse({
         duration: probeTimeoutMs,
-        orElse: () =>
-          Effect.fail(
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: `The ACP agent did not create a test session within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
-            }),
-          ),
+        orElse: Effect.fn("AcpRegistryProbe.timeout")(function* () {
+          const initialized = yield* Ref.get(initialization);
+          const authAction = yield* Ref.get(authActionRef);
+          return yield* new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: `The ACP agent did not ${listing ? "list sessions" : input.existingSessionId ? "reopen the conversation" : "create a test session"} within ${probeTimeoutMs / 1_000} seconds. Agent startup may be slow; this check retries on the next provider refresh.`,
+            ...probeCapabilities(initialized),
+            authMethods: normalizeAcpRegistryAuthMethods(initialized?.authMethods, resolved.spawn),
+            ...(authAction ? { authAction } : {}),
+          });
+        }),
       }),
     );
     return yield* Effect.gen(function* () {
@@ -713,7 +792,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         Effect.map((commands) => ({ ...result, ...commands })),
       );
       // Runs in the probe session before it is deleted, outside the setup deadline.
-      if (input.modelDiscovery !== undefined) {
+      if (input.modelDiscovery !== undefined && !input.existingSessionId) {
         yield* discoverAcpRegistryModelOptions(
           session.runtime,
           session.liveConfiguration.currentModelId,
@@ -724,7 +803,11 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       return yield* readResult;
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "AcpRegistryOperationError" ? error : acpRegistryProbeFailure(error),
+        error._tag === "AcpRegistryOperationError"
+          ? error
+          : acpRegistryProbeFailure(error, {
+              operation: input.existingSessionId ? "reopen" : "create",
+            }),
       ),
     );
   },
@@ -747,8 +830,9 @@ export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.make
       AcpSessionRuntime.layer({
         spawn: resolved.spawn,
         cwd: input.cwd,
+        ...(input.sessionExtraRoots ? { sessionExtraRoots: input.sessionExtraRoots } : {}),
         clientCapabilities: {
-          auth: { terminal: false },
+          auth: { terminal: input.terminalAuthentication ?? false },
           elicitation: { url: {} },
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,

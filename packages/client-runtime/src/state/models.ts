@@ -22,9 +22,7 @@ import type {
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
-import { mSource, msg, type Msg } from "gt-i18n";
-import type { M } from "gt-i18n";
-
+import { mSource, msg, type Msg, type M } from "gt-i18n";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
@@ -317,7 +315,12 @@ export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeS
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
     thread.status !== "failed";
   // A provider-native subagent's work has no run; the server reports it as activity alone.
-  if (thread.latestRunId === null && !parkAtIdle && thread.activityRunStatus == null) {
+  if (
+    thread.latestRunId === null &&
+    !parkAtIdle &&
+    thread.status !== "failed" &&
+    thread.activityRunStatus == null
+  ) {
     return null;
   }
   const status = parkAtIdle ? "idle" : (thread.activityRunStatus ?? thread.status);

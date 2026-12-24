@@ -41,7 +41,6 @@ import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLi
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
-
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
@@ -82,6 +81,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "./threads.ts";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -126,6 +126,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
           projection,
           deriveResumableRunId(projection, runtime),
           queueHeld,
+          runtime,
         ),
       };
     },
@@ -184,6 +185,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
   if (thread === null) return null;
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
+  if (isProviderSessionDisconnected(runtime)) return Promise.resolve(null);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   const command =
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>

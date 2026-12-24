@@ -72,6 +72,7 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
           ? {}
           : { continuationRequests: options.continuationRequests }),
         makeRuntime: makeAcpReplayRuntime({
+          verifyReadAccessOnPromptDenial: true,
           transcript,
           statusPath,
           scriptPath,

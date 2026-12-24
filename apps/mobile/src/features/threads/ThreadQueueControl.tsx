@@ -26,12 +26,8 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import ReanimatedSwipeable, {
-  type SwipeableMethods,
-} from "react-native-gesture-handler/ReanimatedSwipeable";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -64,6 +60,10 @@ import {
   buildCancelQueuedRunCommand,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
+import { queueDeliveryBlocked } from "@t3tools/client-runtime/state/thread-status";
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from "react-native-gesture-handler/ReanimatedSwipeable";
 
 const REMOVE_ACTION_WIDTH = 76;
 const THUMBNAIL_LIMIT = 3;
@@ -152,7 +152,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
   const threadShell = useQuietThreadShell(target);
-  const workspaceMissing = useMissingWorkspace(threadShell) !== null;
+  const deliveryBlocked = queueDeliveryBlocked(
+    threadShell?.runtime,
+    useMissingWorkspace(threadShell) !== null,
+  );
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
@@ -229,7 +232,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && deliveryBlocked) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -282,9 +285,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           </Text>
           <Button
             label={gt`Resume queue`}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={deliveryBlocked || resuming || busyRunId !== null}
             onPress={async () => {
-              if (workspaceMissing || busyRef.current) return;
+              if (deliveryBlocked || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
               const result = await resumeHeldQueue({
@@ -327,11 +330,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
-            !workspaceMissing &&
+            !deliveryBlocked &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          canSendNow: !deliveryBlocked && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,

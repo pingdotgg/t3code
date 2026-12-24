@@ -44,7 +44,6 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useMemo, useRef, useState } from "react";
-
 import {
   parseCodexFeedbackCommand,
   submitCodexFeedback,
@@ -67,14 +66,12 @@ import {
 } from "../lib/composerContext";
 import { uuidv4 } from "../lib/uuid";
 import { useNowMinuteMs } from "../lib/clock";
-
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
   resolveThreadModelSelection,
 } from "../lib/modelOptions";
-
 import {
   type DraftComposerImageAttachment,
   isFileBackedComposerAttachment,
@@ -123,7 +120,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
-import { environmentThreadDetails } from "./threads";
+import { environmentThreadDetails, threadEnvironment } from "./threads";
 import {
   endQueuedRunEdit,
   getQueuedRunEdit,
@@ -149,8 +146,8 @@ import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
-import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -478,9 +475,12 @@ export function useThreadComposerState(input: {
     [lastErrorClass],
   );
   const resumableRunId = useThreadStructureValue(selectedThreadDetailRef, selectResumableRunId);
-  const canResume = selectedThreadProjection
-    ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
-    : queueHeld;
+  const canResume = canResumeThread(
+    selectedThreadProjection?.projection ?? null,
+    resumableRunId,
+    queueHeld,
+    selectedThreadRuntime,
+  );
 
   const runlessWorkStartedAt = useThreadStructureValue(
     selectedThreadDetailRef,
@@ -722,7 +722,8 @@ export function useThreadComposerState(input: {
       await saveQueuedRunEdit();
       return null;
     }
-    if (input.workspaceMissing) return null;
+    if (input.workspaceMissing || isProviderSessionDisconnected(selectedThreadShell.runtime))
+      return null;
 
     // Until a side chat start settles, its draft may be only partly back in the composer.
     if (startingSideChatRef.current) return null;
@@ -1070,6 +1071,7 @@ export function useThreadComposerState(input: {
     if (
       input.workspaceMissing ||
       !selectedThreadShell ||
+      isProviderSessionDisconnected(selectedThreadShell.runtime) ||
       selectedThreadCreation !== null ||
       (selectedEnvironmentRuntime?.connectionState === "connected" &&
         !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope))

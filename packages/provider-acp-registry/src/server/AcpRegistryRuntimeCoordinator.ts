@@ -14,6 +14,7 @@ import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -45,6 +46,9 @@ interface PendingUrlAuthAction {
 export class AcpRegistryRuntimeCoordinator extends Context.Service<
   AcpRegistryRuntimeCoordinator,
   {
+    readonly acquireCacheWriter: (
+      filePath: string,
+    ) => Effect.Effect<{ lock: Semaphore.Semaphore; isCurrent: () => boolean }, never, Scope.Scope>;
     readonly withForegroundStartup: <A, E, R>(
       agentId: string,
       effect: Effect.Effect<A, E, R>,
@@ -125,6 +129,7 @@ const selectedChanges = <S, A>(
   );
 
 const make = Effect.gen(function* () {
+  const cacheWriters = new Map<string, { lock: Semaphore.Semaphore; owner: symbol }>();
   const foregroundStarts = yield* PubSub.unbounded<string>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
   // Each publish stores a new object, so a repeated advertisement still reaches the watchers.
@@ -320,6 +325,26 @@ const make = Effect.gen(function* () {
     ).pipe(Stream.runForEach(onUpdate));
 
   return AcpRegistryRuntimeCoordinator.of({
+    acquireCacheWriter: Effect.fn("AcpRegistryRuntimeCoordinator.acquireCacheWriter")(
+      function* (filePath) {
+        const owner = Symbol();
+        const writer = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const current = cacheWriters.get(filePath) ?? { lock: Semaphore.makeUnsafe(1), owner };
+            current.owner = owner;
+            cacheWriters.set(filePath, current);
+            return current;
+          }),
+          (current) =>
+            current.lock.withPermit(
+              Effect.sync(() => {
+                if (current.owner === owner) cacheWriters.delete(filePath);
+              }),
+            ),
+        );
+        return { lock: writer.lock, isCurrent: () => cacheWriters.get(filePath)?.owner === owner };
+      },
+    ),
     withForegroundStartup,
     runBackgroundProbe,
     withSessionMutation,

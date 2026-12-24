@@ -78,7 +78,6 @@ import {
   Text,
   View,
 } from "nitro-ui-renderer";
-
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";

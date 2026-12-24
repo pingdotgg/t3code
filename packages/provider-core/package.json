@@ -37,6 +37,7 @@
     "./server/ProviderEventLoggers": "./src/server/ProviderEventLoggers.ts",
     "./server/ProviderHost": "./src/server/ProviderHost.ts",
     "./server/ProviderLatestVersions": "./src/server/ProviderLatestVersions.ts",
+    "./server/ProviderSessionAccessChanges": "./src/server/ProviderSessionAccessChanges.ts",
     "./server/randomUuid": "./src/server/randomUuid.ts",
     "./server/runtimeInstructions": "./src/server/runtimeInstructions.ts",
     "./server/selectionTransition": "./src/server/selectionTransition.ts",

@@ -525,6 +525,7 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
       trackActivatedSession(
         options.onNewSession ? options.onNewSession(activation, controller) : makeStartResult(),
       ),
+    verifyReadAccess: (id) => runtime.loadSession(id).pipe(Effect.asVoid),
     loadSession: (targetSessionId, activation) =>
       trackActivatedSession(
         options.onLoadSession

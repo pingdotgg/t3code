@@ -51,11 +51,11 @@ export function isComposerSubmissionBlocked(input: {
   submissionTarget: ComposerSubmissionInput["submissionTarget"];
   noProviderAvailable: boolean;
   sendDisabledReason: string | null;
-  attachmentBlockReason: string | null;
+  answerBlockReason: string | null;
   environmentUnavailable: boolean;
 }): boolean {
   return input.submissionTarget === "pending-user-input"
-    ? input.attachmentBlockReason !== null || input.environmentUnavailable
+    ? input.answerBlockReason !== null || input.environmentUnavailable
     : input.noProviderAvailable || input.sendDisabledReason !== null;
 }
 

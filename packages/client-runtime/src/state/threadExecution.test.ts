@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   WORKSPACE_MISSING_ERROR_CODE,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
@@ -102,6 +103,37 @@ describe("thread execution presentation", () => {
       },
     };
     const projection = { ...v2Projection, runs: [failed], turnItems: [item] };
+    const disconnected = {
+      ...projection,
+      runs: [{ ...failed, completedAt: now }],
+      turnItems: [
+        {
+          ...item,
+          failure: {
+            ...item.failure,
+            class: "provider_error" as const,
+            code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          },
+        },
+      ],
+    };
+    expect(deriveThreadRuntime(disconnected)?.lastErrorCode).toBe(
+      PROVIDER_SESSION_ACCESS_DENIED_CODE,
+    );
+    expect(
+      deriveThreadRuntime({
+        ...disconnected,
+        thread: {
+          ...disconnected.thread,
+          reconnectedRun: { id: failed.id, completedAtMs: DateTime.toEpochMillis(now) },
+        },
+      }),
+    ).toMatchObject({
+      status: "failed",
+      lastError: null,
+      lastErrorCode: null,
+      lastErrorSource: null,
+    });
     expect(deriveThreadRuntime(projection)).toMatchObject({
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit",
@@ -375,6 +407,7 @@ describe("thread execution presentation", () => {
         { runtimeRequests: requests },
         runId === null ? null : RunId.make(runId),
         held,
+        null,
       ),
     ).toBe(expected);
   });

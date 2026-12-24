@@ -81,7 +81,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
-import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import {
+  applyThreadPullRequestLinkUpdate,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -98,8 +101,8 @@ import {
   runRanAfter,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
+  nativeSessionAccessSummary,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -123,7 +126,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
-
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
@@ -1060,6 +1062,13 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly findNativeSessionBindings: (
+    instanceId: ProviderInstanceId,
+    nativeId: string,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly bindingId: ProviderThreadId }>,
+    ProjectionStoreV2Error
+  >;
   /** The thread whose current guest share has this id. Scans thread rows; only redeem uses it. */
   readonly findGuestShareThreadId: (
     shareId: GuestShareId,
@@ -2727,6 +2736,11 @@ export function threadShellFromProjection(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
     ),
+    ...nativeSessionAccessSummary(
+      projection.thread,
+      latestRun?.id ?? null,
+      latestRun?.completedAt ?? null,
+    ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
@@ -3018,6 +3032,11 @@ function shellFromState(input: {
     lastError: input.state.lastError,
     lastErrorClass: input.state.lastErrorClass,
     lastErrorCode: input.state.lastErrorCode,
+    ...nativeSessionAccessSummary(
+      input.state.thread,
+      input.state.latestRunId,
+      input.state.latestRunCompletedAt,
+    ),
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
@@ -14810,6 +14829,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const findNativeSessionBindings = Effect.fn("ProjectionStore.findNativeSessionBindings")(
+      function* (instanceId: ProviderInstanceId, nativeId: string) {
+        return yield* sql<{ readonly threadId: ThreadId; readonly bindingId: ProviderThreadId }>`
+        SELECT thread_id AS threadId, provider_thread_id AS bindingId
+        FROM orchestration_v2_projection_provider_threads
+        WHERE provider_instance_id = ${instanceId} AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${nativeId}
+      `;
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
     const findGuestShareThreadId = Effect.fn("ProjectionStore.findGuestShareThreadId")(function* (
       shareId: GuestShareId,
     ) {
@@ -14979,6 +15008,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
+      findNativeSessionBindings: readOnReader(findNativeSessionBindings),
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),

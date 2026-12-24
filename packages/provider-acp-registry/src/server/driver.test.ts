@@ -20,7 +20,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
@@ -32,6 +31,12 @@ import {
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { ExplicitProviderRefresh } from "@t3tools/provider-core/server/managedProvider";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import * as Deferred from "effect/Deferred";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -446,6 +451,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         probeError: new AcpRegistryOperationError({
           reason: "authentication_failed",
           message: "Login required.",
+          nativeSessions: { canList: true, canLoad: true, canResume: false },
           authMethods: [
             {
               id: "api-key",
@@ -468,6 +474,7 @@ describe("acpRegistrySnapshotReadiness", () => {
         version: source === "local" ? null : "1.0.0",
         status: "warning",
         setup: { canAuthenticate: true },
+        nativeSessions: { canList: true, canLoad: true, canResume: false },
         auth: {
           status: "unauthenticated",
           type: "agent",
@@ -576,18 +583,30 @@ describe("acpRegistryEnrichmentCache", () => {
 });
 
 const fakeAgentSource = `
-import { readFileSync } from "node:fs";
+import { readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+if (process.argv[4]) appendFileSync(process.argv[3] + ".probe", (process.env.MISE_OFFLINE ?? "unset") + "\\n");
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const { id, method } = JSON.parse(line);
+  const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
+    const offersLogin = process.argv[3] && (params.clientInfo?.name !== "t3-code-session-manager" || params.clientCapabilities?.auth?.terminal);
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake", version: "1.5.9" } },
+      result: { protocolVersion: 1, agentCapabilities: { loadSession: !!process.argv[3], sessionCapabilities:{...(process.argv[4] === "load-only" ? {} : {list:{}}),...(process.argv[4] ? {additionalDirectories:{}} : {}),delete:{}},auth:{logout:{}},providers:{} }, authMethods: offersLogin ? [{id:"login", name:"Sign in", type:"terminal"}] : [], agentInfo: { name: "fake", version: "1.5.9" } },
     });
+  } else if (method === "session/load") {
+    if (process.argv[4]) appendFileSync(process.argv[3] + ".loads", (process.env.MISE_OFFLINE ?? "unset") + "\\n");
+    if (process.argv[4] && JSON.stringify(params.additionalDirectories) !== JSON.stringify(["/shared", "/repos/" + params.sessionId]))
+      return send({id,error:{code:-32602,message:"Workspace roots changed"}});
+    send(readFileSync(process.argv[3], "utf8") === "valid" && params.sessionId !== "excluded"
+      ? { id, result: {} }
+      : { id, error: { code: -32000, message: "Authorization required" } });
+  } else if (method === "session/list") {
+    send({id,result:{sessions:[]}});
   } else if (method === "session/new") {
+    if (process.argv[3]) appendFileSync(process.argv[3] + ".created", "session\\n");
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
     send({
       id,
@@ -647,7 +666,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
-    send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+    send({ id, result: { protocolVersion: 1, agentCapabilities: {loadSession:true,sessionCapabilities:{delete:{}}}, authMethods: [] } });
+  } else if (method === "session/load") {
+    send({id,result:{}});
+    send({method:"session/update",params:{sessionId:params.sessionId,update:{sessionUpdate:"available_commands_update",availableCommands:[]}}});
   } else if (method === "session/new") {
     send({ id, result: { sessionId: "probe-session", configOptions: configOptions() } });
     send({
@@ -658,6 +680,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       },
     });
   } else if (method === "session/set_config_option" && params.configId === "model") {
+    if(params.sessionId !== "probe-session") throw new Error("switched the imported session");
     appendFileSync(logPath, params.value + "\\n");
     current = params.value;
     send({ id, result: { configOptions: configOptions() } });
@@ -669,6 +692,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
 const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
+  Layer.provideMerge(ProviderSessionAccessChanges.layer),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(
@@ -746,7 +770,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitForModels(["old-model", "other-model"]).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(
+        Effect.provideService(ExplicitProviderRefresh, "models"),
+      );
       yield* Fiber.join(probed);
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
@@ -764,7 +790,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Effect.forkScoped({ startImmediately: true }),
       );
       yield* instance.invalidateCaches ?? Effect.void;
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(
+        Effect.provideService(ExplicitProviderRefresh, "models"),
+      );
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
     }),
   );
@@ -841,7 +869,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitFor("model-a:,model-b:").pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(
+        Effect.provideService(ExplicitProviderRefresh, "models"),
+      );
       yield* Fiber.join(probed);
       const learned = yield* waitFor("model-a:effort,model-b:effort").pipe(
         Effect.forkScoped({ startImmediately: true }),
@@ -850,7 +880,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* coordinator.publishLiveConfiguration(identity.instanceId, session("model-a"));
       yield* Fiber.join(learned);
 
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(
+        Effect.provideService(ExplicitProviderRefresh, "models"),
+      );
       expect(effortBySlug(yield* instance.snapshot.getSnapshot)).toBe(
         "model-a:effort,model-b:effort",
       );
@@ -864,10 +896,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
       const agentPath = path.join(directory, "agent.mjs");
       const modelsPath = path.join(directory, "models.json");
-      yield* fileSystem.writeFileString(
-        agentPath,
-        fakeAgentSource.replace("agentCapabilities: {}", "agentCapabilities: { providers: {} }"),
-      );
+      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
       // The probe session, opened in the server's directory, reports the first model as current.
       yield* fileSystem.writeFileString(
         modelsPath,
@@ -1025,7 +1054,10 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* Fiber.join(reconfigured);
 
         expect(defaultModel(yield* instance.snapshot.getSnapshot)).toBe("probe-default");
-      }).pipe(Effect.provideService(Clock.Clock, clock));
+      }).pipe(
+        Effect.provideService(Clock.Clock, clock),
+        Effect.provideService(ExplicitProviderRefresh, "models"),
+      );
     }),
   );
 
@@ -1052,13 +1084,19 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     instanceId: ProviderInstanceId,
     spawn: { readonly command: string; readonly args: ReadonlyArray<string> },
     version: string,
+    token?: string,
+    local = false,
   ) =>
     AcpRegistryDriver.create({
       instanceId,
       displayName: identity.displayName,
       enabled: true,
-      environment: [],
-      config: decodeSettings({ agentId: "test-agent" }),
+      environment: token === undefined ? [] : [{ name: "TOKEN", value: token, sensitive: true }],
+      config: decodeSettings({
+        ...(local ? { source: "local", commandPath: spawn.command } : {}),
+        agentId: "test-agent",
+        authMethodId: token === undefined ? "" : "login",
+      }),
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
         ...catalogWithInspection({
@@ -1067,7 +1105,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           version,
           distribution: "npx",
         }),
-        resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
+        resolve: (_settings, _cwd, env) =>
+          Effect.succeed({ distribution: "npx" as const, spawn: { ...spawn, env: env ?? {} } }),
       }),
     );
   const effortLevels = (snapshot: ServerProvider) =>
@@ -1080,6 +1119,172 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         return `${model.slug}:${levels.join("+")}`;
       })
       .join();
+  it.effect.each(["credentials", "failed lookup"] as const)(
+    "keeps %s refresh passive until a viewed import can be verified",
+    (mode) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const agent = path.join(cwd, "agent.mjs");
+        const credential = path.join(cwd, "credential");
+        yield* fs.writeFileString(agent, fakeAgentSource);
+        yield* fs.writeFileString(credential, "valid");
+        const host = yield* ProviderHost.ProviderHost;
+        const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+          .subscribe;
+        let viewed: ReadonlyArray<{ nativeId: string; cwd: string }> | null =
+          mode === "credentials" ? [] : null;
+        const primaryStarted = yield* Deferred.make<void>();
+        const instance = yield* createRegistryInstance(
+          ProviderInstanceId.make(mode === "credentials" ? "credentials" : "lookup"),
+          {
+            command: process.execPath,
+            args: [
+              agent,
+              path.join(cwd, "models"),
+              credential,
+              mode === "credentials" ? "load-only" : "list",
+            ],
+          },
+          "1.0.0",
+          undefined,
+          true,
+        ).pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            viewedNativeSessions: () => Effect.succeed(viewed),
+            nativeSessionExtraRoots: (_instance, id) =>
+              (id === "excluded"
+                ? Deferred.succeed(primaryStarted, undefined)
+                : Deferred.await(primaryStarted)
+              ).pipe(Effect.as(["/shared", "/repos/" + id])),
+          }),
+        );
+        const initialized = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(
+            ExplicitProviderRefresh,
+            mode === "credentials" ? "credentials" : "models",
+          ),
+        );
+        const snapshot = yield* Fiber.join(initialized);
+        expect(Option.getOrThrow(snapshot).message).toBeUndefined();
+        expect(Option.getOrThrow(snapshot).version).toBe("1.5.9");
+        expect((yield* fs.readFileString(credential + ".probe")).trim().split("\n")).toContain("1");
+        expect(yield* fs.exists(credential + ".created")).toBe(false);
+        viewed = [
+          { nativeId: "excluded", cwd },
+          ...(mode === "credentials" ? [{ nativeId: "secondary", cwd }] : []),
+        ];
+        const denied = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) => snapshot.message === "The ACP agent could not reopen the conversation.",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "models"),
+        );
+        const reads = yield* changes.pipe(Stream.take(viewed.length), Stream.runCollect);
+        expect(reads.map((read) => read.nativeId).sort()).toEqual(
+          viewed.map((session) => session.nativeId),
+        );
+        expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
+        const restricted = Option.getOrThrow(yield* Fiber.join(denied));
+        expect((yield* fs.readFileString(credential + ".loads")).trim().split("\n")).toEqual(
+          viewed.map(() => "1"),
+        );
+        expect(restricted.auth.status).not.toBe("unauthenticated");
+        expect(restricted).toMatchObject({
+          version: "1.5.9",
+          auth: { canLogout: true },
+          nativeSessions: { canDelete: true },
+          configurableProviders: true,
+        });
+        expect(yield* fs.exists(credential + ".created")).toBe(false);
+      }),
+  );
+  it.effect(
+    "keeps denied imports blocked across model refresh until credentials are replaced",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+        const agentPath = path.join(directory, "agent.mjs");
+        const credential = path.join(directory, "credential");
+        yield* fs.writeFileString(agentPath, fakeAgentSource);
+        yield* fs.writeFileString(credential, "revoked");
+        const create = (token: string) =>
+          createRegistryInstance(
+            identity.instanceId,
+            {
+              command: process.execPath,
+              args: [agentPath, path.join(directory, "models"), credential],
+            },
+            "1.0.0",
+            token,
+          );
+        const instance = yield* create("old");
+        const open = (provider: typeof instance) =>
+          provider
+            .orchestrationAdapter!.openSession({
+              threadId: ThreadId.make("import"),
+              providerSessionId: ProviderSessionId.make("session"),
+              initialNativeThreadId: "original",
+              preserveImportedSession: true,
+              modelSelection: { instanceId: identity.instanceId, model: "default" },
+              runtimePolicy: {
+                cwd: directory,
+                interactionMode: "default",
+                runtimeMode: "full-access",
+              },
+            })
+            .pipe(Effect.scoped, Effect.isSuccess);
+        expect(yield* open(instance)).toBe(false);
+        yield* fs.writeFileString(credential, "valid");
+        expect(
+          yield* Effect.isSuccess(
+            instance.orchestrationAdapter!.verifySessionRead!("original", directory),
+          ),
+        ).toBe(false);
+        yield* instance.invalidateCaches ?? Effect.void;
+        expect(yield* open(instance)).toBe(false);
+        expect(yield* open(yield* create("old"))).toBe(false);
+        const host = yield* ProviderHost.ProviderHost;
+        const reads = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+          .subscribe;
+        const restored = yield* create("new").pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            nativeSessionExtraRoots: () => Effect.succeed([]),
+            viewedNativeSessions: () => Effect.succeed([{ nativeId: "original", cwd: directory }]),
+          }),
+          Effect.provide(Layer.mock(PtyAdapter.PtyAdapter)({})),
+        );
+        const refreshed = yield* restored.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* restored.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+        );
+        const read = Option.getOrThrow(yield* reads.pipe(Stream.runHead));
+        expect(read.nativeId).toBe("original");
+        expect(read.isSessionAccessDenied("original")).toBe(false);
+        const snapshot = yield* Fiber.join(refreshed);
+        expect(Option.getOrThrow(snapshot).setup?.canAuthenticate).toBe(true);
+        expect(yield* open(restored)).toBe(true);
+        expect(yield* fs.exists(credential + ".created")).toBe(false);
+      }),
+  );
   const refreshUntilEffortLevels = (
     instance: Effect.Success<ReturnType<typeof createRegistryInstance>>,
     expected: string,
@@ -1090,7 +1295,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
+      yield* instance.snapshot.refresh.pipe(
+        Effect.provideService(ExplicitProviderRefresh, "models"),
+      );
       yield* Fiber.join(reached);
     });
 
@@ -1119,51 +1326,71 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       },
     ]);
 
-  it.effect("reads each visible model's own reasoning levels before its first session", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("acpRegistry_discovery");
-      yield* (yield* TestProviderHost.TestProviderHostSettings).set({
-        ...DEFAULT_SERVER_SETTINGS,
-        favorites: [{ provider: instanceId, model: "fav" }],
-        providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
-      });
-      const agent = yield* makePerModelEffortAgent({
-        default: ["medium", "high"],
-        plain: null,
-        other: ["low", "high"],
-        hidden: ["low"],
-        fav: ["none", "max"],
-      });
-      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
+  it.effect.each([false, true])(
+    "discovers visible models' reasoning levels after import (still viewed: %s)",
+    (stillViewed) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make(
+          `acpRegistry_discovery_${stillViewed ? "viewed" : "closed"}`,
+        );
+        yield* (yield* TestProviderHost.TestProviderHostSettings).set({
+          ...DEFAULT_SERVER_SETTINGS,
+          favorites: [{ provider: instanceId, model: "fav" }],
+          providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        });
+        const agent = yield* makePerModelEffortAgent({
+          default: ["medium", "high"],
+          plain: null,
+          other: ["low", "high"],
+          hidden: ["low"],
+          fav: ["none", "max"],
+        });
+        const host = yield* ProviderHost.ProviderHost;
+        let viewed = true;
+        const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0").pipe(
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            nativeSessionExtraRoots: () => Effect.succeed([]),
+            viewedNativeSessions: () =>
+              Effect.succeed(viewed ? [{ nativeId: "import", cwd: host.paths.cwd }] : []),
+          }),
+        );
+        const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+          .subscribe;
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "credentials"),
+        );
+        yield* changes.pipe(Stream.runHead);
+        viewed = stillViewed;
 
-      yield* refreshUntilEffortLevels(
-        instance,
-        "default:medium+high,plain:,other:low+high,hidden:,fav:none+max",
-      );
-      // Favorites first, hidden models skipped, then the agent's own model restored.
-      expect(yield* agent.modelSwitches).toEqual(["fav", "plain", "other", "default"]);
+        yield* refreshUntilEffortLevels(
+          instance,
+          "default:medium+high,plain:,other:low+high,hidden:,fav:none+max",
+        );
+        // Favorites first, hidden models skipped, then the agent's own model restored.
+        expect(yield* agent.modelSwitches).toEqual(["fav", "plain", "other", "default"]);
 
-      // What a live session reports for a model outranks what discovery read for it.
-      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const models = ["default", "plain", "other", "hidden", "fav"];
-      const live = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter(
-          (snapshot) =>
-            effortLevels(snapshot) === "default:high,plain:,other:xhigh,hidden:,fav:none+max",
-        ),
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* coordinator.publishLiveConfiguration(
-        instanceId,
-        liveSession(models, "other", ["xhigh"]),
-      );
-      yield* coordinator.publishLiveConfiguration(
-        instanceId,
-        liveSession(models, "default", ["high"]),
-      );
-      expect(Option.isSome(yield* Fiber.join(live))).toBe(true);
-    }),
+        // What a live session reports for a model outranks what discovery read for it.
+        const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+        const models = ["default", "plain", "other", "hidden", "fav"];
+        const live = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) =>
+              effortLevels(snapshot) === "default:high,plain:,other:xhigh,hidden:,fav:none+max",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* coordinator.publishLiveConfiguration(
+          instanceId,
+          liveSession(models, "other", ["xhigh"]),
+        );
+        yield* coordinator.publishLiveConfiguration(
+          instanceId,
+          liveSession(models, "default", ["high"]),
+        );
+        expect(Option.isSome(yield* Fiber.join(live))).toBe(true);
+      }),
   );
 
   it.effect(
@@ -1250,7 +1477,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           );
 
         const recovered = yield* waitForVersion("1.0.0");
-        yield* instance.snapshot.refresh;
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "models"),
+        );
         expect(Option.isSome(yield* Fiber.join(recovered))).toBe(true);
         expect(refreshes).toBeGreaterThanOrEqual(1);
 
@@ -1258,7 +1487,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         const upgraded = yield* waitForVersion("2.0.0");
         yield* instance.invalidateCaches ?? Effect.void;
         expect(invalidations).toBe(1);
-        yield* instance.snapshot.refresh;
+        yield* instance.snapshot.refresh.pipe(
+          Effect.provideService(ExplicitProviderRefresh, "models"),
+        );
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
       }),
   );

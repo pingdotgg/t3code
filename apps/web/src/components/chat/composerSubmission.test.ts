@@ -57,7 +57,7 @@ describe("isComposerSubmissionBlocked", () => {
   const sendBlocked = {
     noProviderAvailable: true,
     sendDisabledReason: "Messages loading",
-    attachmentBlockReason: null,
+    answerBlockReason: null,
     environmentUnavailable: false,
   };
 

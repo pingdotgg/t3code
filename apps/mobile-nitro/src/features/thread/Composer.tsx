@@ -14,9 +14,10 @@ import {
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import type {
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
+import {
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+  DISCONNECTED_SESSION_GUIDANCE,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
@@ -82,11 +83,9 @@ import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
-
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
-
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import {
   buildModelOptions,
@@ -152,7 +151,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -201,12 +200,13 @@ import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
   FOLLOW_UP_ACTION_SUBTITLE,
+  resolveComposerSendPresentation,
 } from "./sendPresentation.ts";
-import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
+import { isProviderSessionDisconnected } from "@t3tools/client-runtime/state/thread-status";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -864,6 +864,10 @@ export const Composer = memo(function Composer(props: {
   );
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
+  const disconnected = useAtomValue(
+    environmentThreadShells.threadShellAtom(props.threadRef),
+    (shell) => isProviderSessionDisconnected(shell?.runtime ?? null),
+  );
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
@@ -1152,7 +1156,11 @@ export const Composer = memo(function Composer(props: {
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
-    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+    (queuedEdit === null && disconnected) ||
+    workspaceBlocked ||
+    attachmentBlock !== null ||
+    operateDenied ||
+    modelUnavailable;
   const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
@@ -1184,7 +1192,12 @@ export const Composer = memo(function Composer(props: {
   const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
-    empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;
+    empty &&
+    !showStop &&
+    !workspaceBlocked &&
+    !disconnected &&
+    queuedEdit === null &&
+    controls?.canResume === true;
   const compaction = useCompactBeforeSend(props.threadRef, composerKey, {
     enabled:
       props.run !== undefined &&
@@ -1532,7 +1545,7 @@ export const Composer = memo(function Composer(props: {
   }, [dictation.sendReady, sendOpen, importsPending, attachments, draftKey]);
 
   const resume = async () => {
-    if (resuming || props.run === undefined) return;
+    if (resuming || disconnected || props.run === undefined) return;
     setResuming(true);
     await props.run.onResume();
     setResuming(false);
@@ -1900,6 +1913,7 @@ export const Composer = memo(function Composer(props: {
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
+          answerDisconnected={props.run.userInput.disconnected === true}
           key={props.run.userInput.requestId}
           threadRef={props.threadRef}
           request={props.run.userInput}
@@ -2167,9 +2181,11 @@ export const Composer = memo(function Composer(props: {
           ) : null}
         </View>
       </ComposerSurface>
-      {operateDenied ? (
+      {operateDenied || disconnected ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
-          {m(msg("This connection cannot control this task. You can still edit your draft."))}
+          {disconnected
+            ? m(DISCONNECTED_SESSION_GUIDANCE)
+            : m(msg("This connection cannot control this task. You can still edit your draft."))}
         </Text>
       ) : null}
     </View>

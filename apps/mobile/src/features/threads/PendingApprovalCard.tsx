@@ -12,6 +12,7 @@ import {
   fullAccessOverrideExplanation,
   PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  DISCONNECTED_SESSION_GUIDANCE,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
@@ -120,10 +121,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : null}
       {!canRespond ? (
         <Text className="font-sans text-sm leading-5 text-foreground-muted">
-          <T>
-            The provider process for this request is no longer available. Interrupt or restart the
-            run to continue.
-          </T>
+          {props.approval.responseCapability === "disconnected" ? (
+            m(DISCONNECTED_SESSION_GUIDANCE)
+          ) : (
+            <T>
+              The provider process for this request is no longer available. Interrupt or restart the
+              run to continue.
+            </T>
+          )}
         </Text>
       ) : null}
       {warning ? (

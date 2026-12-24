@@ -161,7 +161,15 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
 );
 
 const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
-  Layer.provide(layerProviderSessionManagerProvided),
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+      layerEventSink,
+      ThreadCommandExecutor.layer,
+      IdAllocator.layer,
+    ),
+  ),
 );
 
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
@@ -262,6 +270,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerAgentSessionScannerProvided,
+      layerWorkspaceFoldersProvided,
       layerProjectService,
       layerOrchestratorProvided,
       layerEventSink,
@@ -443,6 +452,16 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
+  ProviderAuthService.layerSessionAccessChanges.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        layerEventSink,
+        ThreadCommandExecutor.layer,
+        IdAllocator.layer,
+      ),
+    ),
+  ),
   layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,

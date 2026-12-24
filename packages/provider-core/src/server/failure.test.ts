@@ -14,7 +14,6 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
@@ -25,6 +24,7 @@ import {
 } from "./failure.ts";
 import * as IdAllocator from "./IdAllocator.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts/orchestrationV2";
 
 it("redacts credentials and URL secrets from provider failures", () => {
   const failure = makeProviderFailure({
@@ -157,6 +157,22 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
     "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
+  const promptFailure = (status: number) =>
+    makeProviderFailure({
+      cause: { _tag: "AcpRequestError", method: "session/prompt", code: -32000, data: { status } },
+    });
+  assert.notEqual(promptFailure(401).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
+  assert.notEqual(promptFailure(403).code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
+  for (const driver of ["kiro", "fx", "acpRegistry"]) {
+    const failure = makeProviderFailure({
+      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make(driver),
+        providerSessionId,
+        cause: { _tag: "AcpRequestError", method: "session/load", code: -32000 },
+      }),
+    });
+    assert.notEqual(failure.code, PROVIDER_SESSION_ACCESS_DENIED_CODE);
+  }
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
   const details = "MCP private-name initialize failed: HTTP 401: private details";
   for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {

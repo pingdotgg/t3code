@@ -28,7 +28,6 @@ import {
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -40,10 +39,18 @@ import {
   type SessionLoadGate,
   type AcpSessionModeState,
 } from "./runtimeModel.ts";
+import * as Predicate from "effect/Predicate";
 
 function formatConfigOptionValue(value: string | boolean): string {
   return JSON.stringify(value);
 }
+
+export const isAcpSessionAccessDenied = (error: unknown): boolean =>
+  Predicate.isTagged(error, "AcpRequestError") &&
+  Predicate.hasProperty(error, "code") &&
+  error.code === -32000 &&
+  Predicate.hasProperty(error, "method") &&
+  (error.method === "session/load" || error.method === "session/resume");
 
 export interface AcpSessionEventStreamBarrier {
   readonly _tag: "EventStreamBarrier";
@@ -110,6 +117,7 @@ export interface AcpSessionRuntimeOptions {
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
   readonly extraRoots?: ReadonlyArray<string>;
+  readonly sessionExtraRoots?: (sessionId: string) => Effect.Effect<ReadonlyArray<string> | null>;
   /** Session `_meta`, chosen from the negotiated agent before each session setup or activation. */
   readonly sessionMeta?: (
     initializeResult: EffectAcpSchema.InitializeResponse,
@@ -122,6 +130,8 @@ export interface AcpSessionRuntimeOptions {
   readonly onStderr?: (text: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   /** Disable only for non-interactive discovery that must surface auth-required immediately. */
   readonly authenticateOnAuthRequired?: boolean;
+  readonly verifyReadAccessOnPromptDenial?: boolean;
+  readonly isSessionAccessDenied?: (sessionId: string) => boolean;
   readonly onInitialized?: (
     result: EffectAcpSchema.InitializeResponse,
   ) => Effect.Effect<void, never>;
@@ -221,6 +231,10 @@ export class AcpSessionRuntime extends Context.Service<
     >;
     readonly authenticate?: (methodId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly start: () => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
+    readonly verifyReadAccess: (
+      sessionId: string,
+      cwd?: string,
+    ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly getEvents: () => Stream.Stream<AcpSessionRuntimeEvent, never>;
     readonly drainEvents: Effect.Effect<void>;
     readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
@@ -635,7 +649,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  yield* acp.handleSessionUpdate((notification) =>
+  let verifyingReadAccess: string | null = null;
+  const registerSessionUpdate: typeof acp.handleSessionUpdate = (handler) =>
+    acp.handleSessionUpdate((notification) =>
+      notification.sessionId === verifyingReadAccess ||
+      options.isSessionAccessDenied?.(notification.sessionId)
+        ? Effect.void
+        : handler(notification),
+    );
+  yield* registerSessionUpdate((notification) =>
     notificationSemaphore.withPermit(
       Effect.gen(function* () {
         if (Option.isSome(yield* Ref.get(terminationErrorRef))) {
@@ -996,19 +1018,36 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
 
-  const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
+  const sessionSetupFields = (
+    initializeResult: EffectAcpSchema.InitializeResponse,
+    extraRoots = options.extraRoots,
+  ) => {
     const meta = options.sessionMeta?.(initializeResult);
     const additionalDirectories = [
       ...(options.additionalDirectories ?? []),
       ...(initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
         ? []
-        : (options.extraRoots ?? [])),
+        : (extraRoots ?? [])),
     ];
     return {
       ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
       ...(meta == null ? {} : { _meta: meta }),
     };
   };
+
+  const readSetupFields = Effect.fn("AcpSessionRuntime.readSetupFields")(function* (
+    initialized: EffectAcpSchema.InitializeResponse,
+    sessionId?: string,
+  ) {
+    if (!sessionId || !options.sessionExtraRoots) return sessionSetupFields(initialized);
+    const roots = yield* options.sessionExtraRoots(sessionId);
+    if (roots === null)
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32602,
+        errorMessage: "Could not resolve workspace folders for the conversation.",
+      });
+    return sessionSetupFields(initialized, roots);
+  });
 
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
@@ -1041,6 +1080,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           authMethod.type !== undefined &&
           authMethod.type !== "agent"
         ) {
+          if (
+            authRequiredError._tag === "AcpRequestError" &&
+            (authRequiredError.method === "session/load" ||
+              authRequiredError.method === "session/resume")
+          )
+            return yield* authRequiredError;
           return yield* new EffectAcpErrors.AcpTransportError({
             detail: `ACP authentication method "${authMethod.id}" requires ${authMethod.type} authentication, which cannot run inside a headless provider session`,
             cause: authMethod,
@@ -1069,12 +1114,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         | EffectAcpSchema.LoadSessionResponse
         | EffectAcpSchema.NewSessionResponse
         | EffectAcpSchema.ResumeSessionResponse;
-      const additionalDirectories = sessionSetupFields(initializeResult);
+      const additionalDirectories = yield* readSetupFields(
+        initializeResult,
+        options.resumeSessionId,
+      );
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
         if (
           initializeResult.agentCapabilities?.loadSession === true &&
-          options.resumeMethod !== "resume"
+          (options.resumeMethod !== "resume" ||
+            initializeResult.agentCapabilities.sessionCapabilities?.resume == null)
         ) {
           const loadPayload = {
             sessionId,
@@ -1327,7 +1376,51 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     }
   });
 
+  const verifyReadAccess = Effect.fn("AcpSessionRuntime.verifyReadAccess")(function* (
+    sessionId: string,
+    cwd = options.cwd,
+  ) {
+    const initializeResult = yield* initialize;
+    const capabilities = initializeResult.agentCapabilities;
+    const resume = capabilities?.sessionCapabilities?.resume != null;
+    if (!resume && !capabilities?.loadSession)
+      return yield* new EffectAcpErrors.AcpRequestError({
+        code: -32601,
+        errorMessage: "The provider cannot load or resume a session.",
+      });
+    const payload = {
+      sessionId,
+      cwd,
+      ...(yield* readSetupFields(initializeResult, sessionId)),
+      mcpServers: sessionMcpServers(initializeResult),
+    };
+    const method = resume ? "session/resume" : "session/load";
+    const read = resume ? acp.agent.resumeSession(payload) : acp.agent.loadSession(payload);
+    verifyingReadAccess = sessionId;
+    yield* runLoggedRequest(method, payload, withStartupTimeout(method, read)).pipe(
+      Effect.onExit((exit) => {
+        if (Exit.isFailure(exit)) {
+          const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+          // Without a response, late replay cannot be distinguished from the next turn's output.
+          if (error?._tag !== "AcpRequestError")
+            return retireRuntime(
+              error ??
+                new EffectAcpErrors.AcpTransportError({
+                  method,
+                  operation: "call-rpc",
+                  detail: "The session read check was interrupted.",
+                  cause: undefined,
+                }),
+            );
+        }
+        verifyingReadAccess = null;
+        return Effect.void;
+      }),
+    );
+  }, sessionLoadSemaphore.withPermits(1));
+
   return {
+    verifyReadAccess,
     handleRequestPermission: acp.handleRequestPermission,
     handleElicitation: acp.handleElicitation,
     handleMcpConnect: acp.handleMcpConnect,
@@ -1341,7 +1434,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     handleTerminalWaitForExit: acp.handleTerminalWaitForExit,
     handleTerminalKill: acp.handleTerminalKill,
     handleTerminalRelease: acp.handleTerminalRelease,
-    handleSessionUpdate: acp.handleSessionUpdate,
+    handleSessionUpdate: registerSessionUpdate,
     handleElicitationComplete: acp.handleElicitationComplete,
     handleUnknownExtRequest: acp.handleUnknownExtRequest,
     handleUnknownExtNotification: acp.handleUnknownExtNotification,
@@ -1560,12 +1653,22 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 const fiber = yield* runLoggedRequest(
                   "session/prompt",
                   requestPayload,
-                  acp.agent
-                    .prompt(requestPayload)
-                    .pipe(
-                      Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
-                      Effect.ensuring(Deferred.succeed(queued, undefined)),
+                  acp.agent.prompt(requestPayload).pipe(
+                    Effect.provideService(EffectAcpProtocol.AcpOutgoingQueued, queued),
+                    Effect.ensuring(Deferred.succeed(queued, undefined)),
+                    Effect.catchIf(
+                      (error) =>
+                        options.verifyReadAccessOnPromptDenial === true &&
+                        isAcpAuthenticationRequired(error),
+                      (error) =>
+                        verifyReadAccess(started.sessionId).pipe(
+                          Effect.mapError((readError) =>
+                            isAcpAuthenticationRequired(readError) ? readError : error,
+                          ),
+                          Effect.andThen(Effect.fail(error)),
+                        ),
                     ),
+                  ),
                 ).pipe(Effect.ensuring(finishPrompt), Effect.forkIn(runtimeScope));
                 active = {
                   sessionId: started.sessionId,

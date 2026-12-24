@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import {
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+  type ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +33,80 @@ import { layerProviderReplay, layerWithRegistry } from "../testkit/ProviderRepla
 import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
 
 describe("ACP registry replay fixtures", () => {
+  it.effect(
+    "keeps a read-only Workbench import connected without replaying history on prompt refusal",
+    () =>
+      Effect.gen(function* () {
+        const name = "workbench_read_only";
+        const driver = ProviderDriverKind.make("acpRegistry");
+        const recorded = yield* readReplayFixtureTranscript(
+          new URL(
+            "../testkit/fixtures/workbench_read_only/registry_transcript.ndjson",
+            import.meta.url,
+          ),
+        );
+        const materialized = yield* materializeFixtureInput({
+          scenario: name,
+          driver,
+          modelSelection: { instanceId: ProviderInstanceId.make("acpRegistry"), model: "default" },
+          fixtureInput: { steps: [{ type: "message", text: "Read-only reply" }] },
+        });
+        const scenario = {
+          ...materialized,
+          name,
+          transcript: yield* AcpRegistryOrchestratorReplayHarness.decodeTranscript(recorded),
+          runtimePolicyOverride: { cwd: yield* checkpointWorkspace(name) },
+        };
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          for (const command of materialized.commands)
+            yield* orchestrator.dispatch(
+              command.type === "thread.create"
+                ? {
+                    ...command,
+                    importedNativeThread: {
+                      ref: {
+                        driver,
+                        nativeId: "10000000-0000-4000-8000-000000000007",
+                        strength: "strong",
+                      },
+                    },
+                  }
+                : command,
+            );
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          const id = materialized.projectionThreadIds[0]!;
+          const projection = yield* orchestrator.getThreadProjection(id);
+          assert.deepEqual(
+            projection.runs.map((run) => run.status),
+            ["failed"],
+          );
+          assert.equal(
+            (yield* orchestrator.getThreadShell(id))?.lastErrorCode,
+            PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+          );
+          assert.deepEqual(
+            projection.messages.map((message) => message.text),
+            ["Read-only reply"],
+          );
+        }).pipe(
+          Effect.provide(
+            layerProviderReplay(scenario, AcpRegistryOrchestratorReplayHarness, {
+              runEffectWorker: false,
+            }),
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        provideDeterministicTestRuntime,
+        Effect.provide(
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
+          ),
+        ),
+      ),
+  );
+
   it.effect("preserves the ACP model-write open failure through orchestration", () =>
     Effect.gen(function* () {
       const name = "acp_model_write_open";

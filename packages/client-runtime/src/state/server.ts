@@ -7,6 +7,7 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { AcpRegistrySession } from "@t3tools/contracts/acpRegistry";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -119,6 +120,14 @@ function mapLifecycleResult<A, E>(
       ? AsyncResult.success(value, result)
       : AsyncResult.success(value, { waiting: result.waiting });
   });
+}
+
+export function needsAcpSessionImport(session: AcpRegistrySession) {
+  return (
+    session.importedThreadId === null ||
+    session.nativeHistoryPending === true ||
+    session.disconnected === true
+  );
 }
 
 /** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */

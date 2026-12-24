@@ -6,6 +6,7 @@ import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-r
 import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
+  DISCONNECTED_SESSION_GUIDANCE,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -61,7 +62,11 @@ function ChildApproval({
       {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
       {approval.responseCapability !== "live" ? (
         <p className="mt-2 text-warning">
-          <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>
+          {approval.responseCapability === "disconnected" ? (
+            messages(DISCONNECTED_SESSION_GUIDANCE)
+          ) : (
+            <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>
+          )}
         </p>
       ) : null}
       {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}

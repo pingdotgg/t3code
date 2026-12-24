@@ -1,10 +1,71 @@
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+  type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+
+export const disconnectedSessionMessage =
+  "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.";
+
+export function holdRunForSessionDenial({
+  steerWhenReadyRunId: _,
+  ...run
+}: OrchestrationV2Run): OrchestrationV2Run {
+  return { ...run, queueHeld: true, queueHoldReason: "session_access_denied" };
+}
+
+export function withoutDeniedAttempts<
+  T extends OrchestrationV2TurnItem | { readonly unread: true } | { readonly skipped: true },
+>(history: ReadonlyArray<T>) {
+  const deniedNodes = new Set<OrchestrationV2TurnItem["nodeId"]>();
+  const unboundRuns = new Set<OrchestrationV2TurnItem["runId"]>();
+  for (const item of history) {
+    if (
+      !("type" in item) ||
+      item.type !== "error" ||
+      (item.failure.code !== PROVIDER_SESSION_ACCESS_DENIED_CODE &&
+        item.failure.code !== PROVIDER_PROMPT_ACCESS_DENIED_CODE)
+    )
+      continue;
+    if (item.nodeId !== null) deniedNodes.add(item.nodeId);
+    else unboundRuns.add(item.runId);
+  }
+  if (!deniedNodes.size && !unboundRuns.size) return history;
+  return history.filter(
+    (item) =>
+      !("nodeId" in item) ||
+      (item.nodeId === null ? !unboundRuns.has(item.runId) : !deniedNodes.has(item.nodeId)),
+  );
+}
+
+export function nativeSessionAccessSummary(
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "deniedNativeHistoryBinding" | "activeProviderThreadId" | "reconnectedRun"
+  >,
+  runId: OrchestrationV2Run["id"] | null,
+  completedAt: DateTime.Utc | null,
+  bindingId = thread.activeProviderThreadId,
+) {
+  if (thread.deniedNativeHistoryBinding && thread.deniedNativeHistoryBinding === bindingId)
+    return {
+      status: "failed" as const,
+      lastError: disconnectedSessionMessage,
+      lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      lastErrorClass: "provider_error" as const,
+    };
+  if (
+    thread.reconnectedRun?.id === runId &&
+    completedAt &&
+    thread.reconnectedRun.completedAtMs === DateTime.toEpochMillis(completedAt)
+  )
+    return { lastError: null, lastErrorCode: null, lastErrorClass: null };
+}
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */

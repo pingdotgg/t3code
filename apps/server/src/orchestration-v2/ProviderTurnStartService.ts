@@ -27,6 +27,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyCodexManagedError,
@@ -49,7 +50,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
-
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -129,6 +129,7 @@ import {
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { withoutDeniedAttempts } from "@t3tools/shared/orchestrationV2ThreadError";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -348,6 +349,9 @@ const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
+const sessionAccessDenied = (error: unknown): boolean =>
+  makeProviderFailure({ cause: error }).code === PROVIDER_SESSION_ACCESS_DENIED_CODE;
+
 // A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
 const ACP_CONNECTION_LOST_TAGS = [
   "AcpTransportError",
@@ -355,10 +359,13 @@ const ACP_CONNECTION_LOST_TAGS = [
   "AcpInputStreamEndedError",
 ] as const;
 
-const nativeSessionLoadFailed = (error: unknown): boolean =>
-  (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
+const nativeSessionLoadFailed = (error: unknown, binding?: "imported" | "existing"): boolean =>
+  (isAcpRequestError(error) &&
+    ((binding !== undefined && error.method === "initialize") ||
+      (NATIVE_SESSION_LOAD_METHODS.has(error.method) &&
+        (binding !== "existing" || error.code !== -32002)))) ||
   ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
-  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
+  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause, binding));
 
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
@@ -1038,6 +1045,16 @@ export const layer: Layer.Layer<
         (candidate) => candidate.id === run.providerThreadId,
       );
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      const isUserImportedConversation =
+        projection.thread.createdBy === "user" &&
+        providerThread !== undefined &&
+        IdAllocator.isImportedNativeBinding(
+          providerThread.id,
+          projection.thread.id,
+          providerThread.driver,
+          providerThread.providerInstanceId,
+          providerThread.nativeThreadRef?.nativeId,
+        );
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -1641,7 +1658,9 @@ export const layer: Layer.Layer<
               checkpointScope,
               sourceOrdinalWithinScope,
             });
-      const brokenNativeThread = providerThread.status === "error";
+      const brokenNativeThread =
+        providerThread.status === "error" &&
+        !(isUserImportedConversation && providerThread.driver === "acpRegistry");
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1665,7 +1684,10 @@ export const layer: Layer.Layer<
             : { resumeFromSession: existingSessionProjection }),
           ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
             ? {}
-            : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+            : {
+                initialNativeThreadId: providerThread.nativeThreadRef.nativeId,
+                preserveImportedSession: isUserImportedConversation,
+              }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
             ? {}
             : {
@@ -1693,6 +1715,12 @@ export const layer: Layer.Layer<
         return;
       }
       const session = sessionResult.success;
+      const keepImportedSession =
+        isUserImportedConversation &&
+        session.providerSession.capabilities.threads.preservesImportedSession === true;
+      const keepBoundSessionOnFailure = (error: unknown) =>
+        session.providerSession.capabilities.threads.preservesImportedSession === true &&
+        nativeSessionLoadFailed(error, keepImportedSession ? "imported" : "existing");
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -1885,7 +1913,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          !outcomeUnknown(loaded.failure) &&
+          !sessionAccessDenied(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -2264,12 +2296,13 @@ export const layer: Layer.Layer<
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
           const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
-          const missedHistory =
+          const history =
             missedRunIds.size === 0
               ? []
               : (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
                   ...missedRunIds,
                 ])).flatMap((item) => ("skipped" in item ? [] : [item]));
+          const missedHistory = withoutDeniedAttempts(history);
           const missedItems = missedHistory.filter(
             (item) => !isCovered(item) && ("unread" in item || historicalMessage(item) !== null),
           );
@@ -2362,10 +2395,12 @@ export const layer: Layer.Layer<
                 )
               : []),
             ...historyWithPromptReference(
-              (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
-                ...includedRunIds,
-                ...(boundary === 0 ? [null] : []),
-              ])).flatMap((item) => ("skipped" in item ? [] : [item])),
+              withoutDeniedAttempts(
+                (yield* projectionStore.getProviderSwitchHistory(input.threadId, [
+                  ...includedRunIds,
+                  ...(boundary === 0 ? [null] : []),
+                ])).flatMap((item) => ("skipped" in item ? [] : [item])),
+              ),
             ),
           ];
           // Rolling back every earlier run (editing the only message) leaves nothing to carry
@@ -2908,6 +2943,8 @@ export const layer: Layer.Layer<
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
+            sessionAccessDenied(resumed.failure) ||
+            keepBoundSessionOnFailure(resumed.failure) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -3486,7 +3523,9 @@ export const layer: Layer.Layer<
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
-              refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
+              refusedBeforePrompt(error) ||
+              nativeSessionLoadFailed(error) ||
+              keepBoundSessionOnFailure(error)
                 ? Effect.all(
                     [
                       delivery.unsent,
@@ -3571,6 +3610,8 @@ export const layer: Layer.Layer<
           if (
             resumeFellBack ||
             !nativeSessionLoadFailed(error) ||
+            keepBoundSessionOnFailure(error) ||
+            sessionAccessDenied(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))

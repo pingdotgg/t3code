@@ -7,6 +7,7 @@ import {
   ThreadId,
   NodeId,
   ProviderSessionId,
+  ProviderThreadId,
   RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -28,6 +29,7 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
+  disconnectedLiveRequests,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -97,6 +99,36 @@ describe("declining approvals before sending", () => {
       ),
     ).toBe(true);
     expect(respond).not.toHaveBeenCalled();
+  });
+
+  it("holds the approval on the denied binding while another remains live", () => {
+    const binding = ProviderThreadId.make("import");
+    const other = ProviderThreadId.make("other");
+    const base = projection.runtimeRequests[0]!;
+    const request = {
+      ...base,
+      kind: "command" as const,
+      responseCapability: {
+        type: "live" as const,
+        providerSessionId: ProviderSessionId.make("live"),
+      },
+    };
+    const unrelated = { ...request, id: second.requestId, nodeId: NodeId.make("other") };
+    const thread = {
+      ...projection,
+      thread: {
+        ...projection.thread,
+        activeProviderThreadId: binding,
+        deniedNativeHistoryBinding: binding,
+      },
+      runtimeRequests: [request, unrelated],
+      nodes: [{ ...projection.nodes[0]!, id: unrelated.nodeId, providerThreadId: other }],
+    };
+    expect(
+      derivePendingThreadRequests(thread, disconnectedLiveRequests(thread)).approvals.map(
+        (approval) => approval.responseCapability,
+      ),
+    ).toEqual(["disconnected", "live"]);
   });
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
@@ -314,6 +346,37 @@ const projection: OrchestrationV2ThreadProjection = {
     },
   ],
 };
+
+it("blocks a live answer only for the disconnected question binding", () => {
+  const live = {
+    ...projection,
+    thread: { ...projection.thread, activeProviderThreadId: ProviderThreadId.make("disconnected") },
+    runtimeRequests: projection.runtimeRequests.map((request) => ({
+      ...request,
+      responseCapability: {
+        type: "live" as const,
+        providerSessionId: ProviderSessionId.make("live"),
+      },
+    })),
+  };
+  const denied = {
+    ...live,
+    thread: { ...live.thread, deniedNativeHistoryBinding: live.thread.activeProviderThreadId },
+  };
+  expect(
+    derivePendingThreadRequests(denied, disconnectedLiveRequests(denied)).userInputs[0]
+      ?.disconnected,
+  ).toBe(true);
+  expect(disconnectedLiveRequests(live)).toEqual([]);
+  const other = {
+    ...denied,
+    turnItems: live.turnItems.map((item) => ({
+      ...item,
+      providerThreadId: ProviderThreadId.make("other"),
+    })),
+  };
+  expect(disconnectedLiveRequests(other)).toEqual([]);
+});
 
 describe("pending v2 questions", () => {
   it("keeps message responses available after the originating runtime exits", () => {

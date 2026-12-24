@@ -37,7 +37,6 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
-
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -67,6 +66,12 @@ import {
   type AcpAdapterFlavor,
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
+import { disconnectedSessionMessage } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+} from "@t3tools/contracts/orchestrationV2";
+import { guardSessionAccess } from "./authenticationState.ts";
 
 export const ACP_REGISTRY_PROVIDER = ProviderDriverKind.make("acpRegistry");
 export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_REGISTRY_PROVIDER);
@@ -74,6 +79,8 @@ export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_R
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
 export interface AcpRegistryAdapterOptions {
+  readonly guardSessionAccess?: ReturnType<typeof guardSessionAccess>;
+  readonly isSessionAccessDenied?: (id: string) => boolean;
   readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
   readonly environment: NodeJS.ProcessEnv;
@@ -122,12 +129,21 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterExtensionCon
 }
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  if (AcpSessionRuntime.isAcpSessionAccessDenied(cause))
+    return makeProviderFailure({
+      code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      message: disconnectedSessionMessage,
+      class: "provider_error",
+    });
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
       ? {
           message: cause.errorMessage,
-          code: String(cause.code),
+          code:
+            cause.method === "session/prompt" && cause.code === -32000
+              ? PROVIDER_PROMPT_ACCESS_DENIED_CODE
+              : String(cause.code),
           class:
             agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED
               ? ("usage_limit" as const)
@@ -141,6 +157,8 @@ function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterOptions,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
 ) {
+  const denied = new Set<string>();
+  const guard = options.guardSessionAccess ?? guardSessionAccess(denied);
   return (
     input: AcpAdapterRuntimeInput,
   ): Effect.Effect<
@@ -161,6 +179,13 @@ function makeAcpRegistryRuntime(
               }),
           ),
         );
+      const spawn =
+        processEnvironment === undefined
+          ? resolved.spawn
+          : {
+              ...resolved.spawn,
+              env: { ...resolved.spawn.env, ...processEnvironment },
+            };
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
@@ -172,15 +197,56 @@ function makeAcpRegistryRuntime(
                   ...resolved.spawn,
                   env: { ...resolved.spawn.env, ...processEnvironment },
                 },
+          verifyReadAccessOnPromptDenial: true,
+          isSessionAccessDenied: options.isSessionAccessDenied ?? ((id) => denied.has(id)),
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(
             (entry) => entry.slug,
           ),
         }),
       );
-      return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
+      const checkConfigurationDenial = Effect.fn("AcpRegistryRuntime.checkConfigurationDenial")(
+        function* (error: EffectAcpErrors.AcpError) {
+          if (error._tag !== "AcpRequestError" || error.code !== -32000) return yield* error;
+          const started = yield* runtime.start();
+          const read = yield* Effect.result(
+            guard(started.sessionId, runtime.verifyReadAccess(started.sessionId), input.cwd),
+          );
+          if (read._tag === "Failure" && AcpSessionRuntime.isAcpSessionAccessDenied(read.failure))
+            return yield* read.failure;
+          return yield* Object.assign(new EffectAcpErrors.AcpRequestError(error), {
+            providerFailureCode: PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+          });
+        },
+      );
+      return {
+        ...runtime,
+        setConfigOption: (...args) =>
+          runtime.setConfigOption(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        setSessionModel: (...args) =>
+          runtime.setSessionModel(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        setMode: (...args) => runtime.setMode(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        setModel: (...args) =>
+          runtime.setModel(...args).pipe(Effect.catch(checkConfigurationDenial)),
+        start: () =>
+          guard(input.resumeSessionId, runtime.start(), input.cwd, input.preserveImportedSession),
+        loadSession: (id, activation) =>
+          guard(id, runtime.loadSession(id, activation), input.cwd, input.preserveImportedSession),
+        resumeSession: (id, activation) =>
+          guard(
+            id,
+            runtime.resumeSession(id, activation),
+            input.cwd,
+            input.preserveImportedSession,
+          ),
+        prompt: Effect.fn("AcpRegistryRuntime.prompt")(function* (payload, promptOptions) {
+          const started = yield* runtime.start();
+          return yield* guard(started.sessionId, runtime.prompt(payload, promptOptions), input.cwd);
+        }),
+      } satisfies AcpSessionRuntime.AcpSessionRuntime["Service"];
     });
 }
 
@@ -263,14 +329,25 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
   const flavor: AcpAdapterFlavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
-    capabilities: isCopilot
-      ? {
-          ...AcpProviderCapabilities,
-          turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
-        }
-      : AcpProviderCapabilities,
+    capabilities: {
+      ...AcpProviderCapabilities,
+      threads: { ...AcpProviderCapabilities.threads, preservesImportedSession: true },
+      ...(isCopilot
+        ? {
+            turns: {
+              ...AcpProviderCapabilities.turns,
+              supportsSteeringByInterruptRestart: false,
+            },
+          }
+        : {}),
+    },
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
+    requiresSignIn: AcpSessionRuntime.isAcpSessionAccessDenied,
+    restartRuntimeAfterPromptError: (cause) =>
+      isAcpRequestError(cause) && cause.code === -32000
+        ? "reopen"
+        : isCopilot && isCopilotLostSessionError(cause),
     // Claude Code has native ToolSearch; Copilot uses dynamic tools/list_changed; other ACP agents defer via tool_search/tool_call.
     ...(isClaude ? {} : { deferMcpTools: "proxy" as const }),
     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
@@ -335,7 +412,6 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,
-          restartRuntimeAfterPromptError: isCopilotLostSessionError,
           // A finished background agent wakes the root after assistant.idle settled the run.
           enablePostSettleContinuation: true,
           // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
@@ -455,17 +531,21 @@ export type AcpRegistryAdapterDriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
-  AcpRegistrySettings,
-  AcpRegistryAdapterDriverEnv
-> = {
+export const AcpRegistryAdapterDriver = {
   create: Effect.fn("AcpRegistryAdapterDriver.create")(
-    function* (input: ProviderAdapterDriverCreateInput<AcpRegistrySettings>) {
+    function* (
+      input: ProviderAdapterDriverCreateInput<AcpRegistrySettings> &
+        Pick<AcpRegistryAdapterOptions, "guardSessionAccess" | "isSessionAccessDenied">,
+    ) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
       return yield* makeAcpRegistryAdapter({
+        ...(input.guardSessionAccess === undefined
+          ? {}
+          : { guardSessionAccess: input.guardSessionAccess }),
+        ...(input.isSessionAccessDenied && { isSessionAccessDenied: input.isSessionAccessDenied }),
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
@@ -492,4 +572,4 @@ export const AcpRegistryAdapterDriver: ProviderAdapterDriver<
         ),
       ),
   ),
-};
+} satisfies ProviderAdapterDriver<AcpRegistrySettings, AcpRegistryAdapterDriverEnv>;

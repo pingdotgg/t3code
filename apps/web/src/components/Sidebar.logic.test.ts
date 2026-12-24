@@ -48,10 +48,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-groups";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts/orchestrationV2";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -248,6 +248,21 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+  });
+
+  it("keeps a disconnected conversation marked when a guest message is pending", () => {
+    const thread = {
+      ...baseThread,
+      pendingGuestMessageCount: 1,
+      hasPendingApprovals: true,
+      runtime: {
+        ...baseThread.runtime,
+        status: "waiting" as const,
+        lastErrorCode: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+      },
+    };
+    expect(resolveThreadListStatus(thread)).toBe("disconnected");
+    expect(resolveThreadStatusPill({ thread })?.label).toBe("Disconnected");
   });
 });
 

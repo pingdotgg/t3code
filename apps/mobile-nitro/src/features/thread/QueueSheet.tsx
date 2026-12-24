@@ -34,7 +34,6 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
-
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
@@ -58,6 +57,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
+import { queueDeliveryBlocked } from "@t3tools/client-runtime/state/thread-status";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -113,7 +113,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(target));
-  const workspaceMissing = useMissingWorkspace(shell) !== null;
+  const deliveryBlocked = queueDeliveryBlocked(shell?.runtime, useMissingWorkspace(shell) !== null);
   const editing = useQueuedRunEdit(target);
   const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
@@ -177,7 +177,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && deliveryBlocked) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -202,9 +202,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           </Text>
           <Button
             label={m(msg("Resume queue"))}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={deliveryBlocked || resuming || busyRunId !== null}
             onPress={() => {
-              if (workspaceMissing) return;
+              if (deliveryBlocked) return;
               setResuming(true);
               void resumeQueue(target).then((result) => {
                 setResuming(false);
@@ -250,11 +250,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
-          !workspaceMissing &&
+          !deliveryBlocked &&
           (workflow?.canPromoteToSteer ?? false) &&
           (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
         const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+          !busy && !deliveryBlocked && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy &&
           !savingEdit &&

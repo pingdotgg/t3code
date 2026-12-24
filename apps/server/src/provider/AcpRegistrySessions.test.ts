@@ -37,6 +37,7 @@ import {
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as AcpRegistrySessions from "./AcpRegistrySessions.ts";
+import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 
 const acpDriver = ProviderDriverKind.make("acpRegistry");
@@ -105,6 +106,7 @@ const seedAcpThread = Effect.fn("test.seedAcpThread")(function* (
     readonly ran: boolean;
     readonly nativeId?: string;
     readonly archived?: boolean;
+    readonly disconnected?: boolean;
     readonly updatedAt?: string;
   },
 ) {
@@ -128,6 +130,12 @@ const seedAcpThread = Effect.fn("test.seedAcpThread")(function* (
         modelSelection: { instanceId: acpInstanceId, model: "default" },
         runtimeMode: "approval-required",
         archivedAt: options.archived ? now : null,
+        ...(options.disconnected
+          ? {
+              activeProviderThreadId: ProviderThreadId.make(`${sessionId}:pt`),
+              deniedNativeHistoryBinding: ProviderThreadId.make(`${sessionId}:pt`),
+            }
+          : {}),
         ...(options.imported ? { historyOrigin: "v1_import" } : {}),
       }),
     ),
@@ -187,7 +195,7 @@ it.effect(
             message: "unsupported",
           }),
         );
-      const instance = makeAcpInstance({
+      const baseInstance = makeAcpInstance({
         listSessions: ({ cwd }) =>
           Effect.succeed({
             sessions:
@@ -217,6 +225,21 @@ it.effect(
         disableProvider: unsupported,
       });
 
+      let readable = false;
+      const verified: string[] = [];
+      const instance: ProviderInstance = {
+        ...baseInstance,
+        orchestrationAdapter: {
+          ...baseInstance.orchestrationAdapter,
+          verifySessionRead: (id, cwd, owner) =>
+            Effect.succeed(
+              readable &&
+                id === "cross-project" &&
+                cwd === ownerRoot &&
+                owner === "existing-pending-thread",
+            ),
+        },
+      };
       const baseLayer = makeMcpTestBaseLayer({ prefix: "t3-acp-sessions-" });
       const depsLayer = Layer.mergeAll(
         AcpRegistryRuntimeCoordinator.layer,
@@ -266,7 +289,17 @@ it.effect(
         ),
       ).pipe(Layer.provideMerge(baseLayer));
 
-      const testLayer = AcpRegistrySessions.layer.pipe(Layer.provideMerge(depsLayer));
+      const testLayer = AcpRegistrySessions.layer.pipe(
+        Layer.provide(
+          Layer.mock(ProviderAuthService.ProviderAuthService)({
+            recordSessionRead: (_, id) =>
+              Effect.sync(() => {
+                verified.push(id);
+              }),
+          }),
+        ),
+        Layer.provideMerge(depsLayer),
+      );
 
       yield* Effect.gen(function* () {
         const acpSessions = yield* AcpRegistrySessions.AcpRegistrySessions;
@@ -293,6 +326,7 @@ it.effect(
           imported: false,
           ran: false,
           nativeId: "cross-project",
+          disconnected: true,
         });
 
         const listed = yield* acpSessions.listSessions({
@@ -361,17 +395,23 @@ it.effect(
           ({ sessionId }) => sessionId === "cross-project",
         );
         assert.strictEqual(pendingElsewhere?.nativeHistoryPending, true);
+        assert.strictEqual(pendingElsewhere?.disconnected, true);
 
-        const retried = yield* acpSessions.importSession({
+        const reconnect = acpSessions.importSession({
           instanceId: acpInstanceId,
           projectId: otherProjectId,
           sessionId: "cross-project",
         });
+        assert.strictEqual((yield* Effect.flip(reconnect)).reason, "session_import_failed");
+        assert.deepEqual(verified, []);
+        readable = true;
+        const retried = yield* reconnect;
+        assert.deepEqual(verified, ["cross-project"]);
         assert.strictEqual(retried.imported, true);
         assert.strictEqual(retried.threadId, crossProject);
         assert.deepEqual(repaired, [
           { threadId: pending, workspaceRoot: "/workspace/acp" },
-          { threadId: crossProject, workspaceRoot: "/workspace/acp" },
+          { threadId: crossProject, workspaceRoot: "/workspace/moved" },
         ]);
       }).pipe(Effect.provide(testLayer));
     }).pipe(Effect.scoped),

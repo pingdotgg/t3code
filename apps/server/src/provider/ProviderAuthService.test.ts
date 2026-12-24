@@ -295,24 +295,26 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
   const context = yield* Layer.build(
     Layer.effect(
       ProviderAuthService.ProviderAuthService,
-      ProviderAuthService.makeWithRelease(({ providerSessionId, reason }) =>
-        Effect.gen(function* () {
-          assert.isTrue(gateClosed);
-          actions.push(`stop:${providerSessionId}`);
-          if (input.stopError) {
-            return yield* new ProviderSessionManager.ProviderSessionReleaseError({
-              providerSessionId,
-              reason,
-              cause: new Error("private process diagnostics"),
-            });
-          }
-          released.push(providerSessionId);
-          for (const [threadId, list] of sessions) {
-            const remaining = list.filter((session) => session.id !== providerSessionId);
-            if (remaining.length === 0) sessions.delete(threadId);
-            else sessions.set(threadId, remaining);
-          }
-        }),
+      ProviderAuthService.makeWithRelease(
+        () => Effect.die("Unexpected session read."),
+        ({ providerSessionId, reason }) =>
+          Effect.gen(function* () {
+            assert.isTrue(gateClosed);
+            actions.push(`stop:${providerSessionId}`);
+            if (input.stopError) {
+              return yield* new ProviderSessionManager.ProviderSessionReleaseError({
+                providerSessionId,
+                reason,
+                cause: new Error("private process diagnostics"),
+              });
+            }
+            released.push(providerSessionId);
+            for (const [threadId, list] of sessions) {
+              const remaining = list.filter((session) => session.id !== providerSessionId);
+              if (remaining.length === 0) sessions.delete(threadId);
+              else sessions.set(threadId, remaining);
+            }
+          }),
       ),
     ).pipe(
       Layer.provide(
@@ -375,7 +377,10 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
     const context = yield* Layer.build(
       Layer.effect(
         ProviderAuthService.ProviderAuthService,
-        ProviderAuthService.makeWithRelease(() => Effect.die("Unexpected session release.")),
+        ProviderAuthService.makeWithRelease(
+          () => Effect.die("Unexpected session read."),
+          () => Effect.die("Unexpected session release."),
+        ),
       ).pipe(
         Layer.provide(
           Layer.mergeAll(

@@ -1,4 +1,4 @@
-import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderSessionId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ProviderSetupError,
@@ -14,12 +14,24 @@ import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
-
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts/orchestrationV2";
+import {
+  holdRunForSessionDenial,
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+import * as DateTime from "effect/DateTime";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as Schedule from "effect/Schedule";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 export type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 
@@ -33,6 +45,10 @@ export class ProviderAuthService extends Context.Service<
     readonly reconnectProfile: (
       input: ProviderAuthTarget & { methodId: string },
     ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;
+    readonly recordSessionRead: (
+      instance: ProviderInstance,
+      nativeId: string,
+    ) => Effect.Effect<void, ProviderSetupError>;
     readonly importProfile: (
       input: ProviderAuthTarget & { profile: ChatGptTransferredProfile },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
@@ -73,11 +89,178 @@ export class ProviderAuthService extends Context.Service<
   }
 >()("t3/provider/ProviderAuthService") {}
 
+export const makeRecordSessionRead = Effect.gen(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  return Effect.fn("ProviderAuthService.recordSessionRead")(function* (
+    instanceId: ProviderInstanceId,
+    nativeId: string,
+    currentDenial: Effect.Effect<boolean | undefined>,
+    queuedAtDenial: ReadonlySet<RunId> | "unavailable" | null = null,
+  ) {
+    for (const { threadId, bindingId } of yield* projections.findNativeSessionBindings(
+      instanceId,
+      nativeId,
+    )) {
+      yield* commands.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const thread = yield* projections.findThread(threadId);
+          if (!thread || thread.deletedAt || thread.activeProviderThreadId !== bindingId) return;
+          const shell = yield* projections.getThreadShell(threadId);
+          if (!shell) return;
+          const isDenied = yield* currentDenial;
+          const statusChanged =
+            isDenied !== undefined &&
+            isDenied !== (shell.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE);
+          if (!statusChanged && !queuedAtDenial) return;
+          const { deniedNativeHistoryBinding: _denial, ...metadata } = thread;
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          const now = yield* DateTime.now;
+          const held = yield* Effect.forEach(
+            runs.filter(
+              (run) =>
+                run.queueHoldReason !== "session_access_denied" &&
+                (isDenied === true ||
+                  queuedAtDenial === "unavailable" ||
+                  (queuedAtDenial ? queuedAtDenial.has(run.id) : !_denial)),
+            ),
+            (run) =>
+              Effect.gen(function* () {
+                return {
+                  id: yield* ids.allocate.event({ threadId }),
+                  type: "run.updated" as const,
+                  threadId,
+                  runId: run.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: now,
+                  payload: holdRunForSessionDenial(run),
+                };
+              }),
+          );
+          if (!statusChanged) {
+            if (held.length) yield* sink.write({ events: held });
+            return;
+          }
+          const latest = isDenied
+            ? null
+            : latestExecutedRun((yield* projections.getThreadRecords(threadId, ["runs"])).runs);
+          let recoveredRun = latest?.providerThreadId === bindingId && latest.status === "failed";
+          if (recoveredRun && _denial && latest) {
+            const records = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunId: latest.id,
+              turnItemTypes: ["error"],
+            });
+            recoveredRun =
+              latestRootProviderFailure(latest, records.turnItems)?.code ===
+              PROVIDER_SESSION_ACCESS_DENIED_CODE;
+          }
+          yield* sink.write({
+            events: [
+              ...held,
+              {
+                id: yield* ids.allocate.event({ threadId }),
+                type: "thread.metadata-updated",
+                threadId,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: {
+                  ...metadata,
+                  ...(isDenied
+                    ? {
+                        deniedNativeHistoryBinding: bindingId,
+                      }
+                    : recoveredRun && latest?.completedAt
+                      ? {
+                          reconnectedRun: {
+                            id: latest.id,
+                            completedAtMs: DateTime.toEpochMillis(latest.completedAt),
+                          },
+                        }
+                      : {}),
+                },
+              },
+            ],
+          });
+        }),
+      );
+    }
+  });
+});
+
+export const layerSessionAccessChanges = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
+      .subscribe;
+    const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const record = yield* makeRecordSessionRead;
+    const sessions = yield* KeyedLock.makeRunner<string>();
+    yield* changes.pipe(
+      Stream.runForEach(
+        ({ instanceId, nativeId, queuedAtDenial, isSessionAccessDenied, recorded }) =>
+          sessions.run(
+            JSON.stringify([instanceId, nativeId]),
+            record(
+              instanceId,
+              nativeId,
+              Effect.suspend(() => registry.getInstance(instanceId)).pipe(
+                Effect.map((instance) =>
+                  instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
+                    ? isSessionAccessDenied(nativeId)
+                    : undefined,
+                ),
+              ),
+              queuedAtDenial,
+            ).pipe(
+              Effect.tapError((cause) =>
+                Effect.logError("Could not update disconnected conversation", cause._tag),
+              ),
+              Effect.retry({ schedule: Schedule.spaced("1 second") }),
+              Effect.orDie,
+              Effect.andThen(recorded),
+            ),
+          ),
+      ),
+      Effect.forkScoped,
+    );
+  }),
+);
+
 export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(function* (
+  recordRead: Effect.Success<typeof makeRecordSessionRead>,
   release: ProviderSessionManager.ProviderSessionManagerV2Shape["release"],
 ) {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+  const recordSessionRead = (verified: ProviderInstance, nativeId: string) =>
+    recordRead(
+      verified.instanceId,
+      nativeId,
+      registry
+        .getInstance(verified.instanceId)
+        .pipe(
+          Effect.map((current) =>
+            current === verified
+              ? verified.orchestrationAdapter.isSessionAccessDenied?.(nativeId)
+              : undefined,
+          ),
+        ),
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderSetupError({
+            instanceId: verified.instanceId,
+            operation: "verify",
+            detail: "Could not update the reconnected conversation.",
+            cause,
+          }),
+      ),
+    );
   const credentialChanges = yield* Semaphore.make(1);
   const lastAttempts = new Map<
     ProviderInstanceId,
@@ -98,9 +281,8 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
           : "This provider instance is no longer available.",
       });
     }
-    return { auth: instance.auth, snapshot: instance.snapshot };
+    return { instance, auth: instance.auth };
   });
-
   const getController = (instanceId: ProviderInstanceId, operation: string) =>
     getAuthInstance(instanceId, operation).pipe(Effect.map(({ auth }) => auth));
 
@@ -236,6 +418,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
   });
 
   return ProviderAuthService.of({
+    recordSessionRead,
     reconnectProfile: Effect.fnUntraced(function* (input) {
       const auth = yield* getController(input.instanceId, "export");
       if (!auth.reconnectProfile)
@@ -268,15 +451,16 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
     start: Effect.fn("ProviderAuthService.start")(function* (input, ownerSessionId) {
       return yield* credentialChanges.withPermit(
         Effect.gen(function* () {
-          const { auth, snapshot } = yield* getAuthInstance(input.instanceId, "start");
+          const { instance, auth } = yield* getAuthInstance(input.instanceId, "start");
           yield* checkSharedBinding(input.instanceId, "start", auth);
-          const before = yield* snapshot.getSnapshot;
+          const before = yield* instance.snapshot.getSnapshot;
           const state = yield* auth.start(
             ownerSessionId,
             stopSessions(input.instanceId, auth.credentialBinding),
             input.methodId,
             input.returnUrl,
             input.callbackMode,
+            (nativeId) => recordSessionRead(instance, nativeId),
           );
           // Starting again while a sign-in runs rejoins the same flow.
           if (lastAttempts.get(input.instanceId)?.flowId !== state.flowId)
@@ -344,10 +528,10 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
           ),
         ).pipe(
           Stream.changesWith((previous, next) => previous.auth === next.auth),
-          Stream.switchMap(({ auth, snapshot }) =>
+          Stream.switchMap(({ auth, instance }) =>
             auth
               .subscribe(ownerSessionId)
-              .pipe(Stream.switchMap((state) => dropOutdatedFailure(state, snapshot))),
+              .pipe(Stream.switchMap((state) => dropOutdatedFailure(state, instance.snapshot))),
           ),
         );
       }),
@@ -383,7 +567,7 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
 
 const makeProviderAuthService = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-  return yield* makeWithRelease(providerSessions.release);
+  return yield* makeWithRelease(yield* makeRecordSessionRead, providerSessions.release);
 });
 
 export const layer = Layer.effect(ProviderAuthService, makeProviderAuthService);

@@ -1,6 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
-
 import {
   CheckpointId,
   MessageId,
@@ -50,11 +48,11 @@ import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-
 import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
@@ -651,6 +649,7 @@ export interface ProviderAdapterOpenSessionInput {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
+  readonly preserveImportedSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 
@@ -1137,6 +1136,13 @@ export class ProviderAdapter extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    readonly isSessionAccessDenied?: (nativeThreadId: string) => boolean;
+    readonly canSendToSession?: (nativeThreadId: string) => boolean;
+    readonly verifySessionRead?: (
+      nativeThreadId: string,
+      cwd: string,
+      threadId?: ThreadId,
+    ) => Effect.Effect<boolean, ProviderAdapterError>;
     /**
      * Completes when a newer configuration of this instance takes new sessions. Sessions this
      * adapter opened finish their running turn, then are released so the next turn uses the new one.

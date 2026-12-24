@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  isPendingUserInputOptionSelected,
+  buildPendingUserInputAnswers,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -9,8 +12,8 @@ import {
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
+  DISCONNECTED_SESSION_GUIDANCE,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
@@ -18,7 +21,6 @@ import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
-
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -252,7 +254,11 @@ export function PendingApprovalCard(props: {
       ) : null}
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {m(NO_LONGER_AVAILABLE)}
+          {m(
+            approval.responseCapability === "disconnected"
+              ? DISCONNECTED_SESSION_GUIDANCE
+              : NO_LONGER_AVAILABLE,
+          )}
         </Text>
       )}
       {warning ? (
@@ -327,6 +333,7 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
 export function PendingUserInputCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
+  readonly answerDisconnected: boolean;
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
@@ -548,7 +555,7 @@ export function PendingUserInputCard(props: {
             }
             fullWidth
             tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
+            disabled={!props.canOperate || props.answerDisconnected || disabled || answers === null}
             onPress={() => void submitUserInput(props.threadRef, request)}
           />
         </View>

@@ -484,6 +484,7 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
     label: msg({ context: "connection status" })`Reconnecting`,
   },
   offline: { ...CONNECTION_STATUS, label: msg({ context: "connection status" })`Offline` },
+  disconnected: { ...CONNECTION_STATUS, label: msg("Disconnected") },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield.fill",

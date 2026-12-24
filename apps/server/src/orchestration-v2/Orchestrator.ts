@@ -1,5 +1,4 @@
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
-
 import {
   type GuestShareId,
   type ProjectId,
@@ -74,6 +73,8 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -101,10 +102,14 @@ import {
   usageLimitBlockedRun,
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
+  disconnectedSessionMessage,
+  holdRunForSessionDenial,
+  nativeSessionAccessSummary,
+  withoutDeniedAttempts,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
+  threadPullRequestsOf,
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
@@ -166,7 +171,6 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -273,6 +277,8 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -2040,6 +2046,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const accessChanges = yield* Effect.serviceOption(
+    ProviderSessionAccessChanges.ProviderSessionAccessChanges,
+  );
+  const pendingDenialHold = (binding: OrchestrationV2ProviderThread | undefined, runId: RunId) =>
+    binding?.nativeThreadRef?.nativeId && Option.isSome(accessChanges)
+      ? accessChanges.value.pendingHold(
+          binding.providerInstanceId,
+          binding.nativeThreadRef.nativeId,
+          runId,
+        )
+      : Effect.succeed(false);
+  const sessionSendError = Effect.fn("Orchestrator.sessionSendError")(function* (
+    binding: OrchestrationV2ProviderThread | undefined,
+    thread: OrchestrationV2AppThread,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    if (!binding?.nativeThreadRef?.nativeId) return null;
+    const latest = latestExecutedRun(runs);
+    const access = nativeSessionAccessSummary(
+      thread,
+      latest?.id ?? null,
+      latest?.completedAt ?? null,
+      binding.id,
+    );
+    if (access?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE)
+      return disconnectedSessionMessage;
+    if (
+      access === undefined &&
+      latest?.status === "failed" &&
+      latest.providerThreadId === binding.id
+    ) {
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(thread.id, ["turnItems"], {
+          turnItemRunIds: [latest.id],
+          turnItemTypes: ["error"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
+          ),
+        );
+      if (
+        latestRootProviderFailure(latest, turnItems)?.code === PROVIDER_SESSION_ACCESS_DENIED_CODE
+      )
+        return disconnectedSessionMessage;
+    }
+    const adapter = yield* providerAdapters.get(binding.providerInstanceId).pipe(Effect.option);
+    if (Option.isNone(adapter)) return null;
+    const nativeId = binding.nativeThreadRef.nativeId;
+    if (adapter.value.canSendToSession?.(nativeId) === false) return disconnectedSessionMessage;
+    return adapter.value.isSessionAccessDenied?.(nativeId) ? disconnectedSessionMessage : null;
+  });
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
@@ -2126,6 +2184,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+
+  const requireSessionAccess = Effect.fn("Orchestrator.requireSessionAccess")(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    ...args: Parameters<typeof sessionSendError>
+  ) {
+    const cause = yield* sessionSendError(...args);
+    if (cause)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+  });
 
   const mapDelegatedCompletionError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
@@ -2337,19 +2408,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
 
   const readProviderSwitchItems = (threadId: ThreadId, runIds: ReadonlyArray<RunId>) =>
-    projectionStore
-      .getProviderSwitchHistory(threadId, runIds)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    projectionStore.getProviderSwitchHistory(threadId, runIds).pipe(
+      Effect.map((items) => withoutDeniedAttempts(items)),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
 
   const readHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
-    projectionStore
-      .getHandoffItems(threadId, runIds)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    projectionStore.getHandoffItems(threadId, runIds).pipe(
+      Effect.map((items) => withoutDeniedAttempts(items)),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
 
   const readBoundedHandoffItems = (threadId: ThreadId, runIds?: ReadonlyArray<RunId>) =>
-    projectionStore
-      .getBoundedHandoffItems(threadId, runIds)
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    projectionStore.getBoundedHandoffItems(threadId, runIds).pipe(
+      Effect.map((items) => withoutDeniedAttempts(items)),
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
 
   // Only a thread that ran on several instances can hold a session another one compacted past;
   // provider-switching dispatches reload full history before reading it.
@@ -3145,10 +3219,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         options?.latestRunEnded === true && failedRun?.status === "failed"
           ? failedRun.id
           : options?.failedRunId;
-      const failureClass =
+      const failure =
         failedRun && failedRunId !== undefined && failedRun.id === failedRunId
-          ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
+          ? latestRootProviderFailure(failedRun, projection.turnItems)
           : undefined;
+      const failureClass = failure?.class;
       const worktreeMissing =
         endedRunId !== undefined &&
         failedRun?.id === endedRunId &&
@@ -3165,7 +3240,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      if (worktreeMissing || instanceDisabled || providerFailed) {
+      const activeBinding = projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      );
+      if (!options?.userStarted && (yield* pendingDenialHold(activeBinding, queuedRun.id))) {
+        const held = yield* Effect.filter(
+          projection.runs.filter((run) => run.status === "queued" && !run.queueHeld),
+          (run) =>
+            run.id === queuedRun.id
+              ? Effect.succeed(true)
+              : pendingDenialHold(activeBinding, run.id),
+        );
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents(
+          held.map((run) => ({
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: holdRunForSessionDenial(run),
+          })),
+        );
+        return true;
+      }
+      const accessDenied =
+        (providerFailed && failure?.code === PROVIDER_PROMPT_ACCESS_DENIED_CODE) ||
+        (yield* sessionSendError(activeBinding, projection.thread, projection.runs)) !== null;
+      if (worktreeMissing || instanceDisabled || providerFailed || accessDenied) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
           failedRun !== null &&
@@ -3173,7 +3275,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? scheduledRunTaskId(failedRun, projection.turnItems)
             : undefined;
         const unheld =
-          worktreeMissing || instanceDisabled
+          worktreeMissing || instanceDisabled || accessDenied
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
                 const message = projection.messages.find(
@@ -3198,7 +3300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: run.id,
               providerInstanceId: run.providerInstanceId,
               occurredAt: now,
-              payload: { ...run, queueHeld: true },
+              payload: accessDenied ? holdRunForSessionDenial(run) : { ...run, queueHeld: true },
             })),
         );
         return unheld.length > 0;
@@ -4193,7 +4295,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = held.filter(
+      (run) => !run.queueHoldReason && unattended.has(run.userMessageId),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -8825,6 +8929,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const activeBinding = projection.providerThreads.find(
+      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+    );
+    yield* requireSessionAccess(command, activeBinding, projection.thread, projection.runs);
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
@@ -9748,7 +9856,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !options?.preserveQueueHold &&
       startsOrQueuesRun &&
       !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+        ? projection.runs.filter(
+            (run) => run.status === "queued" && run.queueHeld === true && !run.queueHoldReason,
+          )
         : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
@@ -9889,9 +9999,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-      const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
-      );
+      const stopPending =
+        activeRun !== undefined && (yield* stopReachedRun(command, command.threadId, activeRun.id));
+      const queueIsHeld =
+        stopPending ||
+        projection.runs.some(
+          (candidate) =>
+            candidate.status === "queued" &&
+            candidate.queueHeld === true &&
+            !candidate.queueHoldReason,
+        );
       // Card answers and fresh task occurrences must not inherit another message's hold.
       // Stop on the active turn still holds answers, scheduled runs and buffered wakes.
       const skipsInheritedHold =
@@ -9903,7 +10020,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (freshContext &&
             command.scheduledTaskId !== undefined &&
             command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
-        !(yield* stopReachedRun(command, command.threadId, activeRun.id));
+        !stopPending;
       const existingItem =
         projection.turnItems.find(
           (item) => item.type === "user_message" && item.messageId === command.messageId,
@@ -13862,6 +13979,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       let answers = command.answers;
+      if (providerSession) {
+        const requestBinding = context.node?.providerThreadId ?? context.item?.providerThreadId;
+        const { thread, runs, providerThreads } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["providerThreads", "runs"], {
+            ...(requestBinding ? { providerThreadIds: [requestBinding] } : {}),
+            runStatuses: [],
+            includeLatestExecutedRun: true,
+          })
+          .pipe(mapDispatchError(command));
+        const binding = providerThreads.find(
+          (candidate) =>
+            candidate.id === (requestBinding ?? thread.activeProviderThreadId) &&
+            candidate.providerInstanceId === providerSession.providerInstanceId,
+        );
+        yield* requireSessionAccess(command, binding, thread, runs);
+      }
       if (runtimeRequest.kind === "user_input" && answers !== undefined) {
         const decoded = yield* decodeUserInputAnswers(answers).pipe(mapDispatchError(command));
         answers = Object.fromEntries(
@@ -14402,6 +14535,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not active.`,
       });
     }
+    yield* requireSessionAccess(
+      command,
+      projection.providerThreads.find(
+        (binding) => binding.id === projection.thread.activeProviderThreadId,
+      ),
+      projection.thread,
+      projection.runs,
+    );
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.queuedRunId);
     if (queuedRun === undefined || queuedRun.status !== "queued") {
       return yield* new OrchestratorDispatchError({
@@ -14618,6 +14759,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           capabilities,
         })
         .pipe(mapDispatchError(command));
+      const { queueHoldReason: _heldReason, ...scheduledRun } = queuedRun;
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -14625,7 +14767,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: queuedRootNode.id,
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, steerWhenReadyRunId: target.id },
+        payload: {
+          ...scheduledRun,
+          ...(_heldReason === "session_access_denied" ? { queueHeld: false } : {}),
+          steerWhenReadyRunId: target.id,
+        },
       });
       return;
     }
@@ -15537,7 +15683,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
     for (const run of projection.runs) {
-      if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
+      if (
+        !preparationOwnsQueue ||
+        run.status !== "queued" ||
+        run.queueHeld !== true ||
+        run.queueHoldReason
+      )
+        continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -19517,10 +19669,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.start":
       case "queue.resume": {
-        const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
-          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-          includeLatestExecutedRun: true,
-        });
+        const { thread, runs, providerThreads } = yield* loadProjectionForCommand(
+          command,
+          ["runs", "providerThreads"],
+          {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+            includeLatestExecutedRun: true,
+          },
+        );
         if (thread.archivedAt !== null || thread.deletedAt !== null) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -19529,6 +19685,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const queued = runs.filter((run) => run.status === "queued");
+        yield* requireSessionAccess(
+          command,
+          providerThreads.find((candidate) => candidate.id === thread.activeProviderThreadId),
+          thread,
+          runs,
+        );
         const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
           messageIds: queued.map((run) => run.userMessageId),
           messageRoles: ["user"],
@@ -19620,6 +19782,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
               ];
         for (const run of queued) {
+          if (run.queueHoldReason && selectedRunId && selectedRunId !== run.id) continue;
+          const { queueHoldReason: _reason, ...released } = run;
           const position = messageOrder.indexOf(run);
           yield* emit(
             events,
@@ -19631,7 +19795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
             payload: {
-              ...run,
+              ...released,
               queueHeld: false,
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
@@ -20741,7 +20905,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (run === undefined) return;
             const pending = projection.runs
               .filter(
-                (queued) => queued.status === "queued" && queued.steerWhenReadyRunId === run.id,
+                (queued) =>
+                  queued.status === "queued" &&
+                  queued.queueHoldReason !== "session_access_denied" &&
+                  queued.steerWhenReadyRunId === run.id,
               )
               .toSorted(
                 (left, right) =>
@@ -20749,7 +20916,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
             if (pending.length === 0 && turn.runAttemptId !== null)
               checkedSteers.set(threadId, turn.runAttemptId);
+            if (!pending.length) return;
+            const { providerThreads, thread } = yield* projectionStore.getThreadRecords(threadId, [
+              "providerThreads",
+            ]);
+            const binding = providerThreads.find(
+              (candidate) => candidate.id === thread.activeProviderThreadId,
+            );
             for (const queued of pending) {
+              if (yield* pendingDenialHold(binding, queued.id)) continue;
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
                 commandId: CommandId.make(

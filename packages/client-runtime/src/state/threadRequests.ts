@@ -19,13 +19,17 @@ import {
   getProjectionArrayReplacementIndex,
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
+import type {
+  EnvironmentThreadShell,
+  ThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "./models.ts";
 import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import { deriveThreadStructureRuntime } from "./threadExecution.ts";
+import { isProviderSessionDisconnected } from "./threadStatus.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
-import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
-import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
@@ -68,7 +72,7 @@ export interface ThreadPendingApproval {
   /** Set when T3 Code itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
-  readonly responseCapability: "live" | "not_resumable";
+  readonly responseCapability: "live" | "not_resumable" | "disconnected";
   readonly supportsFeedback?: boolean;
 }
 
@@ -77,6 +81,10 @@ export interface ApprovalTextPart {
   /** Set when `text` names a character a screen would not draw. */
   readonly named?: true;
 }
+
+export const DISCONNECTED_SESSION_GUIDANCE = msg(
+  "Disconnected. You can still read local history. Reconnect the provider in Settings to continue this conversation.",
+);
 
 // Control, format, separator and ignorable characters draw as nothing or as a blank box, and some
 // reorder the text beside them. A line feed and a tab draw as themselves and are not in the set.
@@ -344,12 +352,26 @@ export interface ThreadUserInputQuestion extends Omit<
 }
 
 export interface ThreadPendingUserInput {
+  readonly disconnected?: boolean;
   readonly requestId: RuntimeRequestId;
   readonly createdAt: string;
   readonly questions: ReadonlyArray<ThreadUserInputQuestion>;
   readonly responseCapability: OrchestrationV2RuntimeRequest["responseCapability"]["type"];
   readonly responseMode?: "message";
   readonly dismissible: boolean;
+}
+
+function liveRequestBinding(projection: ThreadStructure, request: OrchestrationV2RuntimeRequest) {
+  if (request.responseCapability.type !== "live") return null;
+  const bindingId =
+    projection.nodes.find((node) => node.id === request.nodeId)?.providerThreadId ??
+    projection.turnItems.findLast(
+      (item) =>
+        (item.type === "user_input_request" || item.type === "approval_request") &&
+        item.requestId === request.id,
+    )?.providerThreadId ??
+    projection.thread.activeProviderThreadId;
+  return bindingId;
 }
 
 export function questionAnswerModel(
@@ -368,6 +390,27 @@ export function questionAnswerModel(
 export interface PendingThreadRequests {
   readonly approvals: ReadonlyArray<ThreadPendingApproval>;
   readonly userInputs: ReadonlyArray<ThreadPendingUserInput>;
+}
+
+export function disconnectedLiveRequests(projection: ThreadStructure) {
+  if (
+    !projection.runtimeRequests.some(
+      (request) => request.status === "pending" && request.responseCapability.type === "live",
+    )
+  )
+    return [];
+  const deniedBinding =
+    projection.thread.deniedNativeHistoryBinding ??
+    (isProviderSessionDisconnected(deriveThreadStructureRuntime(projection))
+      ? projection.thread.activeProviderThreadId
+      : null);
+  if (!deniedBinding) return [];
+  return projection.runtimeRequests
+    .filter(
+      (request) =>
+        request.status === "pending" && liveRequestBinding(projection, request) === deniedBinding,
+    )
+    .map((request) => request.id);
 }
 
 export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
@@ -546,8 +589,10 @@ export function makeThreadRequestsResolvedAnnouncer(
 
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+  disconnectedRequestIds: ReadonlyArray<RuntimeRequestId> = [],
 ): PendingThreadRequests {
   const approvals: ThreadPendingApproval[] = [];
+  const denied = disconnectedRequestIds.length ? new Set(disconnectedRequestIds) : null;
   const userInputs: ThreadPendingUserInput[] = [];
 
   for (const request of projection.runtimeRequests) {
@@ -560,6 +605,7 @@ export function derivePendingThreadRequests(
       );
       if (item === undefined || item.type !== "user_input_request") continue;
       userInputs.push({
+        ...(denied?.has(request.id) ? { disconnected: true } : {}),
         requestId: request.id,
         createdAt: DateTime.formatIso(request.createdAt),
         questions: item.questions.map((question) => ({
@@ -593,7 +639,12 @@ export function derivePendingThreadRequests(
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),
-      responseCapability: responseCapability === "live" ? "live" : "not_resumable",
+      responseCapability:
+        responseCapability !== "live"
+          ? "not_resumable"
+          : denied?.has(request.id)
+            ? "disconnected"
+            : "live",
       ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }
         : {}),

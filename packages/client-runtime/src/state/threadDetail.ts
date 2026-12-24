@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ThreadProjection,
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -10,7 +10,6 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
-
 import {
   canForkFromRun,
   canForkProjectedAssistantItem,
@@ -46,6 +45,7 @@ import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
   type PendingThreadRequests,
+  disconnectedLiveRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import {
@@ -745,6 +745,7 @@ export function makeCheckpointSummariesSelector() {
 
 /** @public */
 export function makePendingRequestsSelector() {
+  let previousDenied: ReadonlyArray<string> = [];
   let previousSourceRequests: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
   let previousSourceTurnItems: OrchestrationV2ThreadProjection["turnItems"] | null = null;
   let pendingRequests: OrchestrationV2ThreadProjection["runtimeRequests"] = [];
@@ -763,7 +764,9 @@ export function makePendingRequestsSelector() {
       value = null;
       return value;
     }
-    const sameRequests = projection.runtimeRequests === previousSourceRequests;
+    const denied = disconnectedLiveRequests(projection);
+    const changedDenial = !arrayElementsEqual(previousDenied, denied);
+    const sameRequests = !changedDenial && projection.runtimeRequests === previousSourceRequests;
     if (sameRequests && previous !== null) {
       if (pendingIds.size === 0 || projection.turnItems === previousSourceTurnItems) {
         previousSourceTurnItems = projection.turnItems;
@@ -796,11 +799,13 @@ export function makePendingRequestsSelector() {
         : projection.turnItems.filter((item) => isPendingRequestItem(item, pendingIds));
     if (
       previous === null ||
+      changedDenial ||
       !arrayElementsEqual(previous.runtimeRequests, pendingRequests) ||
       !arrayElementsEqual(previous.turnItems, turnItems)
     ) {
       previous = { runtimeRequests: pendingRequests, turnItems };
-      value = derivePendingThreadRequests(previous);
+      previousDenied = denied;
+      value = derivePendingThreadRequests(previous, denied);
     }
     return value;
   };

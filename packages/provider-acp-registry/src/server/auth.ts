@@ -16,12 +16,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
-
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { normalizeAcpRegistryAuthMethods, nativeSessionCapabilities } from "./probe.ts";
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
@@ -83,15 +83,40 @@ const lastPrintedLines = (output: string): string => {
 
 type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
-  "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
+  | "initialize"
+  | "authenticate"
+  | "start"
+  | "listSessions"
+  | "verifyReadAccess"
+  | "handleElicitation"
+  | "logout"
 >;
+
+export function usableAcpAuthMethods(
+  methods: ReadonlyArray<AcpSchema.AuthMethod> | undefined,
+  terminal: boolean,
+) {
+  return normalizeAcpRegistryAuthMethods(methods)
+    .filter((method) => method.id.length <= 128 && (method.type !== "terminal" || terminal))
+    .slice(0, 32);
+}
 
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
+  readonly sessionExtraRoots?: AcpSessionRuntime.AcpSessionRuntimeOptions["sessionExtraRoots"];
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
+  readonly recoverySessionIds?: Effect.Effect<ReadonlyArray<string>>;
+  readonly sessionDirectory?: (id: string) => string | undefined;
+  readonly beginVerification?: (
+    id: string,
+  ) => Effect.Effect<
+    (outcome: "readable" | "denied" | "missing") => Effect.Effect<boolean>,
+    never,
+    Scope.Scope
+  >;
   readonly makeRuntime?: (
     spawn: AcpSessionRuntime.AcpSpawnInput,
   ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
@@ -125,6 +150,8 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         failure("start", "Could not prepare the selected ACP agent.", cause),
       ),
     );
+  const sessionVerificationFailure = (detail: string, cause: unknown) =>
+    new ProviderSetupError({ instanceId: options.instanceId, operation: "verify", detail, cause });
   const makeRuntime =
     options.makeRuntime ??
     ((spawn) =>
@@ -137,6 +164,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           AcpRuntime.layer({
             spawn,
             cwd: options.cwd,
+            ...(options.sessionExtraRoots ? { sessionExtraRoots: options.sessionExtraRoots } : {}),
             authenticateOnAuthRequired: false,
             clientCapabilities: {
               auth: { terminal: Option.isSome(pty) },
@@ -180,21 +208,14 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             failure("methods", "Could not discover this agent's sign-in methods.", cause),
           ),
         );
-      const { normalizeAcpRegistryAuthMethods } = yield* load(
-        "methods",
-        () => import("./probe.ts"),
-      );
-      const advertised = normalizeAcpRegistryAuthMethods(initialized.authMethods)
-        .filter(
-          (method) => method.id.length <= 128 && (method.type !== "terminal" || Option.isSome(pty)),
-        )
-        .slice(0, 32)
-        .map((method) => ({
+      const advertised = usableAcpAuthMethods(initialized.authMethods, Option.isSome(pty)).map(
+        (method) => ({
           id: method.id,
           name: method.name,
           description: method.description,
           type: method.type === "env_var" ? ("credentials" as const) : method.type,
-        }));
+        }),
+      );
       knownMethods = { version: inspected.version, methods: advertised };
       return advertised;
     }),
@@ -314,37 +335,46 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       Effect.gen(function* () {
         const { normalizeAcpRegistryWebUrl } = yield* load("start", () => import("./probe.ts"));
         const resolved = yield* resolve;
-        const runtimeScope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(runtimeScope, Exit.void));
-        const runtime = yield* makeRuntime(resolved.spawn).pipe(
-          Effect.provideService(Scope.Scope, runtimeScope),
-        );
-        yield* runtime.handleElicitation((request) =>
-          Effect.gen(function* () {
-            if (
-              request.mode !== "url" ||
-              !("url" in request) ||
-              !("elicitationId" in request) ||
-              typeof request.url !== "string" ||
-              typeof request.elicitationId !== "string"
-            )
-              return { action: "decline" } as const;
-            const url = normalizeAcpRegistryWebUrl(request.url);
-            const id = request.elicitationId.trim();
-            if (!url || !id || id.length > 128) return { action: "decline" } as const;
-            const consent = yield* Deferred.make<boolean>();
-            yield* context.setInteraction(
-              { type: "browser", id, url, requiresConsent: true },
-              (response) =>
-                response.type === "browser"
-                  ? Deferred.succeed(consent, response.action === "accept").pipe(Effect.asVoid)
-                  : Effect.void,
-            );
-            return (yield* Deferred.await(consent))
-              ? ({ action: "accept" } as const)
-              : ({ action: "decline" } as const);
-          }),
-        );
+        const owner = yield* Scope.Scope;
+        let runtimeScope = yield* Scope.fork(owner);
+        const openRuntime = () =>
+          makeRuntime(resolved.spawn).pipe(
+            Effect.provideService(Scope.Scope, runtimeScope),
+            Effect.tap(registerInteraction),
+          );
+        const replaceRuntime = Effect.gen(function* () {
+          yield* Scope.close(runtimeScope, Exit.void);
+          runtimeScope = yield* Scope.fork(owner);
+          return yield* openRuntime();
+        });
+        const registerInteraction = (runtime: Runtime) =>
+          runtime.handleElicitation((request) =>
+            Effect.gen(function* () {
+              if (
+                request.mode !== "url" ||
+                !("url" in request) ||
+                !("elicitationId" in request) ||
+                typeof request.url !== "string" ||
+                typeof request.elicitationId !== "string"
+              )
+                return { action: "decline" } as const;
+              const url = normalizeAcpRegistryWebUrl(request.url);
+              const id = request.elicitationId.trim();
+              if (!url || !id || id.length > 128) return { action: "decline" } as const;
+              const consent = yield* Deferred.make<boolean>();
+              yield* context.setInteraction(
+                { type: "browser", id, url, requiresConsent: true },
+                (response) =>
+                  response.type === "browser"
+                    ? Deferred.succeed(consent, response.action === "accept").pipe(Effect.asVoid)
+                    : Effect.void,
+              );
+              return (yield* Deferred.await(consent))
+                ? ({ action: "accept" } as const)
+                : ({ action: "decline" } as const);
+            }),
+          );
+        const runtime = yield* openRuntime();
         const initialized = yield* runtime
           .initialize()
           .pipe(
@@ -355,24 +385,99 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const method = initialized.authMethods?.find((method) => method.id === methodId);
         if (!method)
           return yield* failure("start", "The agent no longer advertises this sign-in method.");
+        const verify = Effect.fn("AcpRegistryAuth.verify")(function* (
+          session: Runtime,
+          response: AcpSchema.InitializeResponse,
+          message: string,
+        ) {
+          const ids = yield* options.recoverySessionIds ?? Effect.succeed([]);
+          const { canList, canLoad, canResume } = nativeSessionCapabilities(response);
+          const listing = canList
+            ? yield* Effect.result(
+                session.listSessions().pipe(Effect.timeout("30 seconds"), Effect.asVoid),
+              )
+            : undefined;
+          if (ids.length > 0 && (!canList || canLoad || canResume)) {
+            let lastFailure: EffectAcpErrors.AcpError | undefined;
+            let verified = false;
+            let reader: Runtime | undefined =
+              listing?._tag === "Failure" &&
+              listing.failure._tag !== "TimeoutError" &&
+              !isAcpRequestError(listing.failure)
+                ? undefined
+                : session;
+            for (const id of ids) {
+              if (!reader) {
+                const replacement = yield* Effect.result(replaceRuntime);
+                if (replacement._tag === "Failure") break;
+                reader = replacement.success;
+              }
+              const record = options.beginVerification
+                ? yield* options.beginVerification(id)
+                : undefined;
+              const read = yield* Effect.result(
+                reader.verifyReadAccess(id, options.sessionDirectory?.(id)),
+              );
+              if (read._tag === "Success") {
+                if (record && !(yield* record("readable"))) continue;
+                yield* context.onSessionReadVerified?.(id) ?? Effect.void;
+                verified = true;
+                continue;
+              }
+              lastFailure = read.failure;
+              if (!isAcpRequestError(lastFailure)) {
+                reader = undefined;
+                continue;
+              }
+              if (lastFailure.method !== "session/load" && lastFailure.method !== "session/resume")
+                continue;
+              if (lastFailure.code === -32002) {
+                yield* record?.("missing") ?? Effect.void;
+              } else if (lastFailure.code === -32000) {
+                yield* record?.("denied") ?? Effect.void;
+              }
+            }
+            if (verified) return;
+            if (!listing)
+              return yield* sessionVerificationFailure(
+                "The provider could not reopen the conversation after sign-in.",
+                lastFailure,
+              );
+          }
+          if (listing) {
+            if (listing._tag === "Failure")
+              return yield* sessionVerificationFailure(
+                "The provider could not list sessions after sign-in.",
+                listing.failure,
+              );
+            return;
+          }
+          yield* session
+            .start()
+            .pipe(Effect.mapError((cause) => sessionVerificationFailure(message, cause)));
+        });
         if (method.type === "terminal") {
           yield* Scope.close(runtimeScope, Exit.void);
           yield* runTerminal(resolved, method, context).pipe(Effect.scoped);
           // Terminal login is a separate invocation. Reconnect after it exits so
           // the ACP process reads the credentials its login command persisted.
-          const verifiedRuntime = yield* makeRuntime(resolved.spawn);
+          const verifiedRuntime = yield* replaceRuntime;
           yield* context.verifying;
-          yield* verifiedRuntime
-            .start()
+          const afterLogin = yield* verifiedRuntime
+            .initialize()
             .pipe(
               Effect.mapError((cause) =>
-                failure(
-                  "verify",
-                  "The provider could not create a session after terminal sign-in.",
+                sessionVerificationFailure(
+                  "The ACP agent could not initialize after terminal sign-in.",
                   cause,
                 ),
               ),
             );
+          yield* verify(
+            verifiedRuntime,
+            afterLogin,
+            "The provider could not create a session after terminal sign-in.",
+          );
         } else {
           if (method.type === undefined || method.type === "agent") {
             if (!runtime.authenticate)
@@ -388,13 +493,11 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // Legacy env_var methods use the secret-backed environment fields in
           // provider settings. Never send their ID to authenticate.
           yield* context.verifying;
-          yield* runtime
-            .start()
-            .pipe(
-              Effect.mapError((cause) =>
-                failure("verify", "The provider could not create a session after sign-in.", cause),
-              ),
-            );
+          yield* verify(
+            runtime,
+            initialized,
+            "The provider could not create a session after sign-in.",
+          );
         }
       }),
     );

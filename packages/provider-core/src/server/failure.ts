@@ -1,5 +1,4 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-
 import type {
   NodeId,
   ProviderThreadId,
@@ -14,15 +13,18 @@ import {
   type OrchestrationV2ProviderFailureClass,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2TurnItem,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
+  PROVIDER_PROMPT_ACCESS_DENIED_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
+import * as Predicate from "effect/Predicate";
+import { disconnectedSessionMessage } from "@t3tools/shared/orchestrationV2ThreadError";
 
 export class ContextHandoffBudgetError extends Schema.TaggedError<ContextHandoffBudgetError>()(
   "ContextHandoffBudgetError",
@@ -124,6 +126,7 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
  * `category` is the generic message of the innermost provider wrapper seen.
  */
 function curatedCauseMessages(cause: unknown): {
+  readonly code?: string;
   readonly known: string | undefined;
   readonly category: string | undefined;
   readonly processExited?: true;
@@ -146,6 +149,15 @@ function curatedCauseMessages(cause: unknown): {
       }
       if (typeof cause !== "object") break;
       const tag = (cause as Record<string, unknown>)._tag;
+      if (
+        Predicate.hasProperty(cause, "providerFailureCode") &&
+        cause.providerFailureCode === PROVIDER_SESSION_ACCESS_DENIED_CODE
+      )
+        return {
+          code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+          known: disconnectedSessionMessage,
+          category: categoryMessage(),
+        };
       switch (tag) {
         case "ContextHandoffBudgetError":
           return { known: new ContextHandoffBudgetError().message, category: categoryMessage() };
@@ -251,6 +263,15 @@ function curatedCauseMessages(cause: unknown): {
             }
           }
           if (request.code !== -32000) break;
+          if (
+            Predicate.hasProperty(cause, "providerFailureCode") &&
+            cause.providerFailureCode === PROVIDER_PROMPT_ACCESS_DENIED_CODE
+          )
+            return {
+              code: PROVIDER_PROMPT_ACCESS_DENIED_CODE,
+              known: "The provider refused the session configuration change.",
+              category: categoryMessage(),
+            };
           return {
             known:
               "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
@@ -389,6 +410,7 @@ export function makeProviderFailure(input: {
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode =
     input.code ??
+    curated.code ??
     stringField(input.cause, "code") ??
     (curated.processExited ? "process_exited" : null);
   const code =

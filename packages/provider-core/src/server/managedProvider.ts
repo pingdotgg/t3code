@@ -76,6 +76,11 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
   defaultValue: () => false,
 });
+export type ProviderRefreshIntent = "passive" | "models" | "credentials";
+export const ExplicitProviderRefresh = Context.Reference<ProviderRefreshIntent>(
+  "t3/provider/ExplicitProviderRefresh",
+  { defaultValue: () => "passive" },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
@@ -111,6 +116,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
   readonly invalidateUsageCache?: Effect.Effect<void>;
   readonly enrichSnapshot?: (input: {
+    readonly explicitRefresh: ProviderRefreshIntent;
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
     readonly getSnapshot: Effect.Effect<ServerProvider>;
@@ -212,6 +218,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     settings: Settings,
     snapshot: ServerProvider,
     generation: number,
+    explicitRefresh: ProviderRefreshIntent = "passive",
   ) {
     const barrier =
       input.enrichSnapshot && snapshot.enabled
@@ -248,6 +255,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
         const fiber = yield* Effect.interruptible(
           input.enrichSnapshot({
+            explicitRefresh,
             settings,
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
@@ -285,6 +293,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     nextSettings: Settings,
     options?: {
       readonly forceRefresh?: boolean;
+      readonly explicitRefresh?: ProviderRefreshIntent;
       readonly deferFailure?: boolean;
       readonly deferPublish?: boolean;
     },
@@ -417,9 +426,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         if (!deferPublish) {
           yield* PubSub.publish(changesPubSub, snapshot);
         }
-        yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
-          Effect.onInterrupt(() => publishPendingSnapshot(generation)),
-        );
+        yield* restore(
+          restartSnapshotEnrichment(nextSettings, snapshot, generation, options?.explicitRefresh),
+        ).pipe(Effect.onInterrupt(() => publishPendingSnapshot(generation)));
         return snapshot;
       }),
     );
@@ -427,7 +436,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
   const applySnapshot = (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean; readonly deferPublish?: boolean },
+    options?: {
+      readonly forceRefresh?: boolean;
+      readonly deferPublish?: boolean;
+      readonly explicitRefresh?: ProviderRefreshIntent;
+    },
   ) => refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
   // Providers call this on every token-usage tick, usually without changing the snapshot.
@@ -493,6 +506,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const nextSettings = yield* input.getSettings;
     const probed = yield* applySnapshot(nextSettings, {
       forceRefresh: true,
+      explicitRefresh: yield* ExplicitProviderRefresh,
       deferPublish: awaitEnrichmentOnRefresh,
     });
     if (!awaitEnrichmentOnRefresh) {
@@ -752,9 +766,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.andThen(
       // Read under the lock, so a settings check in flight cannot be overwritten with older settings.
       refreshSemaphore.withPermits(1)(
-        Ref.get(settingsRef).pipe(
-          Effect.flatMap((settings) => applySnapshotBase(settings, { forceRefresh: true })),
-        ),
+        Effect.gen(function* () {
+          if ((yield* Ref.get(snapshotStateRef)).checked) return;
+          yield* applySnapshotBase(yield* Ref.get(settingsRef), { forceRefresh: true });
+        }),
       ),
     ),
     Effect.ignoreCause({ log: true }),

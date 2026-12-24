@@ -24,6 +24,7 @@ import { type M, msg, T, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
+import { needsAcpSessionImport } from "@t3tools/client-runtime/state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
@@ -40,11 +41,10 @@ interface AcpSessionProject {
 
 const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
 
-type SessionOwnership = Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">;
-
-function needsImport(session: AcpRegistrySession) {
-  return session.importedThreadId === null || session.nativeHistoryPending === true;
-}
+type SessionOwnership = Pick<
+  AcpRegistrySession,
+  "importedThreadId" | "nativeHistoryPending" | "disconnected"
+>;
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -271,7 +271,9 @@ function InstanceSessionManagement(
       recordOwnership(session.sessionId, {
         importedThreadId: result.value.threadId,
         nativeHistoryPending: false,
+        disconnected: result.value.disconnected === true,
       });
+      if (session.disconnected && !result.value.imported) return;
       toastManager.add({
         type: "success",
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
@@ -279,12 +281,12 @@ function InstanceSessionManagement(
       return;
     }
     const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
-    const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
-    if (threadId !== undefined) {
+    if (isAcpRegistryOperationError(error) && error.threadId !== undefined) {
       // The thread now owns the native session; only its history copy needs a retry.
       recordOwnership(session.sessionId, {
-        importedThreadId: threadId,
+        importedThreadId: error.threadId,
         nativeHistoryPending: true,
+        ...(error.disconnected === undefined ? {} : { disconnected: error.disconnected }),
       });
     }
     reportFailure(gt`Could not import ACP session`, result, m);
@@ -529,16 +531,20 @@ function InstanceSessionManagement(
                         disabled={
                           !canOperate ||
                           !canImport ||
-                          !needsImport(session) ||
+                          !needsAcpSessionImport(session) ||
                           importingSessionId !== null
                         }
                         onClick={() => void importNativeSession(session)}
                       >
-                        {!needsImport(session)
+                        {!needsAcpSessionImport(session)
                           ? gt`Imported`
                           : importingSessionId === session.sessionId
-                            ? gt`Importing`
-                            : gt({ context: "verb" })`Import`}
+                            ? session.disconnected
+                              ? gt`Reconnecting`
+                              : gt`Importing`
+                            : session.disconnected
+                              ? gt`Reconnect`
+                              : gt({ context: "verb" })`Import`}
                       </Button>
                       {canDelete ? (
                         <Button

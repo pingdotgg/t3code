@@ -158,6 +158,7 @@ export const AcpRegistrySession = Schema.Struct({
   importedThreadId: Schema.NullOr(ThreadId),
   /** The imported thread still lacks the session's history, so importing again copies it. */
   nativeHistoryPending: Schema.optionalKey(Schema.Boolean),
+  disconnected: Schema.optionalKey(Schema.Boolean),
 });
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
 
@@ -202,6 +203,7 @@ export type AcpRegistryImportSessionInput = typeof AcpRegistryImportSessionInput
 export const AcpRegistryImportSessionResult = Schema.Struct({
   threadId: ThreadId,
   imported: Schema.Boolean,
+  disconnected: Schema.optionalKey(Schema.Boolean),
 });
 export type AcpRegistryImportSessionResult = typeof AcpRegistryImportSessionResult.Type;
 
@@ -354,6 +356,13 @@ export const AcpRegistryOperationErrorReason = Schema.Literals([
 ]);
 export type AcpRegistryOperationErrorReason = typeof AcpRegistryOperationErrorReason.Type;
 
+export const NativeSessionCapabilities = Schema.Struct({
+  canList: Schema.Boolean,
+  canLoad: Schema.Boolean,
+  canResume: Schema.Boolean,
+  canDelete: Schema.optional(Schema.Boolean),
+});
+
 export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOperationError>()(
   "AcpRegistryOperationError",
   {
@@ -363,8 +372,13 @@ export class AcpRegistryOperationError extends Schema.TaggedError<AcpRegistryOpe
       Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),
     ),
     authAction: Schema.optionalKey(AcpRegistryUrlAuthAction),
+    nativeSessions: Schema.optionalKey(NativeSessionCapabilities),
+    agentVersion: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+    canLogout: Schema.optionalKey(Schema.Boolean),
+    configurableProviders: Schema.optionalKey(Schema.Boolean),
     /** The T3 thread that owns the native session when only its history copy failed. */
     threadId: Schema.optionalKey(ThreadId),
+    disconnected: Schema.optionalKey(Schema.Boolean),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}

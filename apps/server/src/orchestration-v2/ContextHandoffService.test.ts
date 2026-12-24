@@ -10,17 +10,18 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  NodeId,
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2TurnItem,
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2TurnItem,
+  PROVIDER_SESSION_ACCESS_DENIED_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -554,6 +555,50 @@ const readClearFork = Effect.fn(function* (
   );
   return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
 });
+
+it.effect(
+  "portable history retains accepted items from a run whose steering restart was denied",
+  () =>
+    Effect.gen(function* () {
+      const run = clearRun(RunId.make("restarted"), clearSourceId, 1);
+      const original = {
+        ...clearUserItem("original", clearSourceId, run.id, "Accepted", 1),
+        nodeId: NodeId.make("original"),
+      };
+      const reply = {
+        ...importedItem({ role: "assistant", id: "answer", text: "Answer", ordinal: 2 }),
+        threadId: clearSourceId,
+        runId: run.id,
+        nodeId: original.nodeId,
+      };
+      const restarted = {
+        ...clearUserItem("steer", clearSourceId, run.id, "Denied", 3),
+        nodeId: NodeId.make("restart"),
+      };
+      if (restarted.type !== "user_message") throw new Error("Expected steering input");
+      const texts = yield* readClearFork(
+        [run],
+        [
+          original,
+          reply,
+          restarted,
+          {
+            ...restarted,
+            type: "error",
+            id: TurnItemId.make("denial"),
+            ordinal: 4,
+            failure: {
+              class: "provider_error",
+              message: "Denied",
+              code: PROVIDER_SESSION_ACCESS_DENIED_CODE,
+              retryable: false,
+            },
+          },
+        ],
+      );
+      assert.deepEqual(texts, ["ancestor history", "Accepted", "Answer"]);
+    }),
+);
 
 it.effect("portable fork history stops at /clear (freshContext) and drops ancestor history", () =>
   Effect.gen(function* () {

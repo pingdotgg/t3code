@@ -6,6 +6,7 @@ import {
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
+  nativeSessionAccessSummary,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
@@ -42,7 +43,6 @@ import {
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -54,9 +54,10 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg, type M } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
-import type { M } from "gt-i18n";
+
+import { isProviderSessionDisconnected } from "./threadStatus.ts";
 
 const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
@@ -500,11 +501,13 @@ function runProviderSession(
  * continuation while any request is pending, so the queue must not be released in its place.
  */
 export function canResumeThread(
-  projection: Pick<ThreadStructure, "runtimeRequests">,
+  projection: Pick<ThreadStructure, "runtimeRequests"> | null,
   resumableRunId: RunId | null,
   queueHeld: boolean,
+  runtime: ThreadStructureRuntime | null,
 ): boolean {
-  if (resumableRunId === null) return queueHeld;
+  if (isProviderSessionDisconnected(runtime)) return false;
+  if (projection === null || resumableRunId === null) return queueHeld;
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }
 
@@ -545,7 +548,12 @@ export function deriveThreadStructureRuntime(
     }),
   );
   // A pull request watch can hold a thread that never ran.
-  if (latestRunProjection === null && !backgroundWorkHoldsRun) return null;
+  const denial = nativeSessionAccessSummary(
+    projection.thread,
+    latestRunProjection?.id ?? null,
+    latestRunProjection?.completedAt ?? null,
+  );
+  if (latestRunProjection === null && !backgroundWorkHoldsRun && !denial) return null;
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
@@ -564,7 +572,8 @@ export function deriveThreadStructureRuntime(
     providerInstanceId: projection.thread.providerInstanceId,
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
-    lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
+    ...denial,
+    lastErrorSource: denial ? null : threadErrorSource(failureItem, sessionError, projection),
   };
 }
 

@@ -1,10 +1,12 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
+import { PROVIDER_SESSION_ACCESS_DENIED_CODE } from "@t3tools/contracts/orchestrationV2";
 
 export type ThreadListStatus =
   | "connecting"
   | "reconnecting"
   | "offline"
+  | "disconnected"
   | "approval"
   | "input"
   | "action"
@@ -37,6 +39,19 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
+
+export function isProviderSessionDisconnected(
+  runtime: { readonly lastErrorCode?: string | null } | null | undefined,
+): boolean {
+  return runtime?.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE;
+}
+
+export function queueDeliveryBlocked(
+  runtime: EnvironmentThreadShell["runtime"] | undefined,
+  workspaceMissing: boolean,
+) {
+  return workspaceMissing || isProviderSessionDisconnected(runtime);
+}
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
@@ -83,6 +98,7 @@ export function resolveThreadRequest(thread: ThreadListStatusInput) {
 }
 
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {
+  if (isProviderSessionDisconnected(thread.runtime)) return "disconnected";
   const request = resolveThreadRequest(thread);
   if (request) return request;
   const connectionStatus = resolveThreadConnectionStatus(thread);
