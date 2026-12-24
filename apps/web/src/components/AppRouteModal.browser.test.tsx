@@ -15,19 +15,29 @@ function CommitOnBlurField({ onCommit }: { onCommit: (next: string) => void }) {
 }
 
 describe("AppRouteModal", () => {
-  it("commits a focused field when Esc closes it", async () => {
+  it("Esc cancels a one-line edit first, then closes and saves a multi-line one", async () => {
     const onCommit = vi.fn();
+    const onNotesBlur = vi.fn();
     await using _screen = await render(
       <AppRouteModal label="Settings">
         <CommitOnBlurField onCommit={onCommit} />
+        <textarea aria-label="Notes" onBlur={(event) => onNotesBlur(event.target.value)} />
       </AppRouteModal>,
       { router: "/settings/general" },
     );
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const field = page.getByRole("textbox", { name: "Instructions" });
 
-    await page.getByRole("textbox", { name: "Instructions" }).fill("Keep titles short");
+    await field.fill("Keep titles sh");
     await userEvent.keyboard("{Escape}");
+    await expect.element(field).toHaveValue("");
+    await expect.element(dialog).toBeVisible();
 
-    expect(onCommit).toHaveBeenCalledWith("Keep titles short");
+    await page.getByRole("textbox", { name: "Notes" }).fill("Two\nlines");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(onNotesBlur).toHaveBeenCalledWith("Two\nlines");
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   // regression: #42075. Navigation: Back (mod+[) leaves the Settings route without closing the dialog.

@@ -109,6 +109,7 @@ import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
+import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import {
   Select,
@@ -2084,18 +2085,14 @@ export function VoiceSettingsPanel() {
                 devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
                 control={
-                  <Input
-                    key={settings.speechCorrectionWord}
-                    defaultValue={settings.speechCorrectionWord}
+                  <DraftInput
+                    value={settings.speechCorrectionWord}
                     maxLength={50}
                     placeholder={gt({ context: "example voice correction cue" })`sorry`}
                     aria-label={gt`Correction cue`}
                     className="@min-[32rem]/settings-row:w-40"
-                    onBlur={(event) => {
-                      const next = event.target.value.trim();
-                      if (next !== settings.speechCorrectionWord)
-                        void updateClientSettings({ speechCorrectionWord: next });
-                    }}
+                    onCommit={(next) => void updateClientSettings({ speechCorrectionWord: next })}
+                    trim
                   />
                 }
               />

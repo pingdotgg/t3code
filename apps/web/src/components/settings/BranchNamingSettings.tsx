@@ -2,7 +2,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { useRef } from "react";
 import { BranchNamingMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
-import { Input } from "../ui/input";
+import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { SettingsRow, SettingResetButton } from "./settingsLayout";
@@ -27,7 +27,6 @@ export function BranchNamingSettings() {
   const settings = useScopedSettings();
   const { targets } = useSettingsScope();
   const scopeKey = targets.map((target) => `${target.environmentId}:${target.projectId}`).join(",");
-  const prefixEdited = useRef(false);
   const instructionsEdited = useRef(false);
   const updateSettings = useUpdateScopedSettings();
   const modeMixed = useScopedSettingsMixed(["branchNamingMode"]);
@@ -102,25 +101,18 @@ export function BranchNamingSettings() {
             ) : null
           }
           control={
-            <Input
+            <DraftInput
               dir="ltr"
-              key={`${scopeKey}:${prefixMixed}:${settings.branchNamePrefix}`}
+              key={scopeKey}
               aria-label={gt`Branch prefix`}
               autoCapitalize="none"
               spellCheck={false}
-              onChange={() => {
-                prefixEdited.current = true;
-              }}
               placeholder={
                 prefixMixed ? gt({ context: "values differ across targets" })`Mixed` : gt`No prefix`
               }
-              defaultValue={prefixMixed ? "" : settings.branchNamePrefix}
-              onBlur={(event) => {
-                const value = event.target.value.trim();
-                if (prefixEdited.current && (prefixMixed || value !== settings.branchNamePrefix))
-                  updateSettings({ branchNamePrefix: value });
-                prefixEdited.current = false;
-              }}
+              value={prefixMixed ? null : settings.branchNamePrefix}
+              onCommit={(value) => updateSettings({ branchNamePrefix: value })}
+              trim
             />
           }
         />
