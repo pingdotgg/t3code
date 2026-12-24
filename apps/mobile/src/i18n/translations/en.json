@@ -8507,7 +8507,6 @@
   "a1655bd80e367d44": "Folds running threads away until they need you. Active threads can’t be moved.",
   "bf2043fa0a26bec1": "Could not load tasks",
   "fe8029ba14cfa8e4": [["environment"], " · Can't run"],
-  "71421d67ef713441": [["environment"], " · Paused"],
   "bfa75b761a735abb": "Its colors are deleted from this device.",
   "9ac172353573cf85": "After each turn",
   "5d8a9aa50b045cfd": "Let agents use the browser",
@@ -8565,5 +8564,6 @@
   "5c93d42ca3a86e42": ["Tool calls and reasoning are permanently deleted on ", ["environments"], ": after 2 days for subagents and compacted context, 30 days for other threads."],
   "e0ba31a8b02bd1a8": "Turn on",
   "baea704ad2d62caa": "Runs multi-step workflows from server files. While off, runs wait.",
-  "7e88b2d7ff376023": "Long-press a thread and pick Add to group under More. Forks join on their own."
+  "7e88b2d7ff376023": "Long-press a thread and pick Add to group under More. Forks join on their own.",
+  "594c74edc819a75c": [["environment"], " · Paused · ", ["schedule"]]
 }

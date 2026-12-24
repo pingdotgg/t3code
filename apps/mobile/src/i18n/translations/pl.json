@@ -1605,7 +1605,7 @@
   "ef53234e7822c472": "Połącz środowisko, aby wyświetlać i tworzyć zaplanowane zadania.",
   "fa68c8daf15dc314": [["schedule"], " · Wstrzymane"],
   "c7679da7fa17d936": [["schedule"], " · ", ["nextRun"]],
-  "97b1c933652c3404": "The connection dropped before the tasks loaded.",
+  "97b1c933652c3404": "Połączenie zerwało się, zanim wczytano zadania.",
   "cb6c176a5f29dbc6": "Could not load scheduled tasks.",
   "4fe2e7eaec4b8f59": "Wczytywanie zadań…",
   "788414c42b1badd7": "Nie ma jeszcze zaplanowanych zadań.",
@@ -9652,7 +9652,6 @@
   "a1655bd80e367d44": "Zwija działające wątki, dopóki Cię nie potrzebują. Aktywnych wątków nie można przenosić.",
   "bf2043fa0a26bec1": "Nie udało się wczytać zadań",
   "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
-  "71421d67ef713441": [["environment"], " · Wstrzymane"],
   "bfa75b761a735abb": "Jego kolory zostaną usunięte z tego urządzenia.",
   "9ac172353573cf85": "Po każdej turze",
   "5d8a9aa50b045cfd": "Agenci mogą używać przeglądarki",
@@ -9710,5 +9709,6 @@
   "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."],
   "e0ba31a8b02bd1a8": "Włącz",
   "baea704ad2d62caa": "Uruchamia wieloetapowe przepływy z plików serwera. Gdy wyłączone, czekają.",
-  "7e88b2d7ff376023": "Przytrzymaj wątek i w „Więcej” wybierz „Dodaj do grupy”. Forki dołączają same."
+  "7e88b2d7ff376023": "Przytrzymaj wątek i w „Więcej” wybierz „Dodaj do grupy”. Forki dołączają same.",
+  "594c74edc819a75c": [["environment"], " · Wstrzymane · ", ["schedule"]]
 }

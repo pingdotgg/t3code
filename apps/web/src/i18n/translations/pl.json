@@ -14020,9 +14020,8 @@
   "2b31a6cfb4988b01": "Przytrzymaj i przeciągnij, aby zmienić kolejność.",
   "c91ec63c9409a518": "Przenieś na górę",
   "9d72616168a15185": "Przenieś na dół",
-  "97b1c933652c3404": "The connection dropped before the tasks loaded.",
+  "97b1c933652c3404": "Połączenie zerwało się, zanim wczytano zadania.",
   "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
-  "71421d67ef713441": [["environment"], " · Wstrzymane"],
   "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
@@ -14038,5 +14037,6 @@
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
   "2b2a670d42a82cb0": "Wyłączone",
   "0f9e8fcbe84a6128": "Usunąć stare wywołania narzędzi?",
-  "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."]
+  "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."],
+  "594c74edc819a75c": [["environment"], " · Wstrzymane · ", ["schedule"]]
 }

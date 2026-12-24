@@ -8963,7 +8963,6 @@
   "a1655bd80e367d44": "Recolhe as threads em execução até precisarem de você. Threads ativas não podem ser movidas.",
   "bf2043fa0a26bec1": "Não foi possível carregar as tarefas",
   "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
-  "71421d67ef713441": [["environment"], " · Pausada"],
   "bfa75b761a735abb": "As cores dele serão excluídas deste dispositivo.",
   "9ac172353573cf85": "Após cada turno",
   "5d8a9aa50b045cfd": "Agentes podem usar o navegador",
@@ -9021,5 +9020,6 @@
   "5c93d42ca3a86e42": ["Chamadas de ferramenta e raciocínio são excluídos para sempre em ", ["environments"], ": após 2 dias em subagentes e contexto compactado, 30 dias nas outras threads."],
   "e0ba31a8b02bd1a8": "Ativar",
   "baea704ad2d62caa": "Executa fluxos de várias etapas de arquivos do servidor. Desativado, eles esperam.",
-  "7e88b2d7ff376023": "Toque e segure uma thread e escolha “Adicionar ao grupo” em “Mais”. Forks entram sozinhos."
+  "7e88b2d7ff376023": "Toque e segure uma thread e escolha “Adicionar ao grupo” em “Mais”. Forks entram sozinhos.",
+  "594c74edc819a75c": [["environment"], " · Pausada · ", ["schedule"]]
 }

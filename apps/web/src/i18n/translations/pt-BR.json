@@ -13178,7 +13178,6 @@
   "9d72616168a15185": "Mover para o fim",
   "97b1c933652c3404": "A conexão caiu antes de as tarefas carregarem.",
   "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
-  "71421d67ef713441": [["environment"], " · Pausada"],
   "e7431ee50141e23a": "Selecione Todos os projetos",
   "0c642bfe7530bfda": "Quando você pede, vê um breve relatório e o envia se aprovar.",
   "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
@@ -13194,5 +13193,6 @@
   "e093287cf174e3bb": "Sem permissão para alterar",
   "2b2a670d42a82cb0": "Desativado",
   "0f9e8fcbe84a6128": "Excluir chamadas de ferramenta antigas?",
-  "5c93d42ca3a86e42": ["Chamadas de ferramenta e raciocínio são excluídos para sempre em ", ["environments"], ": após 2 dias em subagentes e contexto compactado, 30 dias nas outras threads."]
+  "5c93d42ca3a86e42": ["Chamadas de ferramenta e raciocínio são excluídos para sempre em ", ["environments"], ": após 2 dias em subagentes e contexto compactado, 30 dias nas outras threads."],
+  "594c74edc819a75c": [["environment"], " · Pausada · ", ["schedule"]]
 }

@@ -8999,7 +8999,6 @@
   "a1655bd80e367d44": "Pliega los hilos en ejecución hasta que te necesiten. Los hilos activos no se pueden mover.",
   "bf2043fa0a26bec1": "No se pudieron cargar las tareas",
   "fe8029ba14cfa8e4": [["environment"], " · No se puede ejecutar"],
-  "71421d67ef713441": [["environment"], " · En pausa"],
   "bfa75b761a735abb": "Sus colores se eliminarán de este dispositivo.",
   "9ac172353573cf85": "Después de cada turno",
   "5d8a9aa50b045cfd": "Los agentes pueden usar el navegador",
@@ -9057,5 +9056,6 @@
   "5c93d42ca3a86e42": ["Las llamadas a herramientas y el razonamiento se eliminan para siempre en ", ["environments"], ": a los 2 días en subagentes y contexto compactado, a los 30 en los demás hilos."],
   "e0ba31a8b02bd1a8": "Activar",
   "baea704ad2d62caa": "Ejecuta flujos de varios pasos desde archivos del servidor. Si está desactivado, esperan.",
-  "7e88b2d7ff376023": "Mantén pulsado un hilo y elige «Añadir al grupo» en «Más». Las bifurcaciones se unen solas."
+  "7e88b2d7ff376023": "Mantén pulsado un hilo y elige «Añadir al grupo» en «Más». Las bifurcaciones se unen solas.",
+  "594c74edc819a75c": [["environment"], " · En pausa · ", ["schedule"]]
 }

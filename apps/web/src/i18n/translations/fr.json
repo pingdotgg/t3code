@@ -13277,7 +13277,6 @@
   "9d72616168a15185": "Placer en bas",
   "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
   "fe8029ba14cfa8e4": [["environment"], " · Exécution impossible"],
-  "71421d67ef713441": [["environment"], " · En pause"],
   "e7431ee50141e23a": "Choisissez Tous les projets",
   "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
   "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
@@ -13293,5 +13292,6 @@
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
   "2b2a670d42a82cb0": "Désactivé",
   "0f9e8fcbe84a6128": "Supprimer les anciens appels d’outils ?",
-  "5c93d42ca3a86e42": ["Les appels d’outils et le raisonnement sont supprimés définitivement sur ", ["environments"], " : après 2 jours pour les sous-agents et le contexte compacté, 30 jours pour les autres fils."]
+  "5c93d42ca3a86e42": ["Les appels d’outils et le raisonnement sont supprimés définitivement sur ", ["environments"], " : après 2 jours pour les sous-agents et le contexte compacté, 30 jours pour les autres fils."],
+  "594c74edc819a75c": [["environment"], " · En pause · ", ["schedule"]]
 }
