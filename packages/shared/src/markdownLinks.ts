@@ -597,13 +597,13 @@ function hasExternalScheme(path: string): boolean {
   return !POSITION_ONLY_PATTERN.test(rest);
 }
 
-const namesFile = (name: string) =>
-  hasExtensionOrIsDotfile(name) || EXTENSIONLESS_FILE_NAMES.has(name);
-
 /** Whether a segment with a `/` after it is a folder such as `C#`, not a file and its anchor. */
 function isHashFolder(segment: string): boolean {
-  const name = safeDecodeURIComponent(segment.slice(0, segment.indexOf("#")));
-  return name.length > 0 && !namesFile(name) && !POSITION_SUFFIX_PATTERN.test(name);
+  const decoded = safeDecodeURIComponent(segment.slice(0, segment.indexOf("#")));
+  const name = decoded.slice(decoded.lastIndexOf("/") + 1);
+  // An extension in any script, but without a space: `.NET C#` and `1. C#` are folders.
+  const namesFile = /\.[\p{L}\p{M}\p{N}_-]+$/u.test(name) || EXTENSIONLESS_FILE_NAMES.has(name);
+  return name.length > 0 && !namesFile && !POSITION_SUFFIX_PATTERN.test(name);
 }
 
 /**
@@ -624,7 +624,7 @@ function escapeHashFolders(href: string): string | null {
   );
   if (
     !folders.includes("#") ||
-    !namesFile(fileName) ||
+    !(hasExtensionOrIsDotfile(fileName) || EXTENSIONLESS_FILE_NAMES.has(fileName)) ||
     VERSION_SUFFIX_PATTERN.test(fileName) ||
     looksLikeHostname(segments[0]!.replace(/(?:[\\/]|%5c)$/i, ""), true)
   ) {
