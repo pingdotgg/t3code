@@ -1,4 +1,5 @@
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
+import { providerInstanceRemovalPrompt } from "@t3tools/client-runtime/provider-instance-settings";
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
@@ -1361,6 +1362,19 @@ const Editor = (
   const updating = model.updating.includes(row.instanceId) || isProviderUpdateRunning(row);
   const advisory = providerAdvisory(live, row.enabled, m);
   const removal = model.removal?.instanceId === row.instanceId ? model.removal : null;
+  // apps/web's providerInstanceRemovalPrompt: the question, then what it removes.
+  const removalPrompt =
+    removal === null
+      ? null
+      : providerInstanceRemovalPrompt(
+          {
+            instanceId: row.instanceId,
+            explicitInstance: row.instance,
+            driver: ProviderDriverKind.make(row.driver),
+            isDefault: removal.kind !== "delete",
+          },
+          m,
+        );
   const locks = managedLocks(settings?.managedPolicy ?? null, row.driver, m);
   const codexManaged =
     row.driver === "codex" && configValue(row.instance.config, "setupMode") === "managed";
@@ -1446,18 +1460,12 @@ const Editor = (
               .class("m-2 flex flex-wrap items-center justify-between gap-2")
               .children(
                 h.span
-                  .class("text-foreground")
+                  .class("flex min-w-0 flex-col gap-0.5")
                   .children(
-                    removal.kind === "delete"
-                      ? m(msg`Remove the ${{ provider: row.displayName }} provider instance?`)
-                      : `${m(msg`Reset the ${{ provider: row.displayName }} provider to its defaults?`)}${
-                          row.enabled &&
-                          !buildProviderRows({ ...environment, providerInstances: {} }).find(
-                            (entry) => entry.instanceId === row.instanceId,
-                          )?.enabled
-                            ? ` ${m(msg("It will also be turned off."))}`
-                            : ""
-                        }`,
+                    h.span.class("text-foreground").children(removalPrompt?.question ?? ""),
+                    h.span
+                      .class("text-muted-foreground")
+                      .children(removalPrompt?.consequence ?? ""),
                   ),
                 h.span.class("flex gap-2").children(
                   Button(h, {
