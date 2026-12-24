@@ -7,7 +7,12 @@ import {
   savedChatGptAccounts,
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
+import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  plaintextStorageQuestion,
+  providerSignOutNote,
+} from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
 import {
@@ -22,6 +27,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   providerInstallStep,
@@ -42,7 +48,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -51,7 +57,6 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, showAlert } from "../../ui/uikit.ts";
@@ -60,16 +65,18 @@ import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { EllipsisMenu, type EllipsisMenuItem } from "./EllipsisMenu.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { useSettingsEnvironmentMenu, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
+import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
+import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
 import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
+import { UsageSourcesSection } from "./UsageSourceScreens.tsx";
 
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
 export function ProvidersScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { scopeConfigPending } = useSettingsScopeFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
   const { featured, more, agents } = newProviderOptions(
@@ -100,11 +107,7 @@ export function ProvidersScreen() {
   };
   return (
     <>
-      <NavigationBar
-        itemStyle="standard"
-        title={{ text: m(msg("Providers")) }}
-        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-      />
+      <SettingsFilterBar title={m(msg("Providers"))} />
       <SettingsPage lazy>
         {online.length === 0 || projectSelected ? null : (
           <UpdateAllProviders
@@ -157,6 +160,13 @@ export function ProvidersScreen() {
             ) : null}
           </EnvironmentMatrix>
         )}
+        {online.length === 0 || projectSelected ? null : (
+          <UsageSourcesSection key="usage" environments={environments} online={online} />
+        )}
+        {online.length === 0 || projectSelected ? null : (
+          <TextGeneratorsSection key="generators" environments={environments} online={online} />
+        )}
+        {projectSelected ? null : <ProvidersAdvancedSection key="advanced" online={online} />}
       </SettingsPage>
     </>
   );
@@ -227,6 +237,8 @@ export function ProviderAccount(props: {
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The environment can't tell whether such an agent is signed in, so only this says it worked.
+  const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
     readonly id: string;
     readonly fields: Record<string, string>;
@@ -267,8 +279,13 @@ export function ProviderAccount(props: {
     provider.setup?.canAuthenticate !== false &&
     provider.enabled &&
     provider.installed;
+  const signOutOfAgent = canSignOutOfAcpAgent(provider);
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true;
+    !active &&
+    (signOutOfAgent ||
+      (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) === true));
+  const agentAction = active ? undefined : provider.auth.action;
+  const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const disabled = pending || authError !== null || discovering || state === null;
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
@@ -316,10 +333,15 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
+  const openPage = async (page: string) => {
+    if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the sign-in page.")));
+    }
+  };
   const openSignInPage = async (page: string) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    openUrl(page);
+    await openPage(page);
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -354,17 +376,19 @@ export function ProviderAccount(props: {
           ? m(msg("Signed in"))
           : discovering
             ? m(msg("Discovering sign-in methods…"))
-            : needsExternalSetup
-              ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
-              : install !== null && install.kind !== "offer"
-                ? install.status
-                : isProviderCheckPending(provider)
-                  ? m(msg("Checking…"))
-                  : !provider.installed
-                    ? m(msg("Not installed"))
-                    : usesCredentials
-                      ? m(msg("Connect to load models"))
-                      : m(msg("Not signed in"));
+            : signedOutOfAgent
+              ? m(msg("Signed out"))
+              : needsExternalSetup
+                ? m(msg`Sign in outside ${{ product: "T3 Code" }}`)
+                : install !== null && install.kind !== "offer"
+                  ? install.status
+                  : isProviderCheckPending(provider)
+                    ? m(msg("Checking…"))
+                    : !provider.installed
+                      ? m(msg("Not installed"))
+                      : usesCredentials
+                        ? m(msg("Connect to load models"))
+                        : m(msg("Not signed in"));
   const methods = signInChoices(state?.methods ?? []);
   const footer =
     showCallback && !callbackIsCode
@@ -397,20 +421,48 @@ export function ProviderAccount(props: {
     );
   };
   const signOut = async () => {
+    const warning = m(
+      msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+    );
+    const note = providerSignOutNote(provider, props.environmentLabel);
     const choice = await showAlert(
       m(msg("Sign out?")),
-      m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
-      ),
+      note === null ? warning : `${warning}\n\n${m(note)}`,
       [
         { title: m(msg("Cancel")), style: "cancel" },
         { title: m(msg("Sign out")), style: "destructive" },
       ],
     );
     if (choice !== 1) return;
-    void run(() => runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target));
+    const done = await run(() =>
+      signOutOfAgent
+        ? runAtomCommand(appAtomRegistry, serverEnvironment.logoutAcpRegistry, target)
+        : runAtomCommand(appAtomRegistry, serverEnvironment.logoutProviderAuth, target),
+    );
+    if (done && signOutOfAgent) setSignedOutOfAgent(true);
   };
 
+  const openAgentPage = async ({ elicitationId, message, url: page }: AcpRegistryUrlAuthAction) => {
+    // The agent chose the page, so its address is shown before it opens.
+    const choice = await showAlert(m(msg("Continue authentication")), `${message}\n\n${page}`, [
+      { title: m(msg("Cancel")), style: "cancel" },
+      { title: m(msg({ context: "verb, opens a link" })`Open`) },
+    ]);
+    if (choice !== 1) return;
+    let accepted = false;
+    const sent = await run(async () => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.acceptAcpRegistryUrlAuth,
+        { environmentId, input: { instanceId, elicitationId } },
+      );
+      accepted = result._tag === "Success" && result.value.accepted;
+      return result;
+    });
+    if (!sent) return;
+    if (accepted) await openPage(page);
+    else setError(m(msg("The authentication request expired.")));
+  };
   const removableMethods = canRemoveMethod ? methods.filter(({ canRemove }) => canRemove) : [];
   const methodItems = (group: string): EllipsisMenuItem[] =>
     methods.map(({ id, name: title }) => ({ id: `method:${id}`, title, group, disabled }));
@@ -423,6 +475,9 @@ export function ProviderAccount(props: {
   }));
   const accountItems: EllipsisMenuItem[] = [
     ...removeItems,
+    ...(documentationUrl
+      ? [{ id: "docs", title: m(msg("Docs")), systemImage: "arrow.up.right" }]
+      : []),
     ...(!canSignIn
       ? []
       : methods.length > 1
@@ -442,13 +497,14 @@ export function ProviderAccount(props: {
             title: m(msg("Sign out")),
             systemImage: "rectangle.portrait.and.arrow.right",
             destructive: true,
-            disabled,
+            disabled: signOutOfAgent ? pending : disabled,
           },
         ]
       : []),
   ];
   const selectItem = (id: string) => {
     if (id === "signOut") void signOut();
+    else if (id === "docs") openUrl(documentationUrl!);
     else if (id === "change") start();
     else if (id.startsWith("method:")) start(id.slice("method:".length));
     else {
@@ -490,12 +546,8 @@ export function ProviderAccount(props: {
         );
       }}
     />
-  ) : needsExternalSetup && provider.setup?.documentationUrl ? (
-    <Button
-      compact
-      label={m(msg("Docs"))}
-      onPress={() => openUrl(provider.setup!.documentationUrl!)}
-    />
+  ) : documentationUrl && !signOutOfAgent ? (
+    <Button compact label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
   ) : active && state.flowId ? (
     <Button
       compact
@@ -511,7 +563,7 @@ export function ProviderAccount(props: {
         );
       }}
     />
-  ) : signedIn && !active && accountItems.length > 0 ? (
+  ) : (signedIn || signOutOfAgent) && !active && accountItems.length > 0 ? (
     <EllipsisMenu
       pill
       accessibilityTitle={m(msg`${{ provider: name }} account options`)}
@@ -545,6 +597,7 @@ export function ProviderAccount(props: {
     pending ||
     active ||
     signedIn ||
+    signOutOfAgent ||
     removeItems.length === 0 ||
     (canSignIn && methods.length > 1) ? null : (
       <EllipsisMenu
@@ -599,6 +652,15 @@ export function ProviderAccount(props: {
       )}
       {install?.kind === "running" && install.percent !== null ? (
         <InstallProgress key="progress" percent={install.percent} />
+      ) : null}
+      {agentAction ? (
+        <ActionRow
+          key="continue-agent"
+          icon="globe"
+          title={m(msg("Continue authentication"))}
+          disabled={pending}
+          onPress={() => void openAgentPage(agentAction)}
+        />
       ) : null}
       {url === null ? null : (
         <ActionRow
@@ -659,6 +721,28 @@ export function ProviderAccount(props: {
               title={m(msg("Connect"))}
               disabled={disabled}
               onPress={() => void send({ type: "credentials", values: fields }).then(clearFields)}
+            />,
+          ]
+        : null}
+      {interaction?.type === "plaintextStorage"
+        ? [
+            <TextBlock
+              key="question"
+              lines={[m(plaintextStorageQuestion(name, props.environmentLabel))]}
+            />,
+            <ActionRow
+              key="allow"
+              icon="doc.text"
+              title={m(msg("Save without encryption"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: true })}
+            />,
+            <ActionRow
+              key="decline"
+              icon="xmark"
+              title={m(msg("Don't save"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: false })}
             />,
           ]
         : null}

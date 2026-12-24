@@ -106,18 +106,16 @@ import {
   readNewTaskFlowState,
   resolveRouteDraft,
   type RouteDraftResolution,
-  stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
 import { usePrepareTriage } from "../triage/usePrepareTriage";
-import { useEnvironmentShellReadiness } from "../../state/shell";
+import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { useWorktreeRepositoryChoices } from "../../state/use-worktree-repository-choices";
 import {
   resolveWorktreeRepositorySelection,
   type WorktreeRepositoryChoice,
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -279,19 +277,7 @@ export function NewTaskFlowProvider(
   // Readiness of the environment the route's draft is stamped to; another
   // environment's projects loading first says nothing about it.
   const stampedEnvironmentId = routeDraft.project?.environmentId ?? null;
-  const connectionsReady = useConnectionsReady();
-  const stampedEnvironmentConnection =
-    useWorkspaceEnvironments().find(
-      (environment) => environment.environmentId === stampedEnvironmentId,
-    )?.connectionState ?? null;
-  const stampedEnvironmentShell = useEnvironmentShellReadiness(stampedEnvironmentId);
-  const stampedEnvironmentLoading = stampedEnvironmentProjectsLoading({
-    connectionsReady,
-    connectionState: stampedEnvironmentConnection,
-    shellCacheRead: stampedEnvironmentShell.cacheRead,
-    shellStatus: stampedEnvironmentShell.status,
-    shellHasError: stampedEnvironmentShell.hasError,
-  });
+  const stampedEnvironmentLoading = useEnvironmentProjectsLoading(stampedEnvironmentId);
   const resolveRoute = (
     flow: NewTaskFlowState,
     loaded: boolean,

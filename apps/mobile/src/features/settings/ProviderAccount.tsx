@@ -1,3 +1,4 @@
+import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   CHATGPT_ACCOUNT_HINT,
@@ -7,6 +8,10 @@ import {
   savedChatGptAccounts,
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
+import {
+  plaintextStorageQuestion,
+  providerSignOutNote,
+} from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -20,6 +25,7 @@ import {
   providerNeedsInstall,
 } from "@t3tools/client-runtime/provider-install";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
 import type { ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
@@ -87,6 +93,8 @@ export function ProviderAccount({
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
+  const logoutAgent = useAtomCommand(serverEnvironment.logoutAcpRegistry, options);
+  const acceptAgentUrl = useAtomCommand(serverEnvironment.acceptAcpRegistryUrlAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
@@ -98,6 +106,8 @@ export function ProviderAccount({
   const [error, setError] = useState<string | null>(null);
   // The account chosen here, so the status can name it while OpenAI waits for it.
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
+  // The environment can't tell whether such an agent is signed in, so only this says it worked.
+  const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
@@ -177,8 +187,12 @@ export function ProviderAccount({
     provider.enabled &&
     provider.installed;
   const signInDisabled = disabled || state === null;
+  const signOutOfAgent = canSignOutOfAcpAgent(provider);
   const canSignOut =
-    !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
+    !active &&
+    (signOutOfAgent || (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate)));
+  const agentAction = active ? undefined : provider.auth.action;
+  const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const showCallback =
     Boolean(url) && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction);
   const usesCredentials =
@@ -203,17 +217,19 @@ export function ProviderAccount({
           ? gt`Signed in`
           : isDiscovering
             ? gt`Discovering sign-in methods…`
-            : needsExternalSetup
-              ? gt`Sign in outside ${{ product: "T3 Code" }}`
-              : install !== null && install.kind !== "offer"
-                ? install.status
-                : isProviderCheckPending(provider)
-                  ? gt`Checking…`
-                  : !provider.installed
-                    ? gt`Not installed`
-                    : usesCredentials
-                      ? gt`Connect to load models`
-                      : gt`Not signed in`;
+            : signedOutOfAgent
+              ? gt`Signed out`
+              : needsExternalSetup
+                ? gt`Sign in outside ${{ product: "T3 Code" }}`
+                : install !== null && install.kind !== "offer"
+                  ? install.status
+                  : isProviderCheckPending(provider)
+                    ? gt`Checking…`
+                    : !provider.installed
+                      ? gt`Not installed`
+                      : usesCredentials
+                        ? gt`Connect to load models`
+                        : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -239,23 +255,52 @@ export function ProviderAccount({
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
-    Dialog.alert(
-      gt`Sign out?`,
-      gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Sign out`,
-          style: "destructive",
-          onPress: () => {
-            void run(() => logout(target));
-          },
+    const warning = gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`;
+    const note = providerSignOutNote(provider, environment.label);
+    Dialog.alert(gt`Sign out?`, note === null ? warning : `${warning}\n\n${m(note)}`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt`Sign out`,
+        style: "destructive",
+        onPress: () => {
+          void run(() => (signOutOfAgent ? logoutAgent(target) : logout(target))).then((done) => {
+            if (done && signOutOfAgent) setSignedOutOfAgent(true);
+          });
         },
-      ],
-    );
+      },
+    ]);
+  }
+  function openDocs(url: string) {
+    void tryOpenExternalUrl(url).then((opened) => {
+      if (!opened) setError(gt`Could not open the provider docs.`);
+    });
+  }
+  async function openAgentPage({ elicitationId, url: page }: AcpRegistryUrlAuthAction) {
+    let accepted = false;
+    const sent = await run(async () => {
+      const result = await acceptAgentUrl({ environmentId, input: { instanceId, elicitationId } });
+      accepted = result._tag === "Success" && result.value.accepted;
+      return result;
+    });
+    if (!sent) return;
+    if (!accepted) setError(gt`The authentication request expired.`);
+    else if (!(await tryOpenExternalUrl(page, "provider-auth"))) {
+      setError(gt`Could not open the sign-in page.`);
+    }
+  }
+  /** The agent chose the page, so its address is shown before it opens. */
+  function continueAuthentication(action: AcpRegistryUrlAuthAction) {
+    Dialog.alert(gt`Continue authentication`, `${action.message}\n\n${action.url}`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt({ context: "verb, opens a link" })`Open`,
+        onPress: () => void openAgentPage(action),
+      },
+    ]);
   }
   function onMenuAction(id: string) {
     if (id === "signOut") signOut();
+    else if (id === "docs" && documentationUrl) openDocs(documentationUrl);
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
     else if (id.startsWith("remove:")) {
@@ -277,6 +322,7 @@ export function ProviderAccount({
   }
   const accountActions: MenuAction[] = [
     ...removeActions,
+    ...(documentationUrl ? [{ id: "docs", title: gt`Docs`, image: "arrow.up.right" }] : []),
     ...(canSignIn
       ? [
           {
@@ -301,7 +347,10 @@ export function ProviderAccount({
             id: "signOut",
             title: gt`Sign out`,
             image: "rectangle.portrait.and.arrow.right",
-            attributes: { destructive: true, disabled: disabled || state === null },
+            attributes: {
+              destructive: true,
+              disabled: signOutOfAgent ? pending : disabled || state === null,
+            },
           },
         ]
       : []),
@@ -332,16 +381,8 @@ export function ProviderAccount({
         void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
       }}
     />
-  ) : needsExternalSetup && provider.setup?.documentationUrl ? (
-    <ControlPill
-      variant="pill"
-      label={gt`Docs`}
-      onPress={() => {
-        void tryOpenExternalUrl(provider.setup!.documentationUrl!).then((opened) => {
-          if (!opened) setError(gt`Could not open the provider docs.`);
-        });
-      }}
-    />
+  ) : documentationUrl && !signOutOfAgent ? (
+    <ControlPill variant="pill" label={gt`Docs`} onPress={() => openDocs(documentationUrl)} />
   ) : active && state?.flowId ? (
     <ControlPill
       variant="pill"
@@ -352,7 +393,7 @@ export function ProviderAccount({
         void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
       }}
     />
-  ) : signedIn && !active && accountActions.length > 0 ? (
+  ) : (signedIn || signOutOfAgent) && !active && accountActions.length > 0 ? (
     <Menu
       accessible
       accessibilityRole="button"
@@ -396,6 +437,7 @@ export function ProviderAccount({
     pending ||
     active ||
     signedIn ||
+    signOutOfAgent ||
     removeActions.length === 0 ||
     (canSignIn && methodActions.length > 1) ? null : (
       <Menu
@@ -477,6 +519,14 @@ export function ProviderAccount({
           label={gt`Installing ${{ provider: providerName }}`}
         />
       ) : null}
+      {agentAction ? (
+        <SettingsActionRow
+          icon="globe"
+          label={gt`Continue authentication`}
+          disabled={pending}
+          onPress={() => continueAuthentication(agentAction)}
+        />
+      ) : null}
       {url ? (
         <SettingsActionRow
           icon="globe"
@@ -549,6 +599,27 @@ export function ProviderAccount({
               label={gt`Connect`}
               disabled={disabled}
               onPress={() => void send({ type: "credentials", values }).then(clearDraft)}
+            />,
+          ]
+        : null}
+      {interaction?.type === "plaintextStorage"
+        ? [
+            <Text key="question" className="px-4 py-3 text-foreground">
+              {m(plaintextStorageQuestion(name, environment.label))}
+            </Text>,
+            <SettingsActionRow
+              key="allow"
+              icon="doc.text"
+              label={gt`Save without encryption`}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: true })}
+            />,
+            <SettingsActionRow
+              key="decline"
+              icon="xmark"
+              label={gt`Don't save`}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: false })}
             />,
           ]
         : null}
