@@ -401,6 +401,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsTools"),
       },
       {
+        key: "serverDiagnostics",
+        kind: "action",
+        title: gt`Server diagnostics`,
+        searchTerms: ["processes", "cpu", "memory", "traces", "opentelemetry"],
+        run: () => openSettings(navigation, "SettingsServerDiagnostics"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,

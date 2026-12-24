@@ -58,6 +58,11 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
+import { ServerDiagnosticsScreen } from "./ServerDiagnosticsScreen.tsx";
+import { ServerProcessScreen } from "./ServerProcessScreen.tsx";
+import { ServerResourcesScreen } from "./ServerResourcesScreen.tsx";
+import { ServerTracesScreen } from "./ServerTracesScreen.tsx";
+import { TelemetryExportScreen } from "./TelemetryExportScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
@@ -324,6 +329,32 @@ export function SettingsTab() {
         component={StandardScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
+      />
+      <SettingsStack.Screen
+        name="ServerDiagnostics"
+        component={ServerDiagnosticsScreen}
+        getId={() => "ServerDiagnostics"}
+        options={{ title: m(msg("Server diagnostics")) }}
+      />
+      <SettingsStack.Screen
+        name="ServerProcess"
+        component={ServerProcessScreen}
+        options={{ title: m(msg("Process")) }}
+      />
+      <SettingsStack.Screen
+        name="ServerResources"
+        component={ServerResourcesScreen}
+        options={{ title: m(msg("Resources")) }}
+      />
+      <SettingsStack.Screen
+        name="ServerTraces"
+        component={ServerTracesScreen}
+        options={{ title: m(msg("Traces")) }}
+      />
+      <SettingsStack.Screen
+        name="TelemetryExport"
+        component={TelemetryExportScreen}
+        options={{ title: m(msg("OpenTelemetry export")) }}
       />
       <SettingsStack.Screen
         name="Tools"

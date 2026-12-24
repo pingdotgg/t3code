@@ -126,6 +126,12 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "ServerDiagnostics":
+    case "ServerProcess":
+    case "ServerResources":
+    case "ServerTraces":
+    case "TelemetryExport":
+      return "server-diagnostics";
     case "Tools":
     case "ToolsServer":
     case "McpServer":
@@ -551,6 +557,24 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`keep awake`,
           ],
           open: serverPage("maintenance"),
+        },
+        {
+          id: "server-diagnostics",
+          icon: "stethoscope",
+          title: m(msg("Server diagnostics")),
+          disabled: noServer,
+          terms: [
+            msg("Processes"),
+            msg("Resources"),
+            msg("Traces"),
+            msg("OpenTelemetry export"),
+            msg("CPU"),
+            msg("Memory"),
+            msg({ context: "settings search keyword" })`logs`,
+            msg({ context: "settings search keyword" })`failures`,
+            "OTLP",
+          ],
+          open: openPage("ServerDiagnostics"),
         },
         {
           id: "labs",

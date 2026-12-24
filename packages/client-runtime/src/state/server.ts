@@ -8,6 +8,7 @@ import {
 } from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import type { ResourceTelemetrySnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type ServerConfig,
@@ -128,6 +129,29 @@ export function hasFeatureFlag(
 ): boolean {
   return config?.featureFlags?.[flag] === true;
 }
+
+/**
+ * An idle server answers with its last sample while it takes a new one, so this shows the first
+ * and settles on the second. A monitor that can't sample sends no second.
+ */
+const readResourceTelemetryOnce = Effect.fn("readResourceTelemetryOnce")(function* <E, R>(
+  snapshots: Stream.Stream<ResourceTelemetrySnapshot, E, R>,
+  emit: (value: ResourceTelemetrySnapshot) => Effect.Effect<void>,
+) {
+  const first = yield* Deferred.make<ResourceTelemetrySnapshot>();
+  const second = snapshots.pipe(
+    Stream.take(2),
+    Stream.tap((snapshot) =>
+      Deferred.succeed(first, snapshot).pipe(
+        Effect.flatMap((isFirst) => (isFirst ? emit(snapshot) : Effect.void)),
+      ),
+    ),
+    Stream.runLast,
+    Effect.flatMap(Option.match({ onNone: () => Deferred.await(first), onSome: Effect.succeed })),
+  );
+  const unanswered = Deferred.await(first).pipe(Effect.tap(() => Effect.sleep("3 seconds")));
+  return yield* Effect.raceFirst(second, unanswered);
+});
 
 export function diagnosticsHistorySinceTimestamp(
   previous: Option.Option<{
@@ -1820,6 +1844,16 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,
       idleTtlMs: 0,
+    }),
+    /** Where a live subscription would send more than the page needs, such as on a phone. */
+    resourceTelemetrySnapshot: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:resource-telemetry-snapshot",
+      idleTtlMs: 0,
+      staleTimeMs: 5_000,
+      execute: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.subscribeResourceTelemetry>,
+        emit: (value: ResourceTelemetrySnapshot) => Effect.Effect<void>,
+      ) => readResourceTelemetryOnce(subscribe(WS_METHODS.subscribeResourceTelemetry, input), emit),
     }),
     resourceTelemetryHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry-history",
