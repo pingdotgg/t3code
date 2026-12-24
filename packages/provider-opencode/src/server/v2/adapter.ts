@@ -644,6 +644,8 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   error.type === "provider.rate-limit" ||
+  error.type === "provider.go-limit" ||
+  error.type === "provider.free-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
@@ -656,6 +658,16 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.map(DateTime.formatIso),
     Option.getOrNull,
   );
+
+// OpenCode counts the wait on its own Go and free limits from when it recorded the failure.
+const openCodeLimitResetAt = (event: OpenCode2Client.OpenCode2ExecutionFailed) =>
+  event.retryAfterMs !== undefined &&
+  (event.data.error.type === "provider.go-limit" || event.data.error.type === "provider.free-limit")
+    ? DateTime.make(event.created + event.retryAfterMs).pipe(
+        Option.map(DateTime.formatIso),
+        Option.getOrNull,
+      )
+    : null;
 
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
@@ -3486,7 +3498,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt:
+                claudeUsageLimit(message)?.resetAt ??
+                usageLimitResetAt(response?.body) ??
+                openCodeLimitResetAt(event),
             }),
           });
         }

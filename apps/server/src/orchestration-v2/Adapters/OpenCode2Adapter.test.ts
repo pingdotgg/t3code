@@ -977,6 +977,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     ],
     [
       "usage_limit",
+      {
+        type: "provider.go-limit",
+        message: "OpenCode Go 5 hour usage limit reached.",
+        status: 429,
+        retryAfterMs: 16_942_000,
+      },
+      "1970-01-01T04:42:22.001Z",
+    ],
+    [
+      "usage_limit",
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
