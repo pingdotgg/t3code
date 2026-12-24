@@ -4,9 +4,25 @@ import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
-import { AppText as Text } from "../../components/ui/AppText";
+import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
+import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";
+
+export function QuestionAnswerText({
+  children,
+  ...props
+}: Pick<AppTextProps, "className" | "numberOfLines"> & { children: string }) {
+  const direction = textDirection(children);
+  return (
+    <Text
+      {...props}
+      style={{ writingDirection: direction, textAlign: direction === "rtl" ? "right" : undefined }}
+    >
+      {withTextDirectionMark(children)}
+    </Text>
+  );
+}
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
@@ -45,8 +61,14 @@ export function QuestionAnswerHistory(props: {
     <View className="ms-8 gap-2 pt-1.5">
       {props.entries.map(({ id, question, text, attachments }) => (
         <View key={id} className="gap-1">
-          {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {question ? (
+            <QuestionAnswerText className="text-sm text-foreground-muted">
+              {question}
+            </QuestionAnswerText>
+          ) : null}
+          {text ? (
+            <QuestionAnswerText className="ms-3 text-sm text-foreground">{text}</QuestionAnswerText>
+          ) : null}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}

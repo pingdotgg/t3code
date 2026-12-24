@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -1378,12 +1379,12 @@ function WorkRowDetail(props: {
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
-                {question}
+                {withTextDirectionMark(question)}
               </Text>
             ) : null}
             {text ? (
               <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
-                {text}
+                {withTextDirectionMark(text)}
               </Text>
             ) : null}
             {attachments.map((attachment) => (
@@ -1751,7 +1752,7 @@ const WorkRow = memo(function WorkRow(props: {
           ) : answerPreview ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
-                {label}
+                {withTextDirectionMark(label)}
               </Text>
               <Text
                 fontSize={14}
@@ -1759,7 +1760,7 @@ const WorkRow = memo(function WorkRow(props: {
                 numberOfLines={1}
                 layout={{ maxWidth: "50%" }}
               >
-                {answerPreview}
+                {withTextDirectionMark(answerPreview)}
               </Text>
             </View>
           ) : (
@@ -1769,7 +1770,7 @@ const WorkRow = memo(function WorkRow(props: {
               numberOfLines={expanded ? 0 : 1}
               layout={FLEX_ONE}
             >
-              {label}
+              {answer ? withTextDirectionMark(label) : label}
             </Text>
           )}
         </>
