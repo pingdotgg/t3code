@@ -1,3 +1,4 @@
+import { startAcpRegistryIconPrefetch } from "@t3tools/client-runtime/acp-registry-icons";
 import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
@@ -7,7 +8,11 @@ import {
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
+import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { whenLaunchSettled } from "../../platform/startupTrace.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -33,6 +38,24 @@ function isSvgIconUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+// Icons up to 24pt share one raster, so prefetching it covers every slot.
+const ACP_ICON_MIN_PIXELS = 72;
+
+function acpIconLoaderFor(url: string, size: number): ImageLoader {
+  // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
+  return isSvgIconUrl(url)
+    ? svgImageLoaderFor(url, Math.max(ACP_ICON_MIN_PIXELS, Math.round(size * 3)), { saved: true })
+    : imageLoaderFor(url);
+}
+
+export function installAcpRegistryIconPrefetch(): () => void {
+  return startAcpRegistryIconPrefetch({
+    registry: appAtomRegistry,
+    providersByEnvironmentAtom: environmentPresentations.providersByEnvironmentAtom,
+    prefetch: (url) => whenLaunchSettled().then(() => acpIconLoaderFor(url, 0).loadImage()),
+  });
 }
 
 function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
@@ -69,13 +92,11 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   const acpIconUrl =
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {
-    // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
-    const loader = isSvgIconUrl(acpIconUrl)
-      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
-      : imageLoaderFor(acpIconUrl);
     return (
       <Image
-        image={loader}
+        image={acpIconLoaderFor(acpIconUrl, props.size)}
+        // The decode loadImage() caches; any other size misses the prefetched icon.
+        decodeSize="original"
         resizeMode="contain"
         layout={sizeLayout}
         style={acpImageStyle(theme.foreground, props.opacity)}

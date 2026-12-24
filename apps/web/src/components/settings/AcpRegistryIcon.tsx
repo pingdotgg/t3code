@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useId, useState } from "react";
 import {
   resolveOfficialAcpRegistryIconUrl,
@@ -9,6 +10,7 @@ import {
 } from "@t3tools/contracts/acpRegistry";
 
 import { cn } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ACPRegistryIcon } from "../Icons";
 
 const ACP_REGISTRY_ICON_CACHE = "t3-acp-registry-icons-v1";
@@ -95,6 +97,38 @@ const acpRegistryIconSourceAtom = Atom.family((iconUrl: string) =>
   }).pipe(Atom.withLabel(`acp-registry-icon:${iconUrl}`)),
 );
 
+const whenIdle = () =>
+  new Promise<unknown>((resolve) =>
+    // Safari has no requestIdleCallback.
+    typeof requestIdleCallback === "function"
+      ? requestIdleCallback(resolve, { timeout: 3_000 })
+      : setTimeout(resolve, 1_000),
+  );
+
+// Holding the image keeps it in memory, so an icon with this source paints with its first frame.
+const preloadedImages = new Map<string, HTMLImageElement>();
+
+/** Loads the icon once the page is idle and keeps it for the life of the page. */
+export async function preloadAcpRegistryIcon(iconUrl: string): Promise<void> {
+  await whenIdle();
+  const atom = acpRegistryIconSourceAtom(iconUrl);
+  const release = appAtomRegistry.mount(atom);
+  const source = await Effect.runPromise(AtomRegistry.getResult(appAtomRegistry, atom));
+  const image = new Image();
+  image.referrerPolicy = "no-referrer";
+  try {
+    await new Promise((resolve, reject) => {
+      image.addEventListener("load", resolve);
+      image.addEventListener("error", reject);
+      image.src = source;
+    });
+    preloadedImages.set(source, image);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 const NO_ICON_SOURCE_ATOM = Atom.make(AsyncResult.initial<string>());
 
 export function AcpRegistryAgentIcon({
@@ -118,7 +152,14 @@ export function AcpRegistryAgentIcon({
     readonly source: string;
     readonly status: "loaded" | "failed";
   } | null>(null);
-  const status = source !== null && image?.source === source ? image.status : "loading";
+  const status =
+    source === null
+      ? "loading"
+      : image?.source === source
+        ? image.status
+        : preloadedImages.has(source)
+          ? "loaded"
+          : "loading";
 
   return (
     <span
@@ -152,7 +193,7 @@ export function AcpRegistryAgentIcon({
             status !== "loaded" && "invisible absolute inset-0",
           )}
           style={{ filter: `url(#${colorFilterId})` }}
-          decoding="async"
+          decoding="sync"
           referrerPolicy="no-referrer"
           src={source}
           onError={() => setImage({ source, status: "failed" })}

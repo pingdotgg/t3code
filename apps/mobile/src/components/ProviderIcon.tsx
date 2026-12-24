@@ -12,6 +12,7 @@ import { useId, useState } from "react";
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { decodedAcpRegistryIcon, PROVIDER_ICON_COLORS } from "../lib/acpRegistryIcons";
 import { AppText as Text } from "./ui/AppText";
 import {
   elevenLabsIcon,
@@ -48,7 +49,8 @@ function AcpRegistryProviderIcon(props: {
     readonly status: "loaded" | "failed";
   } | null>(null);
   const currentImage = image?.iconUrl === iconUrl ? image : null;
-  const loaded = currentImage?.status === "loaded";
+  const decoded = iconUrl === null ? undefined : decodedAcpRegistryIcon(iconUrl, props.color);
+  const loaded = decoded !== undefined || currentImage?.status === "loaded";
 
   return (
     <View style={{ width: props.size, height: props.size }}>
@@ -59,13 +61,13 @@ function AcpRegistryProviderIcon(props: {
           cachePolicy="memory-disk"
           contentFit="contain"
           recyclingKey={iconUrl}
-          source={{ uri: iconUrl }}
+          source={decoded ?? { uri: iconUrl }}
           style={{
             position: "absolute",
             width: props.size,
             height: props.size,
             opacity: loaded ? 1 : 0,
-            tintColor: props.color,
+            tintColor: decoded ? undefined : props.color,
           }}
           onError={() => setImage({ iconUrl, status: "failed" })}
           onLoad={() => setImage({ iconUrl, status: "loaded" })}
@@ -80,7 +82,7 @@ export function ProviderIcon(props: ProviderIconProps) {
   const isDarkMode = themeAppearance === "dark";
   const gradientId = useId();
   const size = props.size ?? 16;
-  const mono = isDarkMode ? "#e5e5e5" : "#171717";
+  const mono = PROVIDER_ICON_COLORS[isDarkMode ? "dark" : "light"];
 
   if (props.provider?.trim().toLowerCase() === "antigravity") {
     return (

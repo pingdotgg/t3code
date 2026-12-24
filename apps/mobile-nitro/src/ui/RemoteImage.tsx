@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { t3Platform } from "../platform/native.ts";
 import { decodeDataImageUri, decodeInlineSvgDataUrl, isInlineSvgDataUrl } from "./dataImageUri.ts";
 import { rasterizeSvg } from "./uikit.ts";
 
@@ -68,11 +69,62 @@ export function imageLoaderFor(url: string): ImageLoader {
   return loader;
 }
 
-/** UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first. */
-export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): ImageLoader {
+async function fetchSvg(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+  return response.text();
+}
+
+const SAVED_SVG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Draws the saved copy at once. The URLs are mutable, so an old copy is replaced for the next launch. */
+async function rasterizeSavedSvg(url: string, pixelSize: number): Promise<ArrayBuffer> {
+  const path = `svg-icons/${url.replace(/[^a-zA-Z0-9.-]/g, "_")}`;
+  // Rasterized before it is saved, so a broken response never replaces a good copy.
+  const save = async (svg: string) => {
+    const png = await rasterizeSvg(svg, pixelSize);
+    void t3Platform()
+      .writeCacheFile(path, `${Date.now()}\n${svg}`)
+      .catch(() => undefined);
+    return png;
+  };
+  const saved = await t3Platform()
+    .readCacheFile(path)
+    .catch(() => undefined);
+  if (saved !== undefined) {
+    try {
+      const lineEnd = saved.indexOf("\n");
+      const png = await rasterizeSvg(saved.slice(lineEnd + 1), pixelSize);
+      if (Date.now() - Number(saved.slice(0, lineEnd)) > SAVED_SVG_MAX_AGE_MS) {
+        void fetchSvg(url)
+          .then(save)
+          .catch(() => undefined);
+      }
+      return png;
+    } catch {
+      // An unreadable copy is downloaded again.
+    }
+  }
+  return save(await fetchSvg(url));
+}
+
+/**
+ * UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first.
+ * `saved` keeps the SVG in the app's cache folder: only for public images, never thread content.
+ */
+export function svgImageLoaderFor(
+  url: string,
+  pixelSize = SVG_PIXEL_SIZE,
+  options?: { readonly saved: boolean },
+): ImageLoader {
   const key = `${pixelSize}:${url}`;
   const cached = svgLoaders.get(key);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    // Most recently used last, so a thread full of SVGs does not evict the provider icons.
+    svgLoaders.delete(key);
+    svgLoaders.set(key, cached);
+    return cached;
+  }
   if (svgLoaders.size >= MAX_SVG_LOADERS) svgLoaders.delete(svgLoaders.keys().next().value!);
   const loader = new ImageLoader(
     async () => {
@@ -83,9 +135,8 @@ export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): Imag
         }
         return rasterizeSvg(svg, pixelSize);
       }
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      return rasterizeSvg(await response.text(), pixelSize);
+      if (options?.saved) return rasterizeSavedSvg(url, pixelSize);
+      return rasterizeSvg(await fetchSvg(url), pixelSize);
     },
     { allowCaching: true },
   );
