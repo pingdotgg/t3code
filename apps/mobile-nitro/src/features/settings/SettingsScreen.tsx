@@ -85,7 +85,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddEnvironment":
       return "environments";
     case "Access":
-    case "AccessEnvironment":
+    case "AccessPermissions":
     case "AccessClient":
     case "PairingLink":
       return "access";
@@ -119,6 +119,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ProviderSecret":
     case "ProviderSessions":
     case "ProviderVariable":
+    case "UsageSource":
+    case "AddUsageSource":
     case "AddProvider":
     case "AddProviderEnvironments":
     case "AddProviderAgent":
