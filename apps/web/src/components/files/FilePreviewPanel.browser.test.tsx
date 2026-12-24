@@ -451,6 +451,116 @@ describe("source file focus", () => {
     expect(editor()?.textContent).toContain("server = 2");
   });
 
+  it("keeps the editor caret on the same text when lines are inserted above", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    const original = Array.from(
+      { length: 8 },
+      (_, index) => `const line${index + 1} = ${index + 1};`,
+    ).join("\n");
+    await using screen = await render(file(original));
+    const content = await vi.waitFor(() => {
+      const value = editor();
+      expect(value?.textContent).toContain("const line5 = 5;");
+      return value!;
+    });
+    await userEvent.click(content.querySelector<HTMLElement>('[data-line="5"]')!);
+    await userEvent.keyboard("{End}");
+
+    await screen.rerender(file(`// inserted\n${original}`));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("// inserted"));
+    await userEvent.keyboard("ZZ");
+
+    await vi.waitFor(() => {
+      const row = editor()!.querySelector<HTMLElement>('[data-line="6"]');
+      expect(row?.textContent).toContain("ZZ");
+    });
+  });
+
+  it("shows every reload from disk intact and never writes one back", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+    const lines = () =>
+      [...editor()!.querySelectorAll<HTMLElement>("[data-line]")].map(
+        (row) => row.textContent ?? "",
+      );
+    const values = [
+      "ab",
+      "aab",
+      "😀ab",
+      "😀a😀b",
+      "import a from 'a';\nimport b from 'b';\n\nfunction first() {}\nfunction last() {}",
+      "import changed from 'a';\nimport b from 'b';\n\nfunction first() { return 1; }\nfunction last() { return 2; }",
+      "const a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n",
+      "// inserted\r\nconst a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n",
+      "// inserted\nconst a = 1;\nconst b = 2;\nconst c = 4;",
+    ];
+
+    await using screen = await render(file(values[0]!));
+    await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
+    for (const value of values.slice(1)) {
+      await screen.rerender(file(value));
+      await vi.waitFor(() => expect(lines().join("\n")).toBe(value.replaceAll("\r\n", "\n")));
+      // The rows can look right while the editor holds, and saves, something else.
+      expect(state.optimistic).toBeNull();
+    }
+  });
+
+  it("falls back to a whole-document replacement for a large reindent", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (contents: string) => {
+      state.file = {
+        relativePath: "server.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return filePreview("server.ts");
+    };
+    const original = Array.from({ length: 4000 }, (_, index) => `const line${index};`).join("\n");
+    const reindented = original.replaceAll("const ", "  const ");
+    await using screen = await render(file(original));
+    await vi.waitFor(() => expect(document.querySelector("diffs-container")).toBeTruthy());
+    await screen.rerender(file(reindented));
+    await vi.waitFor(() => {
+      const content = document
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      const rendered = [...(content?.querySelectorAll<HTMLElement>("[data-line]") ?? [])]
+        .map((row) => row.textContent ?? "")
+        .join("\n");
+      expect(rendered).toBe(reindented);
+    });
+  });
+
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
