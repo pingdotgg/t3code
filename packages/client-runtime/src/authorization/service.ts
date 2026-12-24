@@ -10,6 +10,7 @@ import {
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
   resolveDirectBearerWebSocketConnection,
+  resolveDirectDpopWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -63,10 +64,11 @@ export interface AuthorizedRemoteEnvironment {
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Send Bearer authorization directly on the WebSocket upgrade instead of minting a ticket first.
-   * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
+   * Authenticate the WebSocket upgrade with headers instead of a ticket, on direct addresses.
+   * Needs a `Socket.WebSocketConstructor` that accepts `{ headers }`. `"dpop"` leaves Bearer
+   * tokens on tickets: only a DPoP upgrade that never opens is tried again with a ticket.
    */
-  readonly directWebSocketHeaders?: boolean;
+  readonly directWebSocketHeaders?: boolean | "dpop";
 }
 
 export interface AuthorizedRemoteHttpEnvironment {
@@ -94,6 +96,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
        * environment's LAN or tailnet address.
        */
       readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+      readonly socketTicket?: boolean;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     /** A saved address paired with this device's DPoP key, which renews with the host itself. */
     readonly authorizeDirectDpop: (input: {
@@ -101,6 +104,11 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly connectionId: string;
       readonly httpBaseUrl: string;
       readonly wsBaseUrl: string;
+      /**
+       * Mint a ticket even where the socket could carry the credential. The ticket
+       * request is what shows the host accepts it before any socket opens.
+       */
+      readonly socketTicket?: boolean;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDirectDpopHttp: (
       connection: DirectDpopConnection,
@@ -673,6 +681,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     );
   });
 
+  const dpopSocketHeaders =
+    options.directWebSocketHeaders === true || options.directWebSocketHeaders === "dpop";
+
+  const dpopHeaderSocket = (wsBaseUrl: string, accessToken: string) =>
+    resolveDirectDpopWebSocketConnection({
+      wsBaseUrl,
+      accessToken,
+      createProof: (proof) =>
+        signer
+          .createProof(proof)
+          .pipe(
+            Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
+          ),
+      clientMetadata: presentation.metadata,
+      connectionMethod: "direct",
+    });
+
   const directHttpAuthorization = (
     connection: DirectDpopConnection,
     credential: DpopConnectionCredential,
@@ -694,6 +719,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
+      if (dpopSocketHeaders && input.socketTicket !== true) {
+        const credential = yield* directDpopToken(connection);
+        return {
+          environmentId: descriptor.environmentId,
+          label: descriptor.label,
+          httpBaseUrl: input.httpBaseUrl,
+          ...(yield* dpopHeaderSocket(input.wsBaseUrl, credential.accessToken)),
+          descriptor,
+          httpAuthorization: directHttpAuthorization(connection, credential),
+        };
+      }
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
@@ -772,6 +808,26 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       socketUrl: string,
       descriptor: ExecutionEnvironmentDescriptor,
     ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
+    const request = {
+      expectedEnvironmentId: input.expectedEnvironmentId,
+      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
+    };
+    // Only on a direct address. On a tunnel, the ticket request is what finds a retired
+    // tunnel or a refused token before a socket opens, without waiting on the descriptor.
+    if (
+      endpoint !== undefined &&
+      directDescriptor !== undefined &&
+      dpopSocketHeaders &&
+      input.socketTicket !== true
+    ) {
+      const { token, identity, descriptor } = yield* getDpopToken(request);
+      const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, token.accessToken);
+      yield* assertSession(identity);
+      return {
+        ...authorized(token, socket.socketUrl, descriptor ?? directDescriptor),
+        ...socket,
+      };
+    }
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
     type OpenSocketResult = Result.Result<
@@ -810,10 +866,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
-    const request = {
-      expectedEnvironmentId: input.expectedEnvironmentId,
-      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
-    };
     let selected = yield* getDpopToken(request);
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);

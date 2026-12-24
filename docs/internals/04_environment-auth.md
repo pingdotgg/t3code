@@ -33,8 +33,17 @@ model.
   them off.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
-  proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
+  proof-key bound at upgrade. A client whose socket can set headers skips the ticket on an
+  address it reaches directly and authenticates the upgrade like an HTTP request. No request has
+  then shown that the host accepts the credential, so a DPoP upgrade that never opens is tried
+  once more with a ticket, and code that must know before a socket opens (a route check, the
+  updater) asks for a ticket. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **iOS dials before JavaScript.** [`T3EarlySockets.swift`](../../apps/mobile/modules/t3-web-socket/ios/T3EarlySockets.swift)
+  reads the connection catalog and DPoP key that JavaScript saved and opens the last launch's direct
+  sockets itself, sending a token only after the host's descriptor names the environment. A change to
+  either saved format, or to which routes may carry a paired token, belongs there too: a mismatch in
+  format fails silently, as a slower launch.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
