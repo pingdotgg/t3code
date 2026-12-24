@@ -1468,7 +1468,6 @@
   "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
   "81db114dcfa23e26": "Agent feedback",
   "84629ebbe25ce4a5": ["Agent feedback · ", ["label"]],
-  "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "5d4bc25be26e6736": "Delete old tool calls",
@@ -8139,5 +8138,16 @@
   "de8cde7735664526": ["After a line break, ", ["sendKeys"], " sends."],
   "78d2b49c40c98a7b": "Slash menu",
   "a3c6527c90cd5b43": ["Skills always appear when you type ", ["trigger"], "."],
-  "7fe7592667be6494": "Show skills"
+  "7fe7592667be6494": "Show skills",
+  "acc4823950bbb4b6": "Share a thread with a guest who watches it live. Needs T3 Connect.",
+  "8d64869059ad6f90": "Guest links",
+  "8fdfa0ed22e8db4a": "Share a thread with a guest who watches it live and sends messages you approve. Needs T3 Connect. Turning it off stops every guest link.",
+  "311a840d0ef02110": ["Mixed · off on ", ["environments"]],
+  "b02798098387a77e": "Skipped runs kept",
+  "652fe88ba5821682": "Each workflow keeps this many.",
+  "fb51c0ccd7fcaaf6": "Keep fewer skipped runs?",
+  "572e72a6e6a687b3": ["Each workflow on ", ["environments"], " keeps its last ", ["count"], ". Older skipped runs are deleted."],
+  "b89a51bc3293ddf9": "Delete",
+  "b43641ed4dc3539a": "Workflows",
+  "515de2dfb1431d62": "Run multi-step workflows from files on the server. While off, runs wait until it is on again."
 }

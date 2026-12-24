@@ -13083,5 +13083,8 @@
   "55f546acec9ace72": [["seconds"], " s"],
   "601c3677eaed3bf5": ["Se quitará el modelo de ", ["environment"], ". Si está vinculado, el archivo original permanecerá en el disco."],
   "2d3af88fb4399ee0": [["environment"], " dejará de usar ", ["path"], ". El archivo permanecerá en el disco."],
-  "17fa7b92208c0ff6": ["Se liberarán ", ["size"], " en ", ["environment"], ". Para volver a usar el modelo, tendrás que descargarlo de nuevo."]
+  "17fa7b92208c0ff6": ["Se liberarán ", ["size"], " en ", ["environment"], ". Para volver a usar el modelo, tendrás que descargarlo de nuevo."],
+  "fb51c0ccd7fcaaf6": "¿Conservar menos ejecuciones omitidas?",
+  "572e72a6e6a687b3": ["Cada flujo de trabajo en ", ["environments"], " conserva sus últimas ", ["count"], ". Las ejecuciones omitidas anteriores se eliminan."],
+  "b89a51bc3293ddf9": "Eliminar"
 }

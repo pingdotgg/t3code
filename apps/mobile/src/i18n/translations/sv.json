@@ -1468,7 +1468,6 @@
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
   "81db114dcfa23e26": "Återkoppling från agenter",
   "84629ebbe25ce4a5": ["Återkoppling från agenter · ", ["label"]],
-  "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
@@ -8391,5 +8390,16 @@
   "de8cde7735664526": ["Efter en radbrytning skickar ", ["sendKeys"], "."],
   "78d2b49c40c98a7b": "Snedstrecksmeny",
   "a3c6527c90cd5b43": ["Färdigheter visas alltid när du skriver ", ["trigger"], "."],
-  "7fe7592667be6494": "Visa färdigheter"
+  "7fe7592667be6494": "Visa färdigheter",
+  "acc4823950bbb4b6": "Dela en tråd med en gäst som följer den live. Kräver T3 Connect.",
+  "8d64869059ad6f90": "Gästlänkar",
+  "8fdfa0ed22e8db4a": "Dela en tråd med en gäst som följer den live och skickar meddelanden du godkänner. Kräver T3 Connect. Om du stänger av det stoppas alla gästlänkar.",
+  "311a840d0ef02110": ["Blandat · av på ", ["environments"]],
+  "b02798098387a77e": "Sparade överhoppade körningar",
+  "652fe88ba5821682": "Varje arbetsflöde behåller så här många.",
+  "fb51c0ccd7fcaaf6": "Behålla färre överhoppade körningar?",
+  "572e72a6e6a687b3": ["Varje arbetsflöde på ", ["environments"], " behåller sina senaste ", ["count"], ". Äldre överhoppade körningar tas bort."],
+  "b89a51bc3293ddf9": "Ta bort",
+  "b43641ed4dc3539a": "Arbetsflöden",
+  "515de2dfb1431d62": "Kör arbetsflöden i flera steg från filer på servern. När det är avstängt väntar körningarna."
 }

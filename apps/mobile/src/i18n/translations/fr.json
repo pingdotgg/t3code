@@ -1468,7 +1468,6 @@
   "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
   "81db114dcfa23e26": "Retours des agents",
   "84629ebbe25ce4a5": ["Retours des agents · ", ["label"]],
-  "7f4410b72f4ab572": ["Bêta : ", ["feature"]],
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "5d4bc25be26e6736": "Supprimer les anciens appels d’outils",
@@ -8651,5 +8650,16 @@
   "de8cde7735664526": ["Après un saut de ligne, ", ["sendKeys"], " envoie."],
   "78d2b49c40c98a7b": "Menu slash",
   "a3c6527c90cd5b43": ["Les skills apparaissent toujours quand vous saisissez ", ["trigger"], "."],
-  "7fe7592667be6494": "Afficher les skills"
+  "7fe7592667be6494": "Afficher les skills",
+  "acc4823950bbb4b6": "Partagez un fil avec un invité qui le suit en direct. Nécessite T3 Connect.",
+  "8d64869059ad6f90": "Liens invités",
+  "8fdfa0ed22e8db4a": "Partagez un fil avec un invité qui le suit en direct et envoie des messages que vous approuvez. Nécessite T3 Connect. La désactivation arrête tous les liens invités.",
+  "311a840d0ef02110": ["Mixte · désactivé sur ", ["environments"]],
+  "b02798098387a77e": "Exécutions ignorées conservées",
+  "652fe88ba5821682": "Chaque workflow en conserve ce nombre.",
+  "fb51c0ccd7fcaaf6": "Conserver moins d’exécutions ignorées ?",
+  "572e72a6e6a687b3": ["Chaque workflow sur ", ["environments"], " conserve ses ", ["count"], " dernières. Les exécutions ignorées plus anciennes sont supprimées."],
+  "b89a51bc3293ddf9": "Supprimer",
+  "b43641ed4dc3539a": "Workflows",
+  "515de2dfb1431d62": "Exécutez des workflows en plusieurs étapes à partir de fichiers du serveur. Tant que c’est désactivé, les exécutions attendent."
 }

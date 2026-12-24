@@ -323,7 +323,8 @@
     "./model-availability": "./src/modelAvailability.ts",
     "./speech-engine": "./src/speechEngine.ts",
     "./speech-model-browser": "./src/speechModelBrowser.ts",
-    "./speech-preferences": "./src/speechPreferences.ts"
+    "./speech-preferences": "./src/speechPreferences.ts",
+    "./workflow-history-setting": "./src/workflowHistorySetting.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

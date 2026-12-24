@@ -12549,5 +12549,8 @@
   "55f546acec9ace72": [["seconds"], " s"],
   "601c3677eaed3bf5": ["This removes the model from ", ["environment"], ". If it’s linked, the original file stays on disk."],
   "2d3af88fb4399ee0": [["environment"], " will stop using ", ["path"], ". The file stays on disk."],
-  "17fa7b92208c0ff6": [["environment"], " will free ", ["size"], " and need to download it again to use it."]
+  "17fa7b92208c0ff6": [["environment"], " will free ", ["size"], " and need to download it again to use it."],
+  "fb51c0ccd7fcaaf6": "Keep fewer skipped runs?",
+  "572e72a6e6a687b3": ["Each workflow on ", ["environments"], " keeps its last ", ["count"], ". Older skipped runs are deleted."],
+  "b89a51bc3293ddf9": "Delete"
 }

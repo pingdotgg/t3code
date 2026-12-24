@@ -13142,5 +13142,8 @@
   "55f546acec9ace72": [["seconds"], " s"],
   "601c3677eaed3bf5": ["Le modèle sera retiré de ", ["environment"], ". S’il est lié, le fichier d’origine restera sur le disque."],
   "2d3af88fb4399ee0": [["environment"], " cessera d’utiliser ", ["path"], ". Le fichier restera sur le disque."],
-  "17fa7b92208c0ff6": ["La suppression libérera ", ["size"], " sur ", ["environment"], ". Il faudra télécharger à nouveau le modèle pour le réutiliser."]
+  "17fa7b92208c0ff6": ["La suppression libérera ", ["size"], " sur ", ["environment"], ". Il faudra télécharger à nouveau le modèle pour le réutiliser."],
+  "fb51c0ccd7fcaaf6": "Conserver moins d’exécutions ignorées ?",
+  "572e72a6e6a687b3": ["Chaque workflow sur ", ["environments"], " conserve ses ", ["count"], " dernières. Les exécutions ignorées plus anciennes sont supprimées."],
+  "b89a51bc3293ddf9": "Supprimer"
 }
