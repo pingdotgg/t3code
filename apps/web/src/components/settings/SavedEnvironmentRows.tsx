@@ -376,7 +376,7 @@ export function SavedBackendListRow({
         <>
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
-              hostLabel={environment.label}
+              environment={environment}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
               reloadsToRetry={environment.connection.signInMissing === true}

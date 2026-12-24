@@ -71,6 +71,7 @@ import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useQuietThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
+import { useConnectionDiagnosis, usePairAgain } from "../connection/ConnectionDiagnosisDetails";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
@@ -974,6 +975,8 @@ function ThreadRouteContent(
     m,
   );
   const selectedThreadDetailWorktreePath = selectedThreadDetail?.thread.worktreePath ?? null;
+  const { presentation } = useEnvironmentPresentation(environmentId);
+  const pairAgain = usePairAgain(useConnectionDiagnosis(environmentId, presentation).diagnosis);
   const handleReconnectEnvironment = () => {
     if (!environmentId) {
       return;
@@ -1747,6 +1750,7 @@ function ThreadRouteContent(
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}
+        onPairAgain={pairAgain}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}
         onSelectUserInputOption={requests.onSelectUserInputOption}

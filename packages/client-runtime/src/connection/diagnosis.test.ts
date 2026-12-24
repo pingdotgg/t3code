@@ -7,8 +7,11 @@ import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
+import * as Option from "effect/Option";
 
+import { BearerConnectionProfile, type ConnectionRoute } from "./catalog.ts";
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import {
   mapManagedRelayError,
@@ -17,7 +20,9 @@ import {
 } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
   type ConnectionAttemptError,
+  RelayConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
@@ -52,8 +57,28 @@ const unavailable = (endpointFailure: "tunnel_down" | "origin_unreachable") =>
     }),
   );
 
+const environmentId = EnvironmentId.make("environment-1");
+const relay: ConnectionRoute = {
+  target: new RelayConnectionTarget({ environmentId, label: "Mac mini" }),
+  profile: Option.none(),
+};
+const entry = { ...relay, enabled: true };
+const bearer = (connectionId: string, httpBaseUrl: string, learned?: true): ConnectionRoute => ({
+  target: new BearerConnectionTarget({ environmentId, label: "Mac mini", connectionId }),
+  profile: Option.some(
+    new BearerConnectionProfile({
+      connectionId,
+      environmentId,
+      label: "Mac mini",
+      httpBaseUrl,
+      wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+      ...(learned ? { learned } : {}),
+    }),
+  ),
+});
+
 const diagnose = (state: SupervisorConnectionState, via: "relay" | "direct" = "relay") =>
-  presentConnectionDiagnosis({ hostLabel: "Mac mini", state, via });
+  presentConnectionDiagnosis({ entry, hostLabel: "Mac mini", state, via });
 
 const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
@@ -110,6 +135,7 @@ describe("presentConnectionDiagnosis", () => {
 
   it("uses the relay health check before any connect attempt fails", () => {
     const diagnosis = presentConnectionDiagnosis({
+      entry,
       hostLabel: "Mac mini",
       state: AVAILABLE_CONNECTION_STATE,
       via: "relay",
@@ -117,6 +143,7 @@ describe("presentConnectionDiagnosis", () => {
     });
     expect(diagnosis?.headline).toBe("Mac mini's tunnel is offline");
     const origin = presentConnectionDiagnosis({
+      entry,
       hostLabel: "Mac mini",
       state: AVAILABLE_CONNECTION_STATE,
       via: "direct",
@@ -279,5 +306,51 @@ describe("presentConnectionDiagnosis", () => {
     );
     expect(legacy?.headline).toBe("T3 Code on Mac mini did not accept this device");
     expect(legacy?.steps.join(" ")).toContain("expired or was revoked");
+  });
+
+  it("offers pairing again only where a new code fixes the refusal", () => {
+    const found = bearer("found", "http://192.0.2.10:3773/", true);
+    const paired = bearer("paired", "https://mini.example.test/");
+    const target = (
+      [first, ...alternateRoutes]: readonly [ConnectionRoute, ...ConnectionRoute[]],
+      state: SupervisorConnectionState,
+    ) =>
+      presentConnectionDiagnosis({
+        entry: { ...first, alternateRoutes, enabled: true },
+        hostLabel: "Mac mini",
+        state,
+        via: "direct",
+      })?.pairAgain;
+    const refused = (
+      credentialFailureReason: "session_expired" | "session_revoked",
+      via: "relay" | "direct" = "direct",
+    ) =>
+      backoff(
+        mapRemoteEnvironmentError(
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            credentialFailureReason,
+            traceId: "trace-pair-again",
+          }),
+          via,
+        ),
+      );
+
+    // The form starts from the address the user paired, never one that was found.
+    expect(target([found, paired, relay], refused("session_expired"))).toEqual({
+      environmentId,
+      label: "Mac mini",
+      host: "https://mini.example.test/",
+    });
+    expect(target([paired], refused("session_revoked"))?.host).toBe("https://mini.example.test/");
+
+    // T3 Connect renews its own sign-in, and an offline machine needs no new code.
+    expect(target([relay, found], refused("session_revoked"))).toBeNull();
+    expect(target([paired, relay], refused("session_expired", "relay"))).toBeNull();
+    expect(target([paired], backoff(unavailable("origin_unreachable")))).toBeNull();
+    expect(
+      target([paired], { ...refused("session_expired"), network: "offline", phase: "offline" }),
+    ).toBeNull();
   });
 });

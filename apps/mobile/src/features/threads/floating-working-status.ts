@@ -38,6 +38,7 @@ export type FloatingWorkingStatus =
       readonly kind: "connection";
       readonly label: string;
       readonly onPress: () => void;
+      readonly action: FloatingStatusAction | null;
     };
 
 /** A connection still retrying on its own; short enough for the thread header subtitle. */
@@ -66,14 +67,25 @@ export function connectionFloatingStatus(
     readonly connectionState: EnvironmentConnectionPhase;
     readonly environmentLabel: string | null;
     readonly onReconnect: () => void;
+    readonly onPairAgain: (() => void) | null;
   },
   resolve: MessageResolver = mSource,
 ): FloatingWorkingStatus | null {
   const environmentLabel = input.environmentLabel ?? resolve(msg("Environment"));
+  const pairAgainLabel = resolve(msg("Pair again"));
   const unavailable = (label: string): FloatingWorkingStatus => ({
     kind: "connection",
     label,
     onPress: input.onReconnect,
+    action:
+      input.onPairAgain === null
+        ? null
+        : {
+            label: pairAgainLabel,
+            accessibilityLabel: pairAgainLabel,
+            disabled: false,
+            onPress: input.onPairAgain,
+          },
   });
 
   switch (input.connectionState) {

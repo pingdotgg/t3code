@@ -63,6 +63,19 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
   }
 }
 
+/** Where to pair again: a bare code goes to the saved address, a pasted link brings its own. */
+export function pairAgainUrl(savedHost: string, input: string): string {
+  const pasted = extractPairingUrlFromQrPayload(input);
+  if (/^[\w-]+$/.test(pasted)) return buildPairingUrl(savedHost, pasted);
+  if (pasted.includes("://")) {
+    const link = parsePairingUrl(pasted);
+    return buildPairingUrl(link.host, link.code);
+  }
+  // Without a scheme, buildPairingUrl picks the one that fits the address.
+  const link = parsePairingUrl(`https://${pasted}`);
+  return buildPairingUrl(link.host.replace("https://", ""), link.code);
+}
+
 /** The pairing link in a scanned QR code: a mobile deep link's `pairingUrl`, or the text. */
 export function extractPairingUrlFromQrPayload(payload: string): string {
   const trimmed = payload.trim();

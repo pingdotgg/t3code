@@ -2,9 +2,12 @@ import {
   t3ConnectTroubleshootingUrl,
   type T3ConnectTroubleshootingSection,
 } from "@t3tools/contracts/environmentHttp";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
+import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { isHostCredentialRefusal } from "./errors.ts";
 import type {
   ConnectionAttemptError,
   ConnectionFailureCause,
@@ -12,6 +15,7 @@ import type {
   SupervisorConnectionState,
 } from "./model.ts";
 import { presentConnectionState } from "./presentation.ts";
+import { connectionRouteAddress, connectionRoutes, isLearned } from "./routes.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -23,6 +27,13 @@ export interface ConnectionDiagnosisHop {
   readonly result: ConnectionHopResult;
 }
 
+/** A saved environment to pair with again, and the address its pairing form starts from. */
+interface PairAgainTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly host: string | null;
+}
+
 export interface ConnectionDiagnosis {
   /** Names the part that failed, e.g. "Mac mini's tunnel is offline". */
   readonly headline: string;
@@ -32,9 +43,12 @@ export interface ConnectionDiagnosis {
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
   /** The troubleshooting guide section for this failure. Null for direct routes, except a missing T3 Connect sign-in. */
   readonly moreInfoUrl: string | null;
+  /** Set when a new pairing code fixes this failure. */
+  readonly pairAgain: PairAgainTarget | null;
 }
 
 export interface ConnectionDiagnosisInput {
+  readonly entry: ConnectionCatalogEntry;
   readonly hostLabel: string;
   readonly state: SupervisorConnectionState;
   /** The environment's usual route, used when the failure does not name one. */
@@ -423,6 +437,16 @@ function helpSection(
   }
 }
 
+/** Only an address the user paired takes a new code: T3 Connect and SSH sign in on their own. */
+function pairAgainTarget(entry: ConnectionCatalogEntry): PairAgainTarget | null {
+  const paired = connectionRoutes(entry).find(
+    (route) => route.target._tag === "BearerConnectionTarget" && !isLearned(route),
+  );
+  if (paired === undefined) return null;
+  const { environmentId, label } = entry.target;
+  return { environmentId, label, host: connectionRouteAddress(paired) };
+}
+
 const T3_CONNECT_NAME = "T3 Connect";
 
 const HOP_ORDER = {
@@ -513,6 +537,10 @@ export function presentConnectionDiagnosis(
     moreInfoUrl:
       relayPath || located.cause === "session_pending" || located.cause === "sign_in_missing"
         ? t3ConnectTroubleshootingUrl(helpSection(located, failure))
+        : null,
+    pairAgain:
+      located.hop === "server" && !relayPath && failure !== null && isHostCredentialRefusal(failure)
+        ? pairAgainTarget(input.entry)
         : null,
   };
 }
