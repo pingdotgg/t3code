@@ -3689,7 +3689,7 @@ export default function Sidebar({
       handleThreadContextMenu(threadRef, position, source, true),
   );
 
-  const shortcutRows = { draftIdByRowKey, orderedRowKeys, threadByKey };
+  const shortcutRows = { draftIdByRowKey, orderedRowKeys, threadByKey, threads };
   const committedRows = useRef(shortcutRows);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window shortcuts must not navigate through a swipe preview
   useLayoutEffect(() => {
@@ -3730,11 +3730,19 @@ export default function Sidebar({
       const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
       if (traversalDirection === null && jumpIndex === null) return;
       if (blockConfirmationShortcut(event)) return;
+      let keys = rows.orderedRowKeys;
+      if (rows.threads !== threads) {
+        // A swipe freezes the committed order, but another client can remove a thread.
+        const live = new Set(
+          threads.filter((thread) => thread.archivedAt === null).map(threadShellKey),
+        );
+        keys = keys.filter((key) => rows.draftIdByRowKey.has(key) || live.has(key));
+      }
       if (traversalDirection !== null) {
         const draftKey = `draft:${routeDraftIdForRows}`;
         navigateToRowKey(
           resolveAdjacentThreadId({
-            threadIds: rows.orderedRowKeys,
+            threadIds: keys,
             currentThreadId: rows.draftIdByRowKey.has(draftKey) ? draftKey : routeRowThreadKey,
             direction: traversalDirection,
           }),
@@ -3742,7 +3750,7 @@ export default function Sidebar({
         return;
       }
       if (jumpIndex === null) return;
-      navigateToRowKey(rows.orderedRowKeys[jumpIndex] ?? null);
+      navigateToRowKey(keys[jumpIndex] ?? null);
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
@@ -3754,6 +3762,7 @@ export default function Sidebar({
     };
   }, [
     committedRows,
+    threads,
     keybindings,
     navigateToDraft,
     navigateToThread,

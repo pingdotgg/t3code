@@ -239,10 +239,8 @@ async function renderSwipeSidebar(extra: number, initialPath: string) {
     ThreadUndo.invalidate("pin", "local:thread-0");
   });
   const first = threads[0]!;
-  vi.mocked(useQuietThreadShells).mockReturnValue([
-    { ...first, pinnedAt: first.createdAt },
-    ...threads.slice(1),
-  ]);
+  const shells = [{ ...first, pinnedAt: first.createdAt }, ...threads.slice(1)];
+  vi.mocked(useQuietThreadShells).mockReturnValue(shells);
   vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([first.environmentId]));
   stack.defer(() => vi.mocked(useServerConfigEnvironmentIds).mockRestore());
   const bridge = {
@@ -298,7 +296,7 @@ async function renderSwipeSidebar(extra: number, initialPath: string) {
     }
   };
   const gesture = { begin, end, wheel, swipe, settled, scope };
-  return { app: stack.move(), screen, router, list, icon, panel, outgoing, gesture, first, unpin };
+  return { app: stack.move(), screen, router, list, icon, panel, outgoing, gesture, shells, unpin };
 }
 
 it("tracks sidebar swipes through cancellation, reversal and grouping", async () => {
@@ -414,15 +412,21 @@ it("tracks sidebar swipes through cancellation, reversal and grouping", async ()
   list.scrollTop = 0;
   begin();
   wheel(60);
+  // Another client deletes the next traversal target and archives the second jump target.
+  vi.mocked(useQuietThreadShells).mockReturnValue(
+    fixture.shells
+      .filter((t) => t.id !== "thread-231")
+      .map((t) => (t.id === "thread-200" ? { ...t, archivedAt: t.createdAt } : t)),
+  );
   await userEvent.keyboard("{Control>}{Tab}{/Control}");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-230"));
   await userEvent.keyboard("{Control>}{Tab}{/Control}");
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-231"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-232"));
   await userEvent.keyboard("{Meta>}2{/Meta}");
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-200"));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-201"));
   await swipe(140, 1);
   await settled(1);
-  expect(router.state.location.pathname).toBe("/local/thread-200");
+  expect(router.state.location.pathname).toBe("/local/thread-201");
   await swipe(-140, 1);
   await screen.getByRole("combobox", { name: "Projects: web" }).click();
   await userEvent.click(page.getByText("api", { exact: true }).first(), { modifiers: ["Shift"] });
@@ -446,7 +450,8 @@ it("tracks sidebar swipes through cancellation, reversal and grouping", async ()
 it("routes clicks to the visible row or action during a sidebar swipe", async () => {
   const fixture = await renderSwipeSidebar(1, "/local/thread-200");
   await using app = fixture.app;
-  const { router, list, panel, outgoing, first, unpin } = fixture;
+  const { router, list, panel, outgoing, unpin } = fixture;
+  const first = fixture.shells[0]!;
   const { begin, end, wheel, swipe, settled, scope } = fixture.gesture;
   await swipe(140, 1);
   // Start another gesture while the mouse button is still down.
