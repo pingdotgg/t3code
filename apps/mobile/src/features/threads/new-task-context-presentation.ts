@@ -63,12 +63,10 @@ export function resolveNewTaskLocalWorkspaceSelection(input: {
   readonly branches: ReadonlyArray<{
     readonly name: string;
     readonly current: boolean;
-    readonly worktreePath?: string | null;
   }>;
-  readonly projectCwd: string;
 }): {
   readonly branch: string | null;
-  readonly worktreePath: string | null;
+  readonly worktreePath: null;
   readonly awaitsCurrentBranch: boolean;
 } {
   const currentBranch = input.branches.find((branch) => branch.current) ?? null;
@@ -80,13 +78,11 @@ export function resolveNewTaskLocalWorkspaceSelection(input: {
     };
   }
 
+  // The current branch is checked out in the project itself. Its path is the repository's root,
+  // which a project in a subfolder must not start in.
   return {
     branch: currentBranch.name,
-    worktreePath: resolveNewTaskBranchWorktreePath({
-      workspaceMode: "local",
-      projectCwd: input.projectCwd,
-      branchWorktreePath: currentBranch.worktreePath,
-    }),
+    worktreePath: null,
     awaitsCurrentBranch: false,
   };
 }
@@ -179,7 +175,6 @@ export function fillNewTaskWorkspaceBranch(input: {
   if (!selection.followsCurrentCheckout || input.projectCwd === null) return selection;
   const local = resolveNewTaskLocalWorkspaceSelection({
     branches: input.branches.filter((branch) => !branch.isRemote),
-    projectCwd: input.projectCwd,
   });
   return local.awaitsCurrentBranch
     ? selection
