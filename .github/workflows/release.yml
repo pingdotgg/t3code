@@ -1116,8 +1116,9 @@ jobs:
             printf 'release-assets/t3-*%s\n' \
               -{darwin-arm64,linux-arm64,linux-x64}.tar.gz -win32-{arm64,x64}.zip
             if [[ "${{ needs.preflight.outputs.release_channel }}" != "preview" ]]; then
-              echo 'release-assets/*.blockmap'
-              echo 'release-assets/*.yml'
+              printf 'release-assets/T3-Code-*%s.blockmap\n' {arm64,x64}.{dmg,zip,exe}
+              # The merge above requires the macOS and Windows manifests.
+              printf 'release-assets/*%s.yml\n' '' -linux -linux-arm64
             fi
             # A failed or timed-out fetch can leave partial bytes, so list the APK
             # only when this attempt's fetch succeeded and Play had one ready.

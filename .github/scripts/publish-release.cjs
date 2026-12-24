@@ -89,7 +89,11 @@ async function publishRelease({
       for (let attempt = 1; attempt <= 6; attempt++) {
         await sleep(5_000);
         const created = await findRelease();
-        if (created) return created;
+        if (created?.draft) return created;
+        if (created)
+          throw new Error(`${tag} is already public. Run this again to check it.`, {
+            cause: error,
+          });
       }
       throw error;
     }

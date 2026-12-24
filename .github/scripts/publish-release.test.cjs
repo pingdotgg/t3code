@@ -24,7 +24,7 @@ const draftWith = (...assets) => ({
 });
 
 // `faults` maps an operation to the failures it returns first. "lost" applies the change anyway.
-// `hiddenLookups` is how many lookups miss a draft created during the run.
+// The first `hiddenLookups` lookups find nothing, as when GitHub answers from a stale copy.
 async function publish(
   t,
   { release = {}, existing = [], faults = {}, hiddenLookups = 0, patterns = FILES, notes },
@@ -37,6 +37,7 @@ async function publish(
 
   const releases = structuredClone(existing);
   let nextId = 100;
+  let lookups = 0;
   const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
   const fail = (operation, when) => {
     if (faults[operation]?.[0] !== when) return;
@@ -59,7 +60,7 @@ async function publish(
   const repos = {
     async getReleaseByTag(params) {
       const found = releases.find((r) => !r.draft && r.tag_name === params.tag);
-      if (!found) throw httpError(404);
+      if (!found || lookups < hiddenLookups) throw httpError(404);
       return { data: view(found) };
     },
     getRelease: async ({ release_id }) => ({ data: view(byId(release_id)) }),
@@ -119,7 +120,7 @@ async function publish(
         paginate: async (list, params) => (await list(params)).data,
         graphql: async (_query, params) => {
           const found = releases.find((r) => r.tag_name === params.tag);
-          if (found?.id >= 100 && hiddenLookups-- > 0) return { repository: { release: null } };
+          if (++lookups <= hiddenLookups) return { repository: { release: null } };
           return { repository: { release: found ? { databaseId: found.id } : null } };
         },
       },
@@ -205,7 +206,7 @@ test("a re-run replaces everything on the draft an earlier attempt left", async 
 });
 
 test("a lost create is never sent again", async (t) => {
-  const seen = await publish(t, { faults: { create: ["lost"] }, hiddenLookups: 3 });
+  const seen = await publish(t, { faults: { create: ["lost"] }, hiddenLookups: 4 });
   assert.ifError(seen.error);
   assert.deepEqual(
     seen.releases.map(({ draft }) => draft),
@@ -218,6 +219,17 @@ test("a lost create is never sent again", async (t) => {
     unseen.releases.map(({ draft }) => draft),
     [true],
   );
+});
+
+test("a public release that appears after a lost create is left alone", async (t) => {
+  const published = { ...draftWith(...FILES.map((name) => [name])), draft: false };
+  const { error, releases } = await publish(t, {
+    existing: [published],
+    faults: { create: ["refused"] },
+    hiddenLookups: 1,
+  });
+  assert.match(error.message, /already public/);
+  assert.deepEqual(releases, [published]);
 });
 
 for (const [title, { assets = ["app.dmg", "nightly.yml", "SHA256SUMS"], ...options }, error] of [
