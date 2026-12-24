@@ -113,7 +113,6 @@ export function resolveModelPickerSelectedModel(input: {
 
 function shouldIncludeModelPickerOption(input: {
   readonly entry: ProviderInstanceEntry;
-  readonly ready: boolean;
   readonly option: ModelEsque;
   readonly activeInstanceId: ProviderInstanceId;
   readonly activeModel: string;
@@ -121,7 +120,7 @@ function shouldIncludeModelPickerOption(input: {
   if (input.entry.driverKind === "antigravity" && input.option.slug === ANTIGRAVITY_DEFAULT_MODEL) {
     return false;
   }
-  if (input.ready) return true;
+  if (isProviderInstancePickerReady(input.entry)) return true;
   return (
     input.entry.enabled &&
     hasRuntimeModelCatalog(input.entry.driverKind) &&
@@ -428,16 +427,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
-    !isProviderInstancePickerReady(activeEntry) &&
     (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
       shouldIncludeModelPickerOption({
         entry: activeEntry,
-        ready: false,
         option,
         activeInstanceId: props.activeInstanceId,
         activeModel: activeModelSlug,
       }),
-    );
+    ) &&
+    !isProviderInstancePickerReady(activeEntry);
   const activeInstanceNeedsSetup =
     onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
@@ -463,7 +461,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               option.slug === favorite.model &&
               shouldIncludeModelPickerOption({
                 entry,
-                ready: isProviderInstancePickerReady(entry),
                 option,
                 activeInstanceId: props.activeInstanceId,
                 activeModel: activeModelSlug,
@@ -606,14 +603,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       if (!entry) {
         continue;
       }
-      const ready = isProviderInstancePickerReady(entry);
       for (const model of models) {
         const key = modelPickerModelKey(instanceId, model.slug);
         if (
           seenKeys.has(key) ||
           !shouldIncludeModelPickerOption({
             entry,
-            ready,
             option: model,
             activeInstanceId: props.activeInstanceId,
             activeModel: activeModelSlug,

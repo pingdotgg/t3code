@@ -13,7 +13,13 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  docked = false,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  docked?: boolean;
+}) {
   const [model, setModel] = useState("original");
   return (
     <>
@@ -51,6 +57,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
           ])
         }
         triggerAriaLabel="Choose model"
+        {...(docked ? { effortColumn: <div /> } : {})}
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
     </>
@@ -138,4 +145,30 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
   expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
+});
+
+it("prepares the docked picker on hover and keeps it open after the press is released", async () => {
+  await using _screen = await render(
+    <div style={{ paddingTop: 500 }}>
+      <Picker docked />
+    </div>,
+  );
+  const trigger = page.getByRole("button", { name: "Choose model" });
+  const content = () => document.querySelector("[data-model-picker-content]");
+
+  await userEvent.hover(trigger);
+  await vi.waitFor(() => expect(content()?.closest("[inert]")).toBeTruthy());
+  await userEvent.unhover(trigger);
+  await vi.waitFor(() => expect(content()).toBeNull());
+
+  await userEvent.hover(trigger);
+  await vi.waitFor(() => expect(content()).not.toBeNull());
+  await trigger.click();
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toHaveFocus();
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(content()?.closest("[inert]")).toBeNull();
+
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(content()).toBeNull());
 });
