@@ -6952,6 +6952,16 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · Usage credits are required for long context requests. (retry after 2s)",
     },
     {
+      name: "429 credits-only model is not a limit",
+      status: 429,
+      cooldown: "",
+      seconds: 0,
+      proxy: false,
+      sdkResetSeconds: 3600,
+      apiError: "model_requires_usage_credits",
+      result: "Fable 5.2 requires usage credits. Switch to another model to continue.",
+    },
+    {
       name: "429 credits frame keeps an earlier limit",
       status: 429,
       cooldown: "",
@@ -6998,12 +7008,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             ]
           : []),
         F.assistantError(row.proxy ? "rate_limit" : "server_error", { text: resultText }),
-        F.result({
-          result: resultText,
-          terminalReason: "api_error",
-          isError: true,
-          apiErrorStatus: row.status,
-        }),
+        {
+          ...F.result({
+            result: resultText,
+            terminalReason: "api_error",
+            isError: true,
+            apiErrorStatus: row.status,
+          }),
+          ...("apiError" in row ? { api_error: row.apiError } : {}),
+        },
       ]);
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");

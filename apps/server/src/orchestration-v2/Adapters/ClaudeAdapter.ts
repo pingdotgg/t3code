@@ -5825,7 +5825,9 @@ function isClaudeCreditsRequiredResult(message: SDKResultMessage): boolean {
         message.terminal_reason === "api_error" ||
         message.terminal_reason === "blocking_limit" ||
         message.api_error_status === 429) &&
-        CLAUDE_CREDITS_REQUIRED_ERROR.test(message.result.trim())
+        // The SDK does not declare this tag for a model that only runs on usage credits.
+        (("api_error" in message && message.api_error === "model_requires_usage_credits") ||
+          CLAUDE_CREDITS_REQUIRED_ERROR.test(message.result.trim()))
     : message.errors.some((error) => CLAUDE_CREDITS_REQUIRED_ERROR.test(error.trim()));
 }
 
