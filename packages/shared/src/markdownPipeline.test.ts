@@ -154,6 +154,19 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         "هل يعمل **http://localhost:3000**؟ نعم؛ www.example.com۔",
         `هل يعمل **${link("http://localhost:3000")}**؟ نعم؛ ${link("www.example.com")}۔`,
       ],
+      // A danda ends a Hindi or Bangla sentence; inside a URL it is part of the name.
+      ["देखें https://example.com/docs। फिर", `देखें ${link("https://example.com/docs")}। फिर`],
+      ["(দেখুন www.example.com/docs)॥", `(দেখুন ${link("www.example.com/docs")})॥`],
+      [
+        "**https://hi.wikipedia.org/wiki/भारत।** फिर",
+        `**${link("https://hi.wikipedia.org/wiki/भारत")}।** फिर`,
+      ],
+      ["**http://localhost:3000**। फिर", `**${link("http://localhost:3000")}**। फिर`],
+      ["https://a.dev/files/report।final.pdf", link("https://a.dev/files/report।final.pdf")],
+      [
+        "<https://a.dev/x।> [a](https://a.dev/x।)",
+        `${link("https://a.dev/x।")} [a](https://a.dev/x।)`,
+      ],
       [
         "https://x.com/a_ https://x.com/b_",
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
@@ -733,6 +746,8 @@ it.each([
   ["/tmp/plan.md（未闭合.md:12", "/tmp/plan.md", "（未闭合.md:12"],
   ["/tmp/plan（中文）.md—the latest", "/tmp/plan（中文）.md", "—the latest"],
   ["/tmp/plan（中文）.v2（草稿）.md:3，说明", "/tmp/plan（中文）.v2（草稿）.md:3", "，说明"],
+  ["/tmp/app/a.md। फिर", "/tmp/app/a.md", "। फिर"],
+  ["/tmp/रिपोर्ट।final.md॥", "/tmp/रिपोर्ट।final.md", "॥"],
 ] as const)("links the file and leaves ordinary prose for %s", (source, url, suffix) => {
   const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
   const root = processor.runSync(processor.parse(source), source) as Root;
