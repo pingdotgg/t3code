@@ -116,7 +116,7 @@ export function SourceControlWritingSections(props: {
           />
         ) : null}
         <ToggleRow
-          title={m(msg("Pull request templates"))}
+          title={m(msg("PR templates"))}
           value={style.followChangeRequestTemplates}
           mixed={style.followChangeRequestTemplates === null}
           disabled={styleLocked}

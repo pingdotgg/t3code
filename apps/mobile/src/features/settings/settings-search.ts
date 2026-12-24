@@ -233,7 +233,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pull requests`,
     msg("Commits & pull requests"),
     msg("Conventional Commits"),
-    msg("Pull request templates"),
+    msg("PR templates"),
     msg("Writing model"),
     msg("Review guides"),
     msg({ context: "settings search keyword" })`merge method`,
