@@ -31,7 +31,7 @@ export function ThreadDetailsContextForSession(props: {
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
+export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -47,6 +47,33 @@ function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot
   const m = useMessages();
   const locale = useFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  // NVDA splits browse mode lines at 100 characters, so the spoken details stay shorter than the tooltip.
+  const description = [
+    maxTokens !== null
+      ? gt("{used} of {max} tokens", {
+          used: usedTokens,
+          max: formatContextWindowTokens(maxTokens, locale),
+        })
+      : null,
+    inputTokens !== null
+      ? gt("Input: {tokens}", { tokens: formatContextWindowTokens(inputTokens, locale) })
+      : null,
+    inputTokens !== null && cachedInputTokens !== null && cachedInputTokens > 0
+      ? gt("Cached: {tokens}", {
+          tokens: formatContextWindowTokens(cachedInputTokens, locale),
+          $context: "input tokens read from the cache",
+        })
+      : null,
+    outputTokens !== null
+      ? gt("Output: {tokens}", { tokens: formatContextWindowTokens(outputTokens, locale) })
+      : null,
+    threshold !== null && threshold > 0
+      ? gt("Compacts at {tokens}", {
+          tokens: formatContextWindowTokens(threshold, locale),
+          $context: "token count at which the context is compacted automatically",
+        })
+      : null,
+  ].filter((detail) => detail !== null);
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -70,6 +97,7 @@ function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot
               ? gt("{used}% used", { used })
               : gt("{usedTokens} tokens used", { usedTokens })
           }
+          description={description}
           tooltip={
             <>
               <span className="text-foreground">
@@ -125,6 +153,7 @@ export function UsageRow({
   tick = null,
   value,
   ariaValue = value,
+  description = [],
   tooltip,
   muted = false,
 }: {
@@ -136,19 +165,23 @@ export function UsageRow({
   readonly tick?: number | null;
   readonly value: string;
   readonly ariaValue?: string;
+  /** Tooltip details a screen reader reads after the value, as part of the row's name. */
+  readonly description?: readonly string[];
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
 }) {
   const gt = useGT();
+  // A description is only read on focus, so NVDA browse mode would skip these details.
   const rowProps = {
-    "aria-label": gt("{label}: {value}", { label, value: ariaValue }),
+    "aria-label": [gt("{label}: {value}", { label, value: ariaValue }), ...description].join(". "),
     className: cn(
       "col-span-3 grid h-6 cursor-default grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
     ),
   };
   return (
     <Tooltip>
-      <TooltipTrigger render={<div tabIndex={0} {...rowProps} />}>
+      {/* Without a role, NVDA browse mode ignores the label and reads the visible text. */}
+      <TooltipTrigger render={<div role="img" tabIndex={0} {...rowProps} />}>
         <span className="max-w-28 truncate text-muted-foreground group-hover:text-foreground">
           {label}
         </span>
@@ -197,7 +230,7 @@ export function UsageRow({
         </span>
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
-      <TooltipPopup side="left" sideOffset={16}>
+      <TooltipPopup side="left" sideOffset={16} describesTrigger={description.length === 0}>
         <div className="flex flex-col gap-0.5">{tooltip}</div>
       </TooltipPopup>
     </Tooltip>
