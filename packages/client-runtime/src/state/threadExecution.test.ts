@@ -120,15 +120,14 @@ describe("thread execution presentation", () => {
     expect(deriveThreadRuntime(disconnected)?.lastErrorCode).toBe(
       PROVIDER_SESSION_ACCESS_DENIED_CODE,
     );
-    expect(
-      deriveThreadRuntime({
-        ...disconnected,
-        thread: {
-          ...disconnected.thread,
-          reconnectedRun: { id: failed.id, completedAtMs: DateTime.toEpochMillis(now) },
-        },
-      }),
-    ).toMatchObject({
+    const reconnected = {
+      ...disconnected,
+      thread: {
+        ...disconnected.thread,
+        reconnectedRun: { id: failed.id, completedAtMs: DateTime.toEpochMillis(now) },
+      },
+    };
+    expect(deriveThreadRuntime(reconnected)).toMatchObject({
       status: "failed",
       lastError: null,
       lastErrorCode: null,
@@ -161,6 +160,12 @@ describe("thread execution presentation", () => {
       updatedAt: later,
       lastError,
     });
+    expect(
+      deriveThreadRuntime({
+        ...reconnected,
+        providerSessions: [session("Session failed")],
+      })?.lastError,
+    ).toBe("Session failed");
     // A session that repeats the failure keeps its source, whatever the session's own updates.
     expect(source({ providerSessions: [session("Plan limit reached")] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",

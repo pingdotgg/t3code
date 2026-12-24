@@ -219,9 +219,9 @@ export const layerSessionAccessChanges = Layer.effectDiscard(
               Effect.tapError((cause) =>
                 Effect.logError("Could not update disconnected conversation", cause._tag),
               ),
-              Effect.retry({ schedule: Schedule.spaced("1 second") }),
-              Effect.orDie,
+              Effect.retry({ schedule: Schedule.spaced("1 second"), times: 5 }),
               Effect.andThen(recorded),
+              Effect.ignore,
             ),
           ),
       ),

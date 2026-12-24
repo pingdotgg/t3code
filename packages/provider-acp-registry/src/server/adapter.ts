@@ -190,13 +190,7 @@ function makeAcpRegistryRuntime(
         AcpSessionRuntime.layer({
           ...runtimeInput,
           clientCapabilities: { ...runtimeInput.clientCapabilities, plan: {} },
-          spawn:
-            processEnvironment === undefined
-              ? resolved.spawn
-              : {
-                  ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
-                },
+          spawn,
           verifyReadAccessOnPromptDenial: true,
           isSessionAccessDenied: options.isSessionAccessDenied ?? ((id) => denied.has(id)),
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),

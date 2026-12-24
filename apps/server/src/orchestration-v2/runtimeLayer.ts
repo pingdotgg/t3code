@@ -163,13 +163,13 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
 const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      ProjectionStore.layer,
       layerProviderSessionManagerProvided,
       layerEventSink,
       ThreadCommandExecutor.layer,
       IdAllocator.layer,
     ),
   ),
+  Layer.provide(ProjectionStore.layer),
 );
 
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(

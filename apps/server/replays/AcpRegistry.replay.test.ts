@@ -74,8 +74,13 @@ describe("ACP registry replay fixtures", () => {
                   }
                 : command,
             );
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
           const id = materialized.projectionThreadIds[0]!;
+          yield* orchestrator.streamStoredEventsFrom({ threadId: id }).pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.completedAt !== null,
+            ),
+            Stream.runHead,
+          );
           const projection = yield* orchestrator.getThreadProjection(id);
           assert.deepEqual(
             projection.runs.map((run) => run.status),
@@ -90,11 +95,7 @@ describe("ACP registry replay fixtures", () => {
             ["Read-only reply"],
           );
         }).pipe(
-          Effect.provide(
-            layerProviderReplay(scenario, AcpRegistryOrchestratorReplayHarness, {
-              runEffectWorker: false,
-            }),
-          ),
+          Effect.provide(layerProviderReplay(scenario, AcpRegistryOrchestratorReplayHarness)),
         );
       }).pipe(
         Effect.scoped,

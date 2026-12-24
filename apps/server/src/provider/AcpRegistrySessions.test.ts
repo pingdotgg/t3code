@@ -291,12 +291,16 @@ it.effect(
 
       const testLayer = AcpRegistrySessions.layer.pipe(
         Layer.provide(
-          Layer.mock(ProviderAuthService.ProviderAuthService)({
-            recordSessionRead: (_, id) =>
-              Effect.sync(() => {
-                verified.push(id);
-              }),
-          }),
+          Layer.effect(
+            ProviderAuthService.ProviderAuthService,
+            ProviderAuthService.makeWithRelease(
+              (_, id) =>
+                Effect.sync(() => {
+                  verified.push(id);
+                }),
+              () => Effect.void,
+            ),
+          ),
         ),
         Layer.provideMerge(depsLayer),
       );

@@ -332,7 +332,11 @@ type AcpStartState =
       readonly _tag: "Starting";
       readonly deferred: Deferred.Deferred<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     }
-  | { readonly _tag: "Started"; readonly result: AcpStartedState };
+  | {
+      readonly _tag: "Started";
+      readonly result: AcpStartedState;
+      readonly activationOptions?: AcpSessionActivationOptions | undefined;
+    };
 
 type AcpInitializeState =
   | { readonly _tag: "NotStarted" }
@@ -827,6 +831,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       | EffectAcpSchema.LoadSessionResponse
       | EffectAcpSchema.NewSessionResponse
       | EffectAcpSchema.ResumeSessionResponse,
+    activationOptions?: AcpSessionActivationOptions,
   ): Effect.fn.Return<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError> {
     const current = yield* getStartedState;
     yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
@@ -841,7 +846,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         options.acceptsUnadvertisedHttpMcp,
       ),
     } satisfies AcpStartedState;
-    yield* Ref.set(startStateRef, { _tag: "Started", result: nextState });
+    yield* Ref.set(startStateRef, { _tag: "Started", result: nextState, activationOptions });
     return nextState;
   });
 
@@ -1388,11 +1393,17 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         code: -32601,
         errorMessage: "The provider cannot load or resume a session.",
       });
+    const active = yield* Ref.get(startStateRef);
     const payload = {
       sessionId,
       cwd,
       ...(yield* readSetupFields(initializeResult, sessionId)),
-      mcpServers: sessionMcpServers(initializeResult),
+      mcpServers: sessionMcpServers(
+        initializeResult,
+        active._tag === "Started" && active.result.sessionId === sessionId
+          ? active.activationOptions
+          : undefined,
+      ),
     };
     const method = resume ? "session/resume" : "session/load";
     const read = resume ? acp.agent.resumeSession(payload) : acp.agent.loadSession(payload);
@@ -1468,7 +1479,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             acp.agent.createSession(requestPayload),
           );
         }),
-        Effect.flatMap((response) => adoptSession(response.sessionId, response)),
+        Effect.flatMap((response) => adoptSession(response.sessionId, response, activationOptions)),
       ),
     loadSession: (sessionId, activationOptions) =>
       start.pipe(
@@ -1481,7 +1492,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           } satisfies EffectAcpSchema.LoadSessionRequest;
           return runLoadSession(requestPayload);
         }),
-        Effect.flatMap((response) => adoptSession(sessionId, response)),
+        Effect.flatMap((response) => adoptSession(sessionId, response, activationOptions)),
       ),
     resumeSession: (sessionId, activationOptions) =>
       start.pipe(
@@ -1498,7 +1509,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             acp.agent.resumeSession(requestPayload),
           );
         }),
-        Effect.flatMap((response) => adoptSession(sessionId, response)),
+        Effect.flatMap((response) => adoptSession(sessionId, response, activationOptions)),
       ),
     forkSession: (sessionId, activationOptions, meta) =>
       start.pipe(
@@ -1516,7 +1527,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             acp.agent.forkSession(requestPayload),
           );
         }),
-        Effect.flatMap((response) => adoptSession(response.sessionId, response)),
+        Effect.flatMap((response) => adoptSession(response.sessionId, response, activationOptions)),
       ),
     listSessions: (cursor) => {
       const requestPayload = {

@@ -562,11 +562,7 @@ const buildRegistryOverSnapshot = Effect.fn("buildRegistryOverSnapshot")(functio
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
   return yield* Layer.build(
     ProviderRegistry.layer.pipe(
-      Layer.provide(
-        Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({
-          reloadSecrets: () => Effect.void,
-        }),
-      ),
+      Layer.provide(layerUnusedMutator),
       Layer.provideMerge(layerInstanceRegistry),
       Layer.provideMerge(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-update-state-" }),

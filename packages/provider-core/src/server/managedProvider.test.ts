@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
-import { makeManagedServerProvider } from "./managedProvider.ts";
+import { ExplicitProviderRefresh, makeManagedServerProvider } from "./managedProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -883,6 +883,7 @@ describe("makeManagedServerProvider", () => {
           const probeCalls = yield* Ref.make(0);
           const initialEnrichDone = yield* Deferred.make<void>();
           const firstEnrichStarted = yield* Deferred.make<void>();
+          const intents: string[] = [];
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -897,7 +898,8 @@ describe("makeManagedServerProvider", () => {
             ),
             refreshOnInterval: false,
             awaitEnrichmentOnRefresh: true,
-            enrichSnapshot: ({ snapshot, publishSnapshot }) => {
+            enrichSnapshot: ({ snapshot, publishSnapshot, explicitRefresh }) => {
+              intents.push(explicitRefresh);
               if (snapshot.version === "1.0.2") {
                 return Deferred.succeed(firstEnrichStarted, undefined).pipe(
                   Effect.andThen(Effect.never),
@@ -924,11 +926,15 @@ describe("makeManagedServerProvider", () => {
           yield* Deferred.await(initialEnrichDone);
 
           // Case 1: first enrichment is actively running when the second refresh supersedes it.
-          const first = yield* Effect.forkChild(provider.refresh, { startImmediately: true });
+          const first = yield* Effect.forkChild(
+            provider.refresh.pipe(Effect.provideService(ExplicitProviderRefresh, "models")),
+            { startImmediately: true },
+          );
           yield* Deferred.await(firstEnrichStarted);
           assert.isUndefined(first.pollUnsafe());
           const secondSnapshot = yield* provider.refresh;
           const firstSnapshot = yield* Fiber.join(first);
+          assert.deepEqual(intents, ["passive", "models", "models"]);
           assert.strictEqual(firstSnapshot.version, "1.0.3");
           assert.strictEqual(secondSnapshot.version, "1.0.3");
           assert.strictEqual(firstSnapshot.versionAdvisory?.currentVersion, "1.0.3");
@@ -943,6 +949,7 @@ describe("makeManagedServerProvider", () => {
             Fiber.join(fourth),
           ]);
           assert.strictEqual(thirdSnapshot.version, "1.0.5");
+          assert.strictEqual(intents.at(-1), "passive");
           assert.strictEqual(fourthSnapshot.version, "1.0.5");
           assert.strictEqual(thirdSnapshot.versionAdvisory?.currentVersion, "1.0.5");
         }),

@@ -698,8 +698,15 @@ describe("AcpSessionRuntime", () => {
       const listed = yield* runtime.listSessions();
       expect(listed.sessions.map((session) => session.sessionId)).toEqual(["mock-session-1"]);
 
-      const forked = yield* runtime.forkSession(started.sessionId);
+      const mcpServers = [{ name: "fork", command: "fork-tool", args: [], env: [] }];
+      const forked = yield* runtime.forkSession(started.sessionId, { mcpServers });
       expect(forked.sessionId).toBe("mock-session-1-fork");
+      yield* runtime.verifyReadAccess(forked.sessionId);
+      expect(
+        requestEvents.find(
+          (event) => event.method === "session/resume" && event.status === "started",
+        )?.payload,
+      ).toMatchObject({ sessionId: forked.sessionId, mcpServers });
       yield* runtime.prompt({ prompt: [{ type: "text", text: "on fork" }] });
 
       const resumed = yield* runtime.resumeSession(started.sessionId);

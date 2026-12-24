@@ -159,6 +159,7 @@ const makeHarness = (
                               method: "session/load",
                               code: failVerification === "transient" ? -32603 : -32000,
                               errorMessage: "https://private.example/?token=test",
+                              data: { details: "private diagnostic" },
                             }),
                           )
                         : Effect.void;

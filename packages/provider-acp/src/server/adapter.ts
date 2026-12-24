@@ -10154,13 +10154,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* publishSessionConfiguration(runtime);
         });
 
-        if (
-          !(
-            input.preserveImportedSession &&
-            flavor.capabilities.threads.preservesImportedSession &&
-            started.sessionId === input.initialNativeThreadId
-          )
-        ) {
+        if (!(
+          input.preserveImportedSession &&
+          flavor.capabilities.threads.preservesImportedSession &&
+          started.sessionId === input.initialNativeThreadId
+        )) {
           yield* configureSession(
             started,
             input.modelSelection,

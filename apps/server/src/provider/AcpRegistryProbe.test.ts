@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- resolves fixture agent script paths from import.meta.url at module load
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -27,7 +28,6 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
-// oxlint-disable effecttsgo/node-builtin-import -- resolves fixture agent script paths from import.meta.url at module load
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -364,7 +364,11 @@ describe("ACP Registry probe", () => {
       `;
       const probe = yield* probeAcpRegistryConfiguration({
         instanceId,
-        settings: decodeSettings({ agentId: "mock-agent" }),
+        settings: decodeSettings({
+          source: "local",
+          commandPath: process.execPath,
+          commandArgs: ["-e", agent],
+        }),
         cwd: process.cwd(),
         environment: {},
         existingSessionId: "original",
@@ -372,19 +376,7 @@ describe("ACP Registry probe", () => {
           error?._tag === "AcpRequestError" && error.code === -32000
             ? Deferred.succeed(denied, undefined).pipe(Effect.asVoid)
             : Effect.void,
-      }).pipe(
-        Effect.provide(
-          Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-            resolve: () =>
-              Effect.succeed({
-                distribution: "local" as const,
-                spawn: { command: process.execPath, args: ["-e", agent] },
-              }),
-          }),
-        ),
-        Effect.result,
-        Effect.forkChild,
-      );
+      }).pipe(Effect.result, Effect.forkChild);
       yield* Deferred.await(denied);
       yield* TestClock.adjust("1 minute");
       const result = yield* Fiber.join(probe);
@@ -396,7 +388,7 @@ describe("ACP Registry probe", () => {
           nativeSessions: { canList: true, canLoad: true },
         },
       });
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
   it.live.each(["recovered", "temporary", "cannot delete"] as const)(

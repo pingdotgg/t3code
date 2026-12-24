@@ -2575,6 +2575,10 @@ export function threadShellFromProjection(
       projection.turnItems,
       providerSession?.lastError ?? null,
     ) ?? latestUnheldRun(runs);
+  const error = threadErrorSummary(
+    latestRootProviderFailure(latestRun, projection.turnItems),
+    providerSession?.lastError ?? null,
+  );
   const activeRun =
     runs
       .filter(isInterruptibleRunForShell)
@@ -2732,14 +2736,12 @@ export function threadShellFromProjection(
           ? null
           : (runlessWork?.startedAt ?? null),
     status: latestRun?.status ?? "idle",
-    ...threadErrorSummary(
-      latestRootProviderFailure(latestRun, projection.turnItems),
-      providerSession?.lastError ?? null,
-    ),
+    ...error,
     ...nativeSessionAccessSummary(
       projection.thread,
       latestRun?.id ?? null,
       latestRun?.completedAt ?? null,
+      error,
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
@@ -3036,6 +3038,7 @@ function shellFromState(input: {
       input.state.thread,
       input.state.latestRunId,
       input.state.latestRunCompletedAt,
+      input.state,
     ),
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,

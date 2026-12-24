@@ -1266,7 +1266,9 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             nativeSessionExtraRoots: () => Effect.succeed([]),
             viewedNativeSessions: () => Effect.succeed([{ nativeId: "original", cwd: directory }]),
           }),
-          Effect.provide(Layer.mock(PtyAdapter.PtyAdapter)({})),
+          Effect.provideService(PtyAdapter.PtyAdapter, {
+            spawn: () => Effect.die("unexpected terminal"),
+          }),
         );
         const refreshed = yield* restored.snapshot.streamChanges.pipe(
           Stream.filter((snapshot) => snapshot.nativeSessions?.canLoad === true),

@@ -553,7 +553,11 @@ const readClearFork = Effect.fn(function* (
     sourceRuns.at(-1)!,
     fork,
   );
-  return items.map((item) => ("type" in item && item.type === "user_message" ? item.text : ""));
+  return items.map((item) =>
+    "type" in item && (item.type === "user_message" || item.type === "assistant_message")
+      ? item.text
+      : "",
+  );
 });
 
 it.effect(

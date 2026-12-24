@@ -24,7 +24,7 @@ import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 
-export const queuedNativeSessionRuns = Effect.fn("ProviderHost.queuedNativeSessionRuns")(function* (
+const queuedNativeSessionRuns = Effect.fn("ProviderHost.queuedNativeSessionRuns")(function* (
   sql: SqlClient.SqlClient,
   instanceId: ProviderInstanceId,
   nativeId: string,
@@ -39,7 +39,7 @@ export const queuedNativeSessionRuns = Effect.fn("ProviderHost.queuedNativeSessi
   return rows?.map((row) => row.id) ?? null;
 });
 
-export const nativeSessionExtraRoots = Effect.fn("ProviderHost.nativeSessionExtraRoots")(
+const nativeSessionExtraRoots = Effect.fn("ProviderHost.nativeSessionExtraRoots")(
   function* (
     sql: SqlClient.SqlClient,
     forThread: WorkspaceFolders.WorkspaceFolders["Service"]["forThread"],

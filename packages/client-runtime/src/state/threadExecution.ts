@@ -547,16 +547,18 @@ export function deriveThreadStructureRuntime(
       pullRequests: projection.thread.pullRequests,
     }),
   );
-  // A pull request watch can hold a thread that never ran.
+  const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
+  const error = threadErrorSummary(failureItem?.failure ?? null, sessionError);
   const denial = nativeSessionAccessSummary(
     projection.thread,
     latestRunProjection?.id ?? null,
     latestRunProjection?.completedAt ?? null,
+    error,
   );
+  // A pull request watch can hold a thread that never ran.
   if (latestRunProjection === null && !backgroundWorkHoldsRun && !denial) return null;
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
-  const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
   const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
     status: usageLimitedRun
@@ -571,7 +573,7 @@ export function deriveThreadStructureRuntime(
         : DateTime.formatIso(orchestrationV2RunWorkStartedAt(liveActivityRun)),
     providerInstanceId: projection.thread.providerInstanceId,
     providerName: providerSession?.driver ?? null,
-    ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
+    ...error,
     ...denial,
     lastErrorSource: denial ? null : threadErrorSource(failureItem, sessionError, projection),
   };

@@ -168,6 +168,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
     readonly generation: number;
+    readonly intent: ProviderRefreshIntent;
     readonly done: Deferred.Deferred<void>;
   } | null>(null);
   const scope = yield* Effect.scope;
@@ -220,9 +221,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     generation: number,
     explicitRefresh: ProviderRefreshIntent = "passive",
   ) {
+    const pending = yield* Ref.get(enrichmentBarrierRef);
+    const intent =
+      explicitRefresh === "passive" && pending && !(yield* Deferred.isDone(pending.done))
+        ? pending.intent
+        : explicitRefresh;
     const barrier =
       input.enrichSnapshot && snapshot.enabled
-        ? { generation, done: yield* Deferred.make<void>() }
+        ? { generation, intent, done: yield* Deferred.make<void>() }
         : null;
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -255,7 +261,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
         const fiber = yield* Effect.interruptible(
           input.enrichSnapshot({
-            explicitRefresh,
+            explicitRefresh: intent,
             settings,
             snapshot,
             getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),

@@ -54,7 +54,7 @@ import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { workspaceFoldersTestLayer } from "../../testkit/CheckpointFixtures.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
@@ -378,7 +378,7 @@ const makeImporter = Effect.fn(function* (
           layerAdapterRegistry,
           sinkLayer,
           settings,
-          Layer.mock(WorkspaceFolders.WorkspaceFolders)({
+          workspaceFoldersTestLayer({
             forThread: () => Effect.succeed(historyWorkspace),
           }),
           Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),

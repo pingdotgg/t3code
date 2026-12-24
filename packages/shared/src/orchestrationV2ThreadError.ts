@@ -2,6 +2,7 @@ import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   PROVIDER_SESSION_ACCESS_DENIED_CODE,
   PROVIDER_PROMPT_ACCESS_DENIED_CODE,
@@ -50,6 +51,7 @@ export function nativeSessionAccessSummary(
   >,
   runId: OrchestrationV2Run["id"] | null,
   completedAt: DateTime.Utc | null,
+  error: Pick<OrchestrationV2ThreadShell, "lastError" | "lastErrorCode"> | null,
   bindingId = thread.activeProviderThreadId,
 ) {
   if (thread.deniedNativeHistoryBinding && thread.deniedNativeHistoryBinding === bindingId)
@@ -60,6 +62,7 @@ export function nativeSessionAccessSummary(
       lastErrorClass: "provider_error" as const,
     };
   if (
+    (!error?.lastError || error.lastErrorCode === PROVIDER_SESSION_ACCESS_DENIED_CODE) &&
     thread.reconnectedRun?.id === runId &&
     completedAt &&
     thread.reconnectedRun.completedAtMs === DateTime.toEpochMillis(completedAt)

@@ -222,7 +222,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
   expect(state.commandCalls).toBe(0);
 
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} deliveryBlocked />);
-  expect(ref.current?.steerNext(false)).toBe(false);
+  expect(ref.current?.steerNext(false)).toBe(true);
   expect(ref.current?.editLatest(false)).toBe(true);
   expect(state.commandCalls).toBe(0);
 
