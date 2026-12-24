@@ -4010,6 +4010,7 @@
   "ee22957b5fbb641a": "Den här anslutningen kan inte söka i värdens filer.",
   "41641060bcd240e1": ["Sökningen är begränsad till ", ["count"], " tecken."],
   "78d84dfb70888176": "Miljöbegäran misslyckades.",
+  "95b073613e3f05cc": "Namnlös session",
   "4167f1bf8f061fad": "Inställningarna kunde inte sparas.",
   "e2b87d2ef6a9ce0d": [["count", "plural", { "one": ["Sparades inte på ", ["count"], " miljö"], "other": ["Sparades inte på ", ["count"], " miljöer"] }]],
   "a01dd5f8cb988636": ["Sparat på: ", ["environments"]],
