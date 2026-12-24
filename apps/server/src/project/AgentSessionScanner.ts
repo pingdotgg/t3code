@@ -2480,8 +2480,32 @@ export const make = Effect.gen(function* () {
           ...(loser.nativeStateSourceFilePaths ?? []),
         ]),
       );
+      // Copies in different stores can name different workspaces. Keep the
+      // newest transcript, but select the workspace independently: a winner
+      // naming a workspace that is gone from this host must not hide the
+      // conversation when another copy names one that exists.
+      let cwd = winner.cwd;
+      if (
+        winner.cwd !== undefined &&
+        loser.cwd !== undefined &&
+        winner.cwd !== loser.cwd &&
+        operationsRemaining >= 2
+      ) {
+        operationsRemaining -= 2;
+        const winnerStats = yield* statOption(winner.cwd);
+        const loserStats = yield* statOption(loser.cwd);
+        const winnerIsDirectory =
+          Option.isSome(winnerStats) && winnerStats.value.type === "Directory";
+        const loserIsDirectory = Option.isSome(loserStats) && loserStats.value.type === "Directory";
+        if (!winnerIsDirectory && loserIsDirectory) {
+          cwd = loser.cwd;
+        }
+      } else if (cwd === undefined) {
+        cwd = loser.cwd;
+      }
       byConversationId.set(key, {
         ...winner,
+        ...(cwd === undefined ? {} : { cwd }),
         title,
         nativeStateSourceFilePaths,
       });

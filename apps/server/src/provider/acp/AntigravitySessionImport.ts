@@ -35,6 +35,7 @@ export class AntigravitySessionImportError extends Schema.TaggedError<Antigravit
 
 export type AntigravitySessionImportOutcome =
   | { readonly status: "copied" }
+  | { readonly status: "refreshed" }
   | { readonly status: "existing" }
   | { readonly status: "missing-database" };
 
@@ -212,24 +213,36 @@ const resolveSourceStore = Effect.fnUntraced(function* (input: {
   return { storeDirectory: canonicalStore, conversationId: sourceConversationId };
 });
 
-const hasDestinationSession = Effect.fnUntraced(function* (
+// The installable destination paths that already exist, validated like the
+// source paths. Annotations are left out: a refresh keeps them, and their
+// presence alone still counts as an existing session below.
+const destinationSessionPaths = Effect.fnUntraced(function* (
   profileRoot: string,
   conversationId: string,
 ) {
+  const paths: Array<string> = [];
   for (const suffix of CONVERSATION_DATABASE_SUFFIXES) {
     const conversationFile = yield* existingCheckedPath({
       root: profileRoot,
       segments: ["antigravity-acp", "conversations", `${conversationId}${suffix}`],
       kind: "file",
     });
-    if (Option.isSome(conversationFile)) return true;
+    if (Option.isSome(conversationFile)) paths.push(conversationFile.value);
   }
   const brainDirectory = yield* existingCheckedPath({
     root: profileRoot,
     segments: ["antigravity-acp", "brain", conversationId],
     kind: "directory",
   });
-  if (Option.isSome(brainDirectory)) return true;
+  if (Option.isSome(brainDirectory)) paths.push(brainDirectory.value);
+  return paths;
+});
+
+const hasDestinationSession = Effect.fnUntraced(function* (
+  profileRoot: string,
+  conversationId: string,
+) {
+  if ((yield* destinationSessionPaths(profileRoot, conversationId)).length > 0) return true;
   const annotationFile = yield* existingCheckedPath({
     root: profileRoot,
     segments: ["antigravity-acp", "annotations", `${conversationId}.pbtxt`],
@@ -302,6 +315,13 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
     readonly conversationId: string;
     readonly sourceFilePath: string;
     readonly sourceFilePaths?: ReadonlyArray<string> | undefined;
+    /**
+     * Replace an existing destination snapshot with the source one. Only the
+     * importer sets this, and only for a thread without runs whose imported
+     * history is being refreshed, so native state that advanced through T3
+     * turns is never overwritten.
+     */
+    readonly refreshExisting?: boolean | undefined;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -402,7 +422,10 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
       root: stateDirRoot,
       segments: [...acpSegments, "brain"],
     });
-    if (yield* hasDestinationSession(profileRoot, input.conversationId)) {
+    if (
+      input.refreshExisting !== true &&
+      (yield* hasDestinationSession(profileRoot, input.conversationId))
+    ) {
       return { status: "existing" } satisfies AntigravitySessionImportOutcome;
     }
 
@@ -441,11 +464,18 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
             destination: stagedBrain,
           });
         }
-        if (yield* hasDestinationSession(profileRoot, input.conversationId)) {
+        const existingPaths = yield* destinationSessionPaths(profileRoot, input.conversationId);
+        if (
+          input.refreshExisting !== true &&
+          (existingPaths.length > 0 ||
+            (yield* hasDestinationSession(profileRoot, input.conversationId)))
+        ) {
           return { status: "existing" } satisfies AntigravitySessionImportOutcome;
         }
 
         const createdPaths: Array<string> = [];
+        const movedPaths: Array<{ readonly from: string; readonly to: string }> = [];
+        let installed = false;
         const finalDatabase = path.join(conversationsDirectory, `${input.conversationId}.db`);
         const finalMetadata =
           stagedMetadata === undefined
@@ -453,25 +483,53 @@ export const importAntigravitySessionState = Effect.fn("importAntigravitySession
             : path.join(conversationsDirectory, `${input.conversationId}.meta`);
         const finalBrain =
           stagedBrain === undefined ? undefined : path.join(brainDirectory, input.conversationId);
-        yield* Effect.gen(function* () {
-          yield* fs.link(stagedDatabase, finalDatabase);
-          yield* Effect.sync(() => createdPaths.push(finalDatabase));
-          if (stagedMetadata !== undefined && finalMetadata !== undefined) {
-            yield* fs.link(stagedMetadata, finalMetadata);
-            yield* Effect.sync(() => createdPaths.push(finalMetadata));
-          }
-          if (stagedBrain !== undefined && finalBrain !== undefined) {
-            yield* fs.rename(stagedBrain, finalBrain);
-            yield* Effect.sync(() => createdPaths.push(finalBrain));
-          }
-        }).pipe(
-          Effect.catch((cause) =>
-            Effect.forEach(createdPaths, (createdPath) =>
-              fs.remove(createdPath, { recursive: true, force: true }).pipe(Effect.ignore),
-            ).pipe(Effect.andThen(Effect.fail(cause))),
+        const previousDirectory = path.join(stagingDirectory, "previous");
+        yield* fs.makeDirectory(previousDirectory, { mode: 0o700 });
+        // Mask interruption around each mutation together with recording what
+        // it created or moved, so cleanup below always knows exactly which
+        // paths this install owns. Recording a path before its mutation
+        // succeeds could delete a pre-existing file instead.
+        const install = Effect.uninterruptible(
+          Effect.gen(function* () {
+            for (const existingPath of existingPaths) {
+              const previousPath = path.join(previousDirectory, path.basename(existingPath));
+              yield* fs.rename(existingPath, previousPath);
+              movedPaths.push({ from: existingPath, to: previousPath });
+            }
+            yield* fs.link(stagedDatabase, finalDatabase);
+            createdPaths.push(finalDatabase);
+            if (stagedMetadata !== undefined && finalMetadata !== undefined) {
+              yield* fs.link(stagedMetadata, finalMetadata);
+              createdPaths.push(finalMetadata);
+            }
+            if (stagedBrain !== undefined && finalBrain !== undefined) {
+              yield* fs.rename(stagedBrain, finalBrain);
+              createdPaths.push(finalBrain);
+            }
+            installed = true;
+          }),
+        );
+        // Exit-based rollback covers typed failures and interruption alike: a
+        // partial install is removed and a refreshed snapshot is restored.
+        yield* install.pipe(
+          Effect.onExit(() =>
+            installed
+              ? Effect.void
+              : Effect.gen(function* () {
+                  for (const createdPath of createdPaths.toReversed()) {
+                    yield* fs
+                      .remove(createdPath, { recursive: true, force: true })
+                      .pipe(Effect.ignore);
+                  }
+                  for (const movedPath of movedPaths.toReversed()) {
+                    yield* fs.rename(movedPath.to, movedPath.from).pipe(Effect.ignore);
+                  }
+                }),
           ),
         );
-        return { status: "copied" } satisfies AntigravitySessionImportOutcome;
+        return {
+          status: existingPaths.length > 0 ? "refreshed" : "copied",
+        } satisfies AntigravitySessionImportOutcome;
       }),
     );
     return outcome;

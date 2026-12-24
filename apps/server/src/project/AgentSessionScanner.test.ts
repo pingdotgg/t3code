@@ -1399,6 +1399,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       const cliOnlyId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
       const duplicateId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
       const recoveredId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+      const crossStoreId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 
       yield* Effect.sync(() => {
         const db = new NodeSqlite.DatabaseSync(path.join(cliDir, "conversation_summaries.db"));
@@ -1438,6 +1439,62 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
               encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: `${prompt} reply` }),
             ].join("\n") + "\n",
           mtimeMs: nowMs - 1_000,
+        });
+      }
+      // The same conversation in two stores: the newer copy names a missing
+      // workspace, the older copy names the real one. The newest transcript
+      // wins, but the usable workspace must survive the merge.
+      for (const [store, title, uri, prompt, mtimeMs] of [
+        [
+          "antigravity",
+          "Cross store older",
+          workspaceUri,
+          "Cross store older prompt",
+          nowMs - 2_000,
+        ],
+        [
+          "antigravity-ide",
+          "Cross store newer",
+          missingWorkspaceUri,
+          "Cross store newer prompt",
+          nowMs - 500,
+        ],
+      ] as const) {
+        const storeDir = path.join(geminiHome, store);
+        yield* fs.makeDirectory(storeDir, { recursive: true });
+        yield* Effect.sync(() => {
+          const db = new NodeSqlite.DatabaseSync(path.join(storeDir, "conversation_summaries.db"));
+          try {
+            db.exec(
+              "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)",
+            );
+            db.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?, NULL)").run(
+              crossStoreId,
+              title,
+              JSON.stringify([uri]),
+            );
+          } finally {
+            db.close();
+          }
+        });
+        yield* writeTranscript({
+          filePath: path.join(
+            storeDir,
+            "brain",
+            crossStoreId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          ),
+          contents:
+            [
+              encodeTranscriptRecord({
+                type: "USER_INPUT",
+                content: `<USER_REQUEST>${prompt}</USER_REQUEST>`,
+              }),
+              encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: `${prompt} reply` }),
+            ].join("\n") + "\n",
+          mtimeMs,
         });
       }
       yield* writeTranscript({
@@ -1480,10 +1537,16 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
       expect(threads.map((thread) => thread.title).toSorted()).toEqual([
         "CLI only chat",
+        "Cross store newer",
         "Duplicate chat",
         "Recovered chat",
         "Renamed CLI chat",
       ]);
+      expect(
+        threads
+          .find((thread) => thread.title === "Cross store newer")
+          ?.messages.map((message) => message.text),
+      ).toEqual(["Cross store newer prompt", "Cross store newer prompt reply"]);
     }),
   );
 

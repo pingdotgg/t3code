@@ -38,7 +38,10 @@ import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenanc
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import { importAntigravitySessionState } from "../provider/acp/AntigravitySessionImport.ts";
+import {
+  AntigravitySessionImportError,
+  importAntigravitySessionState,
+} from "../provider/acp/AntigravitySessionImport.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -290,6 +293,40 @@ const make = Effect.gen(function* () {
                 : { threadId: nativeThreadId },
             runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
           });
+          // Copy the native snapshot a resume will load. Returns false when the
+          // copy failed transiently, so the caller leaves the transcript
+          // unrecorded and a later import retries instead of treating the
+          // thread as complete. A source refused as unsafe (a symlink, a path
+          // escaping its store) will never copy, so it records as history only
+          // instead of rescanning forever.
+          const copyAntigravityState = (refreshExisting: boolean) =>
+            thread.source !== "antigravity"
+              ? Effect.succeed(true)
+              : importAntigravitySessionState({
+                  stateDir: serverConfig.stateDir,
+                  providerInstanceId: thread.providerInstanceId,
+                  conversationId: thread.nativeSessionId ?? thread.providerSessionId,
+                  sourceFilePath: source.filePath,
+                  sourceFilePaths: thread.nativeStateSourceFilePaths,
+                  refreshExisting,
+                }).pipe(
+                  Effect.as(true),
+                  Effect.catch((cause) =>
+                    Effect.logWarning(
+                      "Could not copy Antigravity session state for native resume; imported history only.",
+                      {
+                        providerInstanceId: thread.providerInstanceId,
+                        sessionId: thread.providerSessionId,
+                        cause,
+                      },
+                    ).pipe(
+                      Effect.as(
+                        cause instanceof AntigravitySessionImportError &&
+                          !cause.detail.startsWith("Could not"),
+                      ),
+                    ),
+                  ),
+                );
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {
@@ -324,9 +361,9 @@ const make = Effect.gen(function* () {
                     : messageEvents({ threadId, index, message }),
                 );
                 if (changed.length === 0 && stored.length === thread.messages.length) {
-                  yield* persistRuntime;
-                  yield* runtimes.recordImportedTranscript({ threadId, source });
-                  return "imported" as const;
+                  // With runs, the native snapshot has advanced past the
+                  // import and must not be refreshed from the transcript.
+                  return runs.length > 0 ? ("existing" as const) : ("imported" as const);
                 }
                 if (runs.length > 0) {
                   // Turns run here shift positions against a capped transcript window, so match
@@ -366,12 +403,25 @@ const make = Effect.gen(function* () {
                     })),
                   ),
                 });
-                yield* persistRuntime;
-                yield* runtimes.recordImportedTranscript({ threadId, source });
                 return "imported" as const;
               }),
             );
+            if (current === "existing") {
+              yield* persistRuntime;
+              yield* runtimes.recordImportedTranscript({ threadId, source });
+              importedThreadIds.add(threadId);
+              return "existing" as const;
+            }
             if (current !== "imported") return current;
+            // The thread has no runs, so its native snapshot is still the
+            // imported one: refresh it with the history just imported, or a
+            // native resume would continue from the earlier snapshot. Only
+            // record the transcript once the snapshot matches it.
+            const copied = yield* copyAntigravityState(true);
+            yield* persistRuntime;
+            if (copied) {
+              yield* runtimes.recordImportedTranscript({ threadId, source });
+            }
             importedThreadIds.add(threadId);
             return "existing" as const;
           }
@@ -506,28 +556,11 @@ const make = Effect.gen(function* () {
               );
           if (committed === null) return "thread-deleting" as const;
           if (committed.length === 0) return "existing" as const;
-          if (thread.source === "antigravity") {
-            yield* importAntigravitySessionState({
-              stateDir: serverConfig.stateDir,
-              providerInstanceId: thread.providerInstanceId,
-              conversationId: thread.nativeSessionId ?? thread.providerSessionId,
-              sourceFilePath: source.filePath,
-              sourceFilePaths: thread.nativeStateSourceFilePaths,
-            }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning(
-                  "Could not copy Antigravity session state for native resume; imported history only.",
-                  {
-                    providerInstanceId: thread.providerInstanceId,
-                    sessionId: thread.providerSessionId,
-                    cause,
-                  },
-                ),
-              ),
-            );
-          }
+          const copied = yield* copyAntigravityState(false);
           yield* persistRuntime;
-          yield* runtimes.recordImportedTranscript({ threadId, source });
+          if (copied) {
+            yield* runtimes.recordImportedTranscript({ threadId, source });
+          }
           return "imported" as const;
         }).pipe(
           Effect.catch((cause) =>

@@ -1700,6 +1700,77 @@ it.effect(
           ),
         ).toEqual(entry.messages);
       }
+      // The conversation continues in Antigravity before any T3 run: the
+      // refreshed history and the native snapshot must advance together, or
+      // a native resume would continue from the first-import snapshot.
+      yield* Effect.sync(() => {
+        const source = new NodeSqlite.DatabaseSync(appNativeDatabasePath);
+        try {
+          source.exec("PRAGMA busy_timeout = 1000");
+          source.prepare("UPDATE native_state SET value = ?").run("refreshed native state");
+        } finally {
+          source.close();
+        }
+      });
+      yield* writeTranscript(
+        "antigravity-cli",
+        appCliId,
+        "transcript.jsonl",
+        transcript("App prompt clone", "App reply clone", "gemini-3.8-flash-high") +
+          record({
+            step_index: 4,
+            source: "USER_EXPLICIT",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: "2026-08-24T11:04:00.000Z",
+            content: "<USER_REQUEST>App clone follow-up</USER_REQUEST>",
+          }) +
+          "\n" +
+          record({
+            step_index: 5,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-08-24T11:05:00.000Z",
+            content: "App clone follow-up reply",
+            model: "gemini-3.8-flash-high",
+          }) +
+          "\n",
+        nowMs - 1_000,
+      );
+      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+      expect(
+        yield* Effect.sync(() => {
+          const copied = new NodeSqlite.DatabaseSync(nativeDatabase, { readOnly: true });
+          try {
+            return copied.prepare("SELECT value FROM native_state").get() as { value: string };
+          } finally {
+            copied.close();
+          }
+        }),
+      ).toEqual({ value: "refreshed native state" });
+      expect(
+        (yield* projections.getThreadRecords(ThreadId.make(`import:antigravity:${appId}`), [
+          "messages",
+        ])).messages.map((message) => message.text),
+      ).toEqual([
+        "App prompt clone",
+        "App reply clone",
+        "App clone follow-up",
+        "App clone follow-up reply",
+      ]);
+      expect(
+        yield* fs.readFileString(
+          path.join(
+            antigravityDirectories.profile,
+            "antigravity-acp",
+            "brain",
+            appCliId,
+            "notes",
+            "native.txt",
+          ),
+        ),
+      ).toBe("copied brain file");
       expect(yield* runtimes.list()).toHaveLength(3);
       expect((yield* importer.scan).candidates).toEqual([
         {
