@@ -1683,7 +1683,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
 it.live("skips relaunch within waitForRepointTimeout when the unit lease stays held", () =>
   Effect.gen(function* () {
-    const { service, fs, baseDir, commands, makeService } = yield* makeHarness("linux");
+    const { service, fs, baseDir, commands, makeService, control } = yield* makeHarness("linux");
     const plan = yield* service.install();
     const inside = yield* makeService(undefined, "1.2.4", undefined, true);
     const nextRuntime = pinnedRuntimePaths(yield* Path.Path, baseDir, "1.2.4", "linux").entryPath;
@@ -1694,6 +1694,8 @@ it.live("skips relaunch within waitForRepointTimeout when the unit lease stays h
         program: [nextRuntime, "__service-launcher"],
       }),
     );
+    control.systemdMainPid = 12345;
+    control.systemdExecStart = nextRuntime;
     const releaseLock = yield* Effect.promise(() => acquireServiceSelectionLock(plan.unitPath));
     try {
       commands.length = 0;

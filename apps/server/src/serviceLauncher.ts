@@ -1514,7 +1514,7 @@ export class Launcher {
   readonly #completion = Promise.withResolvers<void>();
   readonly #backupSpaceProbe: Partial<BackupSpaceProbe> | undefined;
   readonly #readStartFreeBytes: ((directory: string) => Promise<number>) | undefined;
-  readonly #serviceUnit: ServiceUnit | Promise<ServiceUnit | undefined> | undefined;
+  readonly #serviceUnit: ServiceUnit | undefined;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
   #stateDirFreeProbes = 0;
@@ -1532,7 +1532,7 @@ export class Launcher {
     options: {
       readonly backupSpaceProbe?: Partial<BackupSpaceProbe>;
       readonly readStartFreeBytes?: (directory: string) => Promise<number>;
-      readonly serviceUnit?: ServiceUnit | Promise<ServiceUnit | undefined>;
+      readonly serviceUnit?: ServiceUnit;
       readonly environment?: Readonly<NodeJS.ProcessEnv>;
       readonly stateDirOwnerPollMs?: number;
       /** Launcher and server output, for managers that cannot redirect it. */
@@ -1791,33 +1791,31 @@ export class Launcher {
     // Clear old stop markers to preserve future tunnels; clear restart-pending only for the awaited version to avoid CLI races.
     await NodeFSP.rm(stopMarkerPath(this.#baseDir), { force: true }).catch(() => undefined);
     const restartPending = restartPendingPath(this.#baseDir);
-    if (await pathExists(restartPending)) {
+    try {
+      const release = await acquireServiceSelectionLock(this.#statePath);
       try {
-        const release = await acquireServiceSelectionLock(this.#statePath);
-        try {
-          const selected = await readServiceState(this.#statePath);
-          const awaitedVersion = await NodeFSP.readFile(restartPending, "utf8").catch(
-            () => undefined,
-          );
-          const awaited = awaitedVersion?.trim();
-          if (
-            selected.activeVersion === this.#state.activeVersion &&
-            selected.update?.id === this.#state.update?.id &&
-            selected.update?.status === this.#state.update?.status &&
-            awaited !== undefined &&
-            isExactServiceVersion(awaited) &&
-            compareExactServiceVersions(awaited, this.#state.activeVersion) <= 0
-          ) {
-            await NodeFSP.rm(restartPending, { force: true });
-          }
-        } finally {
-          release();
-        }
-      } catch (error) {
-        process.stderr.write(
-          `[service-launcher] Could not clear ${restartPending}: ${error instanceof Error ? error.message : String(error)}\n`,
+        const selected = await readServiceState(this.#statePath);
+        const awaitedVersion = await NodeFSP.readFile(restartPending, "utf8").catch(
+          () => undefined,
         );
+        const awaited = awaitedVersion?.trim();
+        if (
+          selected.activeVersion === this.#state.activeVersion &&
+          selected.update?.id === this.#state.update?.id &&
+          selected.update?.status === this.#state.update?.status &&
+          awaited !== undefined &&
+          isExactServiceVersion(awaited) &&
+          compareExactServiceVersions(awaited, this.#state.activeVersion) <= 0
+        ) {
+          await NodeFSP.rm(restartPending, { force: true });
+        }
+      } finally {
+        release();
       }
+    } catch (error) {
+      process.stderr.write(
+        `[service-launcher] Could not clear ${restartPending}: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
     }
     const update = this.#state.update;
     if (update?.status !== "pending") {
@@ -2105,7 +2103,7 @@ export class Launcher {
 
   // Selection is durable before this best-effort unit reconciliation.
   async #repointServiceUnit(version: string): Promise<void> {
-    const unit = await this.#serviceUnit;
+    const unit = this.#serviceUnit;
     if (unit === undefined) return;
     try {
       const release = await acquireServiceSelectionLock(unit.path);
@@ -2331,11 +2329,10 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     };
     const environment = await readServiceEnvironment(baseDir, managerEnvironment);
     const statePath = NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE);
-    // Resolve the service unit in the background so busctl does not delay spawning the server.
-    const serviceUnitPromise = serviceUnitFromEnvironment(managerEnvironment);
+    const serviceUnit = await serviceUnitFromEnvironment(managerEnvironment);
     const contents =
       (await readStateContents(statePath)) ??
-      (await recoverServiceState(baseDir, statePath, await serviceUnitPromise));
+      (await recoverServiceState(baseDir, statePath, serviceUnit));
     let state = parseServiceState(contents);
     if (state === undefined) {
       state = adoptLegacyServiceState(contents);
@@ -2344,21 +2341,17 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
         throw new Error(`Selected t3@${state.activeVersion} runtime is missing or incomplete.`);
       }
     }
-    let stopped = false;
-    void serviceUnitPromise
-      .then((unit) => (stopped ? undefined : serviceLogPath(options, unit)))
-      .then((logPath) => {
-        if (stopped || logPath === undefined) return;
-        void boundServiceLog(logPath);
-        logTimer = setInterval(
-          () => void boundServiceLog(logPath),
-          SERVICE_LOG_CHECK_INTERVAL_MS,
-        ).unref();
-      })
-      .catch(() => undefined);
+    const logPath = await serviceLogPath(options, serviceUnit);
+    if (logPath !== undefined) {
+      await boundServiceLog(logPath);
+      logTimer = setInterval(
+        () => void boundServiceLog(logPath),
+        SERVICE_LOG_CHECK_INTERVAL_MS,
+      ).unref();
+    }
     const launcher = new Launcher(baseDir, state, {
       environment,
-      serviceUnit: serviceUnitPromise,
+      ...(serviceUnit === undefined ? {} : { serviceUnit }),
       ...(output === undefined ? {} : { output }),
       ...(windows ? { lockPath: serviceLauncherLockPath(baseDir) } : {}),
     });
@@ -2373,7 +2366,6 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
     try {
       await launcher.run();
     } finally {
-      stopped = true;
       if (watchConsole) {
         process.stdin.off("close", onConsoleLost);
         process.stdin.destroy();

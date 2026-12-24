@@ -2116,7 +2116,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           [
             {
               step: "ending the scheduled task",
-              timeout: relaunchCommandTimeout,
               run: runStep("ending the scheduled task", schtasks, ["/End", ...windowsTask], {
                 timeout: relaunchCommandTimeout,
               }).pipe(
@@ -2130,7 +2129,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             },
             {
               step: "restarting the service",
-              timeout: relaunchCommandTimeout,
               run: runStep("restarting the service", schtasks, ["/Run", ...windowsTask], {
                 timeout: relaunchCommandTimeout,
               }).pipe(
