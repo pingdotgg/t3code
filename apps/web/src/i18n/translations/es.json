@@ -12988,5 +12988,9 @@
   "e8afbd4194912418": "Lee su historial de sesiones y su inicio de sesión.",
   "59b07e1480fafc69": "Lee su base de datos de uso y su clave de Go.",
   "57284451f30ec803": "Lee el uso de tu cuenta en Cursor.",
-  "5a8fe9ec38fb777e": "Lee su historial de sesiones."
+  "5a8fe9ec38fb777e": "Lee su historial de sesiones.",
+  "a7176246592abe76": "Solo lectura",
+  "f20ee2c76af24213": "Introduce la dirección.",
+  "c020430e7b7833a0": "Introduce una URL http:// o https:// sin nombre de usuario ni contraseña.",
+  "c1146da2a8d51049": "Introduce la clave de gestión."
 }

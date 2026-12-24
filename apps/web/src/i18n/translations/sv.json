@@ -12728,5 +12728,9 @@
   "e8afbd4194912418": "Läser sessionshistorik och inloggning.",
   "59b07e1480fafc69": "Läser användningsdatabasen och Go-nyckeln.",
   "57284451f30ec803": "Läser ditt kontos användning från Cursor.",
-  "5a8fe9ec38fb777e": "Läser sessionshistoriken."
+  "5a8fe9ec38fb777e": "Läser sessionshistoriken.",
+  "a7176246592abe76": "Endast visning",
+  "f20ee2c76af24213": "Ange adressen.",
+  "c020430e7b7833a0": "Ange en http://- eller https://-URL utan användarnamn och lösenord.",
+  "c1146da2a8d51049": "Ange hanteringsnyckeln."
 }

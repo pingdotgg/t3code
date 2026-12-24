@@ -12454,5 +12454,9 @@
   "e8afbd4194912418": "Reads its session history and sign-in.",
   "59b07e1480fafc69": "Reads its usage database and Go key.",
   "57284451f30ec803": "Reads your account's usage from Cursor.",
-  "5a8fe9ec38fb777e": "Reads its session history."
+  "5a8fe9ec38fb777e": "Reads its session history.",
+  "a7176246592abe76": "View only",
+  "f20ee2c76af24213": "Enter the address.",
+  "c020430e7b7833a0": "Enter an http:// or https:// URL without a user name or password.",
+  "c1146da2a8d51049": "Enter the management key."
 }

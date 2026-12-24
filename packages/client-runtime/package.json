@@ -288,7 +288,8 @@
     "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
     "./state/scoped-server-settings": "./src/state/scopedServerSettings.ts",
     "./mobile-settings-search": "./src/mobileSettingsSearch.ts",
-    "./provider-update-all": "./src/providerUpdateAll.ts"
+    "./provider-update-all": "./src/providerUpdateAll.ts",
+    "./usage-sources": "./src/usageSources.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

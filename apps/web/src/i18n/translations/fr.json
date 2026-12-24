@@ -13047,5 +13047,9 @@
   "e8afbd4194912418": "Lit son historique de sessions et sa connexion.",
   "59b07e1480fafc69": "Lit sa base d’utilisation et sa clé Go.",
   "57284451f30ec803": "Lit l’utilisation de votre compte dans Cursor.",
-  "5a8fe9ec38fb777e": "Lit son historique de sessions."
+  "5a8fe9ec38fb777e": "Lit son historique de sessions.",
+  "a7176246592abe76": "Lecture seule",
+  "f20ee2c76af24213": "Saisissez l’adresse.",
+  "c020430e7b7833a0": "Saisissez une URL http:// ou https:// sans nom d’utilisateur ni mot de passe.",
+  "c1146da2a8d51049": "Saisissez la clé de gestion."
 }
