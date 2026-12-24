@@ -5198,7 +5198,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.writeFileSync(NodePath.join(repoDir, "alpha.txt"), "alpha\n");
       if (mode !== "nested-project")
         NodeFS.writeFileSync(NodePath.join(repoDir, "beta.txt"), "beta\n");
-      yield* runGit(repoDir, ["add", "."]);
+      NodeFS.writeFileSync(NodePath.join(rootDir, "stable.txt"), "unchanged file\n");
+      yield* runGit(rootDir, ["add", "."]);
       yield* runGit(repoDir, ["commit", "-m", "Prepare files"]);
       const base = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
       yield* runGit(
@@ -5220,6 +5221,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "excluded staged change\n");
         yield* runGit(repoDir, ["add", "README.md"]);
       }
+      const stableIndex = (yield* runGit(rootDir, ["ls-files", "--debug", "--", "stable.txt"]))
+        .stdout;
       const originalHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
       const originalIndex = (yield* runGit(repoDir, ["diff", "--cached", "--binary"])).stdout;
       const unrelatedIndex = (yield* runGit(repoDir, [
@@ -5236,6 +5239,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "#!/bin/sh",
           'echo run >> "$(git rev-parse --git-path action-hook-runs)"',
           'git diff --cached --name-only > "$(git rev-parse --git-path action-hook-files)"',
+          'git ls-files --debug -- stable.txt > "$(git rev-parse --git-path action-hook-stat)"',
           ...(mode === "hook-failure" ? ["exit 1"] : []),
           ...(mode === "hook-edits" ? ["echo formatted >> alpha.txt", "git add alpha.txt"] : []),
           ...(mode === "commit-failure"
@@ -5383,6 +5387,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           : 1,
       );
       if (hookRuns.length > 0) {
+        expect(
+          NodeFS.readFileSync(NodePath.join(rootDir, ".git", "action-hook-stat"), "utf8"),
+        ).toBe(stableIndex);
         expect(
           NodeFS.readFileSync(NodePath.join(rootDir, ".git", "action-hook-files"), "utf8")
             .trim()

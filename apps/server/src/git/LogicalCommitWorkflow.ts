@@ -356,7 +356,9 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
       }
       if (canRunHook) {
         yield* progress("Running pre-commit hook...");
-        yield* execute(["read-tree", targetTree]);
+        // Keep unchanged stat data instead of rehashing the checkout. -i permits an index
+        // representing selected changes while the worktree still contains other edits.
+        yield* execute(["read-tree", "-m", "-i", targetTree]);
         yield* git.execute({
           operation: "LogicalCommitWorkflow.preCommit",
           cwd,
@@ -381,7 +383,7 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
           return yield* fail(
             "The branch changed while committing. Stop other Git operations and retry.",
           );
-        yield* execute(["read-tree", tip || initialTree]);
+        yield* execute(["read-tree", "-m", "-i", tip || initialTree]);
         const selected = units.filter((unit) => commit.hunkIds.includes(unit.id));
         yield* execute(["apply", "--cached", "--recount", "--whitespace=nowarn", "-"], {
           stdin: buildPatchForLogicalChangeUnits(selected),
