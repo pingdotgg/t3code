@@ -13797,5 +13797,10 @@
   "8f9738d294fca573": ["„", ["title"], "” trafi do Ustawienia → Archiwum."],
   "af806590f5752d2e": "Te wątki trafią do Ustawienia → Archiwum.",
   "806b472e3a8c9649": "Zarchiwizuj",
-  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."]
+  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."],
+  "d438eb799d865f44": [["when"], " · ", "błędy: ", ["failed"]],
+  "e49778590235b7b0": [["when"], " · ", "odzyskano ", ["bytes"]],
+  "c92f329cb0aeab31": "Usunąć teraz?",
+  "1a1667a33dd15809": ["Zostanie usunięte wszystko, co pasuje do reguł czyszczenia na ", ["environments"], ", także worktree."],
+  "3e148eb095a29ac1": "Usuń"
 }

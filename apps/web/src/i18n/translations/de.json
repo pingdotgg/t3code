@@ -13258,5 +13258,10 @@
   "8f9738d294fca573": ["„", ["title"], "“ wird nach Einstellungen → Archiv verschoben."],
   "af806590f5752d2e": "Diese Threads werden nach Einstellungen → Archiv verschoben.",
   "806b472e3a8c9649": "Archivieren",
-  "024836ca0705c167": ["„", ["title"], "“ wird aus deinem Bereich „Angeheftet“ entfernt."]
+  "024836ca0705c167": ["„", ["title"], "“ wird aus deinem Bereich „Angeheftet“ entfernt."],
+  "d438eb799d865f44": [["when"], " · ", ["failed"], " fehlgeschlagen"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " freigegeben"],
+  "c92f329cb0aeab31": "Jetzt löschen?",
+  "1a1667a33dd15809": ["Alles, was deine Bereinigungsregeln auf ", ["environments"], " erfassen, wird gelöscht, auch Worktrees."],
+  "3e148eb095a29ac1": "Löschen"
 }

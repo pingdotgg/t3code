@@ -1,3 +1,4 @@
+import { BackgroundActivitySection, StorageCleanupSections } from "./MaintenanceSections.tsx";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -1085,6 +1086,9 @@ export function ServerSettingsScreen() {
             toggle={toggle}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
+            scoped={displayTargets}
+            disabled={!canWrite || pending}
+            write={write}
           />
         ) : null}
       </SettingsPage>
@@ -1097,6 +1101,9 @@ const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { 
 function MaintenanceSections(props: {
   readonly projectSelected: boolean;
   readonly targets: ReadonlyArray<SettingsTarget>;
+  readonly scoped: ReadonlyArray<ScopedMobileSettingsTarget<SettingsTarget>>;
+  readonly disabled: boolean;
+  readonly write: (patch: ServerSettingsPatch) => void;
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
@@ -1161,6 +1168,21 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
+      {props.projectSelected ? null : (
+        <>
+          <BackgroundActivitySection
+            targets={props.scoped}
+            disabled={props.disabled}
+            write={props.write}
+          />
+          <StorageCleanupSections
+            targets={props.scoped}
+            environments={props.targets}
+            disabled={props.disabled}
+            write={props.write}
+          />
+        </>
+      )}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}

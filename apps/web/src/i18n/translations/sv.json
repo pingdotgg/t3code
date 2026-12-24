@@ -12744,5 +12744,10 @@
   "8f9738d294fca573": ["”", ["title"], "” flyttas till Inställningar → Arkiv."],
   "af806590f5752d2e": "De här trådarna flyttas till Inställningar → Arkiv.",
   "806b472e3a8c9649": "Arkivera",
-  "024836ca0705c167": ["”", ["title"], "” flyttas från dina fästa trådar."]
+  "024836ca0705c167": ["”", ["title"], "” flyttas från dina fästa trådar."],
+  "d438eb799d865f44": [["when"], " · ", ["failed"], " misslyckades"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " frigjort"],
+  "c92f329cb0aeab31": "Ta bort nu?",
+  "1a1667a33dd15809": ["Allt som dina rensningsregler matchar på ", ["environments"], " tas bort, även worktrees."],
+  "3e148eb095a29ac1": "Ta bort"
 }

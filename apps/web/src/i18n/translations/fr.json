@@ -13063,5 +13063,10 @@
   "8f9738d294fca573": ["« ", ["title"], " » ira dans Réglages → Archives."],
   "af806590f5752d2e": "Ces fils iront dans Réglages → Archives.",
   "806b472e3a8c9649": "Archiver",
-  "024836ca0705c167": ["« ", ["title"], " » sera retiré de votre section des épinglés."]
+  "024836ca0705c167": ["« ", ["title"], " » sera retiré de votre section des épinglés."],
+  "d438eb799d865f44": [["when"], " · ", ["failed"], " en échec"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " récupérés"],
+  "c92f329cb0aeab31": "Supprimer maintenant ?",
+  "1a1667a33dd15809": ["Tout ce qui correspond à vos règles de nettoyage sur ", ["environments"], " est supprimé, worktrees compris."],
+  "3e148eb095a29ac1": "Supprimer"
 }

@@ -12964,5 +12964,10 @@
   "8f9738d294fca573": ["“", ["title"], "” irá para Configurações → Arquivados."],
   "af806590f5752d2e": "Essas threads irão para Configurações → Arquivados.",
   "806b472e3a8c9649": "Arquivar",
-  "024836ca0705c167": ["“", ["title"], "” sairá da seção de fixadas."]
+  "024836ca0705c167": ["“", ["title"], "” sairá da seção de fixadas."],
+  "d438eb799d865f44": [["when"], " · ", ["failed"], " com falha"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " recuperados"],
+  "c92f329cb0aeab31": "Excluir agora?",
+  "1a1667a33dd15809": ["Tudo que corresponde às suas regras de limpeza em ", ["environments"], " será excluído, incluindo worktrees."],
+  "3e148eb095a29ac1": "Excluir"
 }

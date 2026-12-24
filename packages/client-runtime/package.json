@@ -295,7 +295,9 @@
     "./settings-text": "./src/settingsText.ts",
     "./worktree-cleanup-settings": "./src/worktreeCleanupSettings.ts",
     "./clock-format": "./src/clockFormat.ts",
-    "./state/thread-confirmations": "./src/state/threadConfirmations.ts"
+    "./state/thread-confirmations": "./src/state/threadConfirmations.ts",
+    "./background-activity": "./src/backgroundActivity.ts",
+    "./storage-cleanup": "./src/storageCleanup.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

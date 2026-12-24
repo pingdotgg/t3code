@@ -1,11 +1,16 @@
+import {
+  BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS,
+  BACKGROUND_ACTIVITY_PROFILE_LABELS,
+  BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS,
+  type BackgroundActivityProfileOption,
+  backgroundActivityProfileSettings,
+  resolveBackgroundActivityProfileOption,
+} from "@t3tools/client-runtime/background-activity";
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { SettingsIcon } from "lucide-react";
-import { msg, plural, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, plural, T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
-import {
-  type BackgroundActivityProfile,
-  DEFAULT_UNIFIED_SETTINGS,
-} from "@t3tools/contracts/settings";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -32,36 +37,11 @@ import {
   backgroundActivitySharedPolicySettings,
   durationToSeconds,
   PROVIDER_HEALTH_INTERVAL_STEP_SECONDS,
-  resolveBackgroundActivityProfileOption,
 } from "./SettingsPanels.logic";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { PolicyTooltip, SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<BackgroundActivityProfile, string> = {
-  balanced: msg("Balanced"),
-  performance: msg("Performance"),
-  "battery-saver": msg("Battery saver"),
-};
-
-type BackgroundActivityProfileOption = BackgroundActivityProfile | "advanced";
-
-const BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS: Record<
-  BackgroundActivityProfileOption,
-  string | Msg
-> = {
-  ...BACKGROUND_ACTIVITY_PROFILE_LABELS,
-  advanced: msg({ context: "background activity power profile" })`Advanced`,
-};
-
-const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
-  balanced: msg("Pauses probes for idle clients, locked hosts, or low power mode."),
-  performance: msg(
-    "Allows scoped background probes while any subscribed client remains connected.",
-  ),
-  "battery-saver": msg("Also pauses background probes when the host or client is on battery."),
-};
 
 const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
   readonly key:
@@ -80,16 +60,6 @@ const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
 function resetBackgroundActivitySettings() {
   return {
     backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
-  };
-}
-
-function backgroundActivityProfileSettings(profile: BackgroundActivityProfile) {
-  return {
-    backgroundActivity: {
-      schemaVersion: 1 as const,
-      profile,
-      overrides: {},
-    },
   };
 }
 
