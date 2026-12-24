@@ -51,7 +51,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
 } from "lucide-react";
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
@@ -226,6 +226,26 @@ interface DiffSlice {
 }
 
 const NO_SLICES: ReadonlyArray<DiffSlice> = [];
+
+function isSameSlice(left: DiffSlice, right: DiffSlice) {
+  return (
+    left.cursor === right.cursor &&
+    left.patch === right.patch &&
+    left.truncated === right.truncated &&
+    left.nextCursor === right.nextCursor &&
+    left.source.withheldFilesReadable === right.source.withheldFilesReadable &&
+    left.omittedFileStats.length === right.omittedFileStats.length &&
+    left.omittedFileStats.every((file, index) => {
+      const other = right.omittedFileStats[index];
+      return (
+        other !== undefined &&
+        other.path === file.path &&
+        other.additions === file.additions &&
+        other.deletions === file.deletions
+      );
+    })
+  );
+}
 
 // Query results outlive the panel's slices, so their parses survive closing and reopening
 // without retaining anything beyond the query cache's lifetime.
@@ -564,7 +584,9 @@ function PullRequestCodeTab({
     readonly key: string;
     readonly cursor: string | null;
     readonly slices: ReadonlyArray<DiffSlice>;
-  }>({ key: "", cursor: null, slices: NO_SLICES });
+    /** Pages a refresh has read again so far; they replace `slices` together. */
+    readonly reread: ReadonlyArray<DiffSlice> | null;
+  }>({ key: "", cursor: null, slices: NO_SLICES, reread: null });
 
   const referenceKey = pullRequestReviewKey(reference);
   // A commit opened from the timeline or left selected across a force-push may no longer be
@@ -602,30 +624,71 @@ function PullRequestCodeTab({
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
-    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
+    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES, reread: null });
   }
 
   const loadedSlices = sliceState.key === scopeKey ? sliceState.slices : NO_SLICES;
   const cursor = sliceState.key === scopeKey ? sliceState.cursor : null;
-  const diffQuery = useEnvironmentQuery(
+  const reread = sliceState.key === scopeKey ? sliceState.reread : null;
+  const diffPage = (pageCursor: string | null) =>
     pullRequestEnvironment.diff({
       environmentId,
       input: {
         ...reference,
-        ...(cursor === null ? {} : { cursor }),
+        ...(pageCursor === null ? {} : { cursor: pageCursor }),
         ...(commit === null ? {} : { commit }),
       },
-    }),
-    messages,
-  );
+    });
+  const diffQuery = useEnvironmentQuery(diffPage(cursor), messages);
   const [appliedPage, setAppliedPage] = useState<{
     readonly data: typeof diffQuery.data;
     readonly cursor: string | null;
     readonly scopeKey: string;
   } | null>(null);
   const data = diffQuery.data;
-  if (
-    data !== null &&
+  const page: DiffSlice | null =
+    data === null
+      ? null
+      : {
+          source: data,
+          cursor,
+          patch: data.patch,
+          truncated: data.truncated,
+          nextCursor: data.nextCursor,
+          omittedFileStats: data.omittedFileStats ?? [],
+        };
+  if (reread !== null) {
+    if (!diffQuery.isPending && diffQuery.error !== null) {
+      // Show the pages read so far, so the footer offers a retry for the one that failed.
+      if (reread.length > 0) {
+        setSliceState((previous) =>
+          previous.reread === reread ? { ...previous, slices: reread, reread: null } : previous,
+        );
+      }
+    } else if (!diffQuery.isPending && page !== null) {
+      const pages = [
+        ...reread,
+        // An unchanged page keeps its identity, and with it the parsed diff.
+        loadedSlices.find((slice) => isSameSlice(slice, page)) ?? page,
+      ];
+      const done = page.nextCursor === null || pages.length >= loadedSlices.length;
+      const unchanged =
+        pages.length === loadedSlices.length &&
+        pages.every((slice, index) => slice === loadedSlices[index]);
+      setAppliedPage({ data, cursor, scopeKey });
+      setSliceState((previous) =>
+        // A newer refresh starts its own list.
+        previous.reread !== reread
+          ? previous
+          : done
+            ? { ...previous, slices: unchanged ? previous.slices : pages, reread: null }
+            : { ...previous, cursor: page.nextCursor, reread: pages },
+      );
+    }
+  } else if (
+    page !== null &&
+    // A later page that failed to refresh still carries its old patch.
+    (cursor === null || diffQuery.error === null) &&
     (appliedPage?.data !== data ||
       appliedPage.cursor !== cursor ||
       appliedPage.scopeKey !== scopeKey)
@@ -633,48 +696,16 @@ function PullRequestCodeTab({
     setAppliedPage({ data, cursor, scopeKey });
     setSliceState((previous) => {
       const slices = previous.key === scopeKey ? previous.slices : NO_SLICES;
-      const next = {
-        source: data,
-        cursor,
-        patch: data.patch,
-        truncated: data.truncated,
-        nextCursor: data.nextCursor,
-        omittedFileStats: data.omittedFileStats ?? [],
-      };
       const index = slices.findIndex((slice) => slice.cursor === cursor);
-      if (index === -1) {
-        return { key: scopeKey, cursor, slices: [...slices, next] };
-      }
       const existing = slices[index];
-      if (
-        existing !== undefined &&
-        existing.patch === next.patch &&
-        existing.truncated === next.truncated &&
-        existing.nextCursor === next.nextCursor &&
-        existing.source.withheldFilesReadable === next.source.withheldFilesReadable &&
-        existing.omittedFileStats.length === next.omittedFileStats.length &&
-        existing.omittedFileStats.every((file, index) => {
-          const refreshed = next.omittedFileStats[index];
-          return (
-            refreshed !== undefined &&
-            refreshed.path === file.path &&
-            refreshed.additions === file.additions &&
-            refreshed.deletions === file.deletions
-          );
-        })
-      ) {
-        return previous;
+      if (existing === undefined) {
+        return { key: scopeKey, cursor, slices: [...slices, page], reread: null };
       }
+      if (isSameSlice(existing, page)) return previous;
       // Drop later slices when replacing a changed page; their cursors target the old diff.
-      return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
+      return { key: scopeKey, cursor, slices: [...slices.slice(0, index), page], reread: null };
     });
   }
-  const refreshFirstDiffPage = useAtomRefresh(
-    pullRequestEnvironment.diff({
-      environmentId,
-      input: { ...reference, ...(commit === null ? {} : { commit }) },
-    }),
-  );
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
@@ -716,33 +747,26 @@ function PullRequestCodeTab({
   const atomRegistry = useContext(RegistryContext);
   const withheldFileDiff = (path: string) =>
     pullRequestEnvironment.diff({ environmentId, input: { ...withheldInput, path } });
-  const refreshWithheldFiles = useEffectEvent(() => {
+  const refreshDiff = useEffectEvent(() => {
+    // Keeping slices mounted preserves scroll while every one of them is read again.
+    setSliceState({ key: scopeKey, cursor: null, slices: loadedSlices, reread: [] });
+    for (const pageCursor of new Set([null, cursor, ...loadedSlices.map((slice) => slice.cursor)]))
+      atomRegistry.refresh(diffPage(pageCursor));
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
+    refreshFilesViewed();
   });
-  const appliedRefreshToken = useRef(refreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices and refetches the first diff page and viewed files
+  const appliedRefresh = useRef({ refreshToken, backgroundRefreshToken });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token refetches the loaded diff pages and viewed files
   useEffect(() => {
-    if (appliedRefreshToken.current === refreshToken) return;
-    appliedRefreshToken.current = refreshToken;
-    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
-    // An equal refetch keeps the answer's identity, so the emptied slices refill only if the
-    // applied page is forgotten too.
-    setAppliedPage(null);
-    refreshFirstDiffPage();
-    refreshWithheldFiles();
-    refreshFilesViewed();
-  }, [refreshToken, scopeKey, refreshFirstDiffPage, refreshFilesViewed]);
-  const appliedBackgroundRefreshToken = useRef(backgroundRefreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a background refresh token refetches the first diff page and viewed files while keeping slices
-  useEffect(() => {
-    if (appliedBackgroundRefreshToken.current === backgroundRefreshToken) return;
-    appliedBackgroundRefreshToken.current = backgroundRefreshToken;
-    // Keeping slices mounted preserves scroll; the page merge invalidates changed pages.
-    setSliceState((previous) => ({ ...previous, cursor: null }));
-    refreshFirstDiffPage();
-    refreshWithheldFiles();
-    refreshFilesViewed();
-  }, [backgroundRefreshToken, refreshFirstDiffPage, refreshFilesViewed]);
+    const applied = appliedRefresh.current;
+    if (
+      applied.refreshToken === refreshToken &&
+      applied.backgroundRefreshToken === backgroundRefreshToken
+    )
+      return;
+    appliedRefresh.current = { refreshToken, backgroundRefreshToken };
+    refreshDiff();
+  }, [refreshToken, backgroundRefreshToken]);
 
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);

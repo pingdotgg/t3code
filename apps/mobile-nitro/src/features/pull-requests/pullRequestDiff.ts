@@ -40,6 +40,12 @@ export function pullRequestTarget(params: PullRequestParams) {
 const NO_PAGES: ReadonlyArray<PullRequestDiffPage> = [];
 const NO_LOADS = new Map();
 
+const diffPage = (target: ReturnType<typeof pullRequestTarget>, cursor: string | null) =>
+  pullRequests.diff({
+    ...target,
+    input: { ...target.input, ...(cursor ? { cursor } : {}) },
+  });
+
 /**
  * The pull request's diff, page by page as `loadMore` asks, parsed into review files. Like
  * apps/mobile's usePullRequestDiff without commit diffs or loading withheld files one by one.
@@ -55,11 +61,7 @@ export function usePullRequestDiff(params: PullRequestParams) {
     readonly pages: ReadonlyArray<PullRequestDiffPage>;
   }>({ key, cursor: null, pages: NO_PAGES });
   const cursor = state.key === key ? state.cursor : null;
-  const pageAtom = pullRequests.diff({
-    ...target,
-    input: { ...target.input, ...(cursor ? { cursor } : {}) },
-  });
-  const result = useAtomValue(pageAtom);
+  const result = useAtomValue(diffPage(target, cursor));
   const page = AsyncResult.getOrElse(result, () => null);
   const pages = useMemo(() => {
     const loaded = state.key === key ? state.pages : NO_PAGES;
@@ -79,10 +81,12 @@ export function usePullRequestDiff(params: PullRequestParams) {
   }, [cursor, error, key, nextCursor, pages, pending]);
   const refresh = useCallback(() => {
     setState({ key, cursor: null, pages: NO_PAGES });
-    appAtomRegistry.refresh(pullRequests.diff(target));
+    // A later page is read again as it loads, but only if its cached answer is dropped here.
+    for (const pageCursor of new Set([null, cursor, ...pages.map((loaded) => loaded.cursor)]))
+      appAtomRegistry.refresh(diffPage(target, pageCursor));
     // The viewed marks shown beside these files may predate the change being reloaded.
     appAtomRegistry.refresh(pullRequests.filesViewed(target));
-  }, [key, target]);
+  }, [cursor, key, pages, target]);
   return useMemo(
     () => ({
       parsed,
