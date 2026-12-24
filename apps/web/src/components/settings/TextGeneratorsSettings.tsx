@@ -1,4 +1,10 @@
 import {
+  nextTextGeneratorId,
+  TEXT_GENERATOR_PRESETS,
+  textGeneratorBrand,
+  textGeneratorDisplayName,
+} from "@t3tools/client-runtime/text-generators";
+import {
   type EnvironmentId,
   isSecretReference,
   type ProviderInstanceId,
@@ -20,18 +26,15 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
+import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
-  nextTextGeneratorId,
   refreshTextGeneratorModels,
   testTextGeneratorModel,
   useTextGenerationTargets,
   useTextGeneratorModels,
-  TEXT_GENERATOR_PRESETS,
-  textGeneratorBrand,
-  textGeneratorDisplayName,
 } from "../../textGenerators";
 import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -790,7 +793,8 @@ function TextGeneratorModelsDialog({
     }
   };
   const models = AsyncResult.isSuccess(result) ? result.value : null;
-  const error = Option.getOrUndefined(AsyncResult.error(result));
+  const error =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, messages) : undefined;
   return (
     <Dialog
       open

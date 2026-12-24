@@ -131,6 +131,8 @@ import {
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
+import { SettingsTextGeneratorModelsRouteScreen } from "./features/settings/SettingsTextGeneratorModelsRouteScreen";
+import { SettingsTextGeneratorRouteScreen } from "./features/settings/SettingsTextGeneratorRouteScreen";
 import {
   ScheduledTaskModelPickerRouteScreen,
   ScheduledTaskBranchPickerRouteScreen,
@@ -189,6 +191,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
+  SettingsTextGenerator: msg("Text generator"),
   SettingsProviderModels: msg("Models"),
   SettingsProviderSessions: msg("Native sessions"),
   SettingsProvider: msg("Provider", { $context: "settings page of one coding agent provider" }),
@@ -318,6 +321,10 @@ const SETTINGS_SCREENS = {
     screen: SettingsProviderEnvironmentsRouteScreen,
     options: settingsPage(),
   }),
+  SettingsTextGenerator: createNativeStackScreen({
+    screen: SettingsTextGeneratorRouteScreen,
+    options: settingsPage(),
+  }),
   SettingsProviderSessions: createNativeStackScreen({
     screen: SettingsProviderSessionsRouteScreen,
     options: settingsPage(),
@@ -399,6 +406,10 @@ const SETTINGS_SCREENS = {
     screen: SettingsVoiceRouteScreen,
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
     options: settingsPage(),
+  }),
+  SettingsTextGeneratorModels: createNativeStackScreen({
+    screen: SettingsTextGeneratorModelsRouteScreen,
+    options: SEARCH_SHEET_ROUTE,
   }),
   SettingsVoiceModels: createNativeStackScreen({
     screen: SettingsVoiceModelsRouteScreen,

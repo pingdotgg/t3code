@@ -942,6 +942,14 @@
     "./acp-sessions": {
       "types": "./src/acpSessions.ts",
       "default": "./src/acpSessions.ts"
+    },
+    "./scoped-switch": {
+      "types": "./src/scopedSwitch.ts",
+      "default": "./src/scopedSwitch.ts"
+    },
+    "./text-generators": {
+      "types": "./src/textGenerators.ts",
+      "default": "./src/textGenerators.ts"
     }
   },
   "scripts": {

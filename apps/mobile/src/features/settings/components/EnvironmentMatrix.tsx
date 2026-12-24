@@ -44,6 +44,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly renderIcon: (row: Row) => ReactNode;
   readonly note: (row: Row) => { readonly tone: MatrixNote["tone"]; readonly text: string } | null;
   readonly onOpen: (row: Row) => void;
+  readonly title?: string;
   readonly footer?: string | undefined;
   readonly children?: ReactNode;
 }) {
@@ -62,9 +63,15 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
         );
   return (
     <View className="gap-2" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      {column === null ? null : <ColumnHeader environments={environments} column={column} />}
+      {column === null ? null : (
+        <ColumnHeader environments={environments} column={column} title={props.title} />
+      )}
       {width === 0 ? null : (
-        <SettingsSection separated {...(props.footer ? { footer: props.footer } : {})}>
+        <SettingsSection
+          separated
+          {...(props.title === undefined || column !== null ? {} : { title: props.title })}
+          {...(props.footer ? { footer: props.footer } : {})}
+        >
           {rows.map((row) => {
             const label = matrixRowLabel(row, environments, m);
             const onPress = () => props.onOpen(row);
@@ -107,19 +114,24 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
 function ColumnHeader(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
+  readonly title: string | undefined;
 }) {
   const labels = matrixColumnLabels(props.environments);
   return (
-    // Every row already says each environment's name with its state.
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="flex-row items-start pl-4 pr-1"
-    >
-      <View className="flex-1" />
+    <View className="flex-row items-start pl-4 pr-1">
+      <View className="min-w-0 flex-1 self-end">
+        {props.title === undefined ? null : (
+          <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+            {props.title}
+          </Text>
+        )}
+      </View>
       {props.environments.map((environment, index) => (
+        // Every row already says each environment's name with its state.
         <View
           key={environment.environmentId}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
           className="items-center gap-1"
           style={{ width: props.column }}
         >
@@ -236,6 +248,8 @@ export function MatrixListRow(props: {
   readonly note?: MatrixNote | null | undefined;
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
+  /** Keeps the end of both, for IDs that only differ there. */
+  readonly cutMiddle?: boolean;
   readonly value?: string;
   /** The row's action, drawn as text: the whole row performs it. */
   readonly action?: string;
@@ -249,6 +263,7 @@ export function MatrixListRow(props: {
 }) {
   const { onPress, note, value, action } = props;
   const lines = props.oneLine ? 1 : undefined;
+  const ellipsizeMode = props.cutMiddle ? "middle" : "tail";
   const interactive = onPress !== undefined && !props.disabled;
   const content = (
     <View
@@ -263,6 +278,7 @@ export function MatrixListRow(props: {
         <Text
           textRole="body"
           numberOfLines={lines}
+          ellipsizeMode={ellipsizeMode}
           className={
             props.tone === "action"
               ? "text-primary-text"
@@ -274,7 +290,12 @@ export function MatrixListRow(props: {
           {props.title}
         </Text>
         {note ? (
-          <Text textRole="footnote" numberOfLines={lines} className={NOTE_CLASS_NAMES[note.tone]}>
+          <Text
+            textRole="footnote"
+            numberOfLines={lines}
+            ellipsizeMode={ellipsizeMode}
+            className={NOTE_CLASS_NAMES[note.tone]}
+          >
             {note.text}
           </Text>
         ) : null}
