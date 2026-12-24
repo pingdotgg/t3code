@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "./types";
 import { makeThreadFixture } from "./test-fixtures";
-import { getOrphanedWorktreePathForThread } from "./worktreeCleanup";
+import { getOrphanedWorktreePathForThread, summarizeWorktreeLocalChanges } from "./worktreeCleanup";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -110,5 +110,33 @@ describe("getOrphanedWorktreePathForThread", () => {
     ];
     const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
     expect(result).toBe("/tmp/repo/worktrees/feature-a");
+  });
+});
+
+describe("summarizeWorktreeLocalChanges", () => {
+  const status = (files: string[], fileCount?: number) => ({
+    isRepo: true,
+    hasWorkingTreeChanges: files.length > 0,
+    workingTree: { files: files.map((path) => ({ path })), fileCount },
+  });
+
+  it("reports nothing for a clean worktree", () => {
+    expect(summarizeWorktreeLocalChanges(status([]))).toBeNull();
+  });
+
+  it("lists the first changed files and counts omitted ones", () => {
+    const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
+    expect(summarizeWorktreeLocalChanges(status(files, 40))).toEqual({
+      count: 40,
+      listed: files.slice(0, 5),
+    });
+  });
+
+  it("treats a failed or non-repository read as unknown, never as clean", () => {
+    expect(summarizeWorktreeLocalChanges(null)).toEqual({ count: null, listed: [] });
+    expect(summarizeWorktreeLocalChanges({ ...status([]), isRepo: false })).toEqual({
+      count: null,
+      listed: [],
+    });
   });
 });

@@ -44,3 +44,34 @@ export function formatWorktreePathForDisplay(worktreePath: string): string {
   const lastPart = parts[parts.length - 1]?.trim() ?? "";
   return lastPart.length > 0 ? lastPart : trimmed;
 }
+
+const WORKTREE_CHANGES_LISTED = 5;
+
+export interface WorktreeLocalChanges {
+  /** Changed files, untracked included; null when the read failed and nothing is known. */
+  readonly count: number | null;
+  readonly listed: ReadonlyArray<string>;
+}
+
+/**
+ * What a forced removal would discard, from the worktree's own status. A failed or
+ * non-repository read is reported as unknown so the dialog never claims "no changes".
+ */
+export function summarizeWorktreeLocalChanges(
+  status: {
+    readonly isRepo: boolean;
+    readonly hasWorkingTreeChanges: boolean;
+    readonly workingTree: {
+      readonly files: ReadonlyArray<{ readonly path: string }>;
+      readonly fileCount?: number | undefined;
+    };
+  } | null,
+): WorktreeLocalChanges | null {
+  if (status === null || !status.isRepo) return { count: null, listed: [] };
+  if (!status.hasWorkingTreeChanges) return null;
+  const files = status.workingTree.files;
+  return {
+    count: Math.max(status.workingTree.fileCount ?? files.length, files.length, 1),
+    listed: files.slice(0, WORKTREE_CHANGES_LISTED).map((file) => file.path),
+  };
+}
