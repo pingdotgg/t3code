@@ -1346,7 +1346,7 @@ function bareFilePath(source: string): string | null {
     (!position && !hasExtensionOrIsDotfile(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
-  if (/[?#*]/.test(filePath)) return null;
+  if (/[?#]/.test(filePath)) return null;
   const parsed = parseMarkdownFileLink(path);
   if (!parsed || (hashPosition && parsed.line === undefined)) return null;
   return path;
@@ -1412,7 +1412,8 @@ export function absoluteFilePathMatches(
     const path =
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
-    if (path) paths.push({ index: match.index + match[1]!.length, path });
+    // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
+    if (path && !path.includes("*")) paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;
 }

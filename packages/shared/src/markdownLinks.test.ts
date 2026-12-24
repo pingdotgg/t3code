@@ -454,6 +454,8 @@ describe("absoluteFilePathMatches", () => {
     ["see /home/u/issue#12/log.txt now", []],
     ["see /Users/me/What?.md now", []],
     ["see /tmp/*.log and ./src/**/*.ts now", []],
+    ["see /tmp/a.md—*.log and /tmp/a.md（*）.log now", []],
+    ["see /tmp/a.md—*b.md* now", ["/tmp/a.md"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
   ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
