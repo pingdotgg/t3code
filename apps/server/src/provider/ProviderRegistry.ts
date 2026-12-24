@@ -358,6 +358,9 @@ const mergeProviderModels = (
   }
 
   const previousBySlug = new Map(previousModels.map((model) => [model.slug, model] as const));
+  // Copilot loads models and their options together, so a ready model without options has none.
+  const optionsAreComplete =
+    provider.driver === ProviderDriverKind.make("githubCopilot") && provider.status === "ready";
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
   const mergedModels = nextModels.map((model) => {
@@ -366,7 +369,7 @@ const mergeProviderModels = (
       return model;
     }
     const capabilities =
-      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+      !optionsAreComplete && !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
         ? previousModel.capabilities
         : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;
