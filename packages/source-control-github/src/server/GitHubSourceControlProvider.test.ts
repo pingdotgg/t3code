@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -9,8 +9,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -373,7 +374,7 @@ const restNode = (number: number, mergedAt: string | null) => ({
   merged_at: mergedAt,
   closed_at: mergedAt,
   updated_at: "2026-01-02T00:00:00Z",
-  base: { ref: "main", repo: { full_name: "acme/web" } },
+  base: { ref: "main", repo: { full_name: "acme/web", default_branch: "main" } },
   head: {
     ref: "main",
     sha: "f".repeat(40),
@@ -612,7 +613,11 @@ describe("GitHubSourceControlProvider writes", () => {
         draft: true,
       });
       assert.strictEqual((requests[1]!.body as { draft?: unknown }).draft, true);
-      assert.include(opened, { number: 9, url: "https://github.com/acme/web/pull/9" });
+      assert.include(opened, {
+        number: 9,
+        url: "https://github.com/acme/web/pull/9",
+        intoDefaultBranch: true,
+      });
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 

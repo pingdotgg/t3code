@@ -12,15 +12,10 @@ import {
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type MessageId,
-  type OrchestrationMessageContext,
-  type SnapShotSource,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment, SnapShotSource } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
@@ -63,7 +58,7 @@ export interface WebOutboxDeliveryRuntime {
   readonly canOperateEnvironment: (environmentId: EnvironmentId) => boolean;
   readonly readShellStatus: (
     environmentId: EnvironmentId,
-  ) => ReturnType<typeof environmentShell.statusAtom> extends import("effect/reactivity").Atom.Atom<
+  ) => ReturnType<typeof environmentShell.statusAtom> extends import("effect/reactivity/Atom").Atom<
     infer T
   >
     ? T
