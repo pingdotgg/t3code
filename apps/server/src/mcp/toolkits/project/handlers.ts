@@ -792,7 +792,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         if (input.worktreePath !== undefined && input.bundle !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
-            message: "A bundle lands in a new worktree; omit worktreePath.",
+            message: "A bundle selects its checkout; omit worktreePath.",
           });
         const worktreePath =
           input.worktreePath === undefined
