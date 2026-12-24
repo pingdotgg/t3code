@@ -152,7 +152,9 @@ describe("access clients", () => {
       ["cups", "laptop", [1, 1]],
       ["T3 Code · cups", null, [1]],
     ]);
-    expect(otherClientsRevocationCopy(environments, mSource).message).toContain("cups");
+    expect(otherClientsRevocationCopy(environments, mSource).message).toContain(
+      "Links from other machines stop working: cups.",
+    );
   });
 
   it("revokes a device only where it is listed and may be revoked, and never this device", async () => {

@@ -554,6 +554,13 @@ export function createAccessSettingWriter(app: {
       ...changes.filter((change) => change.id !== id || !ids.has(change.environmentId)),
       ...[...ids].map((environmentId) => ({ save: key, id, environmentId, on })),
     ]);
+    // One that reported the new value meanwhile is done: what it reports after that is newer.
+    const reported = new Set<EnvironmentId>();
+    const release = registry.subscribe(app.settingsAtom, (entries) => {
+      for (const entry of entries) {
+        if (reportedTarget(id, entry)?.on === on) reported.add(entry.environment.environmentId);
+      }
+    });
     let saved: ReadonlyArray<AccessEnvironment> = [];
     try {
       const outcome = await writeToEnvironments(environments, (environment) =>
@@ -562,11 +569,13 @@ export function createAccessSettingWriter(app: {
       ({ saved } = outcome);
       return outcome;
     } finally {
+      release();
       registry.update(pendingAccessChangesAtom, (changes) =>
         changes.flatMap((change) => {
           if (change.save !== key) return [change];
           const entry = read(change.environmentId);
           return entry === undefined ||
+            reported.has(change.environmentId) ||
             !saved.some(({ environmentId }) => environmentId === change.environmentId) ||
             reportedTarget(id, entry)?.on === on
             ? []
