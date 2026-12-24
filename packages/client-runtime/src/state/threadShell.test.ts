@@ -1289,37 +1289,57 @@ describe("filterVisibleThreadListThreads", () => {
         relationshipToParent: null,
       },
     });
-    const visible = filterVisibleThreadListThreads([
-      {
-        ...thread(here, "thread-left-behind"),
-        handoff: {
-          state: "departed" as const,
-          environmentId: there,
-          handoffId: "handoff-1",
-          label: "There",
-          threadId: ThreadId.make("thread-continues"),
-        },
-      },
-      thread(there, "thread-continues"),
-    ]);
-    expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
-
-    // Without the destination's live list, an archived continuation is indistinguishable from an
-    // offline one, so the copy left behind stays; display shell lists drop it when the destination
-    // lists every unarchived thread.
     const left = {
-      ...thread(here, "thread-left"),
+      ...thread(here, "thread-left-behind"),
       handoff: {
         state: "departed" as const,
         environmentId: there,
-        handoffId: "handoff-2",
+        handoffId: "handoff-1",
         label: "There",
-        threadId: ThreadId.make("thread-archived-there"),
+        threadId: ThreadId.make("thread-continues"),
       },
     };
-    const archived = { ...thread(there, "thread-archived-there"), archivedAt: "2026-01-01" };
-    expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
-      "thread-left",
+    const continuation = thread(there, "thread-continues");
+    const threads = [left, continuation];
+    const visible = filterVisibleThreadListThreads(threads);
+    expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+    expect(filterVisibleThreadListThreads(threads, { environmentId: here })).toEqual([]);
+    expect(filterVisibleThreadListThreads(threads, { environmentId: there })).toEqual([
+      continuation,
+    ]);
+    expect(
+      filterVisibleThreadListThreads(threads, {
+        scopedProjectKeys: new Set([`${here}:project`]),
+      }),
+    ).toEqual([]);
+    expect(
+      filterVisibleThreadListThreads(threads, {
+        scopedProjectKeys: new Set([`${there}:project`]),
+      }),
+    ).toEqual([continuation]);
+    expect(filterVisibleThreadListThreads([left])).toEqual([]);
+    expect(
+      filterVisibleThreadListThreads([left, { ...continuation, archivedAt: "2026-01-01" }]),
+    ).toEqual([]);
+
+    const finalEnvironment = EnvironmentId.make("environment-final");
+    const intermediate = {
+      ...continuation,
+      handoff: {
+        state: "departed" as const,
+        environmentId: finalEnvironment,
+        handoffId: "handoff-2",
+        label: "Final",
+        threadId: ThreadId.make("thread-final"),
+      },
+    };
+    const final = thread(finalEnvironment, "thread-final");
+    const chain = [left, intermediate, final];
+    expect(filterVisibleThreadListThreads(chain)).toEqual([final]);
+    expect(filterVisibleThreadListThreads(chain, { environmentId: here })).toEqual([]);
+    expect(filterVisibleThreadListThreads(chain, { environmentId: there })).toEqual([]);
+    expect(filterVisibleThreadListThreads(chain, { environmentId: finalEnvironment })).toEqual([
+      final,
     ]);
   });
 });
