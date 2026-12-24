@@ -1,5 +1,7 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
+import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
+import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
@@ -10,6 +12,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
+import { alert } from "../../ui/uikit.ts";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -68,6 +71,8 @@ function RowBody(props: {
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
+  /** Cuts the description off after one line. */
+  readonly oneLine?: boolean;
   readonly trailing?: ReactNode;
 }) {
   const theme = useTheme();
@@ -100,7 +105,7 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={props.oneLine === true ? 1 : 0}>
             {props.description}
           </Text>
         )}
@@ -214,6 +219,53 @@ export function ToggleRow(props: {
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
       trailing={<SwitchGlyph on={on} disabled={disabled} />}
+    />
+  );
+  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+}
+
+/** One switch for every environment in scope. Off while they differ, with a line that says where. */
+export function ScopedToggleRow(props: {
+  readonly icon?: string;
+  readonly title: string;
+  /**
+   * What the setting is for, in one line; the state's own note replaces it. Longer text belongs in
+   * the section's footer.
+   */
+  readonly description?: string;
+  readonly state: ScopedSwitch<MatrixEnvironment>;
+  /** The value being saved, or saved and not reported back yet. */
+  readonly pending: { readonly on: boolean; readonly busy: boolean } | null;
+  readonly onChange: (on: boolean) => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { title, state, pending } = props;
+  const { details } = state;
+  const on = pending?.on ?? state.value;
+  const disabled = state.disabled || pending?.busy === true;
+  const description = pending?.busy
+    ? m(msg("Saving…"))
+    : ((pending === null ? state.note : null) ?? props.description);
+  const body = (
+    <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
+      title={title}
+      {...(description === undefined ? {} : { description })}
+      oneLine
+      trailing={
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {details === null ? null : (
+            <Pressable
+              onPress={() => alert(title, details)}
+              layout={{ width: 32, height: 44, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="info.circle" size={20} color={theme.iconMuted} />
+            </Pressable>
+          )}
+          <SwitchGlyph on={on} disabled={disabled} />
+        </View>
+      }
     />
   );
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
