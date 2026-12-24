@@ -7519,6 +7519,7 @@
   "602d54948e55dfc7": "Redimensiona imagens anexadas para no máximo 2000px no lado maior. Desative para manter as dimensões originais até 10 MB; alguns provedores rejeitam imagens grandes em threads longas.",
   "67ade6d93560c517": "Leitor de tela",
   "c33341d8363814e9": "O status avisa quando um turno começa, precisa de você ou termina. Tudo também lê cada etapa.",
+  "38fa4a938e5ee52e": "Avisos",
   "4daec1de835dc173": "anexos",
   "5af6e43fb2e80520": "redimensionar imagens anexadas",
   "5875fe560386f2e8": "redimensionamento de imagem",

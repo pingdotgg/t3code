@@ -7065,6 +7065,7 @@
   "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
   "67ade6d93560c517": "Screen reader",
   "c33341d8363814e9": "Status says when a turn starts, needs you, or ends. Everything also reads each step.",
+  "38fa4a938e5ee52e": "Announcements",
   "4daec1de835dc173": "attachments",
   "5af6e43fb2e80520": "resize image attachments",
   "5875fe560386f2e8": "image resizing",

@@ -17,8 +17,9 @@ import {
 } from "../../state/preferences.ts";
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -270,14 +271,31 @@ export function ChatScreen() {
           ),
         )}
       >
-        {SCREEN_READER_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.level}
-            title={m(option.title)}
-            selected={preferences.screenReaderAnnouncements === option.level}
-            onPress={() => void savePreferences({ screenReaderAnnouncements: option.level })}
-          />
-        ))}
+        <ValueRow
+          label={m(msg("Announcements"))}
+          value={m(
+            SCREEN_READER_OPTIONS.find(
+              ({ level }) => level === preferences.screenReaderAnnouncements,
+            )?.title ?? "",
+          )}
+          chevron="down"
+          disabled={!preferencesLoaded}
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Announcements"))}
+              items={SCREEN_READER_OPTIONS.map(({ level, title }) => ({
+                id: level,
+                title: m(title),
+                group: "",
+                on: level === preferences.screenReaderAnnouncements,
+              }))}
+              onSelect={(id) => {
+                const option = SCREEN_READER_OPTIONS.find(({ level }) => level === id);
+                if (option) void savePreferences({ screenReaderAnnouncements: option.level });
+              }}
+            />
+          }
+        />
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
         <ToggleRow
