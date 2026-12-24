@@ -76,14 +76,6 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" } },
   ],
-  "message-square": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
-      },
-    },
-  ],
   "message-square-plus": [
     {
       tag: "path",
@@ -133,12 +125,6 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
     { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
   ],
-  "user-plus": [
-    { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
-    { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },
-    { tag: "line", attrs: { x1: "19", x2: "19", y1: "8", y2: "14" } },
-    { tag: "line", attrs: { x1: "22", x2: "16", y1: "11", y2: "11" } },
-  ],
   "monitor-up": [
     { tag: "path", attrs: { d: "m9 10 3-3 3 3" } },
     { tag: "path", attrs: { d: "M12 13V7" } },
@@ -171,13 +157,6 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "M3 5a2 2 0 0 0 2 2h3" } },
     { tag: "path", attrs: { d: "M3 3v13a2 2 0 0 0 2 2h3" } },
-  ],
-  "text-search": [
-    { tag: "path", attrs: { d: "M21 5H3" } },
-    { tag: "path", attrs: { d: "M10 12H3" } },
-    { tag: "path", attrs: { d: "M10 19H3" } },
-    { tag: "circle", attrs: { cx: "17", cy: "15", r: "3" } },
-    { tag: "path", attrs: { d: "m21 19-1.9-1.9" } },
   ],
   trash: [
     { tag: "path", attrs: { d: "M3 6h18" } },

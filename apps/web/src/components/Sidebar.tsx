@@ -197,7 +197,8 @@ import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
-  buildSidebarThreadMenuItems,
+  buildThreadMenuItems,
+  THREAD_MENU_MIN_WIDTH,
   canMarkLatestRunUnread,
   joinMenuGroups,
   isThreadTriageAction,
@@ -3404,7 +3405,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
-            buildSidebarThreadMenuItems(
+            buildThreadMenuItems(
               {
                 canOperate: readEnvironmentScope(
                   threadRef.environmentId,
@@ -3450,7 +3451,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
             position,
             source,
-            { minWidth: 176 },
+            { minWidth: THREAD_MENU_MIN_WIDTH },
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
