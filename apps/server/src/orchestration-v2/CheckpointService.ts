@@ -154,6 +154,7 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
             Effect.orElseSucceed((): ReadonlyArray<string> => []),
           ),
       }),
+    false,
   ).pipe(
     Effect.catchTags({
       FolderScanStalledError: () =>

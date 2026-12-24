@@ -52,6 +52,11 @@ export interface ThreadWorkspace {
   readonly extraRoots: ReadonlyArray<string>;
 }
 
+interface FolderReading {
+  readonly state: WorkspaceFolder["state"];
+  readonly real: string;
+}
+
 const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
@@ -76,7 +81,7 @@ export class WorkspaceFolders extends Context.Service<
     readonly forThread: (input: {
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
-      /** Fail when the project cannot be scanned, where a task folder would use its stored list. */
+      /** Fail when the disk does not answer, instead of using the folders already known. */
       readonly requireScan?: boolean;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /**
@@ -100,69 +105,89 @@ export class WorkspaceFolders extends Context.Service<
 
 const DETECTION_CONCURRENCY = 8;
 // Every scan in the process shares Node's 4 libuv workers, and a started file call can't be
-// cancelled, so at most 2 run at once and each keeps its slot until the OS answers. Opening a folder
-// is what hangs (5 s if macOS guards it, minutes on a cloud drive): each root opens 1 at a time.
+// cancelled (5 s in a folder macOS guards, for good on a dead mount). At most 2 probes run at once.
+// While one is slow a third may start, and no root ever has more than 2, so a stuck project leaves
+// room for the others and Node keeps a worker.
 const PROBE_SLOTS = 2;
+const PROBE_SLOW_MS = 1_000;
 const PROBE_LIMIT_MS = 10_000;
 const probeSlots = Semaphore.makeUnsafe(PROBE_SLOTS);
-const openSlots = new Map<string, { readonly permit: Semaphore.Semaphore; users: number }>();
-const runningProbes = new Set<{ readonly root: string; readonly startedAt: number }>();
+const rootSlots = new Map<string, { readonly slots: Semaphore.Semaphore; users: number }>();
+interface RunningProbe {
+  readonly root: string;
+  readonly queued: boolean;
+  readonly startedAt: number;
+  slow: boolean;
+}
+const runningProbes = new Set<RunningProbe>();
+const openSlots = () => PROBE_SLOTS + ([...runningProbes].some((probe) => probe.slow) ? 1 : 0);
 
-const probeIn = (root: string) => {
-  const look = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+/** Runs file calls for `root`. Without `queued` they never wait for another root's. */
+const probeIn = (root: string, queued = true) => {
+  const run = <A, E, R>(call: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
       Effect.map(Clock.currentTimeMillis, (startedAt) => {
-        const running = { root, startedAt };
+        const running: RunningProbe = { root, queued, startedAt, slow: false };
         runningProbes.add(running);
         return running;
       }),
       () => Effect.uninterruptible(call),
-      (running) => Effect.sync(() => runningProbes.delete(running)),
-    ).pipe(probeSlots.withPermit);
-  const open = <A, E, R>(call: Effect.Effect<A, E, R>) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const slot = openSlots.get(root) ?? { permit: Semaphore.makeUnsafe(1), users: 0 };
-        slot.users += 1;
-        openSlots.set(root, slot);
-        return slot;
-      }),
-      (slot) => slot.permit.withPermit(look(call)),
-      (slot) =>
-        Effect.sync(() => {
-          slot.users -= 1;
-          if (slot.users === 0) openSlots.delete(root);
+      (running) =>
+        Effect.suspend(() => {
+          runningProbes.delete(running);
+          return running.slow ? probeSlots.resize(openSlots()) : Effect.void;
         }),
     );
-  return { look, open };
+  return <A, E, R>(call: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const own = rootSlots.get(root) ?? { slots: Semaphore.makeUnsafe(PROBE_SLOTS), users: 0 };
+        own.users += 1;
+        rootSlots.set(root, own);
+        return own;
+      }),
+      (own) => own.slots.withPermit(queued ? probeSlots.withPermit(run(call)) : run(call)),
+      (own) =>
+        Effect.sync(() => {
+          own.users -= 1;
+          if (own.users === 0) rootSlots.delete(root);
+        }),
+    );
 };
 type Probe = ReturnType<typeof probeIn>;
 
-/** Fails once `root`'s own probe, or every slot, has been held past the limit. */
+/** Fails once `root`'s own probe, or every slot it could wait for, has been held past the limit. */
 const failWhenStalled =
-  (root: string) =>
+  (root: string, queued = true) =>
   <A, E, R>(scan: Effect.Effect<A, E, R>): Effect.Effect<A, E | FolderScanStalledError, R> => {
-    const stalled = Effect.gen(function* () {
-      while (true) {
-        const now = yield* Clock.currentTimeMillis;
-        const running = [...runningProbes];
-        const own = running.filter((probe) => probe.root === root);
-        const since =
-          own.length > 0
-            ? Math.min(...own.map((probe) => probe.startedAt))
-            : running.length === PROBE_SLOTS
-              ? Math.max(...running.map((probe) => probe.startedAt))
-              : now;
-        const remaining = since + PROBE_LIMIT_MS - now;
-        if (remaining <= 0) return yield* new FolderScanStalledError({ root });
-        yield* Effect.sleep(remaining);
+    const check = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const shared = [...runningProbes].filter((probe) => probe.queued);
+      const slow = shared.filter((probe) => !probe.slow && now - probe.startedAt >= PROBE_SLOW_MS);
+      if (slow.length > 0) {
+        for (const probe of slow) probe.slow = true;
+        yield* probeSlots.resize(openSlots());
       }
+      const own = [...runningProbes].filter((probe) => probe.root === root);
+      const since =
+        own.length > 0
+          ? Math.min(...own.map((probe) => probe.startedAt))
+          : queued && shared.length >= openSlots()
+            ? Math.max(...shared.map((probe) => probe.startedAt))
+            : now;
+      const remaining = since + PROBE_LIMIT_MS - now;
+      if (remaining <= 0) return yield* new FolderScanStalledError({ root });
+      return Math.min(remaining, PROBE_SLOW_MS);
     });
+    const stalled = check.pipe(Effect.flatMap(Effect.sleep), Effect.forever);
     // Detached: a stuck probe can't be interrupted, so waiting for the scan to stop would hang too.
-    return Effect.acquireUseRelease(
-      Effect.forkDetach(scan),
-      (fiber) => Effect.raceFirst(Fiber.join(fiber), stalled),
-      (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+    return Effect.andThen(
+      check,
+      Effect.acquireUseRelease(
+        Effect.forkDetach(scan),
+        (fiber) => Effect.raceFirst(Fiber.join(fiber), stalled),
+        (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+      ),
     );
   };
 
@@ -170,7 +195,12 @@ const failWhenStalled =
 export const withFolderProbes = <A, E, R>(
   root: string,
   use: (probes: Effect.Success<ReturnType<typeof folderProbes>>) => Effect.Effect<A, E, R>,
-) => folderProbes(root).pipe(Effect.flatMap(use), failWhenStalled(root));
+  queued = true,
+) =>
+  folderProbes(root, probeIn(root, queued)).pipe(
+    Effect.flatMap(use),
+    failWhenStalled(root, queued),
+  );
 
 const resolveRoot = Effect.fnUntraced(function* (workspaceRoot: string) {
   const path = yield* Path.Path;
@@ -253,7 +283,7 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
 // Only a regular file is read: a FIFO with no writer would block the read forever.
 const readRegularFile = Effect.fnUntraced(function* (probe: Probe, filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
-  return yield* probe.open(
+  return yield* probe(
     fileSystem.stat(filePath).pipe(
       Effect.filterOrFail((info) => info.type === "File"),
       Effect.flatMap(() => fileSystem.readFileString(filePath)),
@@ -286,19 +316,19 @@ const folderNames = (
 // Built once per operation: the probes share the caller's file system and path services.
 const folderProbes = Effect.fnUntraced(function* (
   root: string,
+  probe: Probe = probeIn(root),
   declaredSubmodules?: DeclaredSubmodules,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const probe = probeIn(root);
   const declared = declaredSubmodules ?? readDeclaredSubmodules(fileSystem, probe);
 
   const exists = (target: string) =>
-    probe.look(fileSystem.exists(target)).pipe(Effect.orElseSucceed(() => false));
+    probe(fileSystem.exists(target)).pipe(Effect.orElseSucceed(() => false));
 
   // Sandboxes and containment checks work on what a path resolves to, not on a symlink's name.
   const realPath = (target: string) =>
-    probe.look(fileSystem.realPath(target)).pipe(Effect.orElseSucceed(() => target));
+    probe(fileSystem.realPath(target)).pipe(Effect.orElseSucceed(() => target));
 
   // A repository is a folder with its own `.git`; a folder deeper inside one is plain files.
   // Untraced: it runs once per folder inside the calling operation's span.
@@ -310,7 +340,7 @@ const folderProbes = Effect.fnUntraced(function* (
   });
 
   const stat = (target: string) =>
-    probe.look(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
+    probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
   const gitEntry = (folder: string) => stat(path.join(folder, ".git"));
   // A T3 project can start below a Git root, where its own scan cannot see the .gitmodules file.
   const isDeclaredSubmodule = Effect.fnUntraced(function* (folder: string) {
@@ -333,7 +363,7 @@ const folderProbes = Effect.fnUntraced(function* (
     if (info?.type === "Directory") return true;
     // Git itself only reads gitfiles up to 1 MiB.
     if (info?.type !== "File" || info.size > 1024n * 1024n) return false;
-    const target = yield* probe.open(fileSystem.readFileString(path.join(folder, ".git"))).pipe(
+    const target = yield* probe(fileSystem.readFileString(path.join(folder, ".git"))).pipe(
       Effect.map(parseGitfileTarget),
       Effect.orElseSucceed(() => undefined),
     );
@@ -357,7 +387,7 @@ const folderProbes = Effect.fnUntraced(function* (
 
   // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
   const readEntries = (folder: string) =>
-    probe.open(
+    probe(
       fileSystem
         .readDirectoryEntries(folder)
         .pipe(
@@ -418,7 +448,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const path = yield* Path.Path;
   const root = yield* resolveRoot(input.workspaceRoot);
   const { exists, realPath, classify, stat, gitEntry, ownsHistory, readEntries, declared } =
-    yield* folderProbes(root, discovery?.declaredSubmodules);
+    yield* folderProbes(root, undefined, discovery?.declaredSubmodules);
   const ignored = discovery?.ignored ?? [];
   const entries = yield* readEntries(root).pipe(
     Effect.mapError(
@@ -576,7 +606,7 @@ const discoverIn = Effect.fnUntraced(function* (
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
   const declaredSubmodules: DeclaredSubmodules = (filePath) => Cache.get(declarations, filePath);
-  const { realPath, ownsHistory } = yield* folderProbes(root, declaredSubmodules);
+  const { realPath, ownsHistory } = yield* folderProbes(root, probe, declaredSubmodules);
   const ignored = (
     parseT3ProjectFile(
       yield* readRegularFile(probe, path.join(root, T3_PROJECT_FILE_NAME)).pipe(
@@ -691,8 +721,12 @@ const make = Effect.gen(function* () {
   const withProbes = <A>(
     root: string,
     use: (probes: Effect.Success<ReturnType<typeof folderProbes>>) => Effect.Effect<A>,
+    queued = true,
   ) =>
-    withFolderProbes(root, use).pipe(Effect.provideContext(services), Effect.mapError(unreadable));
+    withFolderProbes(root, use, queued).pipe(
+      Effect.provideContext(services),
+      Effect.mapError(unreadable),
+    );
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(
@@ -816,6 +850,23 @@ const make = Effect.gen(function* () {
     return found.flat();
   });
 
+  const recordedFolders = (taskFolder: TaskFolder) =>
+    taskFolder.repositories.map((repository) => ({
+      name: repository.name,
+      path: repository.worktreePath,
+      isGitRepository: true,
+      repositoryPath: repository.repositoryPath,
+    }));
+  const recordedWorkspace = (worktreePath: string, taskFolder: TaskFolder): ThreadWorkspace => {
+    const folders = recordedFolders(taskFolder);
+    return {
+      folders,
+      extraRoots: folders.flatMap((folder) =>
+        isWithinRoot(path, folder.path, path.resolve(worktreePath)) ? [] : [folder.path],
+      ),
+    };
+  };
+
   // A task folder's worktrees stand in for the tracked folders: the thread is told about, granted
   // and checkpoints only those, never the checkouts they were made from.
   const forTaskFolder = Effect.fnUntraced(function* (
@@ -826,13 +877,10 @@ const make = Effect.gen(function* () {
   ) {
     const { realPath } = probes;
     const cwd = yield* realPath(worktreePath);
-    const recorded = taskFolder.repositories.map((repository) => ({
-      name: repository.name,
-      path: repository.worktreePath,
-      isGitRepository: true,
-      repositoryPath: repository.repositoryPath,
-    }));
-    const folders = [...recorded, ...(yield* checkedOutSince(probes, cwd, taskFolder, tracked))];
+    const folders = [
+      ...recordedFolders(taskFolder),
+      ...(yield* checkedOutSince(probes, cwd, taskFolder, tracked)),
+    ];
     const outside = yield* Effect.forEach(
       folders,
       (folder) =>
@@ -844,30 +892,70 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
-  const grantTracked = Effect.fnUntraced(function* (
+  // What the folders someone added last held, for a turn that starts while the disk is stuck.
+  const lastRead = new Map<string, FolderReading>();
+  const readFolder = Effect.fnUntraced(function* (
     { classify, realPath }: Effect.Success<ReturnType<typeof folderProbes>>,
-    workspaceRoot: string,
-    tracked: ReadonlyArray<ProjectTrackedFolder>,
+    folder: ProjectTrackedFolder,
   ) {
-    const classified = yield* Effect.forEach(tracked, classify, {
-      concurrency: DETECTION_CONCURRENCY,
+    const { state } = yield* classify(folder);
+    const real = state === "missing" ? folder.path : yield* realPath(folder.path);
+    const reading: FolderReading = { state, real };
+    if (folder.discovered !== true) lastRead.set(folder.path, reading);
+    return [folder.path, reading] as const;
+  });
+
+  const grantFolders = (
+    projectRoot: string,
+    tracked: ReadonlyArray<ProjectTrackedFolder>,
+    readings: ReadonlyMap<string, FolderReading>,
+  ): ThreadWorkspace => {
+    const present = tracked.flatMap((folder) => {
+      const reading = readings.get(folder.path) ?? {
+        state: folder.discovered === true ? "git" : "plain",
+        real: folder.path,
+      };
+      return reading.state === "missing" ? [] : [{ folder, reading }];
     });
-    const folders = classified.flatMap((folder) =>
-      folder.state === "missing"
-        ? []
-        : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
-    );
-    const projectRoot = yield* realPath(workspaceRoot);
-    // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
-    const outside = yield* Effect.forEach(
-      folders,
-      (folder) =>
-        realPath(folder.path).pipe(
-          Effect.map((real) => (isWithinRoot(path, real, projectRoot) ? [] : [folder.path, real])),
+    return {
+      folders: present.map(({ folder, reading }) => ({
+        name: folder.name,
+        path: folder.path,
+        isGitRepository: reading.state === "git",
+      })),
+      // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
+      extraRoots: [
+        ...new Set(
+          present.flatMap(({ folder, reading }) =>
+            isWithinRoot(path, reading.real, projectRoot) ? [] : [folder.path, reading.real],
+          ),
         ),
-      { concurrency: DETECTION_CONCURRENCY },
+      ],
+    };
+  };
+
+  const readTracked = Effect.fnUntraced(function* (project: {
+    readonly workspaceRoot: string;
+    readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+  }) {
+    const root = path.resolve(project.workspaceRoot);
+    const readAll = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      folders.length === 0
+        ? Effect.succeed([])
+        : withProbes(root, (probes) =>
+            Effect.forEach(folders, (folder) => readFolder(probes, folder), {
+              concurrency: DETECTION_CONCURRENCY,
+            }),
+          );
+    // The added folders first: they are then known if the scan of the project gets stuck.
+    const added = new Map(
+      yield* readAll(project.trackedFolders.filter((folder) => folder.discovered !== true)),
     );
-    return { folders, extraRoots: [...new Set(outside.flat())] };
+    const tracked = yield* foldersOf(project);
+    if (tracked.length === 0) return EMPTY_WORKSPACE;
+    const found = yield* readAll(tracked.filter((folder) => !added.has(folder.path)));
+    const projectRoot = yield* withProbes(root, ({ realPath }) => realPath(project.workspaceRoot));
+    return grantFolders(projectRoot, tracked, new Map([...added, ...found]));
   });
 
   const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
@@ -889,15 +977,30 @@ const make = Effect.gen(function* () {
         : input.requireScan === true
           ? yield* foldersOf(project.value)
           : yield* projectFolders(project.value).pipe(Effect.provideContext(services));
-      return yield* withProbes(path.resolve(worktreePath), (probes) =>
+      const read = withProbes(path.resolve(worktreePath), (probes) =>
         forTaskFolder(probes, worktreePath, taskFolder, tracked),
+      );
+      if (input.requireScan === true) return yield* read;
+      return yield* read.pipe(
+        Effect.catchTags({
+          WorkspaceFoldersError: (error) =>
+            Effect.logWarning("Using the task folder's recorded repositories.", error).pipe(
+              Effect.as(recordedWorkspace(worktreePath, taskFolder)),
+            ),
+        }),
       );
     }
     const project = yield* readProject(input.projectId);
-    const tracked = yield* foldersOf(project);
-    if (tracked.length === 0) return EMPTY_WORKSPACE;
-    return yield* withProbes(path.resolve(project.workspaceRoot), (probes) =>
-      grantTracked(probes, project.workspaceRoot, tracked),
+    if (input.requireScan === true) return yield* readTracked(project);
+    return yield* readTracked(project).pipe(
+      Effect.catchTags({
+        WorkspaceFoldersError: (error) =>
+          Effect.logWarning("Using the project's stored folders.", error).pipe(
+            Effect.as(
+              grantFolders(path.resolve(project.workspaceRoot), project.trackedFolders, lastRead),
+            ),
+          ),
+      }),
     );
   });
 
@@ -913,15 +1016,18 @@ const make = Effect.gen(function* () {
     const root = own ?? Option.getOrNull(projectRoot);
     if (root === null) return [];
     const identity = Option.getOrElse(projectRoot, () => root);
-    return yield* withProbes(root, (probes) =>
-      submodulesOf(probes, [
-        { path: root, identity },
-        ...input.folders.flatMap((folder) =>
-          folder.isGitRepository
-            ? [{ path: folder.path, identity: folder.repositoryPath ?? folder.path }]
-            : [],
-        ),
-      ]),
+    return yield* withProbes(
+      root,
+      (probes) =>
+        submodulesOf(probes, [
+          { path: root, identity },
+          ...input.folders.flatMap((folder) =>
+            folder.isGitRepository
+              ? [{ path: folder.path, identity: folder.repositoryPath ?? folder.path }]
+              : [],
+          ),
+        ]),
+      false,
     );
   });
 
