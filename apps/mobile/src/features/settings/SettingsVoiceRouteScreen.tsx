@@ -156,6 +156,7 @@ function TranscribeOnRow(props: {
   const { value, items } = voiceDestinationMenu(
     {
       deviceProblem: transcriber === null ? m(DEVICE_REQUIREMENT) : null,
+      deviceChecking: transcriber === "checking",
       selected: props.selected,
       environments,
     },

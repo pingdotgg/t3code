@@ -109,7 +109,7 @@ const MAX_SPELLING_LENGTH = 50;
 
 const normalizeTerm = (value: string) => value.replace(/\s+/g, " ").trim().normalize("NFC");
 /** Two spellings are one word when this matches, as in `SpeechCustomWords`. */
-const spellingKey = (value: string) => normalizeTerm(value).toLocaleLowerCase();
+const spellingKey = (value: string) => value.trim().normalize("NFC").toLocaleLowerCase();
 const spellingsOf = (words: SpeechCustomWords) =>
   new Set(words.flatMap(({ term, aliases }) => [term, ...aliases].map(spellingKey)));
 
