@@ -1,4 +1,4 @@
-import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
+import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
 
 export type ChangedFileKind = keyof NonNullable<PullRequestChangeBreakdown>;
 
@@ -54,6 +54,8 @@ const GENERATED_NAME =
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i;
+// Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
+const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
 const MOCK_DIRS = new Set([
@@ -67,10 +69,11 @@ const MOCK_DIRS = new Set([
   "mocks",
   "stubs",
   "testdata",
+  "testfixtures",
 ]);
 
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)|Tests?\.mm)$/;
@@ -81,6 +84,9 @@ const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 const CPP_CLASS_TEST_NAME = /Tests?\.(cc|cpp|cxx)$/;
 const CPP_CLASS_TEST_DIR = /^(ut|ft|unittests|localtests)_/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
+// Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
+const GRADLE_TEST_PATH =
+  /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
 const TEST_DIRS = new Set([
   "__tests__",
   "__test__",
@@ -129,12 +135,19 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
   if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || inDir(GENERATED_DIRS))
     return "generated";
-  if (MOCK_NAME.test(name) || MOCK_PREFIX.test(name) || inDir(MOCK_DIRS)) return "mocks";
+  if (
+    MOCK_NAME.test(name) ||
+    DOTNET_SNAPSHOT_NAME.test(name) ||
+    MOCK_PREFIX.test(name) ||
+    inDir(MOCK_DIRS)
+  )
+    return "mocks";
   if (
     TEST_NAME.test(name) ||
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
+    GRADLE_TEST_PATH.test(path) ||
     isCppTest(name, dirs)
   )
     return "tests";
