@@ -681,3 +681,58 @@ it.effect("a dispatch that never returns does not stop other due tasks", () =>
     }).pipe(Effect.provide(serviceLayer));
   }),
 );
+
+it.effect("a recurring task keeps running after the clock was briefly ahead", () =>
+  Effect.gen(function* () {
+    const launches = yield* Ref.make(0);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const serviceLayer = makeScheduledTaskServiceLayer({
+      // Capture the poll pass: a jump of the test clock would poll at every tick in between.
+      scheduler: {
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      },
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+        launch: (input) =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.as(makeStubLaunchResult(ThreadId.make("thread-clock"), input)),
+          ),
+      }),
+    });
+    yield* TestClock.setTime(Date.parse("2026-07-01T10:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const pollAt = (time: string) =>
+        TestClock.setTime(Date.parse(time)).pipe(
+          Effect.andThen(Effect.flatten(Ref.get(runDueWork))),
+          Effect.andThen(service.list()),
+          Effect.andThen(Ref.get(launches)),
+        );
+      yield* service.upsert(
+        yield* decodeUpsertInput({
+          title: "Every 5 minutes",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 300_000 },
+          projectId: "project-clock",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      expect(yield* pollAt("2026-07-02T10:00:00.000Z")).toBe(1);
+      // The clock is right again, and an hour passes.
+      yield* pollAt("2026-07-01T10:01:00.000Z");
+      expect(yield* pollAt("2026-07-01T11:01:00.000Z")).toBeGreaterThan(1);
+    }).pipe(Effect.provide(serviceLayer));
+  }),
+);
