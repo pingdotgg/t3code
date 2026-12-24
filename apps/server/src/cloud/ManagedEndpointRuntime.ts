@@ -865,17 +865,21 @@ export const make = Effect.gen(function* () {
               );
             }
             if (isRejectedRelayClientTunnelOutput(line)) {
-              rejectedRegistrations += 1;
-              if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
-                rejectedRegistrations = 0;
-                return Effect.logWarning(
-                  "Relay client tunnel was rejected; requesting recovery",
-                  attributes,
-                ).pipe(
-                  Effect.andThen(Queue.offer(recoveryRequests, connector.config)),
-                  Effect.asVoid,
-                );
-              }
+              return Effect.gen(function* () {
+                const registered = yield* Deferred.isDone(connector.registered);
+                const overdue =
+                  (yield* Clock.currentTimeMillis) - connector.startedAtMillis >=
+                  Duration.toMillis(CONNECTOR_REGISTRATION_TIMEOUT);
+                const log = registered || overdue ? Effect.logWarning : Effect.logInfo;
+                rejectedRegistrations += 1;
+                if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
+                  rejectedRegistrations = 0;
+                  yield* log("Relay client tunnel was rejected; requesting recovery", attributes);
+                  yield* Queue.offer(recoveryRequests, connector.config);
+                  return;
+                }
+                yield* log("Relay client tunnel registration was rejected; retrying", attributes);
+              });
             }
             return Effect.logWarning("Relay client reported a transport warning", attributes);
           case "debug": {
