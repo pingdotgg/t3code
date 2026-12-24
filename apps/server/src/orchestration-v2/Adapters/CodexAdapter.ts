@@ -161,7 +161,10 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexSideChatContext,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -990,6 +993,7 @@ function codexTurnTrigger(
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
+    readonly sideChat?: { readonly threadId: ThreadId; readonly parentThreadId: ThreadId };
     readonly codexInput: ReadonlyArray<CodexSchema.V2UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly modelSelection: ModelSelection;
@@ -1054,16 +1058,20 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const additionalContext =
-      t3Context === undefined &&
-      workspaceContext === undefined &&
-      Object.keys(appContext).length === 0
-        ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+    const additionalContext = {
+      ...t3Context,
+      ...workspaceContext,
+      ...appContext,
+      ...(input.sideChat === undefined
+        ? {}
+        : {
+            t3_code_side_chat: buildCodexSideChatContext(input.sideChat, input.hasT3Mcp === true),
+          }),
+    };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
-      ...(additionalContext ? { additionalContext } : {}),
+      ...(Object.keys(additionalContext).length > 0 ? { additionalContext } : {}),
       cwd: input.runtimePolicy.cwd,
       model: input.modelSelection.model,
       // Catalogues can default summaries to "none", and turn/start overrides the user's config,
@@ -9348,6 +9356,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
               nativeThreadId: threadId,
+              ...(turnInput.sideChatParentThreadId === undefined
+                ? {}
+                : {
+                    sideChat: {
+                      threadId: turnInput.threadId,
+                      parentThreadId: turnInput.sideChatParentThreadId,
+                    },
+                  }),
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,

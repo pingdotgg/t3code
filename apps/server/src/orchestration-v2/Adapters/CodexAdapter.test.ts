@@ -34,6 +34,7 @@ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { CodexSettings, ServerSettingsError } from "@t3tools/contracts/settings";
 import { assert, describe, it } from "@effect/vitest";
+import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexError from "effect-codex-app-server/errors";
 import * as CodexSchema from "effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
@@ -81,6 +82,7 @@ const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
 );
@@ -215,6 +217,7 @@ describe("CodexAdapter runtime policy", () => {
             // Some Responses providers reject `detailed`; `auto` is the most detailed a model supports.
             assert.equal(params.summary, "auto");
             assert.equal(params.additionalContext !== undefined, hasT3Mcp === true);
+            assert.isUndefined(params.additionalContext?.["t3_code_side_chat"]);
           }
         }
       }),
@@ -2626,8 +2629,17 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
         });
-        const { terminal } = yield* thread.turn("work", { modelSelection });
+        const sideChatParentThreadId = ThreadId.make("parent-thread");
+        const { terminal } = yield* thread.turn("work", { modelSelection, sideChatParentThreadId });
         assert.equal(terminal.status, "completed");
+        const start = controller.requests().find((request) => request.method === "turn/start");
+        const params = yield* decodeTurnStartParams(start?.params);
+        const sideChat = params.additionalContext?.["t3_code_side_chat"];
+        assert.isDefined(sideChat);
+        assert.equal(sideChat.kind, "application");
+        assert.include(sideChat.value, thread.threadId);
+        assert.include(sideChat.value, sideChatParentThreadId);
+        assert.notInclude(sideChat.value, params.threadId);
         if (restores) {
           yield* Deferred.await(restoreRequested);
           assert.deepEqual(wireOrder, ["item/completed", "turn/completed", "thread/inject_items"]);
