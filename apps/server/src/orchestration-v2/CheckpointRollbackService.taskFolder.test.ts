@@ -16,7 +16,9 @@ import {
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -65,6 +67,12 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  /** A folder that does not list until `answered`, like a cloud drive that stopped responding. */
+  blocked: {
+    readonly folder: string;
+    readonly started: Deferred.Deferred<void>;
+    readonly answered: Deferred.Deferred<void>;
+  } | null;
 }
 
 const layerFor = (state: State) => {
@@ -115,6 +123,20 @@ const layerFor = (state: State) => {
     Layer.provide(layerVcs),
     Layer.provide(layerNode),
   );
+  const layerBlocking = Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fileSystem) => ({
+      ...fileSystem,
+      readDirectoryEntries: (directory: string) =>
+        Effect.suspend(() =>
+          state.blocked?.folder === directory
+            ? Deferred.succeed(state.blocked.started, undefined).pipe(
+                Effect.andThen(Deferred.await(state.blocked.answered)),
+              )
+            : Effect.void,
+        ).pipe(Effect.andThen(fileSystem.readDirectoryEntries(directory))),
+    })),
+  ).pipe(Layer.provide(layerNode));
   const layerCheckpoints = Layer.fresh(CheckpointService.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -122,7 +144,7 @@ const layerFor = (state: State) => {
         layerNode,
         layerCheckpointStore,
         WorkspaceFolders.layer.pipe(
-          Layer.provide(Layer.mergeAll(layerProjects, layerTaskFolders, layerGit)),
+          Layer.provide(Layer.mergeAll(layerProjects, layerTaskFolders, layerGit, layerBlocking)),
         ),
       ),
     ),
@@ -163,6 +185,7 @@ const layerFor = (state: State) => {
     layerTaskFolders,
     layerRuntime,
     layerCheckpoints,
+    layerProjects,
     IdAllocator.layer,
     Layer.fresh(CheckpointCaptureService.layer).pipe(
       Layer.provide(
@@ -448,11 +471,18 @@ const withThread = <A, E>(
   options: Options,
   test: (
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
+    state: State,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    blocked: null,
+  };
   return taskFolderThread(state, options).pipe(
-    Effect.flatMap(test),
+    Effect.flatMap((thread) => test(thread, state)),
     Effect.provide(layerFor(state)),
     Effect.scoped,
   );
@@ -638,6 +668,61 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });
+    }),
+  ),
+);
+
+it.live("refuses a rewind while the project's repositories cannot be read", () =>
+  withThread({ projectIsRepository: true }, (thread, state) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const file = path.join(folders.api, "a.txt");
+      yield* thread.turn(1, write(file, "1"));
+      yield* thread.turn(2, write(file, "2"));
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const now = yield* DateTime.now;
+      yield* projects.apply({
+        sequence: 1,
+        eventId: EventId.make("event:rewind:project"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: DateTime.formatIso(now),
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "Shop",
+          workspaceRoot: state.workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: DateTime.formatIso(now),
+          updatedAt: DateTime.formatIso(now),
+        },
+      });
+      const started = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<void>();
+      state.blocked = { folder: state.workspaceRoot, started, answered };
+
+      const refused = yield* Effect.gen(function* () {
+        const rewind = yield* thread.rewind(1).pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("10 seconds");
+        return yield* Fiber.join(rewind);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(answered, undefined)),
+        Effect.provide(TestClock.layer()),
+      );
+
+      assert.equal(refused.reason, "unexpected-failure");
+      assert.equal(yield* read(file), "2");
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
+
+      state.blocked = null;
+      yield* thread.rewind(1);
+      assert.equal(yield* read(file), "1");
     }),
   ),
 );
