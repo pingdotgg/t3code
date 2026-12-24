@@ -42,7 +42,7 @@ export function IntervalSecondsField({
       onValueChange={(draft) => setField((current) => ({ ...current, draft }))}
       onValueCommitted={(next) => {
         if (next === null) {
-          setField((current) => ({ ...current, draft: current.saved }));
+          setField((current) => ({ ...current, draft: current.committed }));
           return;
         }
         const seconds = normalizeIntervalSeconds(next, min);
