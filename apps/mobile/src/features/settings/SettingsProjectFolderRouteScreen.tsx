@@ -137,7 +137,8 @@ export function SettingsProjectFolderRouteScreen({
       setError(failure);
       return;
     }
-    setDraft(null);
+    // A path typed since, after leaving and coming back, is a new one.
+    setDraft((current) => (current === draft ? null : current));
     if (navigation.isFocused()) navigation.goBack();
   };
   return (
