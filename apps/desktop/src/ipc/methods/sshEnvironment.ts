@@ -26,7 +26,6 @@ import {
   DesktopSshPasswordPromptResolutionInputSchema,
 } from "@t3tools/contracts/ipc";
 import { SshHttpBridgeError } from "@t3tools/ssh/errors";
-import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
@@ -99,7 +98,10 @@ const withLoopbackSshApi =
     use: (httpBaseUrl: string) => Effect.Effect<A, RemoteEnvironmentAuthError, R>,
   ) =>
   (httpBaseUrl: string): Effect.Effect<A, DesktopSshEnvironmentRequestError, R> =>
-    resolveLoopbackSshHttpBaseUrl(httpBaseUrl).pipe(
+    Effect.promise(() => import("@t3tools/ssh/tunnel")).pipe(
+      Effect.flatMap(({ resolveLoopbackSshHttpBaseUrl }) =>
+        resolveLoopbackSshHttpBaseUrl(httpBaseUrl),
+      ),
       Effect.flatMap(use),
       Effect.mapError(
         (cause) =>

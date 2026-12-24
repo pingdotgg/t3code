@@ -28,6 +28,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
+import * as DesktopWslServices from "../wsl/DesktopWslServices.ts";
 
 const layerShellEnvironment = (prepared = true) =>
   Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
@@ -187,8 +188,8 @@ const withPackagedWslHarness = <A, E, R>(
     } satisfies PackagedWslHarnessContext;
     const layerServerTree = input.forbidFallback
       ? Layer.succeed(
-          DesktopWslServerTree.DesktopWslServerTree,
-          DesktopWslServerTree.DesktopWslServerTree.of({
+          DesktopWslServices.DesktopWslServerTree,
+          DesktopWslServices.DesktopWslServerTree.of({
             ensure: Effect.die(input.forbidFallback),
             cleanupLegacy: input.forbidCleanup
               ? Effect.die(input.forbidCleanup)

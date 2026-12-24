@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopWslServerTree from "./DesktopWslServerTree.ts";
+import * as DesktopWslServices from "./DesktopWslServices.ts";
 
 // Electron's asar-aware fs accepts a plain server.asar directory under Node for extraction checks.
 
@@ -55,7 +56,7 @@ const ensureWith = (input: {
   readonly isPackaged?: boolean;
 }) =>
   Effect.gen(function* () {
-    const tree = yield* DesktopWslServerTree.DesktopWslServerTree;
+    const tree = yield* DesktopWslServices.DesktopWslServerTree;
     return yield* tree.ensure;
   }).pipe(
     Effect.provide(DesktopWslServerTree.layer.pipe(Layer.provideMerge(layerEnvironment(input)))),

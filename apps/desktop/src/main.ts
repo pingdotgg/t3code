@@ -84,9 +84,7 @@ import * as LoopbackTunnel from "./preview/LoopbackTunnel.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewPasskeys from "./preview/Passkeys.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
-import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
-import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
-import * as DesktopWslServerTree from "./wsl/DesktopWslServerTree.ts";
+import * as DesktopWslServices from "./wsl/DesktopWslServices.ts";
 
 if (process.argv.includes("--version")) {
   try {
@@ -208,20 +206,36 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
   ),
 );
 
-const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      DesktopWslEnvironment.WslServiceRegistry,
-      DesktopWslEnvironment.makeWslServiceRegistryReader(() => import("koffi")),
-    ),
-  ),
+const layerDesktopWslEnvironment = Layer.unwrap(
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "win32") return DesktopWslServices.layerUnavailableWslEnvironment;
+    const mod = yield* Effect.promise(() => import("./wsl/DesktopWslEnvironment.ts"));
+    return mod.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          mod.WslServiceRegistry,
+          mod.makeWslServiceRegistryReader(() => import("koffi")),
+        ),
+      ),
+    );
+  }),
+);
+
+const layerDesktopWslServerTree = Layer.unwrap(
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "win32") return DesktopWslServices.layerUnavailableWslServerTree;
+    const mod = yield* Effect.promise(() => import("./wsl/DesktopWslServerTree.ts"));
+    return mod.layer;
+  }),
 );
 
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
   Layer.provideMerge(layerDesktopWslEnvironment),
-  Layer.provideMerge(DesktopWslServerTree.layer),
+  Layer.provideMerge(layerDesktopWslServerTree),
   Layer.provideMerge(
     DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopLowPowerMode.layer)),
   ),
@@ -229,9 +243,14 @@ const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   Layer.provideMerge(layerDesktopWindow),
 );
 
-const layerDesktopWslBackend = DesktopWslBackend.layer.pipe(
-  Layer.provideMerge(layerDesktopBackend),
-);
+const layerDesktopWslBackend = Layer.unwrap(
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "win32") return DesktopWslServices.layerUnavailableWslBackend;
+    const mod = yield* Effect.promise(() => import("./wsl/DesktopWslBackend.ts"));
+    return mod.layer;
+  }),
+).pipe(Layer.provideMerge(layerDesktopBackend));
 
 const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
   Layer.provideMerge(layerDesktopBackend),
@@ -280,7 +299,8 @@ const layerDesktopClerk = DesktopClerk.layer.pipe(
 
 const layerDesktopApplicationRuntime = layerDesktopApplication.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(NodeHttpClient.layerUndici),
+  // Use Node's built-in http/https client: avoids bundling ~1 MB of undici and Fetch's bad-port blocklist.
+  Layer.provideMerge(NodeHttpClient.layerNodeHttp),
   Layer.provideMerge(NetService.layer),
   Layer.provideMerge(layerElectron),
 );

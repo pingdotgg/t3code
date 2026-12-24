@@ -15,8 +15,8 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
-import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
+import * as DesktopWslServices from "../../wsl/DesktopWslServices.ts";
 import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
@@ -30,8 +30,8 @@ const invokeSetWslOnly = (enabled: boolean) =>
 
 function layerWslBackend(input: { readonly onReconcile?: Effect.Effect<void> } = {}) {
   return Layer.succeed(
-    DesktopWslBackend.DesktopWslBackend,
-    DesktopWslBackend.DesktopWslBackend.of({
+    DesktopWslServices.DesktopWslBackend,
+    DesktopWslServices.DesktopWslBackend.of({
       reconcile: input.onReconcile ?? Effect.void,
       lastPreflightError: Effect.succeedNone,
     }),

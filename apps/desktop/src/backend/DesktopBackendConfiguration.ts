@@ -34,8 +34,7 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
-import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
+import * as DesktopWslServices from "../wsl/DesktopWslServices.ts";
 
 export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
   "DesktopBackendObservabilitySettingsReadError",
@@ -333,25 +332,25 @@ const parseWslRuntimeArchiveHash = (value: string): string | null => {
 };
 
 type FailedNodePtyResult = Extract<
-  DesktopWslEnvironment.EnsureWslNodePtyResult,
+  DesktopWslServices.EnsureWslNodePtyResult,
   { readonly ok: false }
 >;
 
 const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(function* (input: {
   readonly distro: string | null;
-  readonly runtimeArchive: DesktopWslEnvironment.WslRuntimeArchive | null;
+  readonly runtimeArchive: DesktopWslServices.WslRuntimeArchive | null;
   readonly allowBuild: boolean;
 }): Effect.fn.Return<
   WslPreflightSuccess | WslPreflightFailure,
   never,
   | DesktopEnvironment.DesktopEnvironment
-  | DesktopWslEnvironment.DesktopWslEnvironment
-  | DesktopWslServerTree.DesktopWslServerTree
+  | DesktopWslServices.DesktopWslEnvironment
+  | DesktopWslServices.DesktopWslServerTree
   | FileSystem.FileSystem
 > {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const wslEnv = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
+  const wslEnv = yield* DesktopWslServices.DesktopWslEnvironment;
+  const wslServerTree = yield* DesktopWslServices.DesktopWslServerTree;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const distroProbe = yield* wslEnv.probeDistros.pipe(
@@ -424,8 +423,8 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     return { ok: false, reason, fatal: false } as const;
   });
 
-  let stagedFailure: DesktopWslEnvironment.WslRuntimeFailure | undefined;
-  const failedStaged = (failure: DesktopWslEnvironment.WslRuntimeFailure) =>
+  let stagedFailure: DesktopWslServices.WslRuntimeFailure | undefined;
+  const failedStaged = (failure: DesktopWslServices.WslRuntimeFailure) =>
     ({
       _tag: "Failed",
       reason: `WSL runtime unavailable: ${failure.reason}`,
@@ -616,12 +615,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   DesktopBackendManager.DesktopBackendStartConfig,
   never,
   | DesktopEnvironment.DesktopEnvironment
-  | DesktopWslEnvironment.DesktopWslEnvironment
-  | DesktopWslServerTree.DesktopWslServerTree
+  | DesktopWslServices.DesktopWslEnvironment
+  | DesktopWslServices.DesktopWslServerTree
   | FileSystem.FileSystem
 > {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+  const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
 
@@ -808,8 +807,8 @@ export const make = Effect.gen(function* () {
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
+  const wslEnvironment = yield* DesktopWslServices.DesktopWslEnvironment;
+  const wslServerTree = yield* DesktopWslServices.DesktopWslServerTree;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopState = yield* DesktopState.DesktopState;
   const mac = yield* Mac.Mac;
@@ -888,8 +887,8 @@ export const make = Effect.gen(function* () {
       },
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-      Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
-      Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
+      Effect.provideService(DesktopWslServices.DesktopWslEnvironment, wslEnvironment),
+      Effect.provideService(DesktopWslServices.DesktopWslServerTree, wslServerTree),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
     );
   });
@@ -961,8 +960,8 @@ export const make = Effect.gen(function* () {
         const readiness = yield* makeLaunchReadiness;
         return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-          Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
-          Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
+          Effect.provideService(DesktopWslServices.DesktopWslEnvironment, wslEnvironment),
+          Effect.provideService(DesktopWslServices.DesktopWslServerTree, wslServerTree),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         );
       },

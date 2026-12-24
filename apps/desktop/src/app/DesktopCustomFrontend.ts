@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
-import { openDevFrontend, type ProxySource } from "../electron/FrontendServer.ts";
+import type { ProxySource } from "../electron/FrontendServer.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -110,9 +110,13 @@ const make = Effect.gen(function* () {
   type Opened = NonNullable<Effect.Success<ReturnType<typeof open>>>;
   // Untraced: both branches are traced operations of their own.
   const open = Effect.fnUntraced(function* (input: FrontendInput | Selection) {
-    return "server" in input
-      ? yield* openDevFrontend(input)
-      : yield* openDirectory(input.directory);
+    if ("server" in input) {
+      const { openDevFrontend } = yield* Effect.promise(
+        () => import("../electron/FrontendServer.ts"),
+      );
+      return yield* openDevFrontend(input);
+    }
+    return yield* openDirectory(input.directory);
   });
 
   // A restarted Vite gets a new instance id. Until the same checkout answers again,

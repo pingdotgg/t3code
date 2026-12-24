@@ -16,7 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
+import type * as CdpRelay from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
   type PointerRoute,
@@ -140,7 +140,7 @@ type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
-  relay: CdpRelayConnection | null;
+  relay: CdpRelay.CdpRelayConnection | null;
   navigation: number;
   screenshotTurn: object | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
@@ -307,7 +307,7 @@ export const make = Effect.gen(function* () {
    */
   const takeScreenshot = (
     tab: AttachedTab,
-    relay: CdpRelayConnection,
+    relay: CdpRelay.CdpRelayConnection,
     ownerLive: () => boolean,
     /** Sends only while `current` holds; holds focus only while `held`. */
     capture: (current: () => boolean, held: boolean) => Promise<unknown>,
@@ -603,7 +603,10 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const relayFor = (tab: AttachedTab) => {
+  const relayFor = (
+    tab: AttachedTab,
+    createCdpRelayConnection: typeof CdpRelay.createCdpRelayConnection,
+  ) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
@@ -688,7 +691,7 @@ export const make = Effect.gen(function* () {
     const detachedOwners = new Set<string>();
     /** Viewers and recordings stream; the agent's own sessions never do. */
     const streamingOwners = new Set<string>();
-    const relay: CdpRelayConnection = createCdpRelayConnection(
+    const relay: CdpRelay.CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
           // A child session's screencast is not the page's, such as a late one on a detached session.
@@ -1059,32 +1062,43 @@ export const make = Effect.gen(function* () {
     if (tabs.has(keyOf(key))) emit({ type: "loadFailed", ...key, ...failure });
   };
 
-  const handleCommandLine = (line: string) =>
-    Effect.sync(() => {
+  const handleCommandLine = (line: string): Effect.Effect<void> =>
+    Effect.suspend(() => {
       const command = decodeCommand(line);
-      if (Option.isNone(command)) return;
+      if (Option.isNone(command)) return Effect.void;
       if (command.value.type === "turn") {
         if (command.value.active) agentTurns.add(command.value.threadId);
         else endAgentTurn(command.value.threadId);
-        return;
+        return Effect.void;
       }
       const tab = tabs.get(keyOf(command.value));
-      if (!tab) return;
+      if (!tab) return Effect.void;
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
         runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
-        return;
+        return Effect.void;
       }
       if (command.value.type === "release") {
         dropRelay(tab);
-        return;
+        return Effect.void;
       }
       if (command.value.type === "viewerSize") {
         setViewerSize(tab, command.value.size);
-        return;
+        return Effect.void;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
-      relayFor(tab).receive(command.value.message);
+      const message = command.value.message;
+      if (AGENT_INPUT_COMMAND.test(message)) tab.agentInputAt = performance.now();
+      if (tab.relay) {
+        tab.relay.receive(message);
+        return Effect.void;
+      }
+      // The command stream runs one line at a time, so later messages wait for this load.
+      return Effect.promise(() => import("./CdpRelay.ts")).pipe(
+        Effect.map(({ createCdpRelayConnection }) => {
+          if (tabs.get(keyOf(tab.key)) !== tab) return;
+          relayFor(tab, createCdpRelayConnection).receive(message);
+        }),
+      );
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {
