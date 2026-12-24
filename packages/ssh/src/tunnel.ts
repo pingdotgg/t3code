@@ -1070,8 +1070,8 @@ ADOPTED_PID=""
 REMOTE_HOST="127.0.0.1"
 # Root can log in to a home whose server runs as a service user. The server renames its
 # record into place, so the record's owner is the account that ran it.
-RECORD_UID="$(ls -ln "$DEFAULT_RUNTIME_FILE" 2>/dev/null | tr -s ' ' | cut -d' ' -f3)"
-if pid_ours "\${DEFAULT_RUNTIME_INFO%% *}" || pid_run_by "\${DEFAULT_RUNTIME_INFO%% *}" "$RECORD_UID"; then
+if pid_ours "\${DEFAULT_RUNTIME_INFO%% *}" || { [ -n "$DEFAULT_RUNTIME_INFO" ] &&
+  pid_run_by "\${DEFAULT_RUNTIME_INFO%% *}" "$(ls -ln "$DEFAULT_RUNTIME_FILE" 2>/dev/null | tr -s ' ' | cut -d' ' -f3)"; }; then
   DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
   DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
   case "$DEFAULT_REMOTE_PORT" in
