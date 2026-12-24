@@ -115,7 +115,7 @@ export function useFileBrowserEntryContextMenu(input: {
       const relativePath = item.path.replace(/\/$/, "");
       const hostPath = input.hostFolder ? joinHostPath(input.cwd, relativePath) : null;
       const panelPath = hostPath ?? projectPanelPath(relativePath);
-      const mention = serializeComposerFileLink(hostPath ?? relativePath);
+      const mention = serializeComposerFileLink(panelPath);
       const pointer = pointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
