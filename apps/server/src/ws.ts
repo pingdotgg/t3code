@@ -4522,7 +4522,13 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsRoutingIdentity]: (input) => pullRequests.routingIdentity(input),
           [WS_METHODS.pullRequestsRouting]: (input) => pullRequests.routing(input),
           [WS_METHODS.pullRequestsSummary]: (input) =>
-            withPullRequestViewer(input, pullRequests.summary(input)),
+            // Clients reread linked summaries on a timer; a strict read must reach the host.
+            withPullRequestViewer(input, pullRequests.summary(input)).pipe(
+              Effect.provideService(
+                SourceControlProviderRegistry.AcceptOfflineHost,
+                input.allowStale !== false,
+              ),
+            ),
           [WS_METHODS.pullRequestsStack]: (input) =>
             withPullRequestViewer(input, pullRequests.stack(input)),
           [WS_METHODS.pullRequestsLinkedThreads]: (input) =>

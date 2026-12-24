@@ -1,17 +1,17 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
@@ -88,7 +88,6 @@ function makeRegistry(input: {
   readonly discovery?: ReadonlyArray<SourceControlProviderDiscoverySpec>;
   readonly run?: SourceControlHost.SourceControlHost["Service"]["process"]["run"];
   readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
-  readonly providers?: typeof PROVIDERS;
 }) {
   const vcsProcessLayer = Layer.succeed(
     VcsProcess.VcsProcess,
@@ -116,7 +115,7 @@ function makeRegistry(input: {
 
   const discovery = input.discovery ?? [claimingCli("gitlab")];
   return SourceControlProviderRegistry.makeWithProviders(
-    (input.providers ?? PROVIDERS).map((provider) => ({
+    PROVIDERS.map((provider) => ({
       kind: provider.kind,
       provider,
       discovery: discovery.find((spec) => spec.kind === provider.kind) ?? {
@@ -317,58 +316,60 @@ const resolveUnknown = (
     },
   });
 
-// Git status waits on this lookup, so an offline host must not hold each refresh.
-it.effect("bounds change request lookups on a host claimed offline until it answers", () =>
+it.effect("reads that run on their own do not wait for a host that stays offline", () =>
   Effect.gen(function* () {
-    let online = false;
-    let lookups = 0;
-    const asked = yield* Deferred.make<void>();
+    let answers = false;
+    let probes = 0;
+    let probing = yield* Deferred.make<void>();
     const registry = yield* makeRegistry({
-      remotes: [{ name: "origin", url: "https://git.example.test/group/project.git" }],
-      providers: [
-        fakeSourceControlProvider("gitlab", {
-          createsChangeRequestsIn: () => (online ? Effect.succeed(false) : Effect.never),
-          listChangeRequests: () => {
-            lookups++;
-            return online
-              ? Effect.succeed([])
-              : Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never));
-          },
-        }),
-      ],
+      remotes: [],
       discovery: [
         {
           ...claimingCli("gitlab"),
-          refineUnknownRemote: () => undefined,
           claimRemoteOffline: ({ provider }) =>
             Effect.succeed({ ...provider, kind: kind("gitlab") }),
         },
       ],
+      run: ({ operation, command, cwd }) =>
+        Effect.gen(function* () {
+          probes++;
+          yield* Deferred.succeed(probing, undefined);
+          if (answers) return yield* signedIn("git.example.internal");
+          yield* Effect.sleep("5 seconds");
+          return yield* new VcsProcessTimeoutError({ operation, command, cwd, timeoutMs: 5_000 });
+        }),
     });
-    const refresh = registry.resolve({ cwd: "/repo" }).pipe(
-      Effect.flatMap((provider) =>
-        provider.listChangeRequests({ cwd: "/repo", headSelector: "topic", state: "all" }),
-      ),
-      Effect.result,
+    const automatic = resolveUnknown(registry, "a").pipe(
+      Effect.provideService(SourceControlProviderRegistry.AcceptOfflineHost, true),
     );
+    const afterProbe = Effect.fnUntraced(function* (read: typeof automatic, wait: Duration.Input) {
+      probing = yield* Deferred.make<void>();
+      const fiber = yield* Effect.forkChild(read);
+      yield* Deferred.await(probing);
+      yield* TestClock.adjust(wait);
+      return yield* Fiber.join(fiber);
+    });
 
-    const first = yield* Effect.forkChild(refresh);
-    yield* Deferred.await(asked);
-    yield* TestClock.adjust("3 seconds");
-    assert.isTrue(Result.isFailure(yield* Fiber.join(first)));
-    assert.isTrue(Result.isFailure(yield* refresh));
-    assert.strictEqual(lookups, 1);
-    // Status asks this before it lists, so it must not wait either.
-    const { provider, context } = yield* registry.resolveHandle({ cwd: "/repo" });
-    assert.ok(context && provider.createsChangeRequestsIn);
-    const target = { cwd: "/repo", context, repository: "group/project" };
-    assert.isTrue(yield* provider.createsChangeRequestsIn(target));
+    // Named for display, but nothing may call the API of a host that does not answer.
+    const first = yield* afterProbe(automatic, "5 seconds");
+    assert.strictEqual(first.offlineProvider?.kind, "gitlab");
+    assert.strictEqual(first.context?.provider.kind, "unknown");
+    assert.strictEqual(first.provider.kind, "unknown");
+    assert.strictEqual((yield* automatic).offlineProvider?.kind, "gitlab");
+    assert.strictEqual(probes, 1);
 
-    online = true;
-    yield* TestClock.adjust("30 seconds");
-    assert.isTrue(Result.isSuccess(yield* refresh));
-    assert.isTrue(Result.isSuccess(yield* refresh));
-    assert.strictEqual(lookups, 3);
+    // A later read rechecks the host, and leaves a probe that stalls again to the background.
+    yield* TestClock.adjust("15 seconds");
+    assert.strictEqual((yield* afterProbe(automatic, "1 second")).provider.kind, "unknown");
+    assert.strictEqual((yield* automatic).provider.kind, "unknown");
+    assert.strictEqual(probes, 2);
+    yield* TestClock.adjust("4 seconds");
+
+    // Work a user started asks the host itself, so it sees at once that the host is back.
+    answers = true;
+    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "gitlab");
+    assert.strictEqual((yield* automatic).provider.kind, "gitlab");
+    assert.strictEqual(probes, 3);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 

@@ -206,7 +206,7 @@ export const discovery = {
   remoteRefinementArgs: (context) => ["auth", "status", "--hostname", glabHostname(context)],
   parseAuth: parseGitLabAuth,
   refineUnknownRemote: refineUnknownGitLabRemote,
-  // `glab auth status` calls the API of a host it has a login for, so an offline one never answers.
+  // `glab auth status` calls the API of a host it has a login for, so an offline one cannot answer.
   claimRemoteOffline: Effect.fnUntraced(function* (context, run) {
     const readUser = (...scope: ReadonlyArray<string>) =>
       run(["config", "get", "user", ...scope]).pipe(

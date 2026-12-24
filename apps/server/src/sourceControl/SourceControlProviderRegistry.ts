@@ -2,6 +2,7 @@ import {
   SourceControlProviderKind,
   SourceControlProviderError,
   type SourceControlProviderDiscoveryItem,
+  type SourceControlProviderInfo,
 } from "@t3tools/contracts/sourceControl";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -10,6 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -29,13 +31,25 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 
 const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
-const UNCONFIRMED_HOST_LOOKUP_TIMEOUT = Duration.seconds(3);
-const UNCONFIRMED_HOST_RETRY_INTERVAL = Duration.seconds(30);
+const OFFLINE_HOST_RECHECK_MS = 15_000;
+/** Long enough for a host that is back to answer the read that rechecks it. */
+const OFFLINE_HOST_RECHECK_WAIT_MS = 1_000;
+
+/**
+ * Set by reads that run on their own, such as git status. While a host stays offline they take what
+ * the last probe found and leave the next one to the background; other callers wait for a new probe.
+ * `VcsProcess.Background` work counts as set.
+ */
+export const AcceptOfflineHost = Context.Reference<boolean>(
+  "t3/sourceControl/SourceControlProviderRegistry/AcceptOfflineHost",
+  { defaultValue: () => false },
+);
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -46,6 +60,16 @@ export interface SourceControlProviderRegistration {
 export interface SourceControlProviderHandle {
   readonly provider: SourceControlProvider.SourceControlProvider["Service"];
   readonly context: SourceControlProvider.SourceControlProviderContext | null;
+  /**
+   * What a stored login says the host is while it does not answer. For display: `provider` and
+   * `context` stay unknown, so nothing calls the unreachable host's API.
+   */
+  readonly offlineProvider?: SourceControlProviderInfo;
+}
+
+interface RefinedContext {
+  readonly context: SourceControlProvider.SourceControlProviderContext | null;
+  readonly offlineProvider?: SourceControlProviderInfo;
 }
 
 export class SourceControlProviderRegistry extends Context.Service<
@@ -193,6 +217,16 @@ class UnknownRemoteLookup {
   }
 }
 
+interface OfflineRemote {
+  readonly verdict: UnknownRemoteVerdict;
+  readonly probedAt: number;
+  recheck?: { readonly startedAt: number; readonly fiber: Fiber.Fiber<UnknownRemoteVerdict> };
+}
+
+const acceptsOfflineHost = Effect.gen(function* () {
+  return (yield* AcceptOfflineHost) || (yield* VcsProcess.Background);
+});
+
 function discoveryFingerprint(items: ReadonlyArray<SourceControlProviderDiscoveryItem>): string {
   return JSON.stringify(
     items.map((item) => [
@@ -287,91 +321,90 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     {
       capacity: UNKNOWN_REMOTE_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value.settled ? UNKNOWN_REMOTE_CACHE_TTL : Duration.zero,
+        Exit.isSuccess(exit) && exit.value.settled && !exit.value.unconfirmed
+          ? UNKNOWN_REMOTE_CACHE_TTL
+          : Duration.zero,
     },
   );
+  // Remotes whose last probe got no answer from a host with a stored login.
+  const offlineRemotes = new Map<string, OfflineRemote>();
+  const forgetRemotes = Effect.suspend(() => {
+    offlineRemotes.clear();
+    return Cache.invalidateAll(unknownRemoteCache);
+  });
   const settingsChanges = yield* serverSettings.subscribeChanges;
-  yield* Stream.runForEach(settingsChanges, () => Cache.invalidateAll(unknownRemoteCache)).pipe(
-    Effect.forkScoped,
-  );
+  yield* Stream.runForEach(settingsChanges, () => forgetRemotes).pipe(Effect.forkScoped);
+  const scope = yield* Effect.scope;
 
-  // Hosts, by base URL, claimed from a stored login that have not answered since, and when to ask
-  // each again. Git status waits on the lookup, so an unreachable host must not hold it.
-  const unconfirmedHosts = new Map<string, number>();
-  const boundUnconfirmedLookups = (
-    provider: SourceControlProvider.SourceControlProvider["Service"],
-    context: SourceControlProvider.SourceControlProviderContext | null,
-  ): SourceControlProvider.SourceControlProvider["Service"] => {
-    const host = context?.provider.baseUrl;
-    if (host === undefined || !unconfirmedHosts.has(host)) return provider;
-    const { createsChangeRequestsIn } = provider;
-    const askBriefly = Effect.fnUntraced(function* <A, E>(lookup: Effect.Effect<A, E>) {
-      if ((yield* Clock.currentTimeMillis) < (unconfirmedHosts.get(host) ?? 0)) {
-        return Option.none<A>();
+  const probeRemote = Effect.fnUntraced(function* (request: UnknownRemoteLookup) {
+    const verdict = yield* Cache.get(unknownRemoteCache, request);
+    if (verdict.unconfirmed && verdict.provider !== null) {
+      const oldest = offlineRemotes.keys().next().value;
+      if (oldest !== undefined && offlineRemotes.size >= UNKNOWN_REMOTE_CACHE_CAPACITY) {
+        offlineRemotes.delete(oldest);
       }
-      const answer = yield* Effect.timeoutOption(lookup, UNCONFIRMED_HOST_LOOKUP_TIMEOUT);
-      if (Option.isNone(answer) && unconfirmedHosts.has(host)) {
-        const now = yield* Clock.currentTimeMillis;
-        unconfirmedHosts.set(host, now + Duration.toMillis(UNCONFIRMED_HOST_RETRY_INTERVAL));
-      }
-      return answer;
-    });
-    return SourceControlProvider.SourceControlProvider.of({
-      ...provider,
-      listChangeRequests: Effect.fnUntraced(function* (input) {
-        const lookup = provider
-          .listChangeRequests(input)
-          .pipe(Effect.tap(() => Effect.sync(() => unconfirmedHosts.delete(host))));
-        // Only the automatic lookup asks for every state; one a user started may take its time.
-        if (input.state !== "all" || !unconfirmedHosts.has(host)) return yield* lookup;
-        const answer = yield* askBriefly(lookup);
-        if (Option.isSome(answer)) return answer.value;
-        return yield* new SourceControlProviderError({
-          provider: provider.kind,
-          operation: "listChangeRequests",
-          cwd: input.cwd,
-          detail: "The host did not answer in time.",
-        });
-      }),
-      ...(createsChangeRequestsIn === undefined
-        ? {}
-        : {
-            // An unread target counts as this repository, as it does when the read fails.
-            createsChangeRequestsIn: (input) =>
-              askBriefly(createsChangeRequestsIn(input)).pipe(
-                Effect.map(Option.getOrElse(() => true)),
-              ),
-          }),
-    });
-  };
+      const probedAt = yield* Clock.currentTimeMillis;
+      offlineRemotes.set(request.key, { verdict, probedAt });
+    } else {
+      offlineRemotes.delete(request.key);
+    }
+    return verdict;
+  });
+
+  const resolveUnknownRemote = Effect.fnUntraced(function* (
+    request: UnknownRemoteLookup,
+    maxOfflineAgeMs: number,
+  ) {
+    const offline = offlineRemotes.get(request.key);
+    if (offline === undefined) return yield* probeRemote(request);
+    const now = yield* Clock.currentTimeMillis;
+    if (now - offline.probedAt < maxOfflineAgeMs) return offline.verdict;
+    if (!(yield* acceptsOfflineHost)) return yield* probeRemote(request);
+    if (offline.recheck === undefined && now - offline.probedAt >= OFFLINE_HOST_RECHECK_MS) {
+      const fiber = yield* probeRemote(request).pipe(
+        Effect.provideService(VcsProcess.Background, true),
+        Effect.forkIn(scope),
+      );
+      offline.recheck = { startedAt: now, fiber };
+    }
+    if (offline.recheck === undefined) return offline.verdict;
+    const waitMs = offline.recheck.startedAt + OFFLINE_HOST_RECHECK_WAIT_MS - now;
+    if (waitMs <= 0) return offline.verdict;
+    return yield* Fiber.join(offline.recheck.fiber).pipe(
+      Effect.timeoutOption(waitMs),
+      Effect.map(Option.getOrElse(() => offline.verdict)),
+    );
+  });
 
   let lastDiscovery: string | undefined;
 
   const refineContext = (
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext | null,
-  ): Effect.Effect<SourceControlProvider.SourceControlProviderContext | null> =>
+    maxOfflineAgeMs = 0,
+  ): Effect.Effect<RefinedContext> =>
     context === null || context.provider.kind !== "unknown"
-      ? Effect.succeed(context)
-      : Cache.get(
-          unknownRemoteCache,
+      ? Effect.succeed({ context })
+      : resolveUnknownRemote(
           new UnknownRemoteLookup(
             context,
-            input.discoverySpecs(claimingKind(context.remoteUrl)).pipe(
-              Effect.flatMap((specs) =>
-                refineUnknownRemoteProvider({ specs, process, cwd, context }),
+            input
+              .discoverySpecs(claimingKind(context.remoteUrl))
+              .pipe(
+                Effect.flatMap((specs) =>
+                  refineUnknownRemoteProvider({ specs, process, cwd, context }),
+                ),
               ),
-              Effect.tap(({ provider, unconfirmed }) =>
-                Effect.sync(() => {
-                  if (provider === null) return;
-                  if (!unconfirmed) unconfirmedHosts.delete(provider.baseUrl);
-                  else if (!unconfirmedHosts.has(provider.baseUrl))
-                    unconfirmedHosts.set(provider.baseUrl, 0);
-                }),
-              ),
-            ),
           ),
-        ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
+          maxOfflineAgeMs,
+        ).pipe(
+          Effect.map(({ provider, unconfirmed }) => {
+            if (provider === null) return { context };
+            return unconfirmed
+              ? { context, offlineProvider: provider }
+              : { context: { ...context, provider } };
+          }),
+        );
 
   const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(
     function* (cwd: string) {
@@ -405,26 +438,38 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   const providerContextCache = yield* Cache.makeWith<
     string,
-    SourceControlProvider.SourceControlProviderContext | null,
+    RefinedContext,
     SourceControlProviderError
   >(detectProviderContext, {
     capacity: PROVIDER_DETECTION_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? PROVIDER_DETECTION_CACHE_TTL : Duration.zero),
   });
 
+  const refineCheckout = Effect.fnUntraced(function* (cwd: string) {
+    const cached = yield* Cache.get(providerContextCache, cwd);
+    if (cached.offlineProvider === undefined || (yield* acceptsOfflineHost)) return cached;
+    // A read that accepts an offline host may have cached an older answer than this one may use.
+    return yield* refineContext(
+      cwd,
+      cached.context,
+      Duration.toMillis(PROVIDER_DETECTION_CACHE_TTL),
+    );
+  });
+
   const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
     (input.context === undefined
-      ? Cache.get(providerContextCache, input.cwd)
+      ? refineCheckout(input.cwd)
       : refineContext(input.cwd, input.context)
     ).pipe(
-      Effect.flatMap((context) => {
+      Effect.flatMap(({ context, offlineProvider }) => {
         const kind = context?.provider.kind ?? SourceControlProviderKind.make("unknown");
         return get(kind).pipe(
           Effect.map(
             (provider) =>
               ({
-                provider: boundUnconfirmedLookups(bindProviderContext(provider, context), context),
+                provider: bindProviderContext(provider, context),
                 context,
+                ...(offlineProvider === undefined ? {} : { offlineProvider }),
               }) satisfies SourceControlProviderHandle,
           ),
         );
@@ -465,7 +510,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
         if (fingerprint === lastDiscovery) return Effect.void;
         const changed = lastDiscovery !== undefined;
         lastDiscovery = fingerprint;
-        return changed ? Cache.invalidateAll(unknownRemoteCache) : Effect.void;
+        return changed ? forgetRemotes : Effect.void;
       }),
     ),
   });

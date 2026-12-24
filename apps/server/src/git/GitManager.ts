@@ -2166,7 +2166,7 @@ export const make = Effect.gen(function* () {
         context: { provider, remoteName: preferredRemoteName, remoteUrl },
       })
       .pipe(Effect.orElseSucceed(() => null));
-    return handle?.context?.provider ?? provider;
+    return handle?.offlineProvider ?? handle?.context?.provider ?? provider;
   });
   const resolveHostingProviderForLocalStatus = (cwd: string, branch: string | null) =>
     Effect.suspend(() => {
@@ -3881,6 +3881,7 @@ export const make = Effect.gen(function* () {
         cacheKey,
       );
     },
+    Effect.provideService(SourceControlProviderRegistry.AcceptOfflineHost, true),
   );
   const remoteStatus: GitManager["Service"]["remoteStatus"] = Effect.fn("remoteStatus")(
     function* (input, options) {
@@ -3890,6 +3891,7 @@ export const make = Effect.gen(function* () {
       }
       return yield* Cache.get(remoteStatusResultCache, cacheKey);
     },
+    Effect.provideService(SourceControlProviderRegistry.AcceptOfflineHost, true),
   );
   const status: GitManager["Service"]["status"] = Effect.fn("status")(function* (input) {
     const [local, remote] = yield* Effect.all([localStatus(input), remoteStatus(input)], {
