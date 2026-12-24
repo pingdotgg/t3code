@@ -690,6 +690,23 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ],
       head: "completed-tool",
     },
+    {
+      name: "a reply stopped after only thinking",
+      messages: [
+        { uuid: "prompt", type: "user", message: { content: "Run the task" } },
+        {
+          uuid: "thinking",
+          type: "assistant",
+          message: { content: [{ type: "thinking", thinking: "Hm.", signature: "signature" }] },
+        },
+        {
+          uuid: "stop",
+          type: "user",
+          message: { content: [{ type: "text", text: "[Request interrupted by user]" }] },
+        },
+      ],
+      head: "prompt",
+    },
   ])("selects the native history head for $name", ({ messages, head }) => {
     assert.equal(ClaudeAdapter.claudeResumeSessionAt(messages), head);
   });
@@ -8190,6 +8207,34 @@ describe("ClaudeAdapter rollback", () => {
       });
       assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "a turn stopped while thinking about steers sent together resumes at the last steer",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const thinking = (userMessageUuids: ReadonlyArray<string>) =>
+          F.assistantText("", {
+            content: [{ type: "thinking", thinking: "Hm.", signature: "signature" }],
+            userMessageUuids,
+          });
+        const turn = yield* h.startTurn("Tell a story.");
+        const prompt = h.claude.promptUuid(0);
+        yield* h.claude.emitAndWait(thinking([prompt]));
+        yield* h.steerTurn(turn, "Make it short.");
+        yield* h.steerTurn(turn, "Mention a lamp.");
+        const steers = [h.claude.promptUuid(1), h.claude.promptUuid(2)];
+        yield* h.claude.emitAndWait(F.assistantText("Once."));
+        yield* h.claude.emitAndWait(F.result({ result: "Once.", userMessageUuid: prompt }));
+        yield* h.claude.emitAndWait(thinking(steers));
+        yield* h.runtime.interruptTurn({
+          providerThread: h.providerThread,
+          providerTurnId: h.lastProviderTurn().id,
+        });
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        assert.equal(h.lastProviderTurn().nativeTurnRef?.nativeId, steers[1]);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

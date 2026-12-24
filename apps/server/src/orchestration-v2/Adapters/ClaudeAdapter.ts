@@ -1497,6 +1497,19 @@ function claudeMessagesBeforeTrailingAborts(messages: ReadonlyArray<ClaudeHistor
   return end;
 }
 
+// Claude Code 2.1.324 and older drop such a reply when loading a session, so they cannot resume at it.
+function isClaudeThinkingOnlyContent(content: unknown): boolean {
+  return (
+    Array.isArray(content) &&
+    content.length > 0 &&
+    content.every(
+      (block: unknown) =>
+        Predicate.isObject(block) &&
+        (block.type === "thinking" || block.type === "redacted_thinking"),
+    )
+  );
+}
+
 // Claude Code's own resume prompt. An empty one leaves the request ending on the cut reply, which
 // models without prefill reject; Claude Code then turns tool search off for the session.
 const CLAUDE_RESUME_PROMPT = "Continue from where you left off.";
@@ -1507,7 +1520,13 @@ export function claudeResumeSessionAt(
   let end = claudeMessagesBeforeTrailingAborts(messages);
   if (end === messages.length) return undefined;
   // A steer taken mid-turn is stored only as a queued_command attachment, so the CLI cannot resume at it.
-  while (end > 0 && messages[end - 1]!.isQueuedCommand === true) end--;
+  while (
+    end > 0 &&
+    (messages[end - 1]!.isQueuedCommand === true ||
+      isClaudeThinkingOnlyContent(messages[end - 1]!.message.content))
+  ) {
+    end--;
+  }
   return messages[end - 1]?.uuid;
 }
 
@@ -6149,6 +6168,9 @@ interface ActiveClaudeTurnContext {
   nativeThreadId: string;
   readonly nativeTurnId: string;
   nativeMessageCursor: string | null;
+  // The entry a thinking-only reply follows. Null after a result, when a steer may be the next
+  // prompt; undefined when unknown, as after a compaction.
+  resumableEntryUuid: string | null | undefined;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerTurnOrdinal: number;
   readonly startedAt: DateTime.Utc;
@@ -13810,6 +13832,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
+          if (message.type === "result") {
+            context.resumableEntryUuid = null;
+          } else if (
+            message.type === "conversation_reset" ||
+            (message.type === "system" && message.subtype === "compact_boundary")
+          ) {
+            context.resumableEntryUuid = undefined;
+          } else if (
+            message.type === "user" &&
+            message.parent_tool_use_id === null &&
+            message.uuid !== undefined &&
+            input.replayed !== true &&
+            claudeToolResultBlocksFromUserMessage(message).length > 0
+          ) {
+            context.resumableEntryUuid = message.uuid;
+          }
+
           if (message.type === "assistant" && input.replayed !== true) {
             if (message.parent_tool_use_id === null) {
               // CLI notices and API errors arrive as assistant messages from "<synthetic>".
@@ -13826,7 +13865,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 );
               }
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
-              context.nativeMessageCursor = message.uuid;
+              if (isClaudeThinkingOnlyContent(message.message.content)) {
+                // Claude stores steers it answers together under the last uuid. A steer read before
+                // the result is an attachment, which Claude cannot resume at.
+                if (context.resumableEntryUuid === null) {
+                  context.resumableEntryUuid = claudeEchoedPromptUuids(message)
+                    .filter((uuid) => context.steerUuids.has(uuid))
+                    .at(-1);
+                }
+                context.nativeMessageCursor = context.resumableEntryUuid ?? message.uuid;
+              } else {
+                context.nativeMessageCursor = message.uuid;
+                context.resumableEntryUuid = message.uuid;
+              }
               context.latestAssistantRateLimit =
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
@@ -17134,6 +17185,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               nativeThreadId: querySession.nativeThreadId,
               nativeTurnId,
               nativeMessageCursor: null,
+              resumableEntryUuid: promptUuid ?? undefined,
               providerTurnId,
               providerTurnOrdinal,
               startedAt,
