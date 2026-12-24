@@ -37,9 +37,9 @@ import {
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { Switch } from "./controls.tsx";
 import {
   connectionDiagnosis,
   connectionState,
@@ -445,6 +445,7 @@ export function ConnectionEnvironmentRow(props: {
         <Switch
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
+          accessibilityTitle={label}
           onChange={(next) => setEnvironmentEnabled(environmentId, next)}
         />
         {!props.opensDetails ? (
@@ -608,7 +609,12 @@ function CloudRowShell(props: {
           style={{ background: theme.iconMuted, opacity: 0.6 }}
         />
       ) : null}
-      <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
+      <Switch
+        value={props.value}
+        disabled={props.disabled}
+        accessibilityTitle={props.label}
+        onChange={props.onValueChange}
+      />
     </View>
   );
 }
