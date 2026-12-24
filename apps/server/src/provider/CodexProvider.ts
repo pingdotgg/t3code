@@ -166,6 +166,8 @@ const CODEX_PRESENTATION = {
 
 export interface CodexModelDiscovery extends Pick<ServerProvider, "auth" | "models"> {
   readonly route: Redacted.Redacted<string | null> | undefined;
+  /** These models were not listed in the check that read this route. */
+  readonly routeAssumed: boolean;
 }
 
 export interface CodexAppServerProviderSnapshot {
@@ -1412,8 +1414,17 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   };
   // An unread route can seed a cold fallback, but cannot displace a confirmed one.
   const models = snapshot.models ?? (sameCatalog ? cached.models : undefined);
-  if (discovery && models && (!cached?.route || (snapshot.models && snapshot.route))) {
-    yield* Ref.set(discovery, { auth, models, route: snapshot.route });
+  if (
+    discovery &&
+    models &&
+    (!cached?.route || (snapshot.models && (snapshot.route || cached.routeAssumed)))
+  ) {
+    yield* Ref.set(discovery, {
+      auth,
+      models,
+      route: snapshot.route,
+      routeAssumed: !snapshot.models,
+    });
   }
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
