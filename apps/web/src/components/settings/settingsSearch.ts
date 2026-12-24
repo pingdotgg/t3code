@@ -1346,7 +1346,10 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Agent browser access"),
     to: "/settings/browser",
     scope: "project-defaults",
-    searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
+    searchTerms: [
+      msg("Agent access"),
+      msg("allow disable enable open drive preview tools sessions project override"),
+    ],
   },
   {
     id: "device-sources",
@@ -1414,6 +1417,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-recording-frame-rate",
     title: msg("Browser recording frame rate"),
     to: "/settings/browser",
+    searchTerms: [msg("Recordings")],
   },
   {
     id: "browser-recording-key-presses",
@@ -1437,7 +1441,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-search-engine",
     title: msg("Search engine"),
     to: "/settings/browser",
-    searchTerms: [msg("address bar duckduckgo google bing brave kagi ecosia custom url")],
+    searchTerms: [
+      msg("Custom search URL"),
+      msg("address bar duckduckgo google bing brave kagi ecosia custom url"),
+    ],
   },
   {
     id: "pull-request-links-open-in-app",
