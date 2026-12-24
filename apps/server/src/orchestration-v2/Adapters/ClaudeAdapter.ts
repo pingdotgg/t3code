@@ -15720,11 +15720,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             toolUseID: callbackOptions.toolUseID,
           } satisfies PermissionResult;
           if (!requiresClaudeApproval(context)) return allow;
-          const askRuleSessionGrant = yield* claudeAskRuleSessionGrant(
-            toolName,
-            callbackOptions,
-            (yield* Ref.get(queryContext))?.query,
+          const askRuleSessionGrant = yield* Effect.raceFirst(
+            claudeAskRuleSessionGrant(
+              toolName,
+              callbackOptions,
+              (yield* Ref.get(queryContext))?.query,
+            ),
+            awaitAbort(callbackOptions.signal).pipe(Effect.as(undefined)),
           );
+          if (callbackOptions.signal.aborted) {
+            return permissionResultFromDecision({
+              toolName,
+              decision: "cancel",
+              toolInput,
+              toolUseID: callbackOptions.toolUseID,
+            });
+          }
           if (
             askRuleSessionGrant === "kept" &&
             (yield* Ref.get(askRuleSessionGrants)).has(toolName)
