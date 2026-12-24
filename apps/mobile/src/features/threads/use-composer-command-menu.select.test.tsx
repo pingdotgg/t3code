@@ -273,6 +273,8 @@ it("keeps an active @ search open when text changes before selection catches up"
   await reportCaret(9);
   expectSearch("Foreign ");
   await type("Foreign policy ");
+  await type("Foreign policy i");
+  await type("Foreign policy is ");
   expect(menu?.trigger).toBeNull();
   act(() => root.unmount());
 });

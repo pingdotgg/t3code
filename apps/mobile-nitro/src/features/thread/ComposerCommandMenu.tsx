@@ -535,7 +535,7 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
   const isPending =
     canReadFiles &&
     target !== null &&
-    (settled !== target || (entries === null && !AsyncResult.isFailure(result)));
+    (settled !== target || result.waiting || (entries === null && !AsyncResult.isFailure(result)));
   if (!canReadFiles || settledCwd !== cwd) return { entries: [], isPending };
   if (entries !== null) return { entries, isPending };
   return {

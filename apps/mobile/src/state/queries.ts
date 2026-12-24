@@ -265,7 +265,6 @@ export function useThreadSearch(
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
-  const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
@@ -282,6 +281,13 @@ export function useThreadSearch(
     : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
   // The shown results' rows stay mounted until newer results replace them.
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  // Rows reach callers' shells only once mounted, so the search stays pending until then.
+  const isPending =
+    canSearch &&
+    (normalizedQuery !== debouncedQuery ||
+      result.isLoading ||
+      (result.rows.length > 0 && mountedKey !== searchKey));
   const [settledKey, setSettledKey] = useState<string | null>(null);
   if (settledKey !== null && settledKey !== shownKey) {
     setSettledKey(null);
@@ -298,6 +304,8 @@ export function useThreadSearch(
         threadSearch.rows(shownKey, environmentId),
       ),
     );
+    // oxlint-disable-next-line react/set-state-in-effect -- Records that the rows reached the registry, which the effect just did.
+    setMountedKey(shownKey);
     return () => {
       for (const release of releases) release();
     };

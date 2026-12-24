@@ -123,7 +123,8 @@ export function composerSearchQuery(trigger: ComposerTrigger): string {
 /**
  * Tells a name with spaces from prose after an unpicked `@word`. File search is fuzzy enough to
  * match almost any sentence, so past a space only results whose name or path contains the typed text
- * are offered, and the search ends (`trigger: null`) once none contains its finished words.
+ * are offered. Results are capped, so one more word is searched before the search ends
+ * (`trigger: null`) because none contains the finished words.
  */
 export function settleComposerSearch<
   T extends { readonly label: string; readonly path?: string },
@@ -143,9 +144,21 @@ export function settleComposerSearch<
   };
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };
-  if (results.some(named(finishedWords(trigger.query)))) {
+  const finished = finishedWords(trigger.query);
+  if (results.some(named(finished))) {
     const { searchQuery: _, ...confirmed } = trigger;
     return { trigger: confirmed, items };
   }
-  return { trigger: input.isPending ? trigger : null, items };
+  if (input.isPending) return { trigger, items };
+  const isSameWord = trigger.searchQuery.startsWith(finished);
+  if (!isSameWord && !results.some(named(finishedWords(trigger.searchQuery)))) {
+    return { trigger: null, items };
+  }
+  return {
+    trigger:
+      trigger.query === finished || trigger.query === trigger.searchQuery
+        ? trigger
+        : { ...trigger, searchQuery: trigger.query },
+    items,
+  };
 }

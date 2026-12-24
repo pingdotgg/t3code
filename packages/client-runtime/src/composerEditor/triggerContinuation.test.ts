@@ -85,8 +85,19 @@ describe("settleComposerSearch", () => {
     expect(items).toEqual([folder]);
   });
 
-  it("ends at prose, however many results the fuzzy search has", () => {
-    expect(settle("@Foreign can", [fuzzy])).toEqual({ trigger: null, items: [] });
+  it("searches one more word of prose, then ends however many results the fuzzy search has", () => {
+    const { trigger: retried } = settle("@Foreign can", [fuzzy]);
+    expect(retried).toMatchObject({ query: "Foreign can", searchQuery: "Foreign can" });
+    const typedOn = continueComposerTrigger({
+      previous: { text: "@Foreign can", cursor: 12, trigger: retried },
+      text: "@Foreign can you",
+      cursor: 16,
+    });
+    expect(typedOn).toMatchObject({ query: "Foreign can you", searchQuery: "Foreign can" });
+    expect(settleComposerSearch({ trigger: typedOn, results: [fuzzy], isPending: false })).toEqual({
+      trigger: null,
+      items: [],
+    });
   });
 
   it("keeps the search that is running until it answers, offering nothing that does not fit", () => {
