@@ -212,7 +212,8 @@ export function useSettingsEnvironmentMenu({
     }
   }
 
-  if (projects && selectableProjectGroups.length > 0) {
+  // A project that is gone still needs a way back to all of them.
+  if (projects && (selectableProjectGroups.length > 0 || selectedProjectKey !== null)) {
     items.push({
       id: "project:all",
       title: m(msg("All projects")),
