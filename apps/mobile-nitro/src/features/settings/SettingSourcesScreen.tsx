@@ -128,14 +128,13 @@ export function SettingSourcesScreen() {
   const { page, setting } = useRoute().params as SettingsRoutes["SettingSources"];
   const state = useSettingSources(page);
   const source = state.sources.find(({ key }) => key === setting);
-  // Keeps the title when the setting leaves the selection.
-  const [title, setTitle] = useState(source?.title);
-  if (source !== undefined && source.title !== title) setTitle(source.title);
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
-        title={{ text: title ?? m(msg("Defaults and overrides")) }}
+        title={{
+          text: setting === undefined ? m(msg("Defaults and overrides")) : m(msg("Value source")),
+        }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <SettingsPage lazy>
@@ -205,7 +204,8 @@ function SourceDetails({
     <View layout={{ gap: 24 }}>
       <GroupedSection
         separated
-        title={m(msg("Where the value comes from"))}
+        // The whole name, which can be too long for a row of the list and for the header.
+        title={source.title}
         {...(locked === null ? {} : { footer: locked })}
       >
         {layers === null

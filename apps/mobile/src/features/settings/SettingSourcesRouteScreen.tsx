@@ -111,11 +111,11 @@ export function SettingSourcesRouteScreen({
   const { page, setting } = route.params;
   const state = useSettingSources(page);
   const source = state.sources.find(({ key }) => key === setting);
-  // Keeps the title when the setting leaves the selection.
-  const [title, setTitle] = useState(source?.title);
-  if (source !== undefined && source.title !== title) setTitle(source.title);
   return (
-    <SettingsScreen title={title ?? gt`Defaults and overrides`} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={setting === undefined ? gt`Defaults and overrides` : gt`Value source`}
+      menus={[environmentMenu]}
+    >
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
@@ -206,7 +206,8 @@ function SourceDetails({
     <>
       <SettingsSection
         separated
-        title={gt`Where the value comes from`}
+        // The whole name, which can be too long for a row of the list and for the header.
+        title={source.title}
         {...(locked === null ? {} : { footer: locked })}
       >
         {rows.map(({ id, ...row }) => (
