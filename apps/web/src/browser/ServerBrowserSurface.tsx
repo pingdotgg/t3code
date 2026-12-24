@@ -508,17 +508,15 @@ export function ServerBrowserSurface(props: {
         height <= current.height * CAP_SHRINK_HYSTERESIS
           ? height
           : current.height;
-      if (current?.width === nextWidth && current.height === nextHeight) {
-        // A shrink can settle before the stream reports its capabilities and viewport.
-        if (!canFit && (width < current.width || height < current.height)) {
-          pendingFitRef.current = () => {
-            pendingFitRef.current = null;
-            // Give the first frame time to be acknowledged before restarting the screencast.
-            capTimer = setTimeout(updateCap, RESIZE_THROTTLE_MS);
-          };
-        }
-        return;
+      // One axis can change while the other still needs a fit check after connection.
+      if (!canFit && (width < nextWidth || height < nextHeight)) {
+        pendingFitRef.current = () => {
+          pendingFitRef.current = null;
+          // Give the first frame time to be acknowledged before restarting the screencast.
+          capTimer = setTimeout(updateCap, RESIZE_THROTTLE_MS);
+        };
       }
+      if (current?.width === nextWidth && current.height === nextHeight) return;
       capRef.current = { width: nextWidth, height: nextHeight };
       if (!clientRef.current?.setFrameCap(nextWidth, nextHeight)) {
         setCapGeneration((generation) => generation + 1);
