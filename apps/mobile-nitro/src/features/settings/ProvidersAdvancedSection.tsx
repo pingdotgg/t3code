@@ -45,11 +45,7 @@ export function ProvidersAdvancedSection({
     <GroupedSection
       title={m(msg({ context: "settings section" })`Advanced`)}
       separated
-      footer={m(
-        msg(
-          "Compacting applies to Claude threads over 200,000 tokens. “Before cache expires” is in beta.",
-        ),
-      )}
+      footer={m(msg("For Claude threads over 200,000 tokens. “Before cache expires” is in beta."))}
     >
       <ScopedSettingSwitch
         title={m(msg("Automatic updates"))}
