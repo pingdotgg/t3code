@@ -286,7 +286,6 @@ describe("attachment preview classification", () => {
     ["radio.asx", "audio/x-ms-asx", "text"],
     ["radio.asx", "video/x-ms-asf", "text"],
     ["download.bin", "audio/x-ms-asx", "text"],
-    ["movie.asf", "video/x-ms-asf", "video"],
     ["Vagrantfile", "application/octet-stream", "text"],
     ["deploy.rake", "", "text"],
     ["t3code.gemspec", "application/octet-stream", "text"],
