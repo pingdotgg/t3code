@@ -74,24 +74,37 @@ vi.mock("./PullRequestSheetContent", () => ({
     </>
   ),
 }));
-vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { detail: () => null } }));
+vi.mock("../../state/pull-requests", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const permissionAtom = () => Atom.make(true);
+  return {
+    composerPullRequests: {
+      detail: () => null,
+      update: { permissionAtom },
+      updateComment: { permissionAtom },
+    },
+  };
+});
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => () => mocks.saving }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({
-    data: { headSha: "head", capabilities: null },
+    data: { headSha: "head", capabilities: null, url: "https://host/1", title: "Start" },
     isPending: false,
     error: null,
     refresh: () => {},
   }),
 }));
-vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
+vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => ({ input: {} }) }));
 vi.mock("./usePullRequestPermissions", () => ({
-  usePullRequestPermissions: () => ({ canInlineComment: true }),
+  usePullRequestPermissions: () => ({ canInlineComment: true, canEditChangeRequest: true }),
 }));
 vi.mock("./PullRequestCompletionSuggestions", () => ({
   PullRequestCompletionSuggestions: () => null,
 }));
 vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
 
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { PullRequestEditScreen } from "./PullRequestEditScreen";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
@@ -118,6 +131,36 @@ function renderScreen() {
   );
   return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
 }
+
+function renderTitleEdit() {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  const params = { environmentId: "environment", field: "title" };
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <PullRequestEditScreen route={{ params } as never} />
+      </RegistryContext.Provider>,
+    ),
+  );
+  return { [Symbol.dispose]: () => act(() => root.unmount()) };
+}
+
+it("does not keep a late keyboard correction of a saved title", async () => {
+  const saved = Promise.withResolvers<unknown>();
+  mocks.saving = saved.promise;
+  {
+    using _screen = renderTitleEdit();
+    act(() => mocks.changeText("Adds teh"));
+    act(() => mocks.button?.onPress());
+    act(() => mocks.changeText("Adds the"));
+    await act(async () => saved.resolve(AsyncResult.success(undefined)));
+    act(() => mocks.changeText("Adds the notes"));
+  }
+  // Nothing was restored, so there is nothing to save.
+  using _reopened = renderTitleEdit();
+  expect(mocks.button).toMatchObject({ label: "Save", disabled: true });
+});
 
 it("keeps a new comment open after a failed save and saves it once on retry", async () => {
   using screen = renderScreen();

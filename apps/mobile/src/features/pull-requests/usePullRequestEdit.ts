@@ -6,7 +6,7 @@ import {
   restorePullRequestEdit,
   type PullRequestEdit,
 } from "@t3tools/client-runtime/pull-request-editing";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 /** The edit screen's text; a title or description outlives the screen until saved or discarded. */
 export function usePullRequestEdit(input: {
@@ -22,6 +22,10 @@ export function usePullRequestEdit(input: {
     field === "comment" || url === null ? null : pullRequestEditKey(environmentId, url, field);
   // Undefined until the host's text loads, since only then can a copy be compared with it.
   const [edit, setEdit] = useState<PullRequestEdit | null | undefined>(undefined);
+  // The last text kept, which can be newer than the one drawn when Save or Cancel is pressed.
+  const latest = useRef<string | null>(null);
+  // Set once the sheet closes for good: the keyboard can still send a late correction.
+  const closing = useRef(false);
   if (edit === undefined && original !== null)
     setEdit(key === null ? null : restorePullRequestEdit(key, original));
   return {
@@ -36,11 +40,15 @@ export function usePullRequestEdit(input: {
       if (original === null) return;
       const next = { base: edit?.base ?? original, text, restored: edit?.restored === true };
       setEdit(next);
-      if (key !== null) keepPullRequestEdit(key, next, original);
+      if (key === null || closing.current) return;
+      latest.current = text;
+      keepPullRequestEdit(key, next, original);
     },
-    /** Forgets the kept copy once `text` is saved or discarded. */
-    drop: (text: string) => {
-      if (key !== null) dropPullRequestEdit(key, text);
+    /** Forgets the kept copy once it is saved or discarded. `closes` if the sheet goes with it. */
+    drop: (closes: boolean) => {
+      closing.current = closes;
+      const text = latest.current ?? edit?.text;
+      if (key !== null && text !== undefined) dropPullRequestEdit(key, text);
     },
   };
 }

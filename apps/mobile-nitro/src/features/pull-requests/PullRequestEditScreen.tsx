@@ -53,14 +53,14 @@ export function PullRequestEditScreen() {
   });
   const { draft } = edit;
   const value = draft ?? original ?? "";
+  const [busy, setBusy] = useState(false);
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
-    support: params.field === "title" ? null : (pr?.capabilities ?? null),
+    support: params.field === "title" || busy ? null : (pr?.capabilities ?? null),
     onChangeText: edit.change,
   });
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const allowed =
@@ -124,10 +124,11 @@ export function PullRequestEditScreen() {
         setError(failure);
         return;
       }
-      edit.drop(value);
+      const inFront = navigation.isFocused();
+      edit.drop(inFront);
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
-      navigation.goBack();
+      if (inFront) navigation.goBack();
     });
   };
   const loadError =
@@ -171,6 +172,7 @@ export function PullRequestEditScreen() {
             <TextInput
               key="loaded"
               {...completions.inputProps}
+              isUserInteractionEnabled={!busy}
               multiline={params.field !== "title"}
               defaultValue={value}
               placeholder={
@@ -199,7 +201,7 @@ export function PullRequestEditScreen() {
             label={m(msg("Discard changes"))}
             enabled={!busy}
             onPress={() => {
-              edit.drop(value);
+              edit.drop(true);
               navigation.goBack();
             }}
           />

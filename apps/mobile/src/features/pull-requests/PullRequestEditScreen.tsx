@@ -60,14 +60,14 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   });
   const { draft } = edit;
   const value = draft ?? original ?? "";
+  const [busy, setBusy] = useState(false);
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
     value: value,
     onChangeValue: edit.change,
-    support: params.field === "title" ? null : (pr?.capabilities ?? null),
+    support: params.field === "title" || busy ? null : (pr?.capabilities ?? null),
   });
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const allowed =
@@ -134,10 +134,11 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       );
       return;
     }
-    edit.drop(value);
+    const inFront = navigation.isFocused();
+    edit.drop(inFront);
     // updateComment refreshes the activity on its own; a title or body lives on the detail.
     if (params.field !== "comment") detail.refresh();
-    if (navigation.isFocused()) navigation.goBack();
+    if (inFront) navigation.goBack();
   };
   const title =
     params.field === "title"
@@ -154,7 +155,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   return (
     <PullRequestSheetContent
       busy={busy}
-      onCancel={() => edit.drop(value)}
+      onCancel={() => edit.drop(true)}
       title={title}
       subtitle={`#${params.number} · ${params.repository}`}
       footer={
