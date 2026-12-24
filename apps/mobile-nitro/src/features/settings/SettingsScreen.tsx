@@ -428,6 +428,9 @@ function settingsSections(input: {
           title: m(msg("Providers")),
           disabled: noServer,
           terms: [
+            msg("Usage access"),
+            msg("Native sessions"),
+            msg("Display name"),
             msg({ context: "settings search keyword" })`provider accounts`,
             "codex",
             "claude",
