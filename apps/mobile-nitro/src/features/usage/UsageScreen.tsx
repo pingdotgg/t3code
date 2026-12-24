@@ -19,6 +19,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
@@ -691,6 +692,9 @@ function UsageRows(props: {
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+        const detail = model
+          ? (entry.agent ?? USAGE_PROVIDERS[provider].label)
+          : sessionLabel(entry.sessions, locale, m);
         return (
           <View
             key={model ? usageModelKey(entry) : provider}
@@ -706,9 +710,7 @@ function UsageRows(props: {
                 <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
                   {[
                     share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
-                    model
-                      ? (entry.agent ?? USAGE_PROVIDERS[provider].label)
-                      : sessionLabel(entry.sessions, locale, m),
+                    `${textDirectionIsolate(detail)}${detail}${POP_DIRECTIONAL_ISOLATE}`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}

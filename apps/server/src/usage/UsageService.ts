@@ -1139,12 +1139,6 @@ export const make = Effect.gen(function* () {
     "MUSE_HOME",
   ]);
 
-  const usageReaderKey = <Config>(
-    driver: ProviderDriver<Config, unknown, unknown>,
-    id: string,
-    instance: ProviderInstanceConfig,
-  ) => driver.usage?.cacheKey?.(usageIdentity(driver, id, instance)) ?? null;
-
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
     usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
     usagePriceOverrides: settings.usagePriceOverrides,
@@ -1199,7 +1193,7 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
           cursorAccountDiscriminator,
-          usageDriver === undefined ? null : usageReaderKey(usageDriver, id, instance),
+          usageDriver?.usage?.cacheKey?.(usageIdentity(usageDriver, id, instance)) ?? null,
           safeEnv,
         ] as const;
       })

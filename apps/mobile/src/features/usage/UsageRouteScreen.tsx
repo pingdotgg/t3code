@@ -36,6 +36,7 @@ import {
   formatCacheSavings,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import {
   msg,
   T,
@@ -714,7 +715,9 @@ function UsageRows({
                   />
                 )}
                 <Text className="shrink text-sm tabular-nums text-foreground-muted">
-                  {[share, detail].filter(Boolean).join(" · ")}
+                  {[share, `${textDirectionIsolate(detail)}${detail}${POP_DIRECTIONAL_ISOLATE}`]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
               </View>
             </View>
