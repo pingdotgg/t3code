@@ -2,8 +2,8 @@ import type { Clerk } from "@clerk/clerk-js";
 import { useClerk } from "@clerk/react";
 import {
   createCloudAccountService,
+  isClientFromClerkApi,
   ManagedRelay,
-  restoreClerkSignIn,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -76,27 +76,61 @@ const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
 const CLERK_RELOAD_RETRY_MS = 2_000;
 const CLERK_RELOAD_MAX_RETRY_MS = 30_000;
 
-function restoreSignInWhenOnline(): () => void {
+/**
+ * clerk-js never asks again after an offline launch. Without its scripts the first
+ * load fails and has to run again; with them it finishes signed out, and loading
+ * again brings the client back without selecting a session.
+ */
+async function restoreClerkSignIn(clerk: ClerkInstance): Promise<void> {
+  if (!clerk.loaded) {
+    // Only a failed load may start over; a second one next to a running load would load Clerk twice.
+    if (clerk.status === "error") {
+      await (clerk as ClerkInstance & { getEntryChunks: () => Promise<void> }).getEntryChunks();
+    }
+    if (!clerk.loaded) throw new Error("Clerk has not loaded yet.");
+  }
+  // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+  const readClient = () => clerk.client;
+  const answeredSignedOut =
+    isClientFromClerkApi(readClient()) && readClient().signedInSessions.length === 0;
+  if (clerk.session || answeredSignedOut) return;
+  // useClerk() returns a wrapper that cannot reload; the global instance can.
+  await (
+    globalThis as unknown as { readonly Clerk: Clerk }
+  ).Clerk.__internal_reloadInitialResources();
+  const reloaded = readClient();
+  // A refused reload can resolve like an empty one, but Clerk's API always answers with a client.
+  if (!isClientFromClerkApi(reloaded)) throw new Error("Clerk's API did not answer.");
+  const session =
+    reloaded.signedInSessions.find(({ id }) => id === reloaded.lastActiveSessionId) ??
+    reloaded.signedInSessions[0];
+  if (!session || clerk.session) return;
+  restoredAccountId = session.user.id;
+  try {
+    await clerk.setActive({ session: session.id });
+  } catch (error) {
+    restoredAccountId = null;
+    throw error;
+  }
+}
+
+function restoreSignInWhenOnline(clerk: ClerkInstance): () => void {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
-  const reload = async (retryDelayMs: number) => {
-    clearTimeout(retry);
-    // useClerk() returns a wrapper that cannot load again; the global instance can.
-    const { Clerk: clerk } = globalThis as { readonly Clerk?: Clerk };
-    if (!clerk?.loaded || !navigator.onLine) return;
-    const result = await settlePromise(() =>
-      restoreClerkSignIn(clerk, (accountId) => {
-        restoredAccountId = accountId;
-      }),
-    );
-    if (result._tag === "Success" || stopped) return;
-    clearTimeout(retry);
-    retry = setTimeout(
-      () => void reload(Math.min(retryDelayMs * 2, CLERK_RELOAD_MAX_RETRY_MS)),
-      retryDelayMs,
-    );
+  let queue = Promise.resolve();
+  const restore = (retryDelayMs: number) => {
+    queue = queue.then(async () => {
+      clearTimeout(retry);
+      if (stopped || !navigator.onLine) return;
+      const result = await settlePromise(() => restoreClerkSignIn(clerk));
+      if (result._tag === "Success" || stopped) return;
+      retry = setTimeout(
+        () => restore(Math.min(retryDelayMs * 2, CLERK_RELOAD_MAX_RETRY_MS)),
+        retryDelayMs,
+      );
+    });
   };
-  const onOnline = () => void reload(CLERK_RELOAD_RETRY_MS);
+  const onOnline = () => restore(CLERK_RELOAD_RETRY_MS);
   window.addEventListener("online", onOnline);
   return () => {
     stopped = true;
@@ -112,6 +146,6 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service for the provider's lifetime
   useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the browser's online event to finish a sign-in load that failed offline
-  useEffect(restoreSignInWhenOnline, []);
+  useEffect(() => restoreSignInWhenOnline(clerk), [clerk]);
   return children;
 }
