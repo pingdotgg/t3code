@@ -406,7 +406,7 @@ it.effect("prefers a server that answers over a login for a server that does not
     assert.strictEqual(handle.provider.kind, "forgejo");
     assert.strictEqual(handle.offlineProvider, undefined);
     // The earlier host may still claim the server once it answers, so it is asked again.
-    yield* TestClock.adjust("5 seconds");
+    yield* TestClock.adjust("1 second");
     assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "forgejo");
     assert.strictEqual(probes, 2);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
@@ -416,7 +416,7 @@ it.effect.each([
   { name: "its CLI's files name", spec: offlineClaimingCli("gitlab"), named: "gitlab" },
   { name: "nothing names", spec: claimingCli("gitlab"), named: undefined },
 ] as const)(
-  "does not wait again on an unanswering server that $name until it answers",
+  "a status read does not wait again on an unanswering server that $name until it answers",
   ({ spec, named }) =>
     Effect.gen(function* () {
       let host: "down" | "stalled" | "up" = "down";
@@ -445,33 +445,73 @@ it.effect.each([
         handle.offlineProvider?.kind,
       ];
       const unanswered = ["unknown", "unknown", named];
+      const statusRead = (repository: string) =>
+        resolveUnknown(registry, repository).pipe(
+          Effect.provideService(SourceControlProviderRegistry.StatusRead, true),
+        );
 
-      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), unanswered);
+      assert.deepStrictEqual(kinds(yield* statusRead("a")), unanswered);
       yield* TestClock.adjust("4 seconds");
-      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "b")), unanswered);
+      assert.deepStrictEqual(kinds(yield* statusRead("b")), unanswered);
       assert.strictEqual(probes, 1);
 
       // Still down: reads share one probe and wait only through its first second.
       yield* TestClock.adjust("1 second");
       host = "stalled";
-      const reads = yield* Effect.forEach(["a", "b"], (name) => resolveUnknown(registry, name), {
+      const reads = yield* Effect.forEach(["a", "b"], (name) => statusRead(name), {
         concurrency: "unbounded",
       }).pipe(Effect.forkChild);
       yield* TestClock.adjust("1 second");
       assert.deepStrictEqual((yield* Fiber.join(reads)).map(kinds), [unanswered, unanswered]);
-      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), unanswered);
+      assert.deepStrictEqual(kinds(yield* statusRead("a")), unanswered);
       assert.strictEqual(probes, 2);
+      assert.strictEqual(registry.unknownRemoteGeneration(), 0);
 
       // Back up: the next read uses the host, and a settled answer is not asked for again.
       host = "up";
       yield* Deferred.succeed(stalled, undefined);
       yield* Effect.yieldNow;
+      assert.strictEqual(registry.unknownRemoteGeneration(), 1);
       const answered = ["gitlab", "gitlab", undefined];
-      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "a")), answered);
+      assert.deepStrictEqual(kinds(yield* statusRead("a")), answered);
       yield* TestClock.adjust("10 seconds");
-      assert.deepStrictEqual(kinds(yield* resolveUnknown(registry, "b")), answered);
+      assert.deepStrictEqual(kinds(yield* statusRead("b")), answered);
       assert.strictEqual(probes, 2);
     }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("an action waits for a server that had not answered, past what a status read does", () =>
+  Effect.gen(function* () {
+    let answersIn: "never" | "1500 millis" = "never";
+    let probes = 0;
+    const registry = yield* makeRegistry({
+      remotes: [],
+      run: (input) => {
+        probes += 1;
+        return answersIn === "never"
+          ? timedOut(input)
+          : Effect.sleep(answersIn).pipe(Effect.andThen(signedIn("git.example.internal")));
+      },
+    });
+    const status = resolveUnknown(registry, "a").pipe(
+      Effect.provideService(SourceControlProviderRegistry.StatusRead, true),
+    );
+
+    assert.strictEqual((yield* status).provider.kind, "unknown");
+    yield* TestClock.adjust("1 minute");
+    answersIn = "1500 millis";
+    const reads = yield* Effect.all([status, resolveUnknown(registry, "a")], {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1500 millis");
+    assert.deepStrictEqual(
+      (yield* Fiber.join(reads)).map((handle) => handle.provider.kind),
+      ["unknown", "gitlab"],
+    );
+    // Nothing the status read was given outlives the answer.
+    assert.strictEqual((yield* status).provider.kind, "gitlab");
+    assert.strictEqual(probes, 2);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again once Settings change", () =>

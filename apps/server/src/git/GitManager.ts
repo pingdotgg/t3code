@@ -1767,6 +1767,8 @@ export const make = Effect.gen(function* () {
       details.localBranchExists === false ? "0" : "1",
       details.remoteName ?? "",
       String(prLookupEpoch(cwd)),
+      // A lookup made while the remote's host had not answered is not the answer once it has.
+      String(sourceControlProviders.unknownRemoteGeneration()),
     ].join("\u0000");
   const prLookupFailureStreakByKey = new Map<string, number>();
   const nextPrLookupFailureTtl = (key: string) => {
@@ -3881,6 +3883,7 @@ export const make = Effect.gen(function* () {
         cacheKey,
       );
     },
+    Effect.provideService(SourceControlProviderRegistry.StatusRead, true),
   );
   const remoteStatus: GitManager["Service"]["remoteStatus"] = Effect.fn("remoteStatus")(
     function* (input, options) {
@@ -3890,6 +3893,7 @@ export const make = Effect.gen(function* () {
       }
       return yield* Cache.get(remoteStatusResultCache, cacheKey);
     },
+    Effect.provideService(SourceControlProviderRegistry.StatusRead, true),
   );
   const status: GitManager["Service"]["status"] = Effect.fn("status")(function* (input) {
     const [local, remote] = yield* Effect.all([localStatus(input), remoteStatus(input)], {

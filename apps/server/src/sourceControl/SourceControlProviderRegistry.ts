@@ -36,10 +36,18 @@ const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
-// A host that did not answer is asked again at the pace detection is, in the background. Reads
-// wait for that probe only through its first second.
+// A status read asks a host that did not answer again at the pace detection is, and waits for
+// that probe only through its first second.
 const UNANSWERED_RECHECK_INTERVAL = PROVIDER_DETECTION_CACHE_TTL;
 const UNANSWERED_RECHECK_WAIT = Duration.seconds(1);
+
+/**
+ * Set by reads that run on their own and only report (git status). They settle for what is
+ * remembered of a host that did not answer; every other caller waits for the host's answer.
+ */
+export const StatusRead = Context.Reference<boolean>("t3/sourceControl/StatusRead", {
+  defaultValue: () => false,
+});
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -80,6 +88,8 @@ export class SourceControlProviderRegistry extends Context.Service<
       SourceControlProviderError
     >;
     readonly discover: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoveryItem>>;
+    /** Changes when a host that had not answered is placed anew; results built on it are stale. */
+    readonly unknownRemoteGeneration: () => number;
   }
 >()("t3/sourceControl/SourceControlProviderRegistry") {}
 
@@ -311,27 +321,45 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
       readonly probe: Fiber.Fiber<{ readonly verdict: UnknownRemoteVerdict }>;
     }
   >();
-  // A verdict some host did not answer for is remembered too, so a read does not sit through the
-  // probe's timeout again. The probe that would notice the host answering runs in the
-  // background, shared by the reads that arrive while it does.
+  let unknownRemoteGeneration = 0;
+  // A verdict some host did not answer for is remembered too, so a status read does not sit
+  // through the probe's timeout again. One probe at a time asks the host again, shared by the
+  // reads that arrive while it runs.
   const unknownRemoteVerdict = Effect.fnUntraced(function* (request: UnknownRemoteLookup) {
+    const askedAtMs = yield* Clock.currentTimeMillis;
     const known = yield* Cache.get(unknownRemoteCache, request);
-    const now = yield* Clock.currentTimeMillis;
     if (
       (known.verdict.settled && known.verdict.offline !== true) ||
-      now - known.checkedAtMs < Duration.toMillis(UNANSWERED_RECHECK_INTERVAL)
+      known.checkedAtMs >= askedAtMs
     ) {
       return known.verdict;
     }
+    const statusRead = yield* StatusRead;
+    const now = yield* Clock.currentTimeMillis;
     let recheck = unansweredRechecks.get(request.key);
     if (recheck === undefined) {
+      if (statusRead && now - known.checkedAtMs < Duration.toMillis(UNANSWERED_RECHECK_INTERVAL)) {
+        return known.verdict;
+      }
       const probe = yield* Cache.refresh(unknownRemoteCache, request).pipe(
+        Effect.tap(({ verdict }) =>
+          Effect.sync(() => {
+            if (
+              verdict.settled !== known.verdict.settled ||
+              verdict.offline !== known.verdict.offline ||
+              verdict.provider?.kind !== known.verdict.provider?.kind
+            ) {
+              unknownRemoteGeneration += 1;
+            }
+          }),
+        ),
         Effect.ensuring(Effect.sync(() => unansweredRechecks.delete(request.key))),
         Effect.forkIn(scope),
       );
       recheck = { startedAtMs: now, probe };
       unansweredRechecks.set(request.key, recheck);
     }
+    if (!statusRead) return (yield* Fiber.join(recheck.probe)).verdict;
     const waitMs = Duration.toMillis(UNANSWERED_RECHECK_WAIT) - (now - recheck.startedAtMs);
     if (waitMs <= 0) return known.verdict;
     const answered = yield* Fiber.join(recheck.probe).pipe(Effect.timeoutOption(waitMs));
@@ -376,32 +404,23 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(
     function* (cwd: string) {
-      const handle = yield* vcsRegistry.resolve({ cwd }).pipe(
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("unknown"),
-              operation: "detectProvider",
-              cwd,
-              detail: "Failed to detect source control provider.",
-              cause: error,
-            }),
-        ),
-      );
-      const remotes = yield* handle.driver.listRemotes(cwd).pipe(
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("unknown"),
-              operation: "detectProvider",
-              cwd,
-              detail: "Failed to detect source control provider.",
-              cause: error,
-            }),
-        ),
-      );
-      return (yield* refineContext(cwd, selectProviderContext(remotes.remotes))).context;
+      const handle = yield* vcsRegistry.resolve({ cwd });
+      const remotes = yield* handle.driver.listRemotes(cwd);
+      return selectProviderContext(remotes.remotes);
     },
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.mapError(
+          (error) =>
+            new SourceControlProviderError({
+              provider: SourceControlProviderKind.make("unknown"),
+              operation: "detectProvider",
+              cwd,
+              detail: "Failed to detect source control provider.",
+              cause: error,
+            }),
+        ),
+      ),
   );
 
   const providerContextCache = yield* Cache.makeWith<
@@ -415,9 +434,11 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
     (input.context === undefined
-      ? Effect.map(Cache.get(providerContextCache, input.cwd), (context) => ({ context }))
-      : refineContext(input.cwd, input.context)
+      ? Cache.get(providerContextCache, input.cwd)
+      : Effect.succeed(input.context)
     ).pipe(
+      // Placed on every read, so a remembered verdict that has since changed is never kept.
+      Effect.flatMap((context) => refineContext(input.cwd, context)),
       Effect.flatMap((refined) => {
         const kind = refined.context?.provider.kind ?? SourceControlProviderKind.make("unknown");
         return get(kind).pipe(
@@ -447,6 +468,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     resolve: Effect.fn("SourceControlProviderRegistry.resolve")(function (input) {
       return resolveHandle(input).pipe(Effect.map((handle) => handle.provider));
     }),
+    unknownRemoteGeneration: () => unknownRemoteGeneration,
     discover: input.discoverySpecs().pipe(
       Effect.flatMap((discoverySpecs) =>
         Effect.forEach(
