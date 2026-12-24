@@ -491,6 +491,35 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("runs an npm agent's dependency install scripts on npm 12", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-install-scripts-",
+      });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
+
+      const { spawn } = yield* resolver.resolve(settings(), "/workspace", toolchain.environment);
+
+      const packageRoot = `${spawn.command.replace(/\/bin\/[^/]+$/u, "")}/lib/node_modules/@example/acp`;
+      expect(yield* fileSystem.exists(`${packageRoot}/package.json`)).toBe(true);
+      expect(yield* fileSystem.exists(`${packageRoot}/native.node`)).toBe(true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
   it.effect("prunes superseded npm installs that no session, terminal or other server uses", () => {
     let current = makeAgent({ npx: { package: "@example/acp@1.0.0" } });
     return Effect.gen(function* () {

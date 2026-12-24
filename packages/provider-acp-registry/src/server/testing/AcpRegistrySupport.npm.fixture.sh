@@ -32,6 +32,12 @@ if [ "$1" = "install" ] && [ "$2" = "--global" ]; then
   executable="$prefix/bin/example-agent"
   mkdir -p "$package_root" "$prefix/bin"
   printf '%s' "$FAKE_NPM_MANIFEST" > "$package_root/package.json"
+  # Like npm 12: dependency install scripts are skipped unless allowed, and npm still exits 0.
+  case "$* $npm_config_allow_scripts" in
+    *--dangerously-allow-all-scripts* | *example-native*) allowed=true ;;
+    *) allowed=$npm_config_dangerously_allow_all_scripts ;;
+  esac
+  [ "$allowed" = "true" ] && touch "$package_root/native.node"
   if [ "$npm_config_bin_links" != "false" ]; then
     printf '#!/bin/sh\n' > "$executable"
     chmod 755 "$executable"
