@@ -3097,7 +3097,6 @@
   "ea8581ebb8f9741b": "This name is already used above.",
   "053e2daa6d09b84c": "Enter a value, or remove it.",
   "d0ac7748c5bef346": ["Write ", ["reference"], " to read a value from the environment's variables instead of saving it here."],
-  "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " On"],
   "c3ebf54d06929c29": [["label"], " Off"],
