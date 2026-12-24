@@ -57,10 +57,12 @@ function fakeDataCenter(
   stored: IssueTrackerCredential | (() => IssueTrackerCredential) = STORED,
 ) {
   const requests: Seen[] = [];
+  const signals: AbortSignal[] = [];
   const http = Layer.succeed(
     HttpClient.HttpClient,
-    HttpClient.make((request) =>
+    HttpClient.make((request, _url, signal) =>
       Effect.sync(() => {
+        signals.push(signal);
         const url = new URL(request.url);
         for (const [key, value] of request.urlParams.params) {
           if (typeof value === "string") url.searchParams.append(key, value);
@@ -109,7 +111,7 @@ function fakeDataCenter(
     ),
     Effect.provide(JiraApi.layer.pipe(Layer.provide(Layer.merge(http, host)))),
   );
-  return { tracker, requests };
+  return { tracker, requests, signals };
 }
 
 const target = { cwd: "/w/web", host: "atlassian.net", scope: "PROJ" };
@@ -667,9 +669,12 @@ describe("JiraIssueTracker on Data Center", () => {
   describe("refusals", () => {
     const read = (answer: Answer) =>
       Effect.gen(function* () {
-        const { tracker } = fakeDataCenter({ "GET /myself": () => answer });
+        const { tracker, signals } = fakeDataCenter({ "GET /myself": () => answer });
         const api = yield* tracker;
-        return yield* api.getViewer({ ...target }).pipe(Effect.flip);
+        const error = yield* api.getViewer({ ...target }).pipe(Effect.flip);
+        // A refusal that never reads the body still lets go of the connection.
+        expect(signals.every((signal) => signal.aborted)).toBe(true);
+        return error;
       });
 
     it.effect("reads a rejected token however Jira or a proxy in front of it says so", () =>

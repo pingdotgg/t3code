@@ -421,7 +421,7 @@ export class JiraApi extends Context.Service<
 >()("@t3tools/issue-tracker-jira/server/JiraApi") {}
 
 export const make = Effect.gen(function* () {
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const host = yield* IssueTrackerHost.IssueTrackerHost;
 
   const storedSite = (operation: string) =>
@@ -594,6 +594,8 @@ export const make = Effect.gen(function* () {
         ),
       );
     }).pipe(
+      // Not every answer has its body read, and an unread one holds its connection open.
+      Effect.scoped,
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.mapError((error) => (Cause.isTimeoutError(error) ? unreachable(error) : error)),
     );
