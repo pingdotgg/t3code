@@ -68,6 +68,15 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
       yield* play.expect(Locator.text("Phone")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Revoke others" }));
+      // apps/web asks first, naming who is signed out.
+      const confirm = HtmlLocator.role("alertdialog");
+      yield* play
+        .expect(Locator.inside(confirm, Locator.text("This signs out: Living room iPad.")))
+        .toExist();
+      assert.lengthOf((yield* PlayServers).primary.access.othersRevokes, 0);
+      yield* play.click(
+        Locator.inside(confirm, HtmlLocator.role("button", { name: "Revoke others" })),
+      );
       yield* play.expect(Locator.text("Living room iPad")).toHaveCount(0);
       // Only the server's answer, how many it revoked, brings the toast.
       yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
@@ -238,11 +247,54 @@ it.effect(
       yield* play.click(
         Locator.inside(
           HtmlLocator.role("alertdialog"),
-          HtmlLocator.role("button", { name: "Revoke" }),
+          HtmlLocator.role("button", { name: "Revoke others" }),
         ),
       );
       yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
       assert.lengthOf((yield* PlayServers).primary.access.othersRevokes, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/access",
+            primary: {
+              access: {
+                connectDevices: [connectDevice("phone-key", "Phone", "2026-11-28T00:00:00Z")],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "revoking a T3 Connect device on one environment asks first, and can turn on approval before it revokes",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const devices = Locator.attr("id", "connect-devices");
+      yield* play.click(Locator.inside(devices, HtmlLocator.role("button", { name: "Revoke" })));
+      const confirm = HtmlLocator.role("alertdialog", { name: "Revoke Phone on Local?" });
+      yield* play
+        .expect(
+          Locator.inside(
+            confirm,
+            HtmlLocator.role("checkbox", {
+              name: "Require approval for new devices",
+              checked: true,
+            }),
+          ),
+        )
+        .toExist();
+      const { host, access } = (yield* PlayServers).primary;
+      assert.lengthOf(access.deviceRevokes, 0);
+      yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Revoke" })));
+      yield* play.expect(confirm).toHaveCount(0);
+      assert.isTrue(host.serverConfig.settings.requireConnectDeviceApproval);
+      assert.lengthOf(access.deviceRevokes, 1);
+      yield* play.expect(Locator.inside(devices, Locator.text("Phone"))).toHaveCount(0);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
