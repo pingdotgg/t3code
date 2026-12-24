@@ -10338,10 +10338,20 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("does not hold what a stopped agent still sent for a later wake", () =>
+  it.effect("opens no run for what a stopped agent still sent", () =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
       const agent = { taskId: "task-stopped-agent", toolUseId: "toolu_stopped_agent" };
+      const h = yield* makeClaudeHarness({
+        query: {
+          onOpen: (_input, claude, processIndex) =>
+            processIndex === 0
+              ? Effect.void
+              : claude.emitAll([
+                  F.taskNotification({ taskId: agent.taskId, status: "stopped" }),
+                  F.init(),
+                ]),
+        },
+      });
       yield* h.startTurn("Start an agent.");
       yield* h.claude.emitAndWait(
         F.taskStarted({ ...agent, taskType: "local_agent", isBackgrounded: true }),
@@ -10354,6 +10364,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           { parentToolUseId: agent.toolUseId },
         ),
       );
+      const updates = h.harness.eventsOf("provider_session.updated").length;
+      yield* h.claude.endProcess(0);
+      yield* h.harness.awaitMatchingEvent(
+        () => h.harness.eventsOf("provider_session.updated").length > updates,
+      );
+      yield* h.startTurn("Go on.", { nativeThreadHasTurns: true });
+      yield* h.finishTurn();
+      assert.lengthOf(h.continuationRequests, 0);
       assert.isFalse(yield* h.hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerAdapterTest)),
   );

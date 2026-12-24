@@ -13321,34 +13321,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (isClaudeLocalCommandEcho(message) || isClaudeConversationNotFoundResult(message)) {
               return;
             }
-            // What a stopped agent was still sending would otherwise wait in the buffer for a wake.
-            const senderToolUseId =
-              message.type === "user" ? parentToolUseIdFromSdkMessage(message) : null;
-            const sender =
-              senderToolUseId === null
-                ? undefined
-                : (yield* Ref.get(sessionSubagentTaskIdsByToolUseId)).get(senderToolUseId);
-            if (
-              sender !== undefined &&
-              (yield* Ref.get(sessionSubagentsByTaskId)).get(sender)?.task.status === "cancelled"
-            ) {
-              return;
-            }
             // As it resumes, Claude reports background work that ended with the last process. Those
             // notices go with the next prompt: their init and empty result are no turn to show.
+            // Neither are rate limits, or what a stopped agent of the last process still sent.
+            const startsReport = isClaudeTurnStartMessage(message);
             if (
               !liveQuery.endedTurn &&
-              !(yield* Ref.get(requestedContinuations)).has(liveQuery.nativeThreadId) &&
-              !(yield* Ref.get(wakeBuffers))
-                .get(liveQuery.nativeThreadId)
-                ?.messages.some((entry) => entry.type !== "rate_limit_event")
+              (startsReport || isClaudeEmptyTaskNotificationSuccess(message)) &&
+              !(yield* Ref.get(requestedContinuations)).has(liveQuery.nativeThreadId)
             ) {
-              if (isClaudeTurnStartMessage(message)) {
-                liveQuery.unprovenInit = message;
-                return;
-              }
-              if (isClaudeEmptyTaskNotificationSuccess(message)) {
-                liveQuery.unprovenInit = undefined;
+              const buffered = (yield* Ref.get(wakeBuffers)).get(
+                liveQuery.nativeThreadId,
+              )?.messages;
+              const taskIds = yield* Ref.get(sessionSubagentTaskIdsByToolUseId);
+              const subagents = yield* Ref.get(sessionSubagentsByTaskId);
+              const hasMore = buffered?.some((entry) => {
+                if (entry.type === "rate_limit_event") return false;
+                const toolUseId = entry.type === "user" ? entry.parent_tool_use_id : null;
+                const taskId = toolUseId === null ? undefined : taskIds.get(toolUseId);
+                return taskId === undefined || subagents.get(taskId)?.task.status !== "cancelled";
+              });
+              if (hasMore !== true) {
+                liveQuery.unprovenInit = startsReport ? message : undefined;
+                if (buffered !== undefined) {
+                  yield* replaceWakeBuffer(
+                    liveQuery.nativeThreadId,
+                    buffered,
+                    // A turn that follows the init still needs its limits.
+                    startsReport
+                      ? buffered.filter((entry) => entry.type === "rate_limit_event")
+                      : [],
+                    new Set(),
+                  );
+                }
                 return;
               }
             }
@@ -16928,6 +16933,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   yield* handleSdkMessage({ query: querySession, message });
                   if (message.type === "result" && !isClaudeEmptyTaskNotificationSuccess(message)) {
                     context.endedTurn = true;
+                    context.unprovenInit = undefined;
                   }
                   if (isInit) {
                     const turn = yield* Ref.get(activeTurn);
