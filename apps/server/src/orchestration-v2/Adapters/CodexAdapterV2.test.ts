@@ -4190,6 +4190,40 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }),
   );
 
+  // Codex before 0.164.0 does not know this feature and can refuse the thread over it.
+  it.effect.each([
+    { version: "0.164.0", refreshes: true },
+    { version: "0.163.0", refreshes: false },
+  ])(
+    "asks Codex $version to refresh MCP tools when a server's list changed: $refreshes",
+    ({ version, refreshes }) =>
+      Effect.gen(function* () {
+        const { controller } = yield* openCodexHarness({
+          scenario: `mcp-tool-list-changed-${version}`,
+          client: {
+            onRequest: (method, _params, _controller, fallback) =>
+              method === "initialize"
+                ? Effect.succeed({
+                    userAgent: `T3 Code/${version} (Linux 6.8.0; x86_64) test (T3 Code; 0.1.0)`,
+                    codexHome: "/tmp/fake-codex-home",
+                    platformFamily: "unix",
+                    platformOs: "linux",
+                  })
+                : fallback(),
+          },
+        });
+        const startParams = controller
+          .requests()
+          .find((request) => request.method === "thread/start")?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(
+          startParams?.config?.["features.mcp_tool_list_changed"],
+          refreshes ? true : undefined,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       const nativeThreadId = "early-stop-thread";
@@ -6167,7 +6201,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   },
                 },
               }
-            : entry,
+            : entry.type === "expect_outbound" && entry.label === "thread/start"
+              ? {
+                  ...entry,
+                  frame: {
+                    id: 2,
+                    method: "thread/start",
+                    params: {
+                      config: {
+                        ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                        "features.mcp_tool_list_changed": true,
+                        suppress_unstable_features_warning: true,
+                      },
+                    },
+                  },
+                }
+              : entry,
       );
       const transcript = makeCodexReplayTranscript({
         scenario: "kept-context",
