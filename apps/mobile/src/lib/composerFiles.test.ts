@@ -910,38 +910,10 @@ describe("composer file attachments", () => {
     expect(mocks.copy).not.toHaveBeenCalled();
   });
 
-  it("stops copying an unknown-size content URI when it exceeds the attachment limit", async () => {
-    const maxBytes = 1024 * 1024;
-    let remainingBytes = maxBytes + 1;
-    const source = {
-      readBytes: vi.fn((length: number) => {
-        const size = Math.min(length, remainingBytes);
-        remainingBytes -= size;
-        return new Uint8Array(size);
-      }),
-      close: vi.fn(),
-    };
-    const destination = { writeBytes: vi.fn(), close: vi.fn() };
-    mocks.open.mockImplementation((uri: string) =>
-      uri.startsWith("content:") ? source : destination,
-    );
-
-    await expect(
-      persistComposerAttachmentFile("content://shared/large", "large.bin", maxBytes),
-    ).rejects.toThrow("'large.bin' exceeds the 1 MB attachment limit.");
-
-    expect(source.close).toHaveBeenCalledOnce();
-    expect(destination.close).toHaveBeenCalledOnce();
-    expect(mocks.delete).toHaveBeenCalledWith(
-      "file:///documents/t3-composer-attachments/attachment-id-large.bin",
-    );
-    expect(mocks.copy).not.toHaveBeenCalled();
-  });
-
-  it("rejects a copy that delivered more bytes than the source reported", async () => {
+  it.each([42, 0])("rejects an oversized copy of a source that reported %s bytes", async (size) => {
     const maxBytes = 1024 * 1024;
     mocks.size.mockImplementation((uri: string) =>
-      uri.startsWith("content:") ? 42 : 2 * 1024 * 1024,
+      uri.startsWith("content:") ? size : 2 * 1024 * 1024,
     );
 
     await expect(
@@ -954,17 +926,11 @@ describe("composer file attachments", () => {
     );
   });
 
-  it.each([0, undefined])("copies an Android SAF file when the picker size is %s", async (size) => {
-    const reader = {
-      readBytes: vi
-        .fn()
-        .mockReturnValueOnce(new Uint8Array(42))
-        .mockReturnValueOnce(new Uint8Array()),
-      close: vi.fn(),
-    };
-    const writer = { writeBytes: vi.fn(), close: vi.fn() };
+  it.each([0, undefined])("copies a stream-only Android file when its size is %s", async (size) => {
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
-    mocks.open.mockImplementation((uri: string) => (uri.startsWith("content:") ? reader : writer));
+    mocks.open.mockImplementation(() => {
+      throw new Error("The content provider may not support random access.");
+    });
     mocks.pickFile.mockResolvedValue({
       canceled: false,
       assets: [
