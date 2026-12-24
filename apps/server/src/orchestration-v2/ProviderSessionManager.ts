@@ -81,6 +81,7 @@ import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -551,6 +552,7 @@ export const layerWithOptions = (
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | AgentPullRequestEnds.AgentPullRequestEnds
   | ThreadViewers.ThreadViewers
 > =>
   Layer.effect(
@@ -561,6 +563,7 @@ export const layerWithOptions = (
       const prepareTextCache = yield* DocumentText.makeAttachmentTextPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const agentPullRequestEnds = yield* AgentPullRequestEnds.AgentPullRequestEnds;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
@@ -1002,6 +1005,10 @@ export const layerWithOptions = (
               ...gatewayHooks(threadId, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools),
               hasPendingWake: Effect.gen(function* () {
+                // Before the watches: a command gone from here has already ended its watch.
+                const agentEnds = [
+                  ...(agentPullRequestEnds.byThread.get(threadId)?.values() ?? []),
+                ];
                 const { thread, subagents } = yield* projectionStore.getThreadRecords(
                   threadId,
                   ["subagents"],
@@ -1018,7 +1025,11 @@ export const layerWithOptions = (
                 }
                 if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
                 const watches = threadPullRequestsOf(thread).flatMap((link) =>
-                  link.watch !== undefined && pullRequestWatchWillWake(link) ? [link.watch] : [],
+                  link.watch !== undefined &&
+                  pullRequestWatchWillWake(link) &&
+                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link.number))
+                    ? [link.watch]
+                    : [],
                 );
                 if (watches.length === 0) return false;
                 const { runs, providerThreads } = yield* projectionStore.getThreadRecords(

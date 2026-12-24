@@ -453,7 +453,8 @@ export function pullRequestWatchWillWake(
 ): boolean {
   const { watch, snapshot } = link;
   if (watch === undefined || link.source === "stack-dismissed") return false;
-  // The agent gets no wake for a merge or close it made itself.
+  // The agent gets no wake for a merge or close it made itself. Until a read shows it here,
+  // AgentPullRequestEnds has it.
   if (snapshot !== null && snapshot.state !== "open") return false;
   if (watch.until === "merged") return true;
   if (!pullRequestWatchChecksRunning(watch) || (watch.awaitingApproval ?? []).length > 0) {
