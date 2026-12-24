@@ -1032,10 +1032,9 @@ export const MarkLinesCutOff = Mount.make("MarkLinesCutOff", { args: {} }, (node
 );
 
 /**
- * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
- * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or
- * focus already inside the thread keeps focus where it is, as does a phone-width window, where
- * apps/web's resting composer hides its prompt. Runs each time the thread shows.
+ * apps/web's focus on entering a thread: the composer (a shown side chat's too) or terminal last
+ * focused in it, else the drawer's terminal, else the composer. A coarse pointer, a renamed row,
+ * focus already inside, or a phone-width window (its resting composer hides the prompt) keep it.
  */
 export const FocusOnEnter = Mount.make(
   "FocusOnEnter",
@@ -1052,17 +1051,35 @@ export const FocusOnEnter = Mount.make(
       if (typeof window === "undefined" || !("addEventListener" in node)) return Component.noop;
       let args = initial;
       let frame = 0;
-      let last: "composer" | HTMLElement | null = null;
+      let last: { readonly sideChat: string | null } | HTMLElement | null = null;
       const remember = (event: FocusEvent) => {
         const target = event.target instanceof HTMLElement ? event.target : null;
-        if (target?.closest('[data-workspace-area="composer"]')) last = "composer";
-        else if (target?.matches(".t3-ghostty-input")) last = target;
+        if (target?.closest('[data-workspace-area="composer"]')) {
+          last = {
+            sideChat:
+              target.closest<HTMLElement>("[data-side-chat-pane]")?.dataset.sideChatPane ?? null,
+          };
+        } else if (target?.matches(".t3-ghostty-input")) last = target;
       };
+      const PROMPT = '[data-workspace-area="composer"] [data-composer-prompt]';
       const composer = () =>
-        node.querySelector<HTMLElement>('[data-workspace-area="composer"] [data-composer-prompt]');
+        Array.from(node.querySelectorAll<HTMLElement>(PROMPT)).find(
+          (prompt) => prompt.closest("[data-side-chat-pane]") === null,
+        ) ?? null;
+      // The side chat's composer while its pane is the panel's shown tab, not a hidden one.
+      const sideChatComposer = (threadId: string) => {
+        const pane = node.querySelector<HTMLElement>(
+          `[data-side-chat-pane="${CSS.escape(threadId)}"]`,
+        );
+        return pane === null || pane.closest("[hidden], [inert]") !== null
+          ? null
+          : pane.querySelector<HTMLElement>(PROMPT);
+      };
       const target = () => {
         if (last instanceof HTMLElement && last.isConnected && node.contains(last)) return last;
-        if (last === "composer") return composer();
+        if (last !== null && !(last instanceof HTMLElement)) {
+          return (last.sideChat === null ? null : sideChatComposer(last.sideChat)) ?? composer();
+        }
         const terminal = args.terminalOpen
           ? node.querySelector<HTMLElement>('[data-terminal-owner="drawer"] .t3-ghostty-input')
           : null;
