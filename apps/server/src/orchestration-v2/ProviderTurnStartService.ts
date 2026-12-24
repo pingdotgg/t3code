@@ -1146,21 +1146,33 @@ export const layer: Layer.Layer<
               source.ordinal <= handoff.coveredRunOrdinals.to,
           )
         );
-      // Stopped before the replacement session was saved, the thread still points at the session
-      // that ran the summarized turns. If it answers again, the summary would repeat them.
-      const isHeldByNativeSession = (handoff: OrchestrationV2ContextHandoff) =>
-        handoff.delivery === undefined &&
+      const isOwnSummary = (handoff: OrchestrationV2ContextHandoff) =>
         handoff.strategy === "full_thread_summary" &&
+        handoff.toProviderThreadId === providerThread?.id &&
         handoff.fromProviderThreadIds.length > 0 &&
-        handoff.fromProviderThreadIds.every((id) => id === providerThread?.id) &&
-        projection.attempts.some(
+        handoff.fromProviderThreadIds.every((id) => id === providerThread?.id);
+      const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+      // The session has the turns of an unsent summary when it ran them itself (the server stopped
+      // before saving the replacement) or took a later summary. Sending it would repeat them.
+      const isHeldByNativeSession = (handoff: OrchestrationV2ContextHandoff) =>
+        nativeThreadId != null &&
+        handoff.delivery === undefined &&
+        isOwnSummary(handoff) &&
+        (projection.attempts.some(
           (source) =>
-            source.nativeThreadId !== undefined &&
-            source.nativeThreadId === providerThread?.nativeThreadRef?.nativeId &&
+            source.providerThreadId === providerThread?.id &&
+            source.nativeThreadId === nativeThreadId &&
             source.startedAt !== null &&
             DateTime.isLessThan(source.startedAt, handoff.createdAt) &&
             deliveredAttemptIds.has(source.id),
-        );
+        ) ||
+          projection.contextHandoffs.some(
+            (later) =>
+              isOwnSummary(later) &&
+              later.delivery?.nativeThreadId === nativeThreadId &&
+              later.delivery.status !== "pending" &&
+              later.coveredRunOrdinals.to >= handoff.coveredRunOrdinals.to,
+          ));
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
