@@ -63,7 +63,6 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
-import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -1379,12 +1378,12 @@ function WorkRowDetail(props: {
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
-                {withTextDirectionMark(question)}
+                {question}
               </Text>
             ) : null}
             {text ? (
               <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
-                {withTextDirectionMark(text)}
+                {text}
               </Text>
             ) : null}
             {attachments.map((attachment) => (
@@ -1659,7 +1658,6 @@ const WorkRow = memo(function WorkRow(props: {
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
   const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
-  const displayLabel = answer ? withTextDirectionMark(label) : label;
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)
@@ -1753,7 +1751,7 @@ const WorkRow = memo(function WorkRow(props: {
           ) : answerPreview ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
-                {displayLabel}
+                {label}
               </Text>
               <Text
                 fontSize={14}
@@ -1761,7 +1759,7 @@ const WorkRow = memo(function WorkRow(props: {
                 numberOfLines={1}
                 layout={{ maxWidth: "50%" }}
               >
-                {withTextDirectionMark(answerPreview)}
+                {answerPreview}
               </Text>
             </View>
           ) : (
@@ -1771,7 +1769,7 @@ const WorkRow = memo(function WorkRow(props: {
               numberOfLines={expanded ? 0 : 1}
               layout={FLEX_ONE}
             >
-              {displayLabel}
+              {label}
             </Text>
           )}
         </>
