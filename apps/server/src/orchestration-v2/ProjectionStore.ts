@@ -10226,6 +10226,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           )
           AND t.thread_id NOT IN (
             SELECT thread_id FROM orchestration_v2_projection_provider_threads
+              INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
             WHERE thread_id IS NOT NULL AND ${providerThreadHasPendingBackgroundTasks}
           )
           AND t.thread_id NOT IN (
