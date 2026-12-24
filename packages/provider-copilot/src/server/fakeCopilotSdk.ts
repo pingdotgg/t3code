@@ -151,6 +151,7 @@ export class FakeCopilotSession {
         await call("compact");
         return true;
       },
+      abortCompaction: () => call("abortCompaction"),
       commandNames: async () => Object.keys(this.skills),
       commandPrompt: async (name) => this.skills[name],
     };

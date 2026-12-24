@@ -1048,7 +1048,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       const interruptAnswer = (session: CopilotSessionHandle, turn: ActiveTurn) =>
         copilotCall("abort", () =>
-          turn.preserveBackgroundAgents ? session.interruptAnswer() : session.abort(),
+          turn.compacting
+            ? session.abortCompaction()
+            : turn.preserveBackgroundAgents
+              ? session.interruptAnswer()
+              : session.abort(),
         ).pipe(Effect.ignore({ log: true }), Effect.forkIn(scope), Effect.asVoid);
 
       const handleTurnEvent = Effect.fnUntraced(function* (

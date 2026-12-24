@@ -140,6 +140,8 @@ export interface CopilotSessionHandle {
   /** Drops `eventId` and everything after it from the conversation. */
   readonly truncate: (eventId: string) => Promise<void>;
   readonly compact: () => Promise<boolean>;
+  /** `abort` leaves a running `compact` alone. */
+  readonly abortCompaction: () => Promise<void>;
   /** The skills, and those of Copilot's own commands that T3 offers. */
   readonly commandNames: () => Promise<ReadonlyArray<string>>;
   /** The prompt a skill or command stands for, as when it is invoked in Copilot's own CLI. */
@@ -414,6 +416,9 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
       await session.rpc.history.truncate({ eventId });
     },
     compact: async () => (await session.rpc.history.compact()).success,
+    abortCompaction: async () => {
+      await session.rpc.history.abortManualCompaction();
+    },
     commandNames: async () =>
       (
         await session.rpc.commands.list({ includeSkills: true, includeBuiltins: true })
