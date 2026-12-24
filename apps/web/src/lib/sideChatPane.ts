@@ -15,7 +15,7 @@ import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { openPanelInPlace, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
@@ -45,7 +45,8 @@ export function resolveThreadOpenRoute(
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
+  // The caller goes to the parent itself.
+  openPanelInPlace(() => useRightPanelStore.getState().openThread(parentRef, threadRef.threadId));
   return parentRef;
 }
 

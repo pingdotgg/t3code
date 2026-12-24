@@ -16,6 +16,7 @@ vi.mock("~/rightPanelStore", () => ({
   useRightPanelStore: {
     getState: () => ({ openBrowser: vi.fn() }),
   },
+  startPanelOpen: () => (open: () => void) => open(),
 }));
 
 const browserDefaultsMocks = vi.hoisted(() => ({

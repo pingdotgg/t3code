@@ -30,7 +30,7 @@ import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -83,6 +83,7 @@ export function useSideChat(input: {
   const start = async (
     threadRef: ScopedThreadRef,
     message: SideChatMessage | undefined,
+    openPanel: ReturnType<typeof startPanelOpen>,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { runtimeMode, modelSelection } = input.readSettings();
@@ -122,7 +123,7 @@ export function useSideChat(input: {
         return false;
       }
       unconfirmedForks.clear(threadRef, commandId, turnKey);
-      useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+      openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
       return true;
     }
     // Stored before sending so a reload while the fork is in flight still resends it.
@@ -155,7 +156,7 @@ export function useSideChat(input: {
     }
     // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(threadRef, message, false);
+      return start(threadRef, message, openPanel, false);
     }
     // A recovered fork may belong to another client even if it still has no messages.
     const discard = () => {
@@ -209,14 +210,14 @@ export function useSideChat(input: {
     } else if (modelSelection !== undefined) {
       useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
     }
-    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
     return true;
   };
   const open = async (message?: SideChatMessage) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, message).finally(() => {
+    return start(threadRef, message, startPanelOpen()).finally(() => {
       pendingRef.current = false;
     });
   };

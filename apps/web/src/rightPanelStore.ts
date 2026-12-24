@@ -541,6 +541,49 @@ export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {
   return panelHosts.get(scopedThreadKey(ref)) ?? ref;
 }
 
+// A thread shown without its side panel, as in a workflow run, has it on its own page.
+const panelPages = new Map<string, () => void>();
+let panelPagesShown = 0;
+let openingInPlace = false;
+let openedPanelPage: (() => void) | undefined;
+
+/**
+ * Sends the user to the page with `ref`'s panel, through `show`, when they open something in that
+ * panel, until the returned cleanup runs.
+ */
+export function showPanelOnPage(ref: ScopedThreadRef, show: () => void): () => void {
+  const threadKey = scopedThreadKey(ref);
+  panelPages.set(threadKey, show);
+  panelPagesShown += 1;
+  return () => {
+    if (panelPages.get(threadKey) === show) panelPages.delete(threadKey);
+  };
+}
+
+/** Runs a panel open that leaves the user where they are: not their click, or it navigates itself. */
+export function openPanelInPlace<T>(open: () => T): T {
+  const outer = openingInPlace;
+  openingInPlace = true;
+  try {
+    return open();
+  } finally {
+    openingInPlace = outer;
+  }
+}
+
+/**
+ * Call when the user starts a panel open that has to wait, and finish it through the result. If a
+ * workflow run began showing a thread meanwhile, the open started on the page the user left, so it
+ * stays in place.
+ */
+export function startPanelOpen(): (open: () => void) => void {
+  const startedAt = panelPagesShown;
+  return (open) => {
+    if (startedAt === panelPagesShown) open();
+    else openPanelInPlace(open);
+  };
+}
+
 const userAction = (
   state: RightPanelStoreState,
   guestKey: string,
@@ -557,8 +600,8 @@ const userActionOnThread = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
-): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, (current) => {
+): Partial<RightPanelStoreState> => {
+  const updated = updateThread(state, threadKey, (current) => {
     const next = updater(current);
     if (next === current) return current;
     const removedDevices = current.surfaces.filter(
@@ -575,20 +618,31 @@ const userActionOnThread = (
         ]),
       ],
     };
-  }),
-  userActionRevisionByThreadKey: {
-    ...state.userActionRevisionByThreadKey,
-    [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
-  },
-  ...(closesView
-    ? {
-        closeRevisionByThreadKey: {
-          ...state.closeRevisionByThreadKey,
-          [threadKey]: (state.closeRevisionByThreadKey[threadKey] ?? 0) + 1,
-        },
-      }
-    : {}),
-});
+  });
+  if (
+    !openingInPlace &&
+    !closesView &&
+    updated.byThreadKey[threadKey]?.isOpen &&
+    updated.byThreadKey[threadKey] !== state.byThreadKey[threadKey]
+  ) {
+    openedPanelPage = panelPages.get(threadKey);
+  }
+  return {
+    ...updated,
+    userActionRevisionByThreadKey: {
+      ...state.userActionRevisionByThreadKey,
+      [threadKey]: (state.userActionRevisionByThreadKey[threadKey] ?? 0) + 1,
+    },
+    ...(closesView
+      ? {
+          closeRevisionByThreadKey: {
+            ...state.closeRevisionByThreadKey,
+            [threadKey]: (state.closeRevisionByThreadKey[threadKey] ?? 0) + 1,
+          },
+        }
+      : {}),
+  };
+};
 
 const withoutSurfaces = (
   current: ThreadRightPanelState,
@@ -1551,6 +1605,13 @@ useRightPanelStore.subscribe((next, previous) => {
       useClosedViewStore.getState().remember({ kind: "panel-tab", threadRef, surface });
     }
   }
+});
+
+// Navigates once the open is stored, so the page it leads to reads the new panel.
+useRightPanelStore.subscribe(() => {
+  const show = openedPanelPage;
+  openedPanelPage = undefined;
+  show?.();
 });
 
 export function selectThreadRightPanelState(

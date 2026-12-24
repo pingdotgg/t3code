@@ -1,9 +1,12 @@
 import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
+import { useEffect, useEffectEvent } from "react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { selectIsPoppedOutForRef, usePopoutStore } from "../../popout/popoutStore";
+import { showPanelOnPage } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
@@ -86,6 +89,18 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     openToolDiff: openFull,
     runShellCommand: openFull,
   };
+  // So does the side panel: a subagent or folder opened in it would stay out of sight here,
+  // unless the panel has a window of its own.
+  const showPanel = useEffectEvent(() => {
+    if (selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", threadRef)) return;
+    openFull();
+  });
+  const { environmentId, threadId } = threadRef;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this thread's page with the panel store while the run shows the thread
+  useEffect(
+    () => showPanelOnPage({ environmentId, threadId }, () => showPanel()),
+    [environmentId, threadId],
+  );
   return shell === null ? (
     <p className="p-3 text-xs text-muted-foreground" role="status">
       {family.error ??
