@@ -8481,5 +8481,6 @@
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " använder miljöns värden igen på ", ["environments"], " (", ["count"], ")."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " inställning återgår till standardvärdet på ", ["environments"], "."], "other": [["count"], " inställningar återgår till standardvärdena på ", ["environments"], "."] }]],
   "8a68fa7b54d944e5": "Projekt behåller sina egna värden.",
-  "5517dfe58a4742e8": "Filtrera miljöer för inställningar"
+  "5517dfe58a4742e8": "Filtrera miljöer för inställningar",
+  "663d705def9eac8b": "Den här appen kan inte redigera det där."
 }

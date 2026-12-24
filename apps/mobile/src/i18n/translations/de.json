@@ -8881,5 +8881,6 @@
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " verwendet wieder die Werte der Umgebung auf ", ["environments"], " (", ["count"], ")."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "one": ["Auf ", ["environments"], " gilt für ", ["count"], " Einstellung wieder der Standard."], "other": ["Auf ", ["environments"], " gilt für ", ["count"], " Einstellungen wieder der Standard."] }]],
   "8a68fa7b54d944e5": "Projekte behalten ihre eigenen Werte.",
-  "5517dfe58a4742e8": "Umgebungen der Einstellungen filtern"
+  "5517dfe58a4742e8": "Umgebungen der Einstellungen filtern",
+  "663d705def9eac8b": "Diese App kann es dort nicht bearbeiten."
 }

@@ -8685,5 +8685,6 @@
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " volta a usar os valores do ambiente em ", ["environments"], " (", ["count"], ")."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " configuração volta ao padrão em ", ["environments"], "."], "other": [["count"], " configurações voltam ao padrão em ", ["environments"], "."] }]],
   "8a68fa7b54d944e5": "Os projetos mantêm seus próprios valores.",
-  "5517dfe58a4742e8": "Filtrar ambientes das configurações"
+  "5517dfe58a4742e8": "Filtrar ambientes das configurações",
+  "663d705def9eac8b": "Este app não pode editá-lo lá."
 }

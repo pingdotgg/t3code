@@ -12566,5 +12566,6 @@
   "bdb7ee6dafab7d28": [["count", "plural", { "one": [["project"], " uses the environment's value again for ", ["count"], " setting on ", ["environments"], "."], "other": [["project"], " uses the environment's values again for ", ["count"], " settings on ", ["environments"], "."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " setting goes back to the default on ", ["environments"], "."], "other": [["count"], " settings go back to the default on ", ["environments"], "."] }]],
   "8a68fa7b54d944e5": "Projects keep their own values.",
-  "cc44d16a4d9be075": "Restore defaults"
+  "cc44d16a4d9be075": "Restore defaults",
+  "663d705def9eac8b": "This app can't edit it there."
 }

@@ -8001,5 +8001,6 @@
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["environments"], "에서 ", ["project"], "의 설정 ", ["count"], "개가 다시 환경의 값을 사용합니다."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "other": [["environments"], "에서 설정 ", ["count"], "개가 기본값으로 돌아갑니다."] }]],
   "8a68fa7b54d944e5": "프로젝트별 값은 그대로 유지됩니다.",
-  "5517dfe58a4742e8": "설정 환경 필터링"
+  "5517dfe58a4742e8": "설정 환경 필터링",
+  "663d705def9eac8b": "이 앱에서는 그곳에서 편집할 수 없습니다."
 }

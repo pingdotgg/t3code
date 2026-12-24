@@ -22,6 +22,7 @@ import {
   writeSecretProvider,
 } from "@t3tools/client-runtime/secret-providers";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Result from "effect/Result";
 import { useGT, useMessages } from "gt-react-native";
@@ -134,6 +135,9 @@ export function SettingsSecretsRouteScreen() {
   );
 }
 
+const samePicks = (left: SecretProviderFormChoice, right: SecretProviderFormChoice) =>
+  left.picked.size === right.picked.size && [...left.picked].every((id) => right.picked.has(id));
+
 /** Adds a 1Password account, or edits or removes the one the row opened. */
 function SecretProviderSheet(props: {
   readonly row: SecretProviderRow | null;
@@ -158,11 +162,20 @@ function SecretProviderSheet(props: {
         : [...row.added],
     ),
   );
+  const [openedChoice] = useState(choice);
+  const [sentId, setSentId] = useState<SecretProviderId | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [open, setOpen] = useState(true);
   const [removing, setRemoving] = useState(false);
   const [removeProblem, setRemoveProblem] = useState<string | undefined>();
-  const { targets, result } = secretProviderForm(row?.id ?? null, environments, draft, choice, m);
+  const { targets, result } = secretProviderForm(
+    row?.id ?? null,
+    environments,
+    draft,
+    choice,
+    sentId,
+    m,
+  );
   const { listed, chosen, waiting, fixed } = targets;
   const saving = choice.saving.size > 0;
   const several = listed.length > 1;
@@ -184,6 +197,7 @@ function SecretProviderSheet(props: {
       return;
     }
     if (chosen.length === 0 || Result.isFailure(result)) return;
+    setSentId(result.success.id);
     setChoice(startFormSave(choice, chosen));
     const outcome = await writeSecretProvider(
       chosen,
@@ -198,12 +212,17 @@ function SecretProviderSheet(props: {
     setChoice(settleFormSave(choice, draft, targets.reached, outcome, sameSecretProviderDraft));
   };
 
-  const removable = (row?.entries ?? []).flatMap(({ environment: { environmentId } }) => {
-    const now = environments.find((environment) => environment.environmentId === environmentId);
-    return now?.online && secretProviderLock(now) === null ? [now] : [];
-  });
+  const removable =
+    row === null
+      ? []
+      : environments.filter(
+          (environment) =>
+            environment.online &&
+            secretProviderLock(environment) === null &&
+            environment.config?.settings.secretProviders[row.id] !== undefined,
+        );
   const remove = (from: ReadonlyArray<ProvidersEnvironment>) => {
-    if (row === null) return;
+    if (row === null || busy) return;
     Dialog.confirm({
       title:
         from.length === 1
@@ -234,7 +253,8 @@ function SecretProviderSheet(props: {
       onPress={onPress}
     />
   );
-  const changed = editable && !sameSecretProviderDraft(draft, opened);
+  const changed =
+    editable && (!sameSecretProviderDraft(draft, opened) || !samePicks(choice, openedChoice));
   return (
     <Sheet
       title={row === null ? gt`Add 1Password` : row.name}
@@ -337,7 +357,7 @@ function SecretProviderSheet(props: {
               ? {}
               : { footer: gt`Unsupported provider (${{ kind: row.unsupported }})` })}
           >
-            {removable.length === 1 ? (
+            {removable.length === 1 || busy ? (
               removeRow(() => remove(removable))
             ) : (
               <Menu
