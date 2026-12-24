@@ -12,7 +12,8 @@ import { AppRoute } from "../src/routes.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
-import { clientSession, connectDevice } from "../testkit/server/Access.ts";
+import { clientSession, connectDevice, connectRequest } from "../testkit/server/Access.ts";
+import * as DateTime from "effect/DateTime";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
 
@@ -327,4 +328,103 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("an environment whose access read failed offers Try again, which reads it again", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* openClients(play);
+    const unread = Locator.text("Couldn't check who has access");
+    yield* play.expect(unread).toExist();
+    const table = HtmlLocator.role("table", { name: "Clients on every environment" });
+    yield* play.expect(Locator.inside(table, Locator.text("CI runner"))).toHaveCount(0);
+    yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
+    yield* play.expect(unread).toHaveCount(0);
+    yield* play.expect(Locator.inside(table, Locator.text("CI runner"))).toExist();
+  }).pipe(
+    Effect.provide(
+      layerApp([
+        {
+          environmentId: BUILD_BOX,
+          label: "Build box",
+          access: { readFailures: 1, clients: [clientSession("ci", "CI runner")] },
+        },
+      ]),
+    ),
+  ),
+);
+
+it.effect("a device waiting for approval opens its environment, where it can be approved", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* openClients(play);
+    yield* play.click(HtmlLocator.role("button", { name: "Hall phone" }));
+    yield* play.expect(Locator.text("Waiting for approval · ", { exact: false })).toExist();
+    yield* play.expect(Locator.text("XYZ-789")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toExist();
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Hall phone" })).toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      layerApp([
+        {
+          environmentId: BUILD_BOX,
+          label: "Build box",
+          access: { pairingLinks: [connectRequest("request-1", "Hall phone", "XYZ-789")] },
+        },
+      ]),
+    ),
+  ),
+);
+
+it.effect(
+  "an environment that stops answering keeps its place on an open client's page, as Unknown",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* openClients(play);
+      yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
+      const dialog = HtmlLocator.role("dialog", { name: "Living room iPad" });
+      yield* play.expect(Locator.inside(dialog, Locator.text("Build box"))).toExist();
+      yield* play.expect(Locator.inside(dialog, Locator.text("Unknown"))).toHaveCount(0);
+      const { host } = (yield* PlayServers).get(BUILD_BOX);
+      host.setWebSocketTicketFault({ status: 503 });
+      for (const socket of host.sockets) socket.serverClose();
+      // The iPad may still have access there, so its place stays, marked unknown.
+      yield* play.expect(Locator.inside(dialog, Locator.text("Unknown"))).toExist();
+      yield* play.expect(Locator.inside(dialog, Locator.text("Build box"))).toExist();
+    }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect("a pairing link's expiry is read against the server's clock", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(Locator.text("Authorized clients"));
+    yield* play.expect(Locator.text("Old phone")).toExist();
+    // The server runs ahead of this browser: by its clock two hours are left, not a year.
+    yield* play.expect(Locator.text("Expires in 2h")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/settings/access",
+          primary: {
+            serverConfig: { serverTime: "2026-12-28T00:00:00.000Z" },
+            access: {
+              pairingLinks: [
+                {
+                  id: "link-old-phone",
+                  scopes: [],
+                  subject: "pairing",
+                  label: "Old phone",
+                  createdAt: DateTime.makeUnsafe("2026-12-27T00:00:00.000Z"),
+                  expiresAt: DateTime.makeUnsafe("2026-12-28T02:00:00.000Z"),
+                },
+              ],
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );
