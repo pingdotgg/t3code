@@ -318,6 +318,7 @@ export function ServerBrowserSurface(props: {
   // A ref, not state: a new cap goes to the open stream, since reconnecting drops control.
   // Bumping the generation reconnects with it when the stream cannot take it in place.
   const capRef = useRef<{ width: number; height: number } | null>(null);
+  const pendingFitRef = useRef<(() => void) | null>(null);
   const [capGeneration, setCapGeneration] = useState(0);
 
   // Keep clearInput stable: a new identity reconnects the stream.
@@ -468,7 +469,13 @@ export function ServerBrowserSurface(props: {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
     const updateCap = () => {
+      if (timer !== null) {
+        // A newer resize is waiting to be measured.
+        capTimer = setTimeout(updateCap, RESIZE_THROTTLE_MS);
+        return;
+      }
       capTimer = null;
+      pendingFitRef.current = null;
       const size = sizeRef.current;
       if (!size) return;
       const ratio = window.devicePixelRatio || 1;
@@ -478,11 +485,12 @@ export function ServerBrowserSurface(props: {
       // Watching keeps the remote layout fixed. Avoid scaling text twice when the
       // fitted image shrinks, without restarting for changes to the letterbox.
       const viewport = viewportRef.current;
+      const control = controlRef.current;
+      const canFit = viewport && control && clientRef.current?.canSetFrameCap;
       const fitShrank =
         current &&
-        viewport &&
-        controlRef.current?.controller !== "you" &&
-        clientRef.current?.canSetFrameCap &&
+        canFit &&
+        control.controller !== "you" &&
         Math.min(width / viewport.width, height / viewport.height) <=
           Math.min(current.width / viewport.width, current.height / viewport.height) *
             WATCHING_FIT_HYSTERESIS;
@@ -500,7 +508,17 @@ export function ServerBrowserSurface(props: {
         height <= current.height * CAP_SHRINK_HYSTERESIS
           ? height
           : current.height;
-      if (current?.width === nextWidth && current.height === nextHeight) return;
+      if (current?.width === nextWidth && current.height === nextHeight) {
+        // A shrink can settle before the stream reports its capabilities and viewport.
+        if (!canFit && (width < current.width || height < current.height)) {
+          pendingFitRef.current = () => {
+            pendingFitRef.current = null;
+            // Give the first frame time to be acknowledged before restarting the screencast.
+            capTimer = setTimeout(updateCap, RESIZE_THROTTLE_MS);
+          };
+        }
+        return;
+      }
       capRef.current = { width: nextWidth, height: nextHeight };
       if (!clientRef.current?.setFrameCap(nextWidth, nextHeight)) {
         setCapGeneration((generation) => generation + 1);
@@ -514,6 +532,7 @@ export function ServerBrowserSurface(props: {
       const previous = sizeRef.current;
       if (previous?.width === size.width && previous.height === size.height) return;
       sizeRef.current = size;
+      pendingFitRef.current = null;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
       // Updating the cap restarts the screencast; wait until resizing settles.
       if (capTimer !== null) clearTimeout(capTimer);
@@ -525,6 +544,7 @@ export function ServerBrowserSurface(props: {
     });
     return () => {
       stopObserving();
+      pendingFitRef.current = null;
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);
     };
@@ -562,6 +582,16 @@ export function ServerBrowserSurface(props: {
       setFramesStalled(false);
       firstFrame();
     });
+    const retryPendingFit = () => {
+      if (
+        pendingFitRef.current &&
+        viewportRef.current &&
+        controlRef.current &&
+        client.canSetFrameCap
+      ) {
+        pendingFitRef.current();
+      }
+    };
     const client = createPreviewStreamClient(
       {
         access,
@@ -597,13 +627,16 @@ export function ServerBrowserSurface(props: {
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
         onSelectMenu: setSelectMenu,
+        onFrameCapSupported: retryPendingFit,
         onViewport: (viewport) => {
           viewportRef.current = viewport;
+          retryPendingFit();
           viewportChanged(viewport);
         },
         onControl: (next) => {
           const previous = controlRef.current;
           controlRef.current = next;
+          retryPendingFit();
           setControl(next);
           controlChanged(next);
           const instanceId = next.dialog?.dialogId ?? next.dialog?.authChallengeId;
@@ -643,6 +676,7 @@ export function ServerBrowserSurface(props: {
           }
           syncNoFrameTimer(true);
           setFileChooser(null);
+          viewportRef.current = null;
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -672,6 +706,7 @@ export function ServerBrowserSurface(props: {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
+      viewportRef.current = null;
       controlRef.current = null;
       setControl(null);
       controlChanged(null);

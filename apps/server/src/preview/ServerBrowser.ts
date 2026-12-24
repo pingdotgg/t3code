@@ -4113,6 +4113,10 @@ const make = Effect.gen(function* () {
           nextWidth = Math.max(1, Math.round(nextWidth));
           nextHeight = Math.max(1, Math.round(nextHeight));
           if (viewerClosed || (nextWidth === maxWidth && nextHeight === maxHeight)) return;
+          const watchingShrink =
+            tab.control.controller !== viewer.id &&
+            nextWidth <= maxWidth &&
+            nextHeight <= maxHeight;
           maxWidth = nextWidth;
           maxHeight = nextHeight;
           if (streamPaused) return;
@@ -4141,7 +4145,13 @@ const make = Effect.gen(function* () {
             streamGeneration === currentStreamGeneration &&
             liveFrameGeneration === generationBeforeStart
           ) {
-            void pushStill(false);
+            // A fitted restart can race its first frame just like the initial connection.
+            // Leave an existing motion or recovery timer in charge of the final still.
+            if (watchingShrink && !tab.desktop && !motion && !mayHaveDropped) {
+              scheduleSettle("initial");
+            } else {
+              void pushStill(false);
+            }
           }
         }),
     );
