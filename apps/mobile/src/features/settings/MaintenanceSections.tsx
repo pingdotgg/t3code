@@ -12,16 +12,13 @@ import {
   parseStorageRetentionDays,
   STORAGE_RETENTION_DAYS,
   storageCleanupConfirmation,
+  storageCleanupProblem,
   storageCleanupRunDetails,
   storageCleanupRunLine,
   storageRetentionConfirmation,
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch, StorageCleanupSettings } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -32,6 +29,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { useNowMinuteMs } from "../../lib/clock";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
@@ -70,6 +68,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
   return (
     <SettingsSection footer={managed ?? description}>
       <SettingsSelectRow
+        icon="timer"
         label={gt`Background activity`}
         value={
           option === undefined ? gt`Mixed` : m(BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS[option])
@@ -95,6 +94,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
 type RetentionKey = "browserArtifactsAfterDays" | "logsAfterDays";
 
 function RetentionRow({
+  icon,
   label,
   setting,
   borderTop,
@@ -102,6 +102,7 @@ function RetentionRow({
   disabled,
   write,
 }: SectionProps & {
+  readonly icon: "globe" | "doc.text";
   readonly label: string;
   readonly setting: RetentionKey;
   readonly borderTop?: boolean;
@@ -117,7 +118,14 @@ function RetentionRow({
     if (
       next === null ||
       !storageRetentionDeletesMore(
-        targets.map((target) => target.settings.storageCleanup[setting]),
+        targets.map(
+          (target) =>
+            (
+              appAtomRegistry.get(
+                serverEnvironment.settingsValueAtom(target.environment.environmentId),
+              ) ?? target.settings
+            ).storageCleanup[setting],
+        ),
         next,
       )
     )
@@ -137,6 +145,7 @@ function RetentionRow({
   ].sort((left, right) => left - right);
   return (
     <SettingsSelectRow
+      icon={icon}
       label={label}
       value={days === undefined ? gt`Mixed` : storageRetentionLabel(days, m)}
       borderTop={borderTop === true}
@@ -208,13 +217,13 @@ export function StorageCleanupSections({
     const failures = await Promise.all(
       runnable.map(async (environment) => {
         const result = await run({ environmentId: environment.environmentId, input: {} });
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-        return `${environment.label}: ${atomCommandFailureMessage(result, m)}`;
+        const problem = storageCleanupProblem(result, m);
+        return problem === null ? null : `${environment.label}: ${problem}`;
       }),
     );
     setRunning(false);
     const reasons = failures.filter((failure) => failure !== null);
-    if (reasons.length > 0) Dialog.alert(gt`Could not run cleanup`, reasons.join("\n\n"));
+    if (reasons.length > 0) Dialog.alert(gt`Cleanup failed`, reasons.join("\n\n"));
   };
   const managed = managedSettingReason(
     section.targets,
@@ -229,10 +238,17 @@ export function StorageCleanupSections({
       >
         <RetentionRow
           {...section}
+          icon="globe"
           label={gt`Browser artifacts`}
           setting="browserArtifactsAfterDays"
         />
-        <RetentionRow {...section} label={gt`Rotated logs`} setting="logsAfterDays" borderTop />
+        <RetentionRow
+          {...section}
+          icon="doc.text"
+          label={gt`Rotated logs`}
+          setting="logsAfterDays"
+          borderTop
+        />
       </SettingsSection>
       {reporting.length > 0 ? (
         <SettingsSection

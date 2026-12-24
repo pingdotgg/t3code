@@ -1768,7 +1768,7 @@
   "bb45f1f3e73b1a88": "Mixed",
   "020c8e5d85ff8b14": "Delete after this many days.",
   "1794190073d02474": "Other…",
-  "fadab437f76626be": "Could not run cleanup",
+  "dde821c10fba7a70": "Cleanup failed",
   "bab448b26a7dcfbc": "Storage cleanup",
   "219c31cdcdd512e1": "Browser captures and old logs past this age are deleted.",
   "d2ec244eb75fd586": "Browser artifacts",

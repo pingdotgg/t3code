@@ -8,6 +8,11 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type M, msg, part, plural } from "gt-i18n";
 
 import { formatRelativeTimeLabel } from "./relativeTime.ts";
+import {
+  type AtomCommandResult,
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+} from "./state/runtime.ts";
 
 const hasWorktreeRules = (rules: WorktreeCleanupRules) =>
   rules.worktreeAfterDays !== null ||
@@ -117,4 +122,17 @@ export function storageRetentionConfirmation(
     ),
     confirmText: resolve(msg({ context: "verb, runs the cleanup" })`Delete`),
   };
+}
+
+/** Why a manual run left something behind, or null when it removed all it should. */
+export function storageCleanupProblem(
+  result: AtomCommandResult<StorageCleanupReport, unknown>,
+  resolve: M,
+): string | null {
+  if (result._tag === "Success") {
+    return result.value.entries.find((entry) => entry.outcome === "failed")?.reason ?? null;
+  }
+  return isAtomCommandInterrupted(result)
+    ? resolve(msg("The connection dropped before this finished."))
+    : atomCommandFailureMessage(result, resolve);
 }

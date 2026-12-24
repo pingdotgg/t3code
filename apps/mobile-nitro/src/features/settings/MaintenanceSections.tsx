@@ -13,17 +13,14 @@ import {
   parseStorageRetentionDays,
   STORAGE_RETENTION_DAYS,
   storageCleanupConfirmation,
+  storageCleanupProblem,
   storageCleanupRunDetails,
   storageCleanupRunLine,
   storageRetentionConfirmation,
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettingsPatch, StorageCleanupSettings } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -33,10 +30,12 @@ import { useState, useSyncExternalStore } from "react";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm, prompt } from "../../ui/uikit.ts";
-import { ActionRow, StatusRow, ValueRow } from "./controls.tsx";
+import { ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
@@ -121,7 +120,14 @@ function RetentionRow({
     if (
       next !== null &&
       storageRetentionDeletesMore(
-        targets.map((target) => target.settings.storageCleanup[setting]),
+        targets.map(
+          (target) =>
+            (
+              appAtomRegistry.get(
+                serverEnvironment.settingsValueAtom(target.environment.environmentId),
+              ) ?? target.settings
+            ).storageCleanup[setting],
+        ),
         next,
       ) &&
       !(await confirm({
@@ -189,6 +195,7 @@ export function StorageCleanupSections({
   readonly pending: boolean;
 }) {
   const m = useMessages();
+  const theme = useTheme();
   const [running, setRunning] = useState(false);
   if (
     !environments.every(
@@ -222,13 +229,13 @@ export function StorageCleanupSections({
           { environmentId: environment.environmentId, input: {} },
           { reportFailure: false },
         );
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-        return `${environment.label}: ${atomCommandFailureMessage(result, mNow)}`;
+        const problem = storageCleanupProblem(result, mNow);
+        return problem === null ? null : `${environment.label}: ${problem}`;
       }),
     );
     setRunning(false);
     const reasons = failures.filter((failure) => failure !== null);
-    if (reasons.length > 0) alert(mNow(msg("Could not run cleanup")), reasons.join("\n\n"));
+    if (reasons.length > 0) alert(mNow(msg("Cleanup failed")), reasons.join("\n\n"));
   };
   const managed = managedSettingReason(
     section.targets,
@@ -253,15 +260,13 @@ export function StorageCleanupSections({
           {reporting.map((environment) => (
             <LastCleanupRow key={environment.environmentId} environment={environment} />
           ))}
-          <ActionRow
+          <GroupedRow
             icon="trash"
-            destructive
-            title={m(msg("Delete now"))}
-            busyTitle={m(msg("Deleting…"))}
-            busy={running}
-            spinner
+            title={running ? m(msg("Deleting…")) : m(msg("Delete now"))}
+            tint={theme.danger}
             // A run started now would use the rules from before the save.
-            disabled={pending || runnable.length === 0}
+            disabled={running || pending || runnable.length === 0}
+            accessory={running ? <ActivityIndicator /> : null}
             onPress={() => void deleteNow()}
           />
         </GroupedSection>
@@ -284,9 +289,10 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
   const report = AsyncResult.isSuccess(query) ? query.value : null;
   if (report === null) {
     return (
-      <StatusRow
+      <GroupedRow
+        icon="server.rack"
         title={environment.label}
-        line={
+        subtitle={
           AsyncResult.isFailure(query)
             ? m(msg("Could not load the last run."))
             : AsyncResult.isSuccess(query)
@@ -297,9 +303,11 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     );
   }
   return (
-    <StatusRow
+    <GroupedRow
+      icon="server.rack"
       title={environment.label}
-      line={storageCleanupRunLine(report, nowMs, m)}
+      chevron
+      subtitle={storageCleanupRunLine(report, nowMs, m)}
       onPress={() => alert(environment.label, storageCleanupRunDetails(report, m))}
     />
   );
