@@ -3509,6 +3509,8 @@
   "d401d208d8c246e9": [["total", "plural", { "one": ["Échec de ", ["failed"], " mise à jour de fournisseur sur ", ["total"]], "other": ["Échec de ", ["failed"], " mises à jour de fournisseurs sur ", ["total"]] }]],
   "c36d8cc2ca5c87b3": "Échec de la mise à jour du fournisseur",
   "cddefc89c74b753c": "Échec des mises à jour des fournisseurs",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environment"], "."], "other": [["count"], " mises à jour sur ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environments"], " environnements."], "other": [["count"], " mises à jour sur ", ["environments"], " environnements."] }]],
   "f6fa827ac8537e98": ["Mise à jour de ", ["provider"]],
   "a32905165825492a": [["count", "plural", { "one": ["Mise à jour de ", ["count"], " fournisseur"], "other": ["Mise à jour de ", ["count"], " fournisseurs"] }]],
   "d46fa2743ebbb495": ["Mise à jour de ", ["providers"], " en cours."],

@@ -3960,6 +3960,14 @@
   ],
   "c36d8cc2ca5c87b3": "Aktualizacja dostawcy nie powiodła się",
   "cddefc89c74b753c": "Aktualizacje dostawców nie powiodły się",
+  "ee259f524d89c2a9": [["count", "plural", { "few": [["count"], " aktualizacje w ", ["environment"], "."], "many": [["count"], " aktualizacji w ", ["environment"], "."], "one": [["count"], " aktualizacja w ", ["environment"], "."], "other": [["count"], " aktualizacji w ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [
+    [
+      "count",
+      "plural",
+      { "few": [["count"], " aktualizacje, środowiska: ", ["environments"], "."], "many": [["count"], " aktualizacji, środowiska: ", ["environments"], "."], "one": [["count"], " aktualizacja, środowiska: ", ["environments"], "."], "other": [["count"], " aktualizacji, środowiska: ", ["environments"], "."] }
+    ]
+  ],
   "f6fa827ac8537e98": ["Aktualizowanie ", ["provider"]],
   "a32905165825492a": [["count", "plural", { "few": ["Aktualizowanie ", ["count"], " dostawców"], "many": ["Aktualizowanie ", ["count"], " dostawców"], "one": ["Aktualizowanie ", ["count"], " dostawcy"], "other": ["Aktualizowanie ", ["count"], " dostawców"] }]],
   "d46fa2743ebbb495": ["Aktualizacja ", ["providers"], " jest w toku."],

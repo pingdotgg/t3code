@@ -3253,6 +3253,8 @@
   "d401d208d8c246e9": [["total", "plural", { "one": [["failed"], " av ", ["total"], " leverantörsuppdatering misslyckades"], "other": [["failed"], " av ", ["total"], " leverantörsuppdateringar misslyckades"] }]],
   "c36d8cc2ca5c87b3": "Leverantörsuppdateringen misslyckades",
   "cddefc89c74b753c": "Leverantörsuppdateringarna misslyckades",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " uppdatering på ", ["environment"], "."], "other": [["count"], " uppdateringar på ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " uppdatering i ", ["environments"], " miljöer."], "other": [["count"], " uppdateringar i ", ["environments"], " miljöer."] }]],
   "f6fa827ac8537e98": ["Uppdaterar ", ["provider"]],
   "a32905165825492a": [["count", "plural", { "one": ["Uppdaterar ", ["count"], " leverantör"], "other": ["Uppdaterar ", ["count"], " leverantörer"] }]],
   "d46fa2743ebbb495": ["Uppdatering av ", ["providers"], " pågår."],

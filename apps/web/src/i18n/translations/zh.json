@@ -2628,6 +2628,8 @@
   "d401d208d8c246e9": [["total", "plural", { "other": [["total"], " 个提供方更新中有 ", ["failed"], " 个失败"] }]],
   "c36d8cc2ca5c87b3": "提供方更新失败",
   "cddefc89c74b753c": "提供方更新失败",
+  "ee259f524d89c2a9": [["count", "plural", { "other": [["environment"], " 上有 ", ["count"], " 个更新。"], "one": [["environment"], " 上有 ", ["count"], " 个更新。"] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], " 个环境中有 ", ["count"], " 个更新。"], "other": [["environments"], " 个环境中有 ", ["count"], " 个更新。"] }]],
   "f6fa827ac8537e98": ["正在更新 ", ["provider"]],
   "a32905165825492a": [["count", "plural", { "other": ["正在更新 ", ["count"], " 个提供方"] }]],
   "d46fa2743ebbb495": [["providers"], " 正在更新。"],

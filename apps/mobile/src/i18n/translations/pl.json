@@ -6977,6 +6977,7 @@
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "4d1ac47e59ac5c68": "Używa SSE, którego T3 Code nie obsługuje.",
   "613fe02481d0de04": "Usuń serwer",
+  "4b615738deb70c94": "Zaktualizuj wszystkie",
   "8459848bb2b3b3ec": "Sprawdzanie serwerów MCP…",
   "01d3bf21b276a7dc": "Nie udało się sprawdzić serwerów MCP",
   "ab2634e4754978dc": "Brak serwerów MCP",
@@ -8434,6 +8435,34 @@
   "3cc17a9a8be985ae": ["Zainstaluj ", ["version"]],
   "a4678daede86a9b0": "Zainstaluj ponownie",
   "2029bda2eb50edc2": "Zaktualizuj teraz",
+  "2fd03f62620acaab": "Nowe sesje będą używać zaktualizowanego dostawcy.",
+  "cb1b1265696a5ca0": "Nowe sesje będą używać zaktualizowanych dostawców.",
+  "666af1b83069d690": "Aktualizacja dostawcy nie powiodła się.",
+  "eb94b23fe20192fe": "Aktualizacja dostawcy nie zakończyła się.",
+  "eb080430ec6f90b7": "Dostawca zaktualizowany",
+  "dfd683e458979c89": [["count", "plural", { "few": ["Zaktualizowano ", ["count"], " dostawców"], "many": ["Zaktualizowano ", ["count"], " dostawców"], "one": ["Zaktualizowano ", ["count"], " dostawcę"], "other": ["Zaktualizowano ", ["count"], " dostawców"] }]],
+  "d401d208d8c246e9": [
+    [
+      "total",
+      "plural",
+      {
+        "few": [["failed"], " z ", ["total"], " aktualizacji dostawców nie powiodły się"],
+        "many": [["failed"], " z ", ["total"], " aktualizacji dostawców nie powiodło się"],
+        "one": [["failed"], " z ", ["total"], " aktualizacji dostawcy nie powiodła się"],
+        "other": [["failed"], " z ", ["total"], " aktualizacji dostawców nie powiodło się"]
+      }
+    ]
+  ],
+  "c36d8cc2ca5c87b3": "Aktualizacja dostawcy nie powiodła się",
+  "cddefc89c74b753c": "Aktualizacje dostawców nie powiodły się",
+  "ee259f524d89c2a9": [["count", "plural", { "few": [["count"], " aktualizacje w ", ["environment"], "."], "many": [["count"], " aktualizacji w ", ["environment"], "."], "one": [["count"], " aktualizacja w ", ["environment"], "."], "other": [["count"], " aktualizacji w ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [
+    [
+      "count",
+      "plural",
+      { "few": [["count"], " aktualizacje, środowiska: ", ["environments"], "."], "many": [["count"], " aktualizacji, środowiska: ", ["environments"], "."], "one": [["count"], " aktualizacja, środowiska: ", ["environments"], "."], "other": [["count"], " aktualizacji, środowiska: ", ["environments"], "."] }
+    ]
+  ],
   "570051066e0e090a": "Po zalogowaniu wklej adres strony, na której zatrzyma się przeglądarka.",
   "3ea776197b081531": "Usunąć to niedokończone połączenie?",
   "d927cd95811435ae": ["Połączenie ", ["connection"], " zostanie usunięte z ", ["environment"], ". Możesz ponownie zalogować się na to konto."],

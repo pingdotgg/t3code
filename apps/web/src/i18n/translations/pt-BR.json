@@ -3447,6 +3447,8 @@
   "d401d208d8c246e9": [["total", "plural", { "one": [["failed"], " de ", ["total"], " atualização de provedor falhou"], "other": [["failed"], " de ", ["total"], " atualizações de provedores falharam"] }]],
   "c36d8cc2ca5c87b3": "Falha ao atualizar o provedor",
   "cddefc89c74b753c": "Falha ao atualizar os provedores",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " atualização em ", ["environment"], "."], "other": [["count"], " atualizações em ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " atualização em ", ["environments"], " ambientes."], "other": [["count"], " atualizações em ", ["environments"], " ambientes."] }]],
   "f6fa827ac8537e98": ["Atualizando ", ["provider"]],
   "a32905165825492a": [["count", "plural", { "one": ["Atualizando ", ["count"], " provedor"], "other": ["Atualizando ", ["count"], " provedores"] }]],
   "d46fa2743ebbb495": ["Atualização de ", ["providers"], " em andamento."],
