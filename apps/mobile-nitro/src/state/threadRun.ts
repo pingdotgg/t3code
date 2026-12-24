@@ -53,7 +53,6 @@ import {
   draftAttachmentKeysAtom,
   draftAttachmentsLoading,
   draftImportKeysAtom,
-  draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
   uploadAttachmentsForSend,
@@ -376,7 +375,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const threadDraftEmpty =
     isEmptyComposerDraft(threadDraft) &&
     readDraftAttachments(key).length === 0 &&
-    !draftImportsPending(key);
+    !draftAttachmentsLoading(key);
   const exit = resolveQueuedEditExit({
     editChanged: draft.text !== edit.originalText || attached,
     // A cleared edit has nothing to put back, so it can only be discarded.
@@ -395,49 +394,55 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 
 const unsentDraftKeysAtom = Atom.make((get) => {
   if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
-  const keys = new Set([
-    ...get(draftAttachmentKeysAtom),
-    ...get(draftImportKeysAtom),
-    ...get(reviewCommentThreadKeysAtom),
-  ]);
+  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
   return [...keys];
 });
 
+// Watched apart from the drafts, so an import starting or ending does not look at every draft.
+const movableImportKeysAtom = Atom.make((get) =>
+  get(composerDraftsReadyAtom) && get(reviewCommentsReadyAtom) ? get(draftImportKeysAtom) : [],
+);
+
 /** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
   void waitForComposerDraftsLoaded();
   void waitForReviewCommentsLoaded();
-  return subscribeMovedThreadDrafts({
-    registry: appAtomRegistry,
-    draftKeysAtom: unsentDraftKeysAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
-    catalogValueAtom: environmentCatalog.catalogValueAtom,
-    move: (from, to) => {
-      const fromKey = threadKey(from);
-      const toKey = threadKey(to);
-      const destination = readComposerDraft(toKey);
-      if (
-        !isEmptyComposerDraft(destination) ||
-        readDraftAttachments(toKey).length > 0 ||
-        draftImportsPending(toKey) ||
-        readPendingReviewComments(to).length > 0
-      ) {
-        return;
-      }
-      const source = readComposerDraft(fromKey);
-      Atom.batch(() => {
-        if (source.text !== "" || source.records.length > 0) {
-          moveComposerDraft(fromKey, toKey);
+  const unsubscribes = [unsentDraftKeysAtom, movableImportKeysAtom].map((draftKeysAtom) =>
+    subscribeMovedThreadDrafts({
+      registry: appAtomRegistry,
+      draftKeysAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+      catalogValueAtom: environmentCatalog.catalogValueAtom,
+      move: (from, to) => {
+        const fromKey = threadKey(from);
+        const toKey = threadKey(to);
+        const destination = readComposerDraft(toKey);
+        if (
+          !isEmptyComposerDraft(destination) ||
+          readDraftAttachments(toKey).length > 0 ||
+          draftAttachmentsLoading(toKey) ||
+          readPendingReviewComments(to).length > 0
+        ) {
+          return;
         }
-        moveDraftAttachments(fromKey, toKey, to.environmentId);
-        moveReviewComments(from, to);
-      });
-    },
-  });
+        const source = readComposerDraft(fromKey);
+        Atom.batch(() => {
+          if (source.text !== "" || source.records.length > 0) {
+            moveComposerDraft(fromKey, toKey);
+          }
+          moveDraftAttachments(fromKey, toKey, to.environmentId);
+          moveReviewComments(from, to);
+        });
+      },
+    }),
+  );
+  return () => {
+    for (const unsubscribe of unsubscribes) unsubscribe();
+  };
 }
 
 /**

@@ -1,7 +1,11 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 
-import { composerDraftImportsMoved } from "../../state/composerDraftOperations";
+import type { PendingImagePaste } from "../../native/T3ComposerEditor.types";
+import {
+  composerDraftImportsMoved,
+  startComposerDraftOperation,
+} from "../../state/composerDraftOperations";
 
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
 type PasteState = {
@@ -78,8 +82,9 @@ function createPasteQueue() {
         missingImages += delta;
       } else if (delta < 0) finish(-delta, true);
     },
-    /** The draft moved with its pastes still pending; a send of the old draft must not follow. */
+    /** The composer left the draft; neither a held send nor a dictated one may follow it. */
     dropHeldSend: () => {
+      failures++;
       held = null;
     },
     deferSend: (followUp?: ActiveTurnComposerAction) => {
@@ -104,22 +109,37 @@ function createPasteQueue() {
   };
 }
 
+type PasteQueue = ReturnType<typeof createPasteQueue>;
+
 export function useSubmitAfterNativeImages(props: {
   readonly draftKey: string;
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
-  readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
+  readonly onPasteImages: (uris: ReadonlyArray<string>, draftKey: string) => Promise<boolean>;
   readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   const { draftKey } = props;
   const generation = props.readResetGeneration();
-  const initial = () => ({ draftKey, generation, queue: createPasteQueue() });
-  const [current, setCurrent] = useState(initial);
+  const [current, setCurrent] = useState(() => ({
+    draftKey,
+    generation,
+    queue: createPasteQueue(),
+    parked: new Map<string, PasteQueue>(),
+  }));
   if (current.draftKey !== draftKey || current.generation !== generation) {
-    const moved =
-      current.draftKey !== draftKey && composerDraftImportsMoved(current.draftKey, draftKey);
-    if (moved) current.queue.dropHeldSend();
-    setCurrent(moved ? { ...current, draftKey, generation } : initial());
+    // Pastes keep loading into a draft the composer left, so coming back shows and awaits them.
+    const parked = new Map([...current.parked].filter(([, queue]) => queue.isPending()));
+    let queue: PasteQueue | undefined;
+    if (current.draftKey !== draftKey) {
+      current.queue.dropHeldSend();
+      if (composerDraftImportsMoved(current.draftKey, draftKey)) queue = current.queue;
+      else {
+        queue = parked.get(draftKey);
+        if (current.queue.isPending()) parked.set(current.draftKey, current.queue);
+      }
+      parked.delete(draftKey);
+    }
+    setCurrent({ draftKey, generation, queue: queue ?? createPasteQueue(), parked });
   }
   const { queue } = current;
   const { pendingImages, pendingText, released } = useSyncExternalStore(
@@ -134,13 +154,29 @@ export function useSubmitAfterNativeImages(props: {
   useEffect(() => {
     if (released && !props.blocked) sendReleased(released);
   }, [released, props.blocked]);
+  const pasteImages = (uris: ReadonlyArray<string>, target = draftKey) => {
+    const finish = queue.beginImages(uris.length);
+    return props.onPasteImages(uris, target).then(finish, () => finish(false));
+  };
   return {
     ...queue,
     pendingImages,
     pendingText,
-    pasteImages: (uris: ReadonlyArray<string>) => {
-      const finish = queue.beginImages(uris.length);
-      return props.onPasteImages(uris).then(finish, () => finish(false));
+    pasteImages,
+    /** iOS: the editor accepted a paste for this draft, wherever the draft is once it is read. */
+    receiveImages: (): PendingImagePaste => {
+      const operation = startComposerDraftOperation(draftKey, "receiving");
+      let receiving = 0;
+      return {
+        pending: (delta) => {
+          receiving += delta;
+          queue.imagesPending(delta);
+          if (receiving === 0) operation.finish();
+        },
+        paste: (uris) => {
+          if (!operation.signal.aborted) void pasteImages(uris, operation.draftKey());
+        },
+      };
     },
   };
 }

@@ -150,8 +150,9 @@ export function useComposerAttachmentActions(props: {
       );
     });
   };
-  const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
-    const key = props.draftKey;
+  /** `draftKey` names the draft that took the paste when the composer has moved off it since. */
+  const onNativePasteImages = async (uris: ReadonlyArray<string>, draftKey?: string) => {
+    const key = draftKey ?? props.draftKey;
     if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
     const fileUris = uris.filter(isPastedFileUri);

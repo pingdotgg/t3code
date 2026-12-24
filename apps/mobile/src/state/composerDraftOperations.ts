@@ -2,8 +2,11 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 
-/** `loading` attachments are already chosen; an open picker may still return nothing. */
-type ComposerDraftImport = "loading" | "picking";
+/**
+ * The native editor is still `receiving` a paste, or its files are `loading`; both are already
+ * chosen. An open picker may still return nothing.
+ */
+type ComposerDraftImport = "receiving" | "loading" | "picking";
 
 interface ComposerDraftOperation {
   readonly controller: AbortController;
@@ -46,10 +49,12 @@ export function hasComposerDraftOperations(draftKey: string): boolean {
   return operationsByDraftKey.has(draftKey);
 }
 
-export function hasComposerDraftImports(draftKey: string, kind?: ComposerDraftImport): boolean {
-  return [...(operationsByDraftKey.get(draftKey) ?? [])].some(
-    ({ attaches }) => attaches !== undefined && (kind === undefined || attaches === kind),
-  );
+/** Whether attachments already chosen for the draft are still on their way in. */
+export function hasComposerDraftAttachmentsLoading(draftKey: string): boolean {
+  for (const { attaches } of operationsByDraftKey.get(draftKey) ?? []) {
+    if (attaches === "receiving" || attaches === "loading") return true;
+  }
+  return false;
 }
 
 /** Whether an attachment still on its way into `to` started in `from`. */
@@ -100,12 +105,30 @@ export function moveComposerDraftImports(from: string, to: string): void {
   publishImportKeys();
 }
 
+function abortOperations(
+  draftKey: string,
+  matches: (operation: ComposerDraftOperation) => boolean,
+): void {
+  const aborted = [...(operationsByDraftKey.get(draftKey) ?? [])].filter(matches);
+  for (const operation of aborted) {
+    removeOperation(operation);
+    operation.controller.abort();
+  }
+  if (aborted.some(({ attaches }) => attaches)) publishImportKeys();
+}
+
 export function abortComposerDraftOperations(draftKey: string): void {
-  const operations = operationsByDraftKey.get(draftKey);
-  if (!operations) return;
-  operationsByDraftKey.delete(draftKey);
-  for (const { controller } of operations) controller.abort();
-  if ([...operations].some(({ attaches }) => attaches)) publishImportKeys();
+  abortOperations(draftKey, () => true);
+}
+
+/** The composer moves off a draft that stays: its attachments still arrive, other work is dropped. */
+export function parkComposerDraftOperations(draftKey: string): void {
+  abortOperations(draftKey, ({ attaches }) => attaches === undefined);
+}
+
+/** A paste the native editor has not handed over must not land in a draft cleared since. */
+export function abortReceivingComposerDraftPastes(draftKey: string): void {
+  abortOperations(draftKey, ({ attaches }) => attaches === "receiving");
 }
 
 export function abortComposerDraftOperationsWhere(matches: (draftKey: string) => boolean): void {

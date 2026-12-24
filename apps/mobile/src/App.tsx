@@ -57,6 +57,7 @@ import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLa
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
+import { composerDraftImportKeysAtom } from "./state/composerDraftOperations";
 import {
   moveComposerDraftContent,
   subscribeComposerDraftModelReconciliation,
@@ -277,14 +278,17 @@ const appServiceDisposers = [
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
-  subscribeMovedThreadDrafts({
-    registry: appAtomRegistry,
-    draftKeysAtom: unsentComposerDraftKeysAtom,
-    threadShellAtom: environmentThreadShells.quietThreadShellAtom,
-    threadRefsAtom: environmentThreadShells.threadRefsAtom,
-    catalogValueAtom: environmentCatalog.catalogValueAtom,
-    move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
-  }),
+  // Watched apart, so typing does not look at imports nor an import at every draft.
+  ...[unsentComposerDraftKeysAtom, composerDraftImportKeysAtom].map((draftKeysAtom) =>
+    subscribeMovedThreadDrafts({
+      registry: appAtomRegistry,
+      draftKeysAtom,
+      threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+      threadRefsAtom: environmentThreadShells.threadRefsAtom,
+      catalogValueAtom: environmentCatalog.catalogValueAtom,
+      move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
+    }),
+  ),
   installAppearanceRuntime(),
   installAgentThreadRowLayout(),
   installSubscriptionUsageRefresh(),

@@ -219,7 +219,10 @@ export interface ThreadComposerProps {
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
-  readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
+  readonly onNativePasteImages: (
+    uris: ReadonlyArray<string>,
+    draftKey?: string,
+  ) => Promise<boolean>;
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
@@ -1231,7 +1234,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (isEditorLocked) return;
                     void nativePasteSubmit.pasteImages(uris);
                   }}
-                  onPasteImagesPending={nativePasteSubmit.imagesPending}
+                  onPasteImagesPending={nativePasteSubmit.receiveImages}
                   onPasteText={(paste) => {
                     if (composerLocked || !ownsActiveDraft()) return;
                     const insertPaste = () => {

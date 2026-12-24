@@ -22,6 +22,15 @@ interface NativeProps {
   readonly ref?: Ref<unknown>;
   readonly controlledDocumentJson: string;
   readonly onComposerChange: (event: { readonly nativeEvent: NativeEvent }) => void;
+  readonly onComposerPasteImages?: (event: {
+    readonly nativeEvent: {
+      readonly uris: ReadonlyArray<string>;
+      readonly resetGeneration: number;
+    };
+  }) => void;
+  readonly onComposerPasteImagesPending?: (event: {
+    readonly nativeEvent: { readonly delta: number; readonly resetGeneration: number };
+  }) => void;
 }
 
 // Mirrors the iOS editor's revision and reset bookkeeping (T3ComposerEditorView.setControlledDocumentJson).
@@ -158,15 +167,17 @@ import {
   useComposerDraft,
 } from "../state/use-composer-drafts";
 import { ComposerEditor } from "./ComposerEditor";
-import type { ComposerEditorHandle } from "../native/T3ComposerEditor.types";
+import type { ComposerEditorHandle, PendingImagePaste } from "../native/T3ComposerEditor.types";
 
 const DRAFT_KEY = "environment:thread";
 
 function ThreadComposer({
   draftKey = DRAFT_KEY,
   editorRef,
+  onPasteImagesPending,
 }: {
   draftKey?: string;
+  onPasteImagesPending?: (() => PendingImagePaste) | undefined;
   editorRef?: Ref<ComposerEditorHandle>;
 }) {
   const draft = useComposerDraft(draftKey);
@@ -176,6 +187,7 @@ function ThreadComposer({
       draftKey={draftKey}
       value={draft.text}
       onChangeText={(text) => setComposerDraftText(draftKey, text)}
+      {...(onPasteImagesPending ? { onPasteImagesPending } : {})}
     />
   );
 }
@@ -239,6 +251,33 @@ it("keeps a pending event from the previous native editor out of the selected dr
   );
   expect(getComposerDraftSnapshot(second).text).toBe("Draft B");
   expect(native.text).toBe("Draft B");
+});
+
+it("hands a slow paste to the draft that accepted it after the editor changed drafts", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const accepted = { pending: vi.fn(), paste: vi.fn() };
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+  const renderDraft = (draftKey: string) =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadComposer draftKey={draftKey} onPasteImagesPending={() => accepted} />
+      </RegistryContext.Provider>,
+    );
+  await act(async () => renderDraft("slow-paste:edit"));
+  const { resetGeneration } = native;
+  const emitPending = (delta: number) =>
+    native.props!.onComposerPasteImagesPending!({ nativeEvent: { delta, resetGeneration } });
+  await act(async () => emitPending(1));
+  await act(async () => renderDraft("slow-paste:thread"));
+  expect(native.resetGeneration).toBeGreaterThan(resetGeneration);
+  await act(async () => {
+    native.props!.onComposerPasteImages!({ nativeEvent: { uris: ["image"], resetGeneration } });
+    emitPending(-1);
+  });
+
+  expect(accepted.paste).toHaveBeenCalledExactlyOnceWith(["image"]);
+  expect(accepted.pending.mock.calls).toEqual([[1], [-1]]);
 });
 
 async function renderFlushableComposer() {

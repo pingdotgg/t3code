@@ -171,7 +171,7 @@ describe("beginQueuedRunEdit", () => {
   });
 
   it.each([
-    { attaches: "loading", text: "original" },
+    { attaches: "receiving", text: "original" },
     { attaches: "picking", text: "" },
   ] as const)("takes a $attaches image along from an unchanged edit", async (row) => {
     await waitForComposerDraftsLoaded();
@@ -189,6 +189,24 @@ describe("beginQueuedRunEdit", () => {
     expect(image.signal.aborted).toBe(false);
     expect(image.draftKey()).toBe(threadKey);
     expect(getComposerDraftSnapshot(threadKey).text).toBe(row.text);
+    image.finish();
+  });
+
+  it("keeps the thread's own loading image instead of moving an edit beside it", () => {
+    const threadKey = "env-exit:thread-own-image";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    const image = startComposerDraftOperation(threadKey, "loading");
+    beginQueuedRunEdit(threadKey, edit([]), runs);
+    setComposerDraftText(queuedEditDraftKey(threadKey, runId), "changed");
+
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+
+    expect(image.signal.aborted).toBe(false);
+    expect(image.draftKey()).toBe(threadKey);
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("");
     image.finish();
   });
 

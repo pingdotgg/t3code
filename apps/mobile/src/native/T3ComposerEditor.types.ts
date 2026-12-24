@@ -28,6 +28,12 @@ export interface ComposerEditorHandle {
   flushPendingInput: () => Promise<boolean>;
 }
 
+export interface PendingImagePaste {
+  /** Images still being read: +n when accepted, -n once settled, after any `paste`. */
+  readonly pending: (delta: number) => void;
+  readonly paste: (uris: ReadonlyArray<string>) => void;
+}
+
 export interface ComposerEditorProps {
   readonly ref?: Ref<ComposerEditorHandle>;
   readonly value: string;
@@ -80,8 +86,8 @@ export interface ComposerEditorProps {
   };
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
   readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
-  /** iOS: change in pasted images still loading natively, +n on paste and -n once they settle. */
-  readonly onPasteImagesPending?: (delta: number) => void;
+  /** iOS: the editor accepted a paste it still has to read; the result goes to what this returns. */
+  readonly onPasteImagesPending?: () => PendingImagePaste;
   readonly onContextPress?: (reference: {
     readonly source: string;
     readonly start: number;

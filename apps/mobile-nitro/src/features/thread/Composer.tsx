@@ -96,7 +96,6 @@ import {
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import {
-  addPastedImages,
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
@@ -108,6 +107,7 @@ import {
   removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
+  startPastedImages,
   trackDraftImport,
   uploadAttachmentsForSend,
   useAttachmentUploadStatuses,
@@ -867,14 +867,12 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
-  const [loadingPaste, setLoadingPaste] = useState(false);
-  const loadingPasteRef = useRef(false);
-  const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
+  // Pastes the native editor accepted and still reads. It hands them over in this order.
+  const readingPastes = useRef<Array<ReturnType<typeof startPastedImages>>>([]);
+  const importsPending = useDraftImportsPending(draftKey);
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
-    !loadingPasteRef.current &&
-    !draftImportsPending(draftKey) &&
-    readDraftAttachments(draftKey) === attachments;
+    !draftImportsPending(draftKey) && readDraftAttachments(draftKey) === attachments;
   const uploadStatuses = useAttachmentUploadStatuses();
   const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -2070,6 +2068,7 @@ export const Composer = memo(function Composer(props: {
                   );
                   return () => {
                     if (editor.current === handle) editor.current = null;
+                    for (const finish of readingPastes.current.splice(0)) finish(null);
                     props.onFocusChange?.(false);
                   };
                 }}
@@ -2104,21 +2103,21 @@ export const Composer = memo(function Composer(props: {
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
-                  if (
-                    (editable || dictation.sendQueued) &&
-                    (fileURLs.length > 0 || providerFailed)
-                  ) {
-                    void addPastedImages({
+                  const start = () =>
+                    startPastedImages({
                       key: draftKey,
                       environmentId,
                       existingCount: keptAttachments.length,
-                      fileURLs,
-                      providerFailed,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
                     });
+                  if (loading && fileURLs.length === 0 && !providerFailed) {
+                    readingPastes.current.push(start());
+                    return;
                   }
-                  loadingPasteRef.current = loading;
-                  setLoadingPaste(loading);
+                  const finish =
+                    readingPastes.current.shift() ??
+                    (editable || dictation.sendQueued ? start() : null);
+                  finish?.({ fileURLs, providerFailed });
                 }}
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}

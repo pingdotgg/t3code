@@ -121,9 +121,10 @@ private final class ComposerTextView: UITextView {
     "undo:",
   ])
 
-  var onPasteImages: (([String]) -> Void)?
+  /// Called with the reset generation that accepted the paste, which names its draft to JS.
+  var onPasteImages: (([String], Int) -> Void)?
   /// Change in how many pasted images are still loading: +n when a paste is accepted, -n once it settles.
-  var onPasteImagesPending: ((Int) -> Void)?
+  var onPasteImagesPending: ((Int, Int) -> Void)?
   var imagePasteGeneration = 0
   var onPasteContext: (([String: String]) -> Void)?
   var onPasteText: ((String, NSRange) -> Void)?
@@ -291,7 +292,7 @@ private final class ComposerTextView: UITextView {
     if !images.isEmpty {
       let urls = images.compactMap(Self.writeTemporaryImage)
       if !urls.isEmpty {
-        onPasteImages?(urls)
+        onPasteImages?(urls, imagePasteGeneration)
         return
       }
     }
@@ -355,7 +356,7 @@ private final class ComposerTextView: UITextView {
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
     let generation = imagePasteGeneration
-    onPasteImagesPending?(providers.count)
+    onPasteImagesPending?(providers.count, generation)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -408,12 +409,13 @@ private final class ComposerTextView: UITextView {
       let discardFiles = {
         files.compactMap { $0.flatMap(URL.init(string:)) }.forEach { try? FileManager.default.removeItem(at: $0) }
       }
-      guard let self, self.imagePasteGeneration == generation else {
+      guard let self else {
         discardFiles()
         return
       }
-      defer { self.onPasteImagesPending?(-providers.count) }
-      guard !self.isReadOnly else {
+      defer { self.onPasteImagesPending?(-providers.count, generation) }
+      // After a reset the lock is another draft's; JS decides whether this paste still has one.
+      guard !self.isReadOnly || self.imagePasteGeneration != generation else {
         discardFiles()
         return
       }
@@ -421,7 +423,7 @@ private final class ComposerTextView: UITextView {
         file ?? image.flatMap { Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension) }
       }
       if !urls.isEmpty {
-        self.onPasteImages?(urls)
+        self.onPasteImages?(urls, generation)
       }
     }
   }
@@ -709,13 +711,13 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
         edge.isHidden = true
       }
     }
-    textView.onPasteImages = { [weak self] urls in
+    textView.onPasteImages = { [weak self] urls, generation in
       guard let self else { return }
-      self.onComposerPasteImages(["uris": urls, "resetGeneration": self.resetGeneration])
+      self.onComposerPasteImages(["uris": urls, "resetGeneration": generation])
     }
-    textView.onPasteImagesPending = { [weak self] delta in
+    textView.onPasteImagesPending = { [weak self] delta, generation in
       guard let self else { return }
-      self.onComposerPasteImagesPending(["delta": delta, "resetGeneration": self.resetGeneration])
+      self.onComposerPasteImagesPending(["delta": delta, "resetGeneration": generation])
     }
     textView.onPasteContext = { [weak self] context in
       guard let self else { return }

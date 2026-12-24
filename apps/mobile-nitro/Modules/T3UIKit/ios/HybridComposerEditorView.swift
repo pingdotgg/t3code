@@ -193,7 +193,29 @@ final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
-  private var pendingImageLoads = 0
+  /// Accepted pastes still loading, oldest first. The listener matches each result to the paste it
+  /// saw accepted by order alone, so a paste that loads faster waits for the ones before it.
+  private var pendingPastes: [PendingPaste] = []
+
+  private final class PendingPaste {
+    var result: (urls: [String], providerFailed: Bool)?
+  }
+
+  private func acceptPaste() -> PendingPaste {
+    let paste = PendingPaste()
+    pendingPastes.append(paste)
+    onPasteImages?([], true, false)
+    return paste
+  }
+
+  private func finish(_ paste: PendingPaste, urls: [String], expected: Int) {
+    paste.result = (urls, urls.count != expected)
+    while let result = pendingPastes.first?.result {
+      pendingPastes.removeFirst()
+      onPasteImages?(result.urls, !pendingPastes.isEmpty, result.providerFailed)
+    }
+  }
+
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
   var textPasteThresholdBytes = 0
@@ -305,7 +327,7 @@ final class ComposerTextView: UITextView {
       let urls = images.compactMap { $0.pngData() }.compactMap {
         Self.writeTemporaryImage($0, fileExtension: "png")
       }
-      onPasteImages?(urls, pendingImageLoads > 0, urls.count != images.count)
+      finish(acceptPaste(), urls: urls, expected: images.count)
       return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
@@ -370,8 +392,7 @@ final class ComposerTextView: UITextView {
 
   func loadImages(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
-    pendingImageLoads += 1
-    onPasteImages?([], true, false)
+    let paste = acceptPaste()
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -401,12 +422,11 @@ final class ComposerTextView: UITextView {
     }
     group.notify(queue: .main) { [weak self] in
       guard let self else { return }
-      self.pendingImageLoads -= 1
       // The editor may have locked for a queued send since it accepted this paste.
       let urls = images.compactMap { $0 }.compactMap {
         Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
       }
-      self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != images.count)
+      self.finish(paste, urls: urls, expected: images.count)
     }
   }
 

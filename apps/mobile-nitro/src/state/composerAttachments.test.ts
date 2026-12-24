@@ -18,12 +18,12 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
-  addPastedImages,
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
+  startPastedImages,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -377,14 +377,10 @@ it("takes an image still being copied along when its queued message starts", asy
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
-  const copy = Promise.withResolvers<unknown>();
-  importAttachmentFiles.mockReturnValueOnce(copy.promise);
-  const pasted = addPastedImages({
+  const finishPaste = startPastedImages({
     key: composerDraftKey(ref),
     environmentId,
     existingCount: 0,
-    fileURLs: ["file:///screen.png"],
-    providerFailed: false,
     onFailure: () => {},
   });
 
@@ -392,12 +388,14 @@ it("takes an image still being copied along when its queued message starts", asy
   const key = composerDraftKey(ref);
   expect(readComposerDraft(key).text).toBe("Original");
   expect(draftImportsPending(key)).toBe(true);
-  copy.resolve({
+  importAttachmentFiles.mockResolvedValueOnce({
     attachments: [{ kind: "image", name: "screen.png", mimeType: "image/png", sizeBytes: 3 }],
     failedNames: [],
   });
-  await pasted;
+  finishPaste({ fileURLs: ["file:///screen.png"], providerFailed: false });
 
-  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["screen.png"]);
+  await vi.waitFor(() =>
+    expect(readDraftAttachments(key).map(({ name }) => name)).toEqual(["screen.png"]),
+  );
   expect(draftImportsPending(key)).toBe(false);
 });

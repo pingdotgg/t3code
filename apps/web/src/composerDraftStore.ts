@@ -5032,26 +5032,29 @@ export function subscribeComposerDraftModelReconciliation(input: {
 export function subscribeMovedComposerDrafts(
   input: Omit<Parameters<typeof subscribeMovedThreadDrafts>[0], "draftKeysAtom" | "move">,
 ): () => void {
-  const readDraftKeys = () => [
-    ...new Set([
-      ...Object.entries(composerDraftStore.getState().draftsByThreadKey).flatMap(([key, draft]) =>
-        composerDraftHasUserContent(draft) ? [key] : [],
-      ),
-      ...preparingComposerImageTargetKeys(),
-    ]),
-  ];
-  const draftKeysAtom = Atom.make(readDraftKeys());
-  const updateDraftKeys = () => input.registry.set(draftKeysAtom, readDraftKeys());
-  const unsubscribeDrafts = composerDraftStore.subscribe(updateDraftKeys);
-  const unsubscribePreparingImages = subscribePreparingComposerImages(updateDraftKeys);
-  const unsubscribeMoves = subscribeMovedThreadDrafts({
-    ...input,
-    draftKeysAtom,
-    move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
-  });
+  const draftKeysOf = (drafts: ComposerDraftStoreState["draftsByThreadKey"]) =>
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      composerDraftHasUserContent(draft) ? [key] : [],
+    );
+  const draftKeysAtom = Atom.make(draftKeysOf(composerDraftStore.getState().draftsByThreadKey));
+  const unsubscribeDrafts = composerDraftStore.subscribe((state) =>
+    input.registry.set(draftKeysAtom, draftKeysOf(state.draftsByThreadKey)),
+  );
+  // Watched apart from the drafts, so typing does not look at images nor an image at every draft.
+  const preparingKeysAtom = Atom.make(preparingComposerImageTargetKeys());
+  const unsubscribePreparing = subscribePreparingComposerImages(() =>
+    input.registry.set(preparingKeysAtom, preparingComposerImageTargetKeys()),
+  );
+  const unsubscribeMoves = [draftKeysAtom, preparingKeysAtom].map((keysAtom) =>
+    subscribeMovedThreadDrafts({
+      ...input,
+      draftKeysAtom: keysAtom,
+      move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
+    }),
+  );
   return () => {
-    unsubscribeMoves();
-    unsubscribePreparingImages();
+    for (const unsubscribe of unsubscribeMoves) unsubscribe();
+    unsubscribePreparing();
     unsubscribeDrafts();
   };
 }

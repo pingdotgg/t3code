@@ -1,19 +1,24 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
+import { moveComposerDraftImports } from "../../state/composerDraftOperations";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 
 function setup() {
   const root = createRoot(document.createElement("div"));
   let queue: ReturnType<typeof useSubmitAfterNativeImages>;
   let generation = 0;
+  let draftKey = "draft";
   let blocked = false;
   const onSubmit = vi.fn();
   const preparations: Array<(success: boolean) => void> = [];
-  const onPasteImages = () => new Promise<boolean>((resolve) => preparations.push(resolve));
+  const onPasteImages = vi.fn(
+    (_uris: ReadonlyArray<string>, _draftKey: string) =>
+      new Promise<boolean>((resolve) => preparations.push(resolve)),
+  );
   function Probe() {
     const current = useSubmitAfterNativeImages({
-      draftKey: "draft",
+      draftKey,
       readResetGeneration: () => generation,
       blocked,
       onPasteImages,
@@ -33,6 +38,12 @@ function setup() {
       return queue!;
     },
     onSubmit,
+    onPasteImages,
+    showDraft(key: string) {
+      draftKey = key;
+      generation += 1;
+      render();
+    },
     setBlocked(value: boolean) {
       blocked = value;
       render();
@@ -127,4 +138,39 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   state.setBlocked(true);
   state.setBlocked(false);
   expect(state.onSubmit).toHaveBeenCalledOnce();
+});
+
+it("holds a send for a paste the native editor still reads after its draft moved", async () => {
+  using state = setup();
+  state.showDraft("edit");
+  const paste = state.queue.receiveImages();
+  act(() => paste.pending(1));
+  expect(state.queue.deferSend()).toBe(true);
+
+  moveComposerDraftImports("edit", "thread");
+  state.showDraft("thread");
+  expect(state.queue.pendingImages).toBe(1);
+  act(() => {
+    paste.paste(["image"]);
+    paste.pending(-1);
+  });
+  expect(state.onPasteImages).toHaveBeenCalledExactlyOnceWith(["image"], "thread");
+  expect(state.queue.isPending()).toBe(true);
+  await state.finish(true);
+
+  expect(state.queue.isPending()).toBe(false);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+});
+
+it("awaits a draft's own paste again once the composer returns to it", async () => {
+  using state = setup();
+  const paste = state.queue.receiveImages();
+  act(() => paste.pending(1));
+  state.showDraft("edit");
+  expect(state.queue.isPending()).toBe(false);
+
+  state.showDraft("draft");
+  expect(state.queue.pendingImages).toBe(1);
+  act(() => paste.pending(-1));
+  expect(state.queue.isPending()).toBe(false);
 });

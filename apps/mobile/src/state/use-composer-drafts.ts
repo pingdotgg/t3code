@@ -79,8 +79,8 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
-  composerDraftImportKeysAtom,
-  hasComposerDraftImports,
+  abortReceivingComposerDraftPastes,
+  hasComposerDraftAttachmentsLoading,
   moveComposerDraftImports,
 } from "./composerDraftOperations";
 import {
@@ -1964,14 +1964,11 @@ export function subscribeComposerDraftModelReconciliation(input: {
 }
 
 /** Drafts holding something the user wrote, which a thread's move takes along. */
-export const unsentComposerDraftKeysAtom = Atom.make((get) => [
-  ...new Set([
-    ...Object.entries(get(composerDraftsAtom)).flatMap(([key, draft]) =>
-      draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
-    ),
-    ...get(composerDraftImportKeysAtom),
-  ]),
-]);
+export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts) =>
+  Object.entries(drafts).flatMap(([key, draft]) =>
+    draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
+  ),
+);
 
 /**
  * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An
@@ -1979,8 +1976,7 @@ export const unsentComposerDraftKeysAtom = Atom.make((get) => [
  */
 export function moveComposerDraftContent(from: string, to: string): void {
   const { text, attachments } = getComposerDraftSnapshot(to);
-  if (text.length > 0 || attachments.length > 0 || hasComposerDraftImports(to)) return;
-  moveComposerDraftImports(from, to);
+  if (text.length > 0 || attachments.length > 0 || hasComposerDraftAttachmentsLoading(to)) return;
   updateComposerDrafts((current) => {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
@@ -1993,6 +1989,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
     });
     return clearComposerDraftContentState(moved, from);
   });
+  moveComposerDraftImports(from, to);
 }
 
 export function clearComposerDraftContentState(
@@ -2269,6 +2266,7 @@ export function clearComposerDraftContent(
   },
 ): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  abortReceivingComposerDraftPastes(draftKey);
   markComposerDraftReset(draftKey);
   updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
   if (!options?.deferAttachmentCleanup) {

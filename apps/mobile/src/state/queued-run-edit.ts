@@ -25,9 +25,9 @@ import {
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
 import {
-  abortComposerDraftOperations,
-  hasComposerDraftImports,
+  hasComposerDraftAttachmentsLoading,
   moveComposerDraftImports,
+  parkComposerDraftOperations,
 } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
@@ -116,11 +116,13 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
     startedIds.has(ref.contextId) ? "" : ref.source,
   );
-  const attachmentsLoading = hasComposerDraftImports(editDraftKey, "loading");
+  const attachmentsLoading = hasComposerDraftAttachmentsLoading(editDraftKey);
   const editRestorable =
     recoveredText.trim().length > 0 || editDraft.attachments.length > 0 || attachmentsLoading;
   const threadDraftEmpty =
-    threadDraft.text.trim().length === 0 && threadDraft.attachments.length === 0;
+    threadDraft.text.trim().length === 0 &&
+    threadDraft.attachments.length === 0 &&
+    !hasComposerDraftAttachmentsLoading(threadKey);
   const modelChanged =
     editDraft.modelSelection !== undefined &&
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
@@ -171,8 +173,7 @@ export function beginQueuedRunEdit(
   if (previous !== null && previous.runId !== edit.runId) {
     clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
   }
-  // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
-  abortComposerDraftOperations(threadKey);
+  parkComposerDraftOperations(threadKey);
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
   const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
   const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
