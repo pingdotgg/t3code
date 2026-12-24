@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   derivePendingThreadRequests,
-  disconnectedLiveRequests,
+  disconnectedRequestIds,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { stopRequestedRunIds } from "@t3tools/client-runtime/state/thread-workflows";
 import { isCompleteTurnItemRow } from "@t3tools/client-runtime/state/threads";
@@ -69,7 +69,7 @@ export const selectRowCounts = (structure: ThreadStructure | null) =>
 export const selectPendingRequests = (structure: ThreadStructure | null) =>
   structure === null
     ? null
-    : derivePendingThreadRequests(structure, disconnectedLiveRequests(structure));
+    : derivePendingThreadRequests(structure, disconnectedRequestIds(structure));
 
 export const selectStopRequestedRunIds = (structure: ThreadStructure | null) =>
   stopRequestedRunIds(structure);

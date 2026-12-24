@@ -29,7 +29,7 @@ import {
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
   derivePendingThreadRequests,
-  disconnectedLiveRequests,
+  disconnectedRequestIds,
   approvalTextParts,
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -125,7 +125,7 @@ describe("declining approvals before sending", () => {
       nodes: [{ ...projection.nodes[0]!, id: unrelated.nodeId, providerThreadId: other }],
     };
     expect(
-      derivePendingThreadRequests(thread, disconnectedLiveRequests(thread)).approvals.map(
+      derivePendingThreadRequests(thread, disconnectedRequestIds(thread)).approvals.map(
         (approval) => approval.responseCapability,
       ),
     ).toEqual(["disconnected", "live"]);
@@ -347,7 +347,7 @@ const projection: OrchestrationV2ThreadProjection = {
   ],
 };
 
-it("blocks a live answer only for the disconnected question binding", () => {
+it("checks live answers against their binding and message answers against the active session too", () => {
   const live = {
     ...projection,
     thread: { ...projection.thread, activeProviderThreadId: ProviderThreadId.make("disconnected") },
@@ -364,10 +364,9 @@ it("blocks a live answer only for the disconnected question binding", () => {
     thread: { ...live.thread, deniedNativeHistoryBinding: live.thread.activeProviderThreadId },
   };
   expect(
-    derivePendingThreadRequests(denied, disconnectedLiveRequests(denied)).userInputs[0]
-      ?.disconnected,
+    derivePendingThreadRequests(denied, disconnectedRequestIds(denied)).userInputs[0]?.disconnected,
   ).toBe(true);
-  expect(disconnectedLiveRequests(live)).toEqual([]);
+  expect(disconnectedRequestIds(live)).toEqual([]);
   const other = {
     ...denied,
     turnItems: live.turnItems.map((item) => ({
@@ -375,7 +374,12 @@ it("blocks a live answer only for the disconnected question binding", () => {
       providerThreadId: ProviderThreadId.make("other"),
     })),
   };
-  expect(disconnectedLiveRequests(other)).toEqual([]);
+  expect(disconnectedRequestIds(other)).toEqual([]);
+  const recovered = { ...other, runtimeRequests: projection.runtimeRequests };
+  const question = derivePendingThreadRequests(recovered, disconnectedRequestIds(recovered))
+    .userInputs[0];
+  expect(question).toMatchObject({ disconnected: true, dismissible: true });
+  expect(disconnectedRequestIds(projection)).toEqual([]);
 });
 
 describe("pending v2 questions", () => {

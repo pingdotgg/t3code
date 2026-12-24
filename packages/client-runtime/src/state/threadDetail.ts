@@ -45,7 +45,7 @@ import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
   type PendingThreadRequests,
-  disconnectedLiveRequests,
+  disconnectedRequestIds,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import {
@@ -764,7 +764,7 @@ export function makePendingRequestsSelector() {
       value = null;
       return value;
     }
-    const denied = disconnectedLiveRequests(projection);
+    const denied = disconnectedRequestIds(projection);
     const changedDenial = !arrayElementsEqual(previousDenied, denied);
     const sameRequests = !changedDenial && projection.runtimeRequests === previousSourceRequests;
     if (sameRequests && previous !== null) {

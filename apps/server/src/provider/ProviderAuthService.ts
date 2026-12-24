@@ -194,37 +194,38 @@ export const makeRecordSessionRead = Effect.gen(function* () {
 
 export const layerSessionAccessChanges = Layer.effectDiscard(
   Effect.gen(function* () {
-    const changes = yield* (yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges)
-      .subscribe;
+    const access = yield* ProviderSessionAccessChanges.ProviderSessionAccessChanges;
+    const changes = yield* access.subscribe;
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const record = yield* makeRecordSessionRead;
     const sessions = yield* KeyedLock.makeRunner<string>();
     yield* changes.pipe(
-      Stream.runForEach(
-        ({ instanceId, nativeId, queuedAtDenial, isSessionAccessDenied, recorded }) =>
-          sessions.run(
-            JSON.stringify([instanceId, nativeId]),
-            record(
-              instanceId,
-              nativeId,
-              Effect.suspend(() => registry.getInstance(instanceId)).pipe(
-                Effect.map((instance) =>
-                  instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
-                    ? isSessionAccessDenied(nativeId)
-                    : undefined,
-                ),
+      Stream.runForEach((change) => {
+        const { instanceId, nativeId, queuedAtDenial, isSessionAccessDenied, recorded } = change;
+        return sessions.run(
+          JSON.stringify([instanceId, nativeId]),
+          record(
+            instanceId,
+            nativeId,
+            Effect.suspend(() => registry.getInstance(instanceId)).pipe(
+              Effect.map((instance) =>
+                instance?.orchestrationAdapter.isSessionAccessDenied === isSessionAccessDenied
+                  ? isSessionAccessDenied(nativeId)
+                  : undefined,
               ),
-              queuedAtDenial,
-            ).pipe(
-              Effect.tapError((cause) =>
-                Effect.logError("Could not update disconnected conversation", cause._tag),
+            ),
+            queuedAtDenial,
+          ).pipe(
+            Effect.retry({ schedule: Schedule.spaced("1 second"), times: 5 }),
+            Effect.andThen(recorded),
+            Effect.catch((cause) =>
+              Effect.logError("Could not update disconnected conversation", cause._tag).pipe(
+                Effect.andThen(access.reschedule(change)),
               ),
-              Effect.retry({ schedule: Schedule.spaced("1 second"), times: 5 }),
-              Effect.andThen(recorded),
-              Effect.ignore,
             ),
           ),
-      ),
+        );
+      }),
       Effect.forkScoped,
     );
   }),

@@ -5,6 +5,7 @@ import {
   ProjectId,
   ProviderSessionId,
   ProviderThreadId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -14,13 +15,21 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderSessionAccessChanges from "@t3tools/provider-core/server/ProviderSessionAccessChanges";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -29,7 +38,89 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
-import { makeProviderSession, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeProviderSession,
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+
+it.effect(
+  "retains queued replies through a storage outage and clears the pending hold after recovery",
+  () =>
+    Effect.gen(function* () {
+      let offline = true;
+      const threadId = ThreadId.make("import");
+      const bindingId = ProviderThreadId.make("binding");
+      const now = yield* DateTime.now;
+      const thread = makeThread(threadId, now, { activeProviderThreadId: bindingId });
+      const instanceId = thread.providerInstanceId;
+      const binding = makeProviderThread(threadId, bindingId, now);
+      const run = makeRun(threadId, RunId.make("queued"), now, {
+        status: "queued",
+        queuePosition: 1,
+      });
+      const drained = yield* Deferred.make<void>();
+      const store = Layer.effect(
+        ProjectionStore.ProjectionStoreV2,
+        Effect.map(ProjectionStore.ProjectionStoreV2, (base) => ({
+          ...base,
+          findNativeSessionBindings: (instance, id) => {
+            if (id === "next") return Deferred.succeed(drained, undefined).pipe(Effect.as([]));
+            if (offline)
+              return Effect.fail(
+                new ProjectionStore.ProjectionStoreReadError({
+                  threadId,
+                }),
+              );
+            return base.findNativeSessionBindings(instance, id);
+          },
+        })),
+      ).pipe(Layer.provide(ProjectionStore.layer));
+      const layers = ProviderAuthService.layerSessionAccessChanges.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            EventSink.layer,
+            ThreadCommandExecutor.layer,
+            IdAllocator.layer,
+            ProviderInstanceRegistry.layerEmpty,
+          ),
+        ),
+        Layer.provideMerge(Layer.mergeAll(store, EventStore.layer)),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provideMerge(ProviderSessionAccessChanges.layer),
+      );
+      const context = yield* Layer.build(layers);
+      const changes = Context.get(
+        context,
+        ProviderSessionAccessChanges.ProviderSessionAccessChanges,
+      );
+      const projections = Context.get(context, ProjectionStore.ProjectionStoreV2);
+      yield* projections.apply(threadCreatedEvent("thread", thread));
+      yield* projections.apply(
+        providerThreadUpdatedEvent("binding", {
+          ...binding,
+          nativeThreadRef: { driver: binding.driver, nativeId: "original", strength: "strong" },
+        }),
+      );
+      yield* projections.apply(runEvent("queued", "run.created", run));
+      const read = { instanceId, nativeId: "original", isSessionAccessDenied: () => offline };
+      yield* changes.publish(read, Effect.succeed([run.id]));
+      yield* changes.publish({ ...read, nativeId: "next" });
+      yield* TestClock.adjust("6 seconds");
+      yield* Deferred.await(drained);
+      assert.isTrue(yield* changes.pendingHold(instanceId, read.nativeId, run.id));
+      offline = false;
+      yield* TestClock.adjust("6 seconds");
+      assert.isFalse(yield* changes.pendingHold(instanceId, read.nativeId, run.id));
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      assert.strictEqual(runs[0]?.queueHoldReason, "session_access_denied");
+    }).pipe(Effect.scoped),
+);
 
 const instanceId = ProviderInstanceId.make("antigravity-personal");
 const otherInstanceId = ProviderInstanceId.make("antigravity-work");

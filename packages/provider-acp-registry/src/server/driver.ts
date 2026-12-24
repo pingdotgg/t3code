@@ -1311,6 +1311,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       checkProvider,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
         explicitRefresh,
+        signalEnriched,
         snapshot,
         getSnapshot,
         publishSnapshot,
@@ -1398,6 +1399,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 onSome: publishEnriched,
               }),
             ),
+            Effect.andThen(signalEnriched),
           );
 
         const publishLiveCommands = coordinator.watchAvailableCommands(instanceId, () =>

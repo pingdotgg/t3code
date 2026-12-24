@@ -27,6 +27,7 @@ export class ProviderSessionAccessChanges extends Context.Service<
       queue?: Effect.Effect<ReadonlyArray<RunId> | null>,
     ) => Effect.Effect<void>;
     readonly subscribe: Effect.Effect<Stream.Stream<Change>, never, Scope.Scope>;
+    readonly reschedule: (change: Change) => Effect.Effect<void>;
     readonly pendingHold: (
       instanceId: ProviderInstanceId,
       nativeId: string,
@@ -42,6 +43,9 @@ export const layer = Layer.effect(
     const pending = new Set<SessionRead & { snapshot: Effect.Effect<Snapshot> }>();
     return ProviderSessionAccessChanges.of({
       subscribe: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
+      reschedule: Effect.fn("ProviderSessionAccessChanges.reschedule")((change) =>
+        PubSub.publish(changes, change).pipe(Effect.asVoid),
+      ),
       publish: Effect.fn("ProviderSessionAccessChanges.publish")(function* (read, queue) {
         if (!queue) {
           yield* PubSub.publish(changes, { ...read, queuedAtDenial: null, recorded: Effect.void });

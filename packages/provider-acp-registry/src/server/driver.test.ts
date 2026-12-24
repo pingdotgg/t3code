@@ -1197,9 +1197,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         );
         expect(reads[0]?.isSessionAccessDenied("excluded")).toBe(true);
         const restricted = Option.getOrThrow(yield* Fiber.join(denied));
-        expect((yield* fs.readFileString(credential + ".loads")).trim().split("\n")).toEqual(
-          viewed.map(() => "1"),
-        );
+        const loads = yield* fs.readFileString(credential + ".loads");
+        expect(loads.trim().split("\n")).toEqual(viewed.map(() => "1"));
         expect(restricted.auth.status).not.toBe("unauthenticated");
         expect(restricted).toMatchObject({
           version: "1.5.9",
@@ -1207,6 +1206,18 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
           nativeSessions: { canDelete: true },
           configurableProviders: true,
         });
+        viewed = [{ nativeId: "another", cwd }];
+        const passive = yield* instance.snapshot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) => snapshot.nativeSessions?.canLoad === true && !snapshot.message,
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* instance.invalidateCaches ?? Effect.void;
+        yield* instance.snapshot.refresh;
+        yield* Fiber.join(passive);
+        expect(yield* fs.readFileString(credential + ".loads")).toBe(loads);
         expect(yield* fs.exists(credential + ".created")).toBe(false);
       }),
   );

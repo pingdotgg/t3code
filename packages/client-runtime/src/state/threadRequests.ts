@@ -361,8 +361,7 @@ export interface ThreadPendingUserInput {
   readonly dismissible: boolean;
 }
 
-function liveRequestBinding(projection: ThreadStructure, request: OrchestrationV2RuntimeRequest) {
-  if (request.responseCapability.type !== "live") return null;
+function requestBinding(projection: ThreadStructure, request: OrchestrationV2RuntimeRequest) {
   const bindingId =
     projection.nodes.find((node) => node.id === request.nodeId)?.providerThreadId ??
     projection.turnItems.findLast(
@@ -392,13 +391,8 @@ export interface PendingThreadRequests {
   readonly userInputs: ReadonlyArray<ThreadPendingUserInput>;
 }
 
-export function disconnectedLiveRequests(projection: ThreadStructure) {
-  if (
-    !projection.runtimeRequests.some(
-      (request) => request.status === "pending" && request.responseCapability.type === "live",
-    )
-  )
-    return [];
+export function disconnectedRequestIds(projection: ThreadStructure) {
+  if (!projection.runtimeRequests.some((request) => request.status === "pending")) return [];
   const deniedBinding =
     projection.thread.deniedNativeHistoryBinding ??
     (isProviderSessionDisconnected(deriveThreadStructureRuntime(projection))
@@ -406,10 +400,19 @@ export function disconnectedLiveRequests(projection: ThreadStructure) {
       : null);
   if (!deniedBinding) return [];
   return projection.runtimeRequests
-    .filter(
-      (request) =>
-        request.status === "pending" && liveRequestBinding(projection, request) === deniedBinding,
-    )
+    .filter((request) => {
+      if (request.status !== "pending") return false;
+      if (request.responseCapability.type === "message" && request.kind === "user_input") {
+        return (
+          projection.thread.activeProviderThreadId === deniedBinding ||
+          requestBinding(projection, request) === deniedBinding
+        );
+      }
+      return (
+        request.responseCapability.type === "live" &&
+        requestBinding(projection, request) === deniedBinding
+      );
+    })
     .map((request) => request.id);
 }
 
@@ -589,10 +592,10 @@ export function makeThreadRequestsResolvedAnnouncer(
 
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
-  disconnectedRequestIds: ReadonlyArray<RuntimeRequestId> = [],
+  deniedIds: ReadonlyArray<RuntimeRequestId> = [],
 ): PendingThreadRequests {
   const approvals: ThreadPendingApproval[] = [];
-  const denied = disconnectedRequestIds.length ? new Set(disconnectedRequestIds) : null;
+  const denied = deniedIds.length ? new Set(deniedIds) : null;
   const userInputs: ThreadPendingUserInput[] = [];
 
   for (const request of projection.runtimeRequests) {
