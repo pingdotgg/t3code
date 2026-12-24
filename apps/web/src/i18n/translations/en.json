@@ -2586,6 +2586,8 @@
   "521642b9445bb6f1": "Show linked items",
   "ee6c5844f9bfa854": "Share with guest",
   "2d3d7b18b952105e": "Restart agent session",
+  "2e2d5ecf45f2566f": "Restart agent session?",
+  "4ac8df0549a52b5d": "This stops the agent's current work. This conversation is kept.",
   "9f8126ae246984b2": "Agent session will restart",
   "d9bbb9ad8b910a4f": "Your next message restarts the agent. This conversation is kept.",
   "8253bf01dd74b3f5": "Go to file",

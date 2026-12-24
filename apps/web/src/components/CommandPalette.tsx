@@ -128,6 +128,7 @@ import {
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
+import { deriveCanInterruptRunningThread } from "../session-logic";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -154,6 +155,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
+  readThreadShell,
   readVisibleThreadShells,
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
@@ -520,6 +522,9 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, {
+    reportFailure: false,
+  });
+  const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
@@ -1830,6 +1835,27 @@ function OpenCommandPaletteDialog(props: {
       icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         const { environmentId } = thread;
+        const threadRef = scopeThreadRef(environmentId, thread.id);
+        const isWorking = () =>
+          deriveCanInterruptRunningThread(true, readThreadShell(threadRef)?.runtime ?? null);
+        if (isWorking()) {
+          const confirmed = await readLocalApi()?.dialogs.confirm(
+            [
+              gt`Restart agent session?`,
+              gt`This stops the agent's current work. This conversation is kept.`,
+            ].join("\n"),
+            { variant: "destructive" },
+          );
+          if (!confirmed) return;
+          // The turn can end by itself while the question is open.
+          if (isWorking()) {
+            const interrupted = await interruptThreadTurn({
+              environmentId,
+              input: { threadId: thread.id },
+            });
+            if (interrupted._tag === "Failure") throw squashAtomCommandFailure(interrupted);
+          }
+        }
         if (thread.runtime !== null) {
           const stopped = await stopThreadSession({
             environmentId,
