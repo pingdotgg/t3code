@@ -133,6 +133,7 @@ import {
   detectComposerTrigger,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
+  isComposerMenuShown,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
@@ -1618,12 +1619,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       settleComposerTrigger(composerTrigger, settledComposerTrigger);
     }
   });
-  // Past a space, a search that no name fits may be prose, so it shows nothing.
-  const composerMenuOpen =
-    composerTrigger !== null &&
-    (composerMenuItems.length > 0 ||
-      composerTrigger.kind !== "path" ||
-      !/\s/u.test(composerTrigger.query));
+  const composerMenuOpen = isComposerMenuShown(composerTrigger, composerMenuItems.length);
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;

@@ -415,6 +415,7 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
+  // Held only while an `@` search is open, so other typing never renders again to store it.
   const [previousMenu, setPreviousMenu] = useState<{
     readonly ownerKey: string | null;
     readonly selectionEnd: number;
@@ -439,7 +440,9 @@ export function useComposerCommandMenu({
     previous !== null && sameComposerTrigger(previous.snapshot.trigger, detectedTrigger)
       ? previous.snapshot.trigger
       : detectedTrigger;
-  if (
+  if (trigger?.kind !== "path") {
+    if (previousMenu !== null) setPreviousMenu(null);
+  } else if (
     previous === null ||
     previous.selectionEnd !== selection.end ||
     previous.snapshot.text !== draftMessage ||
@@ -681,14 +684,20 @@ export function useComposerCommandMenu({
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,
     results,
-    isPending: pathSearch.isPending || threadSearch.isPending,
+    // Found threads reach `threadShells` only by the time their search has settled.
+    isPending:
+      pathSearch.isPending ||
+      threadSearch.isPending ||
+      (threadSearch.query !== "" && !threadSearch.isSettled),
   });
   if (settledTrigger !== trigger) {
-    setPreviousMenu({
-      ownerKey,
-      selectionEnd: selection.end,
-      snapshot: { text: draftMessage, cursor: triggerCursor, trigger: settledTrigger },
-    });
+    setPreviousMenu(
+      settledTrigger && {
+        ownerKey,
+        selectionEnd: selection.end,
+        snapshot: { text: draftMessage, cursor: triggerCursor, trigger: settledTrigger },
+      },
+    );
   }
 
   const insertSkillText = useStableCallback(
