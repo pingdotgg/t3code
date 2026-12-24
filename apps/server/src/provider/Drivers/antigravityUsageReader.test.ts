@@ -838,6 +838,160 @@ describe("readAntigravityUsage", () => {
           primaryRecords.map((record) => record.timestampMs),
           [1779999000000, 1780000000000, 1780000010000, 1780003600000],
         );
+
+        // Conflicting model IDs (1016 vs 1026) with identical totals are never treated as mirrors,
+        // and boundary-window timing (0s/599s gens vs 600s/601s steps) achieves maximum matching (2 records, not 3).
+        const conflictPrimary = [
+          ...protoNumber(1, 1016),
+          ...protoNumber(2, 120),
+          ...protoNumber(3, 15),
+        ];
+        const conflictRetry = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 120),
+          ...protoNumber(3, 15),
+        ];
+        const windowUsage = [...protoNumber(2, 500), ...protoNumber(3, 50)];
+        const dir2 = yield* tempDir;
+        yield* seedDatabase(path.join(dir2, "model-and-window.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, conflictPrimary),
+                  ...protoBytes(17, protoBytes(2, conflictRetry)),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780100000))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, windowUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780200000))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              2,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, windowUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780200599))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, windowUsage),
+                ...protoBytes(8, protoNumber(1, 1780200600)),
+              ]),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              1,
+              new Uint8Array([
+                ...protoBytes(9, windowUsage),
+                ...protoBytes(8, protoNumber(1, 1780200601)),
+              ]),
+            ]);
+            // Keyless primary mirrored by a keyed retry must not also drop a second distinct keyless retry.
+            const keyedRetryUsage = [
+              ...protoNumber(2, 333),
+              ...protoNumber(3, 44),
+              ...protoText(11, "req-keyed-mirror"),
+            ];
+            const keylessSameUsage = [...protoNumber(2, 333), ...protoNumber(3, 44)];
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              3,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, keylessSameUsage),
+                  ...protoBytes(17, protoBytes(2, keyedRetryUsage)),
+                  ...protoBytes(17, protoBytes(2, keylessSameUsage)),
+                  ...protoText(19, "gemini-3.8-flash-n"),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780250000))),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const edgeRecords = records(yield* readAntigravityUsage(dir2, 0));
+        assert.strictEqual(
+          edgeRecords.filter((record) => record.totals.uncachedInputTokens === 333).length,
+          2,
+        );
+        assert.deepStrictEqual(
+          edgeRecords
+            .filter((record) => record.totals.uncachedInputTokens === 120)
+            .map((record) => record.model)
+            .sort(),
+          ["claude-opus-4-6", "gemini-3.1-pro"],
+        );
+        assert.deepStrictEqual(
+          edgeRecords
+            .filter((record) => record.totals.uncachedInputTokens === 500)
+            .map((record) => record.timestampMs)
+            .sort((a, b) => a - b),
+          [1780200000000, 1780200599000],
+        );
+
+        // Cross-snapshot stability: adding a later call B with a smaller gap than A must not shift A's key
+        // or hide B from a time window starting between A and B.
+        const snapRootA = yield* tempDir;
+        const snapRootB = yield* tempDir;
+        const sharedUsage = [...protoNumber(2, 777), ...protoNumber(3, 33)];
+        const seedCall = (
+          db: Parameters<Parameters<typeof seedDatabase>[1]>[0],
+          idx: number,
+          genSec: number,
+          genNanos: number,
+          stepNanos: number,
+        ) =>
+          Effect.gen(function* () {
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              idx,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, sharedUsage),
+                  ...protoBytes(
+                    9,
+                    protoBytes(4, [...protoNumber(1, genSec), ...protoNumber(2, genNanos)]),
+                  ),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              idx,
+              new Uint8Array([
+                ...protoBytes(9, sharedUsage),
+                ...protoBytes(8, [...protoNumber(1, genSec), ...protoNumber(2, stepNanos)]),
+              ]),
+            ]);
+          });
+        yield* seedDatabase(path.join(snapRootA, "shared-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* seedCall(db, 0, 1780300000, 0, 2_000_000);
+          }),
+        );
+        yield* seedDatabase(path.join(snapRootB, "shared-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* seedCall(db, 0, 1780300000, 0, 2_000_000);
+            yield* seedCall(db, 1, 1780303600, 0, 1_000_000);
+          }),
+        );
+        const crossSnap = records(
+          yield* readAntigravityUsage([snapRootA, snapRootB], 1780301800000),
+        );
+        assert.deepStrictEqual(
+          crossSnap.map((record) => record.timestampMs),
+          [1780303600000],
+        );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

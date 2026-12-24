@@ -440,6 +440,7 @@ const readDatabase = Effect.fn("readDatabase")(function* (
               steps,
               trajectoryTimestamp,
               fallbackTimestamp,
+              models,
             ),
             models,
           };
@@ -457,14 +458,57 @@ const readDatabase = Effect.fn("readDatabase")(function* (
   );
 });
 
-interface ParsedUsage {
-  readonly usage: Fields;
+interface ModelIdentity {
+  readonly modelId: number;
+  readonly model: string;
+}
+
+interface ParsedUsage extends ModelIdentity {
   readonly totals: UsageRecord["totals"];
   readonly keys: readonly string[];
   readonly signature: string;
 }
 
-function parseUsage(usage: Fields): ParsedUsage {
+function resolvedRateModel(
+  identity: ModelIdentity,
+  learnedModels: ReadonlyMap<number, string | null>,
+): string | null {
+  if (isConcreteModel(identity.model)) return antigravityRateModel(identity.model);
+  if (identity.model) {
+    const mappedAlias = antigravityRateModel(identity.model);
+    if (mappedAlias !== identity.model) return mappedAlias;
+  }
+  const learned = identity.modelId > 0 ? learnedModels.get(identity.modelId) : undefined;
+  const fallback =
+    learned === null ? undefined : identity.modelId > 0 ? MODEL_IDS[identity.modelId] : undefined;
+  const known = learned || fallback;
+  return known ? antigravityRateModel(known) : null;
+}
+
+function modelsCompatible(
+  left: ModelIdentity,
+  right: ModelIdentity,
+  learnedModels: ReadonlyMap<number, string | null>,
+): boolean {
+  const leftRate = resolvedRateModel(left, learnedModels);
+  const rightRate = resolvedRateModel(right, learnedModels);
+  if (leftRate !== null && rightRate !== null) return leftRate === rightRate;
+  if (left.modelId > 0 && right.modelId > 0) return left.modelId === right.modelId;
+  return true;
+}
+
+function bestCandidateTime<T extends Pick<UsageCandidate, "record" | "timestampQuality">>(
+  target: T,
+  source: T,
+): T {
+  return source.timestampQuality > target.timestampQuality ||
+    (source.timestampQuality === target.timestampQuality &&
+      source.record.timestampMs < target.record.timestampMs)
+    ? source
+    : target;
+}
+
+function parseUsage(usage: Fields, entry: Metadata, generation: Metadata | undefined): ParsedUsage {
   const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
   const totals = {
     uncachedInputTokens: numberAt(usage, 2),
@@ -477,12 +521,215 @@ function parseUsage(usage: Fields): ParsedUsage {
     const id = textAt(usage, key);
     return id ? [`antigravity:${key}:${id}`] : [];
   });
+  const modelId = numberAt(usage, 1) || entry.modelId;
+  // A retry can use a different model than its enclosing generation or step.
+  const matches = (metadata: Metadata) => modelId === 0 || metadata.modelId === modelId;
+  const model =
+    matches(entry) && entry.model
+      ? entry.model
+      : generation && matches(generation)
+        ? generation.model
+        : "";
   return {
-    usage,
     totals,
     keys,
     signature: `${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${totals.reasoningTokens}`,
+    modelId,
+    model,
   };
+}
+
+// Empirically step timestamps follow generation timestamps (+2s to +3.5m); allow a small lead for clock skew.
+const KEYLESS_PAIR_MAX_LAG_MS = 10 * 60_000;
+const KEYLESS_PAIR_MAX_LEAD_MS = 5_000;
+const KEYLESS_CALL_KIND = { paired: 0, generation: 1, step: 2 } as const;
+
+function pairKeylessCandidates(
+  sessionId: string,
+  records: UsageCandidate[],
+  keylessBySignature: ReadonlyMap<
+    string,
+    { readonly step: number[]; readonly generation: number[] }
+  >,
+  learnedModels: ReadonlyMap<number, string | null>,
+): void {
+  const candidateModel = (candidate: UsageCandidate): ModelIdentity => ({
+    modelId: candidate.modelId,
+    model: candidate.record.model,
+  });
+
+  // Pair keyless step and generation mirrors in timestamp order without materializing O(n^2) pair objects.
+  for (const [signature, { step, generation }] of keylessBySignature) {
+    const sortedGens = [...generation].sort(
+      (a, b) => records[a]!.record.timestampMs - records[b]!.record.timestampMs || a - b,
+    );
+    const sortedSteps = [...step].sort(
+      (a, b) => records[a]!.record.timestampMs - records[b]!.record.timestampMs || a - b,
+    );
+    const matchedStepPosForGen = new Int32Array(sortedGens.length).fill(-1);
+    const stepMatched = new Uint8Array(sortedSteps.length);
+    let matchedCount = 0;
+
+    const canPair = (gen: UsageCandidate, sPos: number) =>
+      stepMatched[sPos] === 0 &&
+      modelsCompatible(
+        candidateModel(gen),
+        candidateModel(records[sortedSteps[sPos]!]!),
+        learnedModels,
+      );
+
+    // Pass 1a: match steps following their generation within KEYLESS_PAIR_MAX_LAG_MS (EDF maximizes cardinality).
+    let firstFollowingStep = 0;
+    for (let gPos = 0; gPos < sortedGens.length; gPos += 1) {
+      const gen = records[sortedGens[gPos]!]!;
+      const genTime = gen.record.timestampMs;
+      while (
+        firstFollowingStep < sortedSteps.length &&
+        (stepMatched[firstFollowingStep] === 1 ||
+          records[sortedSteps[firstFollowingStep]!]!.record.timestampMs < genTime)
+      ) {
+        firstFollowingStep += 1;
+      }
+      for (let sPos = firstFollowingStep; sPos < sortedSteps.length; sPos += 1) {
+        const stepTime = records[sortedSteps[sPos]!]!.record.timestampMs;
+        if (stepTime > genTime + KEYLESS_PAIR_MAX_LAG_MS) break;
+        if (!canPair(gen, sPos)) continue;
+        matchedStepPosForGen[gPos] = sPos;
+        stepMatched[sPos] = 1;
+        matchedCount += 1;
+        break;
+      }
+    }
+
+    // Pass 1b: match remaining unmatched pairs within small backward clock-skew tolerance.
+    if (matchedCount < sortedGens.length && matchedCount < sortedSteps.length) {
+      let firstLeadStep = 0;
+      for (let gPos = 0; gPos < sortedGens.length; gPos += 1) {
+        if (matchedStepPosForGen[gPos]! >= 0) continue;
+        const gen = records[sortedGens[gPos]!]!;
+        const genTime = gen.record.timestampMs;
+        while (
+          firstLeadStep < sortedSteps.length &&
+          (stepMatched[firstLeadStep] === 1 ||
+            records[sortedSteps[firstLeadStep]!]!.record.timestampMs <
+              genTime - KEYLESS_PAIR_MAX_LEAD_MS)
+        ) {
+          firstLeadStep += 1;
+        }
+        for (let sPos = firstLeadStep; sPos < sortedSteps.length; sPos += 1) {
+          const stepTime = records[sortedSteps[sPos]!]!.record.timestampMs;
+          if (stepTime >= genTime) break;
+          if (!canPair(gen, sPos)) continue;
+          matchedStepPosForGen[gPos] = sPos;
+          stepMatched[sPos] = 1;
+          matchedCount += 1;
+          break;
+        }
+      }
+    }
+
+    // Refine matches right-to-left when unmatched steps exist so closer following steps win tie-breaks.
+    if (matchedCount > 0 && matchedCount < sortedSteps.length) {
+      const lowerBoundStep = (targetTime: number) => {
+        let low = 0;
+        let high = sortedSteps.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          if (records[sortedSteps[mid]!]!.record.timestampMs < targetTime) low = mid + 1;
+          else high = mid;
+        }
+        return low;
+      };
+      for (let gPos = sortedGens.length - 1; gPos >= 0; gPos -= 1) {
+        const currentStepPos = matchedStepPosForGen[gPos]!;
+        if (currentStepPos < 0) continue;
+        const gen = records[sortedGens[gPos]!]!;
+        const genTime = gen.record.timestampMs;
+        const currentTime = records[sortedSteps[currentStepPos]!]!.record.timestampMs;
+        if (currentTime === genTime) continue;
+        const currentFollows = currentTime >= genTime;
+        const currentDistance = Math.abs(currentTime - genTime);
+        const split = lowerBoundStep(genTime);
+        let bestStepPos = -1;
+
+        for (let sPos = split; sPos < sortedSteps.length; sPos += 1) {
+          const dist = records[sortedSteps[sPos]!]!.record.timestampMs - genTime;
+          if (dist > KEYLESS_PAIR_MAX_LAG_MS) break;
+          if (currentFollows && dist >= currentDistance) break;
+          if (!canPair(gen, sPos)) continue;
+          bestStepPos = sPos;
+          break;
+        }
+
+        if (bestStepPos < 0 && !currentFollows) {
+          for (let sPos = split - 1; sPos >= 0; sPos -= 1) {
+            if (records[sortedSteps[sPos]!]!.record.timestampMs <= currentTime) break;
+            if (!canPair(gen, sPos)) continue;
+            bestStepPos = sPos;
+            break;
+          }
+        }
+
+        if (bestStepPos >= 0) {
+          stepMatched[currentStepPos] = 0;
+          stepMatched[bestStepPos] = 1;
+          matchedStepPosForGen[gPos] = bestStepPos;
+        }
+      }
+    }
+
+    const emittedCalls: Array<{
+      readonly timestampMs: number;
+      readonly kind: number;
+      readonly indices: readonly number[];
+    }> = [];
+    for (let gPos = 0; gPos < sortedGens.length; gPos += 1) {
+      const genIndex = sortedGens[gPos]!;
+      const sPos = matchedStepPosForGen[gPos]!;
+      if (sPos >= 0) {
+        const stepIndex = sortedSteps[sPos]!;
+        emittedCalls.push({
+          timestampMs: bestCandidateTime(records[genIndex]!, records[stepIndex]!).record
+            .timestampMs,
+          kind: KEYLESS_CALL_KIND.paired,
+          indices: [genIndex, stepIndex],
+        });
+      } else {
+        emittedCalls.push({
+          timestampMs: records[genIndex]!.record.timestampMs,
+          kind: KEYLESS_CALL_KIND.generation,
+          indices: [genIndex],
+        });
+      }
+    }
+    for (let sPos = 0; sPos < sortedSteps.length; sPos += 1) {
+      if (stepMatched[sPos] === 1) continue;
+      const stepIndex = sortedSteps[sPos]!;
+      emittedCalls.push({
+        timestampMs: records[stepIndex]!.record.timestampMs,
+        kind: KEYLESS_CALL_KIND.step,
+        indices: [stepIndex],
+      });
+    }
+    emittedCalls.sort(
+      (a, b) => a.timestampMs - b.timestampMs || a.kind - b.kind || a.indices[0]! - b.indices[0]!,
+    );
+
+    const occurrenceByTimestamp = new Map<number, number>();
+    for (const call of emittedCalls) {
+      const occurrence = (occurrenceByTimestamp.get(call.timestampMs) ?? 0) + 1;
+      occurrenceByTimestamp.set(call.timestampMs, occurrence);
+      const key = `antigravity:keyless:${sessionId}:${signature}:${call.timestampMs}:${occurrence}`;
+      for (const recordIndex of call.indices) {
+        const candidate = records[recordIndex]!;
+        records[recordIndex] = {
+          ...candidate,
+          record: { ...candidate.record, dedupeKey: key },
+          keys: [key],
+        };
+      }
+    }
+  }
 }
 
 function usageCandidates(
@@ -491,6 +738,7 @@ function usageCandidates(
   steps: ReadonlyArray<{ idx: number; entry: Metadata }>,
   trajectoryTimestamp: number | null,
   fallbackTimestamp: number,
+  learnedModels: ReadonlyMap<number, string | null>,
 ): UsageCandidate[] {
   const records: UsageCandidate[] = [];
   const generationModels = new Map(generations.map(({ idx, entry }) => [idx, entry]));
@@ -500,25 +748,29 @@ function usageCandidates(
     ["generation", generations],
   ] as const) {
     for (const { idx, entry } of entries) {
+      const generation = source === "step" ? generationModels.get(idx) : undefined;
       const parsedPrimary =
-        entry.primaryUsage === undefined ? undefined : parseUsage(entry.primaryUsage);
-      const parsedRetries = entry.retryUsages.map(parseUsage);
-      const primarySignature = parsedPrimary?.signature;
+        entry.primaryUsage === undefined
+          ? undefined
+          : parseUsage(entry.primaryUsage, entry, generation);
+      const parsedRetries = entry.retryUsages.map((usage) => parseUsage(usage, entry, generation));
+      const mirrorsPrimary = (retry: ParsedUsage) =>
+        parsedPrimary !== undefined &&
+        retry.signature === parsedPrimary.signature &&
+        modelsCompatible(parsedPrimary, retry, learnedModels);
       const primaryMirroredByKeyedRetry =
         parsedPrimary !== undefined &&
         parsedPrimary.keys.length === 0 &&
-        parsedRetries.some(
-          (retry) => retry.keys.length > 0 && retry.signature === primarySignature,
-        );
+        parsedRetries.some((retry) => retry.keys.length > 0 && mirrorsPrimary(retry));
       let skippedKeylessRetryMirror = false;
       const emitted = [
         ...(parsedPrimary === undefined || primaryMirroredByKeyedRetry ? [] : [parsedPrimary]),
         ...parsedRetries.filter((retry) => {
           if (
+            !primaryMirroredByKeyedRetry &&
             !skippedKeylessRetryMirror &&
-            primarySignature !== undefined &&
             retry.keys.length === 0 &&
-            retry.signature === primarySignature
+            mirrorsPrimary(retry)
           ) {
             skippedKeylessRetryMirror = true;
             return false;
@@ -527,18 +779,8 @@ function usageCandidates(
         }),
       ];
 
-      for (const { usage, totals, keys, signature } of emitted) {
+      for (const { totals, keys, signature, modelId, model } of emitted) {
         if (totalTokens(totals) === 0) continue;
-        const modelId = numberAt(usage, 1) || entry.modelId;
-        const generation = source === "step" ? generationModels.get(idx) : undefined;
-        // A retry can use a different model than its enclosing generation or step.
-        const matches = (metadata: Metadata) => modelId === 0 || metadata.modelId === modelId;
-        const model =
-          matches(entry) && entry.model
-            ? entry.model
-            : generation && matches(generation)
-              ? generation.model
-              : "";
         const recordIndex = records.length;
         const record: UsageRecord = {
           provider: "antigravity",
@@ -569,64 +811,7 @@ function usageCandidates(
     }
   }
 
-  // Pair keyless step and generation mirrors by closest timestamp within a bounded window so
-  // unrelated step-only and generation-only calls sharing totals never collapse together.
-  const KEYLESS_PAIR_MAX_GAP_MS = 10 * 60_000;
-  for (const [signature, { step, generation }] of keylessBySignature) {
-    let nextOccurrence = 0;
-    const assignKey = (recordIndex: number, occurrence: number) => {
-      const key = `antigravity:keyless:${sessionId}:${signature}:${occurrence}`;
-      const candidate = records[recordIndex]!;
-      records[recordIndex] = {
-        ...candidate,
-        record: { ...candidate.record, dedupeKey: key },
-        keys: [key],
-      };
-    };
-    const pairs: Array<{
-      readonly genIndex: number;
-      readonly stepIndex: number;
-      readonly followsGen: boolean;
-      readonly distance: number;
-    }> = [];
-    for (const genIndex of generation) {
-      const genTime = records[genIndex]!.record.timestampMs;
-      for (const stepIndex of step) {
-        const stepTime = records[stepIndex]!.record.timestampMs;
-        const distance = Math.abs(stepTime - genTime);
-        if (distance <= KEYLESS_PAIR_MAX_GAP_MS) {
-          pairs.push({ genIndex, stepIndex, followsGen: stepTime >= genTime, distance });
-        }
-      }
-    }
-    pairs.sort(
-      (a, b) =>
-        Number(b.followsGen) - Number(a.followsGen) ||
-        a.distance - b.distance ||
-        a.genIndex - b.genIndex ||
-        a.stepIndex - b.stepIndex,
-    );
-    const matchedGens = new Set<number>();
-    const matchedSteps = new Set<number>();
-    for (const pair of pairs) {
-      if (matchedGens.has(pair.genIndex) || matchedSteps.has(pair.stepIndex)) continue;
-      matchedGens.add(pair.genIndex);
-      matchedSteps.add(pair.stepIndex);
-      nextOccurrence += 1;
-      assignKey(pair.genIndex, nextOccurrence);
-      assignKey(pair.stepIndex, nextOccurrence);
-    }
-    for (const genIndex of generation) {
-      if (matchedGens.has(genIndex)) continue;
-      nextOccurrence += 1;
-      assignKey(genIndex, nextOccurrence);
-    }
-    for (const stepIndex of step) {
-      if (matchedSteps.has(stepIndex)) continue;
-      nextOccurrence += 1;
-      assignKey(stepIndex, nextOccurrence);
-    }
-  }
+  pairKeylessCandidates(sessionId, records, keylessBySignature, learnedModels);
   return records;
 }
 
@@ -908,12 +1093,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
         : source.modelQuality > target.modelQuality
           ? source
           : target;
-    const bestTime =
-      source.timestampQuality > target.timestampQuality ||
-      (source.timestampQuality === target.timestampQuality &&
-        source.record.timestampMs < target.record.timestampMs)
-        ? source
-        : target;
+    const bestTime = bestCandidateTime(target, source);
     const x = target.record.totals;
     const y = source.record.totals;
     target.record = {
