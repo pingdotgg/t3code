@@ -1,17 +1,15 @@
+import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ChatAttachment,
-  CommandId,
   type OrchestrationV2Command,
-  OrchestrationV2ProviderCapabilities,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
-  type ModelSelection,
   type OrchestrationV2Run,
+  OrchestrationV2ProviderCapabilities,
   OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-  type RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";

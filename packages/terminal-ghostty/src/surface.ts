@@ -315,17 +315,12 @@ function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset:
   return Math.max(0, row.cells.length - 1);
 }
 
-type TerminalLinkExtractor = (
-  line: string,
-  folder: string | undefined,
-  continues: boolean,
-) => readonly TerminalLinkMatch[];
+type TerminalLinkExtractor = (line: string) => readonly TerminalLinkMatch[];
 
 export function terminalLinkAtPositionWithRange(
   rows: GhosttySnapshot["rowData"],
   rowIndex: number,
   column: number,
-  folder?: string,
   extract: TerminalLinkExtractor = extractTerminalLinks,
 ): TerminalLinkWithRange | null {
   if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
@@ -376,20 +371,14 @@ export function terminalLinkAtPositionWithRange(
       },
     };
   };
-  const contains = (match: { start: number; end: number }) =>
-    offset >= match.start && offset < match.end;
-  const linkOf = (match: TerminalLinkMatch): TerminalLinkWithRange | null => {
+  let link: TerminalLinkWithRange | null = null;
+  for (const match of extract(wrappedLine.text).toReversed()) {
+    if (offset < match.start || offset >= match.end) continue;
+    if (match.end === wrappedLine.text.length && continuesBelowViewport) continue;
     const range = rangeOf(match.start, match.end);
-    if (!range) return null;
-    const shorter = match.fallback
-      ? { ...match.fallback, start: match.start, ...(match.inner ? { inner: match.inner } : {}) }
-      : match.inner?.find(contains);
-    const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
-    return { text: match.text, range, ...(fallback ? { fallback } : {}) };
-  };
-  const match = extract(wrappedLine.text, folder, continuesBelowViewport).find(contains);
-  if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
-  return linkOf(match);
+    if (range) link = { text: match.text, range, ...(link ? { fallback: link } : {}) };
+  }
+  return link;
 }
 
 export function isTerminalCopyShortcut(
@@ -652,8 +641,6 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly onLinkActivate: (text: string, event: MouseEvent) => void;
   readonly canActivateLink?: (text: string) => boolean;
   readonly validateLink?: (text: string) => Promise<boolean>;
-  /** The terminal's working folder: an unquoted path under it may hold the folder's spaces. */
-  readonly linkFolder?: string;
   /**
    * Reports hovered candidates once their rendered text is stable for 250 ms; null cancels.
    * `fallbackTexts` are the candidate's shorter readings in order, each used when none before it
@@ -744,11 +731,9 @@ export class GhosttyTerminalSurface {
   } | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
   private explicitHoverRange: TerminalLinkWithRange | null = null;
-  // Pointer moves and repaints rescan the same wrapped line; extraction depends only on its key.
+  // Pointer moves and repaints rescan the same wrapped line; extraction depends only on its text.
   private hoverLinkScan: {
     readonly line: string;
-    readonly folder: string | undefined;
-    readonly continues: boolean;
     readonly matches: readonly TerminalLinkMatch[];
   } | null = null;
   private hoverPointer: { x: number; y: number } | null = null;
@@ -2763,13 +2748,10 @@ export class GhosttyTerminalSurface {
     return allowValidation && this.options.validateLink ? link : this.activatableLink(link);
   }
 
-  private readonly extractHoverLinks: TerminalLinkExtractor = (line, folder, continues) => {
-    const scan = this.hoverLinkScan;
-    if (scan?.line === line && scan.folder === folder && scan.continues === continues) {
-      return scan.matches;
-    }
-    const matches = extractTerminalLinks(line, folder, continues);
-    this.hoverLinkScan = { line, folder, continues, matches };
+  private readonly extractHoverLinks: TerminalLinkExtractor = (line) => {
+    if (this.hoverLinkScan?.line === line) return this.hoverLinkScan.matches;
+    const matches = extractTerminalLinks(line);
+    this.hoverLinkScan = { line, matches };
     return matches;
   };
 
@@ -2838,7 +2820,6 @@ export class GhosttyTerminalSurface {
       this.snapshot.rowData,
       cell.y,
       cell.x,
-      this.options.linkFolder,
       hover ? this.extractHoverLinks : extractTerminalLinks,
     );
   }

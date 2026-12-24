@@ -21,7 +21,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -64,6 +65,16 @@ export interface ConnectorFacts {
   /** The local origin that remote config routes the public hostname to. */
   readonly origin: string | null;
   readonly protocol: string | null;
+  /** When this tunnel last connected, or was configured if later. Restarts alone keep it. */
+  readonly connectedOrConfiguredAt: Effect.Effect<number>;
+}
+
+export interface CloudManagedEndpointRecoveryRequest {
+  readonly config: RelayManagedEndpointRuntimeConfig;
+  /** The edge rejected the tunnel itself, so recovery can replace it instead of retrying a local failure. */
+  readonly tunnelRejected: boolean;
+  /** Wakes a long cooldown if the edge rejects the tunnel while this request is waiting. */
+  readonly nextRejection: Effect.Effect<void>;
 }
 
 export class CloudManagedEndpointRuntime extends Context.Service<
@@ -76,7 +87,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
     readonly inspectConnector: Effect.Effect<ConnectorFacts | null>;
     /** Emits when a connector registers a connection or its readiness changes. */
     readonly readinessChanged: Stream.Stream<void>;
-    readonly recoveryRequests: Stream.Stream<RelayManagedEndpointRuntimeConfig>;
+    readonly recoveryRequests: Stream.Stream<CloudManagedEndpointRecoveryRequest>;
     readonly requestRecovery: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<void>;
     /**
      * Restarts the connector if it still runs as `pid` and `stillDead` holds once it has
@@ -184,7 +195,7 @@ function classifyRelayClientOutput(
   }
   // cloudflared logs a browser closing its request mid-stream as ERR; the tunnel itself is fine.
   if (
-    /\bERR\s+(?:Request failed\s+)?error="Incoming request ended abruptly: context canceled"(?:\s|$)/u.test(
+    /\bERR\s+(?:Request failed\s+)?error="(?:Incoming request ended abruptly: context canceled|stream \d+ canceled by remote with error code 0)"(?:\s|$)/u.test(
       line,
     )
   ) {
@@ -268,8 +279,28 @@ export const make = Effect.gen(function* () {
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
+  const connectedOrConfiguredAtRef = yield* Ref.make(0);
   const tunnelWanted = yield* SubscriptionRef.make(false);
-  const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
+  const recoveryRequests = yield* Queue.sliding<CloudManagedEndpointRecoveryRequest>(1);
+  let nextRejection = yield* Deferred.make<void>();
+  let pending: CloudManagedEndpointRecoveryRequest | undefined;
+  const offerRecovery = (config: RelayManagedEndpointRuntimeConfig, rejected = false) =>
+    Effect.sync(() => {
+      if (rejected) {
+        Deferred.doneUnsafe(nextRejection, Effect.void);
+        nextRejection = Deferred.makeUnsafe<void>();
+      }
+      // An exit or watchdog can replace the queued rejection before the consumer catches up.
+      pending = {
+        config,
+        tunnelRejected:
+          rejected ||
+          (pending?.tunnelRejected === true &&
+            runtimeConfigKey(pending.config) === runtimeConfigKey(config)),
+        nextRejection: Deferred.await(nextRejection),
+      };
+      Queue.offerUnsafe(recoveryRequests, pending);
+    });
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);
   const reconcileSemaphore = yield* Semaphore.make(1);
@@ -454,7 +485,7 @@ export const make = Effect.gen(function* () {
             return;
           }
           yield* stopConnector(previous);
-          yield* Queue.offer(recoveryRequests, config);
+          yield* offerRecovery(config);
         }
       }),
     );
@@ -577,7 +608,7 @@ export const make = Effect.gen(function* () {
             tunnelId: connector.config.tunnelId,
             tunnelName: connector.config.tunnelName,
           });
-          yield* Queue.offer(recoveryRequests, connector.config);
+          yield* offerRecovery(connector.config);
           yield* reconcileConfig(desiredConfig);
         }),
       );
@@ -707,7 +738,7 @@ export const make = Effect.gen(function* () {
           tunnelName: connector.config.tunnelName,
         },
       );
-      yield* Queue.offer(recoveryRequests, connector.config);
+      yield* offerRecovery(connector.config);
       return false;
     },
     Effect.repeat({ until: (connected) => connected }),
@@ -909,6 +940,12 @@ export const make = Effect.gen(function* () {
               ),
               Effect.andThen(Ref.set(quicStartupFailuresRef, 0)),
               Effect.andThen(Ref.set(connector.protocol, protocol)),
+              Effect.andThen(Effect.all([Ref.get(activeRef), Clock.currentTimeMillis])),
+              Effect.tap(([active, now]) =>
+                active === connector
+                  ? Ref.update(connectedOrConfiguredAtRef, (at) => Math.max(at, now))
+                  : Effect.void,
+              ),
               // Covers our forced HTTP/2 and cloudflared's own fallback under `auto`. A connector
               // detached during an upgrade still reports output but must not change the fallback.
               Effect.andThen(
@@ -959,17 +996,20 @@ export const make = Effect.gen(function* () {
               );
             }
             if (isRejectedRelayClientTunnelOutput(line)) {
-              rejectedRegistrations += 1;
-              if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
+              return Effect.gen(function* () {
+                // The previous connector can still emit lines during a binary upgrade.
+                if ((yield* Ref.get(activeRef)) === connector) rejectedRegistrations += 1;
+                if (rejectedRegistrations < TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
+                  yield* Effect.logWarning("Relay client reported a transport warning", attributes);
+                  return;
+                }
                 rejectedRegistrations = 0;
-                return Effect.logWarning(
+                yield* offerRecovery(connector.config, true);
+                yield* Effect.logWarning(
                   "Relay client tunnel was rejected; requesting recovery",
                   attributes,
-                ).pipe(
-                  Effect.andThen(Queue.offer(recoveryRequests, connector.config)),
-                  Effect.asVoid,
                 );
-              }
+              });
             }
             return Effect.logWarning("Relay client reported a transport warning", attributes);
           case "debug": {
@@ -1076,6 +1116,9 @@ export const make = Effect.gen(function* () {
                   // user's own value wins; reading it finds any spelling on Windows, where a second
                   // spelling of the name would lose to this one.
                   ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  // cloudflared exits at startup when GODEBUG names a setting its Go version removed.
+                  // Empty rather than absent: on Windows it also replaces any other spelling.
+                  GODEBUG: "",
                   TUNNEL_TOKEN: config.connectorToken,
                 },
                 shell: false,
@@ -1198,6 +1241,7 @@ export const make = Effect.gen(function* () {
             runtimeConfigKey(desired) === runtimeConfigKey(config);
           if (!unchanged) {
             yield* Ref.set(restartDelayRef, 0);
+            yield* Ref.set(connectedOrConfiguredAtRef, yield* Clock.currentTimeMillis);
           }
           yield* Ref.set(desiredConfigRef, config);
           yield* SubscriptionRef.set(tunnelWanted, config !== null);
@@ -1241,6 +1285,7 @@ export const make = Effect.gen(function* () {
     }
     const pid = Number(active.child.pid);
     const protocol = yield* Ref.get(active.protocol);
+    const connectedOrConfiguredAt = Ref.get(connectedOrConfiguredAtRef);
     if (!(yield* Deferred.isDone(active.metricsAddress))) {
       return {
         pid,
@@ -1248,6 +1293,7 @@ export const make = Effect.gen(function* () {
         hostname: null,
         origin: null,
         protocol,
+        connectedOrConfiguredAt,
       } satisfies ConnectorFacts;
     }
     const metricsUrl = `http://${yield* Deferred.await(active.metricsAddress)}`;
@@ -1265,6 +1311,7 @@ export const make = Effect.gen(function* () {
       hostname: hostnameRule?.hostname ?? null,
       origin: hostnameRule?.service ?? null,
       protocol,
+      connectedOrConfiguredAt,
     } satisfies ConnectorFacts;
   });
 
@@ -1272,9 +1319,15 @@ export const make = Effect.gen(function* () {
     applyConfig,
     inspectConnector,
     readinessChanged: Stream.fromQueue(readinessChanges),
-    recoveryRequests: Stream.fromQueue(recoveryRequests),
+    recoveryRequests: Stream.fromQueue(recoveryRequests).pipe(
+      Stream.tap((request) =>
+        Effect.sync(() => {
+          if (pending === request) pending = undefined;
+        }),
+      ),
+    ),
     requestRecovery: Effect.fn("CloudManagedEndpointRuntime.requestRecovery")(function (config) {
-      return Queue.offer(recoveryRequests, config).pipe(Effect.asVoid);
+      return offerRecovery(config);
     }),
     restartConnector,
     tunnelConnected: Stream.fromQueue(tunnelConnections),

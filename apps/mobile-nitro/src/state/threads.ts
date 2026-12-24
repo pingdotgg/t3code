@@ -26,24 +26,25 @@ import {
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type ChatAttachment,
   type EnvironmentId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
   type ProjectId,
   type RunId,
-  type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { isNativeMaintenanceCommand } from "@t3tools/shared/composerTrigger";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -250,6 +251,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
 }).navigationThreadShellsAtom;
 
 export const environmentProjects = createEnvironmentProjectAtoms({
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
 });
@@ -365,8 +367,6 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 
-type ThreadProjection = NonNullable<Parameters<typeof threadCanSteer>[0]>;
-
 type PendingSend = {
   readonly messageId: MessageId;
   readonly maintenance: boolean;
@@ -402,12 +402,12 @@ export const unechoedSendsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`nitro:unechoed-sends:${key}`));
 });
 
-export function pendingSentTurn(sent: ReadonlyArray<PendingSend>, projection: ThreadProjection) {
+export function pendingSentTurn(sent: ReadonlyArray<PendingSend>, projection: ThreadStructure) {
   return projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) ? undefined : sent[0];
 }
 
 export function canSteerTurn(
-  projection: ThreadProjection,
+  projection: ThreadStructure,
   activeRunId: RunId | null,
   pending?: PendingSend,
 ): boolean {

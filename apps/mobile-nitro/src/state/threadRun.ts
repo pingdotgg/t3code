@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -16,16 +17,20 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  type ChatAttachment,
-  type ComposerContextRecord,
   type EnvironmentId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -33,8 +38,9 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
@@ -105,36 +111,43 @@ const IDLE: ThreadRunControls = {
 };
 
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
   const sent = useAtomValue(unechoedSendsAtom(scopedThreadKey(ref)));
-  if (thread === null) return { ...IDLE, queuedCount };
-  const { projection } = thread;
-  const runtime = deriveThreadStructureRuntime(projection);
-  const busy = threadRuntimeIsActive(runtime);
-  const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
-  const pending = busy ? undefined : pendingSentTurn(sent, projection);
-  return {
-    busy,
-    sentTurnPending: pending !== undefined,
-    interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
-      ? (runtime?.activeRunId ?? null)
-      : null,
-    canSteer: pending
-      ? canSteerTurn(projection, null, pending)
-      : canSteerRun(projection, workflow, activeRunId),
-    canResume: canResumeThread(
-      projection,
-      deriveResumableRunId(projection, runtime),
-      workflow?.isHeld === true,
-    ),
-    queuedCount,
-  };
+  const canPromoteToSteer = workflow?.canPromoteToSteer === true;
+  const queueHeld = workflow?.isHeld === true;
+  // Read as one held value, so a tool call's start and finish does not render the screen.
+  const select = useMemo(
+    () => (projection: ThreadStructure | null) => {
+      if (projection === null) return null;
+      const runtime = deriveThreadStructureRuntime(projection);
+      const busy = threadRuntimeIsActive(runtime);
+      const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+      const pending = busy || sent.length === 0 ? undefined : pendingSentTurn(sent, projection);
+      return {
+        busy,
+        sentTurnPending: pending !== undefined,
+        interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
+          ? (runtime?.activeRunId ?? null)
+          : null,
+        canSteer: pending
+          ? canSteerTurn(projection, null, pending)
+          : canSteerRun(projection, { canPromoteToSteer }, activeRunId),
+        canResume: canResumeThread(
+          projection,
+          deriveResumableRunId(projection, runtime),
+          queueHeld,
+        ),
+      };
+    },
+    [canPromoteToSteer, queueHeld, sent],
+  );
+  const controls = useAtomValue(environmentThreadDetails.structureValueAtom(ref, select));
+  return { ...(controls ?? IDLE), queuedCount };
 }
 
 function canSteerRun(
-  projection: Parameters<typeof canSteerTurn>[0],
+  projection: ThreadStructure,
   workflow: { readonly canPromoteToSteer: boolean } | null | undefined,
   activeRunId: RunId | null,
 ) {
