@@ -7532,6 +7532,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // as `completed`, then starts the same task id again when the work ends.
         const pausedSubagentTaskIds = new Set<string>();
         const subagentPauses = new WeakSet<SDKMessage>();
+        // Lets every other task's `completed` notice skip the roster scan.
+        const taskIdsWithOwnWork = new Set<string>();
         // A forked skill's frames arrive only after its task_notification; hold that until they are in.
         const forkedSkillToolUseIdsByTaskId = new Map<string, string>();
         const heldForkedSkillNotifications = new Map<string, SDKMessage>();
@@ -8653,7 +8655,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ? Effect.void
             : Ref.update(lastKnownOpaqueTasks, (current) => {
                 const updated = new Map(current);
-                for (const task of tasks) updated.set(task.taskId, task);
+                for (const task of tasks) {
+                  updated.set(task.taskId, task);
+                  if (task.parentTaskId !== undefined) taskIdsWithOwnWork.add(task.parentTaskId);
+                }
                 for (const oldest of updated.keys()) {
                   if (updated.size <= 64) break;
                   updated.delete(oldest);
@@ -12594,7 +12599,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 (started?.type === "system" && started.subtype === "task_started"
                   ? started.description
                   : undefined),
-              outcome: claudeTaskOutcome(message.status),
+              outcome: subagentPauses.has(message) ? "updated" : claudeTaskOutcome(message.status),
               childThreadId: registered?.childThreadId,
             });
           }
@@ -13146,14 +13151,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           nativeThreadId: string,
           taskId: string,
         ) {
-          if (forkedSkillToolUseIdsByTaskId.has(taskId)) return false;
+          if (!taskIdsWithOwnWork.has(taskId) || forkedSkillToolUseIdsByTaskId.has(taskId)) {
+            return false;
+          }
           const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
           if (registered?.task.workflow !== undefined) return false;
           const roster = rosterForNativeThread(
             yield* Ref.get(pendingBackgroundTasksByNativeThread),
             nativeThreadId,
           );
-          return [...roster.values()].some((task) => task.parentTaskId === taskId);
+          for (const task of roster.values()) {
+            if (task.parentTaskId === taskId) return true;
+          }
+          taskIdsWithOwnWork.delete(taskId);
+          return false;
         });
 
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
@@ -14566,7 +14577,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* recordWakeReport(liveQuery.nativeThreadId, message.task_id, {
                   kind: "subagent",
                   label: registered?.task.title ?? undefined,
-                  outcome: claudeTaskOutcome(message.status),
+                  outcome: subagentPauses.has(message)
+                    ? "updated"
+                    : claudeTaskOutcome(message.status),
                   childThreadId: registered?.childThreadId,
                 });
               }

@@ -10694,7 +10694,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       ]) {
         yield* h.claude.emitAndWait(frame);
       }
-      yield* h.awaitContinuation(1);
+      const wake = yield* h.awaitContinuation(1);
+      assert.equal(wake.notification?.outcome, "updated");
       yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
       yield* h.finishTurn("Noted.");
 
@@ -10755,6 +10756,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         );
         // Its resumed work shows only through a continuation while the root is idle.
         yield* h.awaitContinuation(continuations + 1);
+        assert.equal(h.continuationRequests[0]?.notification?.outcome, "updated");
         yield* h.claude.emitAndWait(
           F.taskNotification({
             taskId: PAUSED_AGENT,
