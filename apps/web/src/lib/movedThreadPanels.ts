@@ -7,13 +7,13 @@ import {
 } from "@t3tools/client-runtime/preview/moved-thread-tabs";
 import { subscribeMovedThreads } from "@t3tools/client-runtime/state/peerLinks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewSessionSnapshot,
-  type ScopedThreadRef,
   truncatePreviewTitle,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/preview";
+import * as Atom from "effect/reactivity/Atom";
 
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { rendersServerTabNatively } from "../browser/previewRuntime";

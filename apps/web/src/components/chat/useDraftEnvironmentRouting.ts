@@ -7,16 +7,11 @@ import type { AddProjectTarget } from "../../hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  type ProviderDriverKind,
-  ProviderInstanceId,
-  repositoryGroupingKeyOf,
-  resolveReportedProviderEnabled,
-  type ScopedProjectRef,
-  type ThreadContextRecord,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
+import { repositoryGroupingKeyOf, type ScopedProjectRef } from "@t3tools/contracts/environment";
+import { type ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import {
   scopedThreadKey,
   scopeProjectRef,

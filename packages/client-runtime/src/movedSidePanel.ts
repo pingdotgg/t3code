@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 interface SidePanelTarget {
   readonly type: "thread" | "linkedThread" | "device" | "localPreview";

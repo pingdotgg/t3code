@@ -1,4 +1,8 @@
-import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS,
   COMPACTION_SUGGESTION_MIN_TOKENS,
@@ -7,6 +11,8 @@ import {
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
+import { runOutcome } from "./RestartBackgroundNote.ts";
+
 // Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
 // that a cold re-read is cheap, so compacting mostly loses context for little
 // saving.
@@ -14,6 +20,19 @@ const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
+const CLAUDE_SESSION_CRON_TASK_PREFIX = "claude-session-cron:";
+
+// ScheduleWakeup and session crons live only in the Claude process without
+// blocking process replacement. An owed subagent wake is a background_task too; owed command
+// and monitor wakes keep their kind, so IdleCompactionService asks the live session.
+function blocksIdleCompaction(
+  task: Pick<OrchestrationV2PendingBackgroundTask, "taskId" | "kind">,
+): boolean {
+  return (
+    task.kind === "background_task" ||
+    (task.kind === "command" && task.taskId.startsWith(CLAUDE_SESSION_CRON_TASK_PREFIX))
+  );
+}
 // When a thread is waiting for background work or a delegated child, compact
 // 5 minutes before the prompt cache expires to keep the context warm/small.
 const KEEP_ALIVE_LEAD_MS = 5 * 60_000;
@@ -53,6 +72,7 @@ export function idleCompactionWindow(
   readonly startMs: number;
   readonly endMs: number;
   readonly keepAlive: boolean;
+  readonly hasNativeBackgroundWork: boolean;
 } | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
@@ -66,10 +86,20 @@ export function idleCompactionWindow(
       (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
       null,
     );
-  if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
+  // A completed run that lost awaited background work waits for its restart-continuation note.
+  if (latestRun === null || runOutcome(latestRun) !== "completed" || latestRun.completedAt === null)
+    return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
   if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
+  // Delegated children report later as their own message, so they never count as native work.
+  const pendingNativeBackgroundWork = derivePendingBackgroundWork({
+    latestRun,
+    runs,
+    providerThreads,
+    turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
+    activeProviderThreadId: thread.activeProviderThreadId,
+  });
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.
@@ -78,26 +108,18 @@ export function idleCompactionWindow(
         transfer.type === "merge_back" &&
         transfer.targetThreadId === thread.id &&
         transfer.status === "pending",
-    )
+    ) ||
+    pendingNativeBackgroundWork.some(blocksIdleCompaction)
   )
     return null;
-  const hasPendingBackground =
-    derivePendingBackgroundWork({
-      latestRun,
-      runs,
-      providerThreads,
-      turnItems: turnItems.filter(
-        (item) => item.type !== "subagent" || item.origin !== "app_owned",
-      ),
-      activeProviderThreadId: thread.activeProviderThreadId,
-    }).length > 0;
+  const hasNativeBackgroundWork = pendingNativeBackgroundWork.length > 0;
   const hasRunningDelegate = turnItems.some(
     (item) =>
       item.type === "subagent" &&
       item.origin === "app_owned" &&
       (item.status === "pending" || item.status === "running" || item.status === "waiting"),
   );
-  const keepAlive = hasPendingBackground || hasRunningDelegate;
+  const keepAlive = hasNativeBackgroundWork || hasRunningDelegate;
   const providerThread = providerThreads.find(
     (candidate) => candidate.id === thread.activeProviderThreadId,
   );
@@ -141,5 +163,11 @@ export function idleCompactionWindow(
   }
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   const leadMs = keepAlive ? KEEP_ALIVE_LEAD_MS : LEAD_MS;
-  return { runId: latestRun.id, startMs: endMs - leadMs, endMs, keepAlive };
+  return {
+    runId: latestRun.id,
+    startMs: endMs - leadMs,
+    endMs,
+    keepAlive,
+    hasNativeBackgroundWork,
+  };
 }

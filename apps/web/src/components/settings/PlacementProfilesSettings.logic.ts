@@ -1,9 +1,9 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isPlacementProfileEntry,
-  type ModelSelection,
   placementProfileCycle,
   type PlacementProfiles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
 import { sameEntry } from "@t3tools/shared/placement";
 
 type Entries = PlacementProfiles[string]["entries"];

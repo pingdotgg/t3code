@@ -8,7 +8,8 @@ import {
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-import { PLACEMENT_DRIVER_KIND, ProviderDriverKind } from "@t3tools/contracts";
+import { PLACEMENT_DRIVER_KIND } from "@t3tools/contracts/placement";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   AnthropicIcon,
   AntigravityIcon,

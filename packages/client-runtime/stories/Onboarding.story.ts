@@ -1,4 +1,5 @@
-import { ORCHESTRATION_PROTOCOL_VERSION, WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

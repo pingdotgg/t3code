@@ -1,10 +1,8 @@
-import type {
-  ModelSelection,
-  OrchestratorMcpTarget,
-  ProjectId,
-  ServerProvider,
-  ServerSettings,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestratorMcpTarget } from "@t3tools/contracts/orchestratorMcp";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { placementAcceptsNewWork, placementWaitTarget } from "@t3tools/shared/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

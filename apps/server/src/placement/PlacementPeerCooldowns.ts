@@ -3,11 +3,9 @@
  * work on an account another one already found spent. Every server keeps its own profiles and
  * scheduler; only cooldowns travel, over the link's session (`/api/peer-link/placement-cooldowns`).
  */
-import {
-  EnvironmentHttpApi,
-  type EnvironmentId,
-  type PlacementCooldownExchange,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { PlacementCooldownExchange } from "@t3tools/contracts/placement";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

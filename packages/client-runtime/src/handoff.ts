@@ -1,13 +1,12 @@
-import {
-  isPlacementPick,
-  type ModelSelection,
-  type OrchestrationV2ModelSwitch,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { isPlacementPick } from "@t3tools/contracts/placement";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,

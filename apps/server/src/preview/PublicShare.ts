@@ -5,7 +5,7 @@ import {
   type DiscoveredLocalServer,
   type PreviewPublicShareInput,
   type PreviewPublicShareResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

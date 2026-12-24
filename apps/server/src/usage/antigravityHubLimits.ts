@@ -1,6 +1,6 @@
 // Fork patch (antigravity-hub-limits): upstream stopped reading Antigravity limits so T3 no longer
 // calls Google's internal APIs. Only the CLIProxy hub path is kept: the hub asks Google, not T3.
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

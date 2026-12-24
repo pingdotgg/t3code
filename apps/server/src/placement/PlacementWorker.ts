@@ -1,21 +1,27 @@
 import {
   CommandId,
   EventId,
-  isCompactionCommandMessage,
-  isPlacementProfileEntry,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-  PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX,
-  PLACEMENT_MINIMUM_FAILURE_CODE,
-  type ProviderConsumeResetCreditInput,
   type RunId,
-  type ServerProvider,
-  type ServerProviderResetCredits,
-  type ServerSettings as ServerSettingsData,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  isCompactionCommandMessage,
+  type OrchestrationV2ThreadShell,
+  PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  isPlacementProfileEntry,
+  PLACEMENT_MINIMUM_FAILURE_CODE,
+} from "@t3tools/contracts/placement";
+import type {
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
 import {
   isPlacementSession,
   type PlacementReading,

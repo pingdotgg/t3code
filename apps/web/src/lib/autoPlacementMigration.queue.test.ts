@@ -1,10 +1,7 @@
-import {
-  EnvironmentId,
-  type HostResourcesSnapshot,
-  type ScopedThreadRef,
-  ThreadId,
-  type ThreadHandoffOption,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { MigrationThreadShell } from "./autoPlacementMigration.logic";

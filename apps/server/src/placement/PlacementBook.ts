@@ -1,13 +1,12 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE,
-  type ModelSelection,
   type PlacementCooldown,
-  type ProjectId,
-  type ServerProvider,
-  type ServerSettings,
-  type ThreadId,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { MODEL_NOT_FOUND_FAILURE_CODE } from "@t3tools/provider-core/server/failure";
 import {
   placementAcceptsNewWork,
