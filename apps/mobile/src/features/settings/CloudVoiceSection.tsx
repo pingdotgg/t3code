@@ -1,6 +1,9 @@
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
+import {
+  speechProviderNote,
+  speechProviderQuestion,
+} from "@t3tools/client-runtime/speech-key-form";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -156,14 +159,8 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       );
     }
   };
-  const consent = (provider: CloudSpeechProvider) => {
-    const label = CLOUD_SPEECH_LABELS[provider];
-    return {
-      title: gt`Use ${{ provider: label }} for dictation?`,
-      message: gt`${{ disclosure: cloudSpeechDisclosure(provider, environment.label, messages) }} Select This device to stop sharing.`,
-      confirmText: gt`Use ${{ provider: label }}`,
-    };
-  };
+  const consent = (provider: CloudSpeechProvider) =>
+    speechProviderQuestion(provider, environment.label, messages);
   const form = useSpeechKeyForm({
     prepared: connection,
     begin: (removing) => {
@@ -225,17 +222,10 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
               selected={isActive}
               separated={index > 0}
               disabled={key === undefined || (!key && !canManage)}
-              description={
-                key === undefined
-                  ? gt`Update the environment first`
-                  : isActive && key && canManage
-                    ? gt`Tap to change the key`
-                    : key
-                      ? gt`API key saved`
-                      : canManage
-                        ? gt`Needs an API key`
-                        : gt`An administrator must add a key`
-              }
+              description={speechProviderNote(
+                { stored: key, active: isActive, canManage },
+                messages,
+              )}
               onPress={() => {
                 if (!key) return edit(provider, false, true);
                 if (isActive) {

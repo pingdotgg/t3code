@@ -7,6 +7,8 @@ import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { openRouterSignIn } from "../../state/voice.ts";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ActionRow, FieldRow } from "./controls.tsx";
 
 /** A sign-in with OpenRouter for one environment, which its page also watches while it finishes. */
@@ -38,19 +40,27 @@ export function useOpenRouterSignIn(prepared: PreparedConnection | null, onSigne
   return { ...snapshot, start: flow.start, finish: flow.finish, leave: flow.leave };
 }
 
-export function OpenRouterSignInRows(props: {
+export function OpenRouterSignInSection(props: {
   readonly signIn: ReturnType<typeof useOpenRouterSignIn>;
   readonly disabled: boolean;
-  readonly onStart: () => void;
+  /** Gets what begins the sign-in, to ask something first. */
+  readonly onStart: (start: () => void) => void;
 }) {
   const m = useMessages();
-  const { phase, problem, finish } = props.signIn;
+  const { phase, problem, start, finish } = props.signIn;
   const [code, setCode] = useState("");
   const enteringCode = phase === "code" || phase === "finishing";
   return (
-    <>
+    <GroupedSection
+      separated
+      problem={problem ?? undefined}
+      {...(phase === "waiting"
+        ? { footer: m(msg("Finish signing in on OpenRouter, then come back here.")) }
+        : {})}
+    >
       <ActionRow
-        icon="person.crop.circle"
+        key="start"
+        leading={<ProviderIcon driver="openrouter" size={22} />}
         title={
           phase === "waiting" || enteringCode
             ? m(msg("Sign in again"))
@@ -59,32 +69,34 @@ export function OpenRouterSignInRows(props: {
         busy={phase === "starting"}
         spinner
         disabled={props.disabled || phase === "finishing"}
-        problem={problem ?? undefined}
-        onPress={() => {
-          setCode("");
-          props.onStart();
-        }}
+        onPress={() =>
+          props.onStart(() => {
+            setCode("");
+            void start();
+          })
+        }
       />
       {enteringCode ? (
-        <>
-          <FieldRow
-            placeholder={m(msg("Code from OpenRouter"))}
-            defaultValue=""
-            verbatim
-            autoFocus
-            disabled={props.disabled || phase === "finishing"}
-            onChange={setCode}
-          />
-          <ActionRow
-            icon="checkmark.circle"
-            title={m(msg("Finish"))}
-            busy={phase === "finishing"}
-            spinner
-            disabled={props.disabled || !code.trim()}
-            onPress={() => void finish(code)}
-          />
-        </>
+        <FieldRow
+          key="code"
+          placeholder={m(msg("Code from OpenRouter"))}
+          defaultValue=""
+          verbatim
+          autoFocus
+          disabled={props.disabled || phase === "finishing"}
+          onChange={setCode}
+        />
       ) : null}
-    </>
+      {enteringCode ? (
+        <ActionRow
+          key="finish"
+          title={m(msg("Finish"))}
+          busy={phase === "finishing"}
+          spinner
+          disabled={props.disabled || !code.trim()}
+          onPress={() => void finish(code)}
+        />
+      ) : null}
+    </GroupedSection>
   );
 }

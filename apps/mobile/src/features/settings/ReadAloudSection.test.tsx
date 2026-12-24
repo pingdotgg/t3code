@@ -28,6 +28,9 @@ vi.mock("./OpenRouterSignIn", () => ({
   useOpenRouterSignIn: () => ({ phase: "idle", problem: null, leave() {} }),
   OpenRouterSignInSection: () => null,
 }));
+vi.mock("../../components/EnvironmentMachineSymbol", () => ({
+  EnvironmentMachineSymbol: () => null,
+}));
 vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
