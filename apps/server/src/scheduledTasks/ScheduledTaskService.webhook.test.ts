@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -17,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
@@ -660,6 +662,43 @@ it.effect("recovers a persisted coalescing window after restarting the service",
     { workers },
   );
 });
+
+it.effect("an accepted delivery queued behind a launch still runs after a restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* Deferred.make<void>();
+    const queuedCommandId = yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(yield* webhookTaskInput());
+          yield* service.triggerWebhook(requestFor(task));
+          yield* Queue.take(launches);
+          const queued = yield* service.triggerWebhook(requestFor(task));
+          assert.equal(queued._tag === "accepted" && queued.outcome, "accepted");
+          return `scheduled-task:${task.id}:webhook:${queued._tag === "accepted" ? queued.deliveryId : ""}`;
+        }),
+      { sql, gate },
+    );
+
+    const workers = new Map<string, Effect.Effect<void>>();
+    yield* withService(
+      ({ launches }) =>
+        Effect.gen(function* () {
+          for (const work of workers.values()) yield* work;
+          const launched = yield* Queue.take(launches).pipe(
+            Effect.repeat({ until: (launch) => launch.commandId === queuedCommandId }),
+            Effect.timeoutOption("3 seconds"),
+            TestClock.withLive,
+          );
+          assert.isTrue(
+            Option.isSome(launched),
+            "the accepted delivery was never launched after the restart",
+          );
+        }),
+      { sql, workers },
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
 
 it.effect("queue-full deliveries release replay keys so a later retry runs", () =>
   Effect.gen(function* () {
