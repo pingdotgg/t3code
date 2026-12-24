@@ -213,8 +213,13 @@ export function buildTextGeneratorRows(
 }
 
 /** Why a session can't change an environment's generators, in one short line, or null. */
-export const textGeneratorLock = (environment: ProvidersEnvironment, id = "") =>
-  providerSettingLock(environment, `textGenerators.${id}`);
+export function textGeneratorLock(environment: ProvidersEnvironment, id = "") {
+  const policy = environment.config?.managedPolicy;
+  // The server drops text generators under a provider allow-list.
+  return policy?.limits?.providers?.allowedDrivers === undefined
+    ? providerSettingLock(environment, `textGenerators.${id}`)
+    : msg`Managed by ${{ organization: policy.organization }}.`;
+}
 
 interface SentTextGenerator {
   readonly draft: Pick<TextGeneratorConfig, "kind" | "label" | "baseUrl">;
