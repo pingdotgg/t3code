@@ -10,6 +10,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { afterEach, vi } from "vite-plus/test";
 import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
   ConnectionBlockedError,
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
@@ -20,6 +24,7 @@ import {
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
+  refusedPlatformBearerRecovery,
   provisionDesktopSshEnvironment,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
@@ -412,5 +417,58 @@ describe("desktop-local bearer cache across token changes", () => {
       canRetainCachedPlatformRegistrationAfterRefreshFailure(cached, "http://a|ws://a", 16_000),
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
+  });
+});
+
+describe("desktop-local bearer the host refused", () => {
+  const environmentId = EnvironmentId.make("environment-wsl");
+  const cachedBearer = (token: string, recovered?: true) => ({
+    signature: "http://a|ws://a",
+    registration: new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId, label: "WSL", connectionId: "wsl" }),
+      profile: new BearerConnectionProfile({
+        connectionId: "wsl",
+        environmentId,
+        label: "WSL",
+        httpBaseUrl: "http://a",
+        wsBaseUrl: "ws://a",
+      }),
+      credential: new BearerConnectionCredential({ token }),
+    }),
+    ...(recovered ? { recovered } : {}),
+  });
+  const refusal = (token: string, revoked: boolean, requested: boolean) => ({
+    connectionId: "wsl",
+    credential: new BearerConnectionCredential({ token }),
+    revoked,
+    requested,
+  });
+
+  it("signs in again on its own once, unless the session was revoked", () => {
+    expect(refusedPlatformBearerRecovery(cachedBearer("a"), refusal("a", false, false))).toBe(
+      "automatic",
+    );
+    expect(
+      refusedPlatformBearerRecovery(cachedBearer("a"), refusal("a", true, false)),
+    ).toBeUndefined();
+    expect(
+      refusedPlatformBearerRecovery(cachedBearer("a", true), refusal("a", false, false)),
+    ).toBeUndefined();
+  });
+
+  it("signs in again when a person reconnects", () => {
+    expect(refusedPlatformBearerRecovery(cachedBearer("a"), refusal("a", true, true))).toBe(
+      "requested",
+    );
+    expect(refusedPlatformBearerRecovery(cachedBearer("a", true), refusal("a", false, true))).toBe(
+      "requested",
+    );
+  });
+
+  it("ignores a refusal of a bearer that was already replaced", () => {
+    expect(
+      refusedPlatformBearerRecovery(cachedBearer("b"), refusal("a", false, true)),
+    ).toBeUndefined();
+    expect(refusedPlatformBearerRecovery(cachedBearer("a"), undefined)).toBeUndefined();
   });
 });

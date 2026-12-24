@@ -413,7 +413,7 @@ function followHandedOffServers(
         ).pipe(
           Stream.map((state) => AsyncResult.getOrElse(state, () => AVAILABLE_CONNECTION_STATE)),
         ),
-        retryNow: environmentCatalog.retryNow
+        retryNow: environmentCatalog.nudgeRetry
           .run(appAtomRegistry, server.environmentId)
           .pipe(Effect.ignoreCause),
       }),
