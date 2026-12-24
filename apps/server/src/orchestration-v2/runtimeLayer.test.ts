@@ -4598,6 +4598,138 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  const failWorktreeSetup = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId: ProjectId.make("retry-setup-project"),
+      title: "Retry",
+      createdBy: "user",
+      creationSource: "web",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      initialMessage: {
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Original request",
+        attachments: [],
+        workspaceStrategy: { type: "worktree", baseRef: "main" },
+      },
+    });
+    const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+    yield* orchestrator.dispatch({
+      type: "prepared-run.fail",
+      commandId: CommandId.make(`${threadId}:fail`),
+      threadId,
+      runId,
+      failure: { class: "unknown", message: "Setup cancelled.", code: null, retryable: null },
+    });
+    return runId;
+  });
+
+  it.effect.each([
+    { saved: true, picked: { instanceId: modelSelection.instanceId, model: "gpt-5.4-mini" } },
+    { saved: false, picked: { instanceId: alternateInstanceId, model: "gpt-5.4" } },
+  ])("retrying a failed worktree setup starts on the picked model %j", ({ saved, picked }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`retry-setup-on-${picked.instanceId}-${picked.model}`);
+      const runId = yield* failWorktreeSetup(threadId);
+      // Clients save a pick on the thread's own instance right away, so Retry has none to send.
+      if (saved) {
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:pick`),
+          threadId,
+          modelSelection: picked,
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "prepared-run.retry",
+        commandId: CommandId.make(`${threadId}:retry`),
+        threadId,
+        runId,
+        ...(saved ? {} : { modelSelection: picked }),
+      });
+      const { thread, runs, attempts, providerThreads } =
+        yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(thread.modelSelection, picked);
+      assert.include(runs[0], { status: "preparing", providerInstanceId: picked.instanceId });
+      assert.deepEqual(runs[0]?.modelSelection, picked);
+      assert.equal(attempts[0]?.providerInstanceId, picked.instanceId);
+      assert.equal(
+        providerThreads.find((row) => row.id === runs[0]?.providerThreadId)?.providerInstanceId,
+        picked.instanceId,
+      );
+    }),
+  );
+
+  it.effect("retrying a worktree setup keeps its provider once another message has run", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("retry-setup-after-another-run");
+      const picked = { instanceId: alternateInstanceId, model: "gpt-5.4" };
+      const runId = yield* failWorktreeSetup(threadId);
+      // A setup script can fail after its worktree is bound, and then later messages start.
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`${threadId}:bind`),
+        threadId,
+        branch: "feature",
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:second`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:second`),
+        text: "Go on over there",
+        attachments: [],
+        modelSelection: picked,
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const second = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:second-completed`),
+            type: "run.updated",
+            threadId,
+            runId: second.id,
+            occurredAt: now,
+            payload: { ...second, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+
+      const retry = { type: "prepared-run.retry", threadId, runId } as const;
+      const error = yield* Effect.flip(
+        orchestrator.dispatch({
+          ...retry,
+          commandId: CommandId.make(`${threadId}:retry-picked`),
+          modelSelection: picked,
+        }),
+      );
+      assert.include(String(error.cause), "already has history");
+      yield* orchestrator.dispatch({
+        ...retry,
+        commandId: CommandId.make(`${threadId}:retry-without-pick`),
+      });
+      assert.include((yield* orchestrator.getThreadProjection(threadId)).runs[0], {
+        status: "preparing",
+        providerInstanceId: modelSelection.instanceId,
+      });
+    }),
+  );
+
   it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
     Effect.gen(function* () {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;

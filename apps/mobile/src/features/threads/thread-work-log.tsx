@@ -64,11 +64,18 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { getComposerDraftSnapshot } from "../../state/use-composer-drafts";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -80,6 +87,7 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -908,6 +916,7 @@ function WorkspacePreparationRetryButton(props: {
     },
   );
   const gt = useGT();
+  const m = useMessages();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
   if (!retryable) return null;
@@ -921,10 +930,25 @@ function WorkspacePreparationRetryButton(props: {
         onPress={() => {
           setBusy(true);
           void Haptics.selectionAsync();
+          const { modelSelection } = getComposerDraftSnapshot(
+            scopedThreadKey(props.environmentId, props.threadId),
+          );
           void retry({
             environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
+            input: {
+              threadId: props.threadId,
+              runId: props.runId,
+              ...(modelSelection === undefined ? {} : { modelSelection }),
+            },
+          })
+            .then((result) => {
+              if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+              Dialog.alert(
+                gt`Could not retry setup`,
+                errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+              );
+            })
+            .finally(() => setBusy(false));
         }}
         icon="arrow.clockwise"
       />

@@ -15483,13 +15483,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    // A saved model on another instance came from a later message, so only an explicit pick moves the run.
+    const modelSelection =
+      command.modelSelection ??
+      (projection.thread.modelSelection.instanceId === state.run.providerInstanceId
+        ? projection.thread.modelSelection
+        : state.run.modelSelection);
+    const providerInstanceId = modelSelection.instanceId;
     const scope = {
       threadId: command.threadId,
       runId: state.run.id,
       nodeId: state.rootNode.id,
-      providerInstanceId: state.run.providerInstanceId,
+      providerInstanceId,
       occurredAt: now,
     };
+    if (providerInstanceId !== state.run.providerInstanceId) {
+      // Retry prepares no handoff, so the run can only move while the thread has no history.
+      if (
+        state.providerThread.nativeThreadRef !== null ||
+        state.run.contextHandoffId !== null ||
+        projection.runs.some((run) => run.id !== state.run.id && run.startedAt !== null)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "This thread already has history, so setup can only be retried on the provider the message was sent to. Pick that provider, then retry.",
+        });
+      }
+      const adapter = yield* providerAdapters
+        .get(providerInstanceId)
+        .pipe(mapDispatchError(command));
+      yield* emitEvent({
+        ...scope,
+        type: "provider-thread.updated",
+        payload: {
+          ...state.providerThread,
+          driver: adapter.driver,
+          providerInstanceId,
+          providerSessionId: yield* providerSessionIdFor({
+            adapter,
+            providerInstanceId,
+            threadId: command.threadId,
+          }).pipe(mapDispatchError(command)),
+          updatedAt: now,
+        },
+      });
+    }
+    if (
+      command.modelSelection !== undefined &&
+      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection)
+    ) {
+      yield* emitEvent({
+        type:
+          projection.thread.providerInstanceId === providerInstanceId
+            ? "thread.model-selection-updated"
+            : "thread.provider-switched",
+        threadId: command.threadId,
+        providerInstanceId,
+        occurredAt: now,
+        payload: { ...projection.thread, providerInstanceId, modelSelection, updatedAt: now },
+      });
+    }
     // Retry reuses the run, so an earlier Stop must stop applying to it.
     for (const item of projection.turnItems) {
       if (
@@ -15518,7 +15573,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "run-attempt.updated",
-      payload: { ...state.attempt, status: "pending", completedAt: null },
+      payload: { ...state.attempt, providerInstanceId, status: "pending", completedAt: null },
     });
     yield* emitEvent({
       ...scope,
@@ -15528,7 +15583,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "run.updated",
-      payload: { ...state.run, status: "preparing", completedAt: null },
+      payload: {
+        ...state.run,
+        providerInstanceId,
+        modelSelection,
+        status: "preparing",
+        completedAt: null,
+      },
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
