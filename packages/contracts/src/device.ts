@@ -591,7 +591,6 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "settings_failed",
       "hub_rejected",
       "package_manager_missing",
-      "session_not_open",
     ]),
     exitCode: Schema.optional(Schema.Number),
     cause: Schema.Defect(),
@@ -604,7 +603,6 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       invalid_payload: "The device request could not be encoded.",
       settings_failed: "Could not read or save device settings.",
       hub_rejected: "The device hub could not complete the request.",
-      session_not_open: "No matching device is open in this thread. No shutdown was attempted.",
       package_manager_missing:
         "Device support needs npm, which is not on the T3 server's PATH. Install npm (it comes with Node.js from nodejs.org), restart T3 Code, then retry.",
     }[this.reason];
