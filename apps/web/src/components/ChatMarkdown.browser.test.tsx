@@ -1765,6 +1765,30 @@ describe("ChatMarkdown copy", () => {
     },
   );
 
+  it.each([
+    {
+      label: "a raw HTML image and the paragraph after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\nText after",
+    },
+    {
+      label: "a raw HTML image and the rule after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\n---\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\n---\n\nText after",
+    },
+    {
+      label: "a definition list and the paragraph after it",
+      source: "<dl><dt>Term</dt><dd>Meaning</dd></dl>\n\nText after",
+      text: "Term\n\nMeaning\n\nText after",
+    },
+  ])("keeps $label apart when copied", async ({ source, text }) => {
+    setup();
+    await using screen = await renderText(source);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(screen.container);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(text);
+  });
+
   it("keeps a checkbox cell the selection ends at", async () => {
     setup();
     await using screen = await renderText(
