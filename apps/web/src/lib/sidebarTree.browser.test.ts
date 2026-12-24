@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { installSidebarTree } from "./sidebarTree";
+import { installSidebarTree, type SidebarTreeVirtualRow } from "./sidebarTree";
 
 function setup() {
   const root = document.createElement("div");
@@ -100,5 +100,75 @@ describe("sidebar keyboard navigation", () => {
       await Promise.resolve();
       expect(document.activeElement).toBe(document.body);
     }
+  });
+
+  it("reveals unmounted rows when Tab or Shift+Tab crosses a virtual spacer", () => {
+    const root = document.createElement("ul");
+    document.body.append(root);
+    const rows: SidebarTreeVirtualRow[] = [{ id: "r0" }, { id: "r1" }, { id: "r2" }, { id: "r3" }];
+    const mountItem = (id: string, withAction = false) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.dataset.sidebarRow = id;
+      btn.textContent = id;
+      li.append(btn);
+      let action: HTMLButtonElement | null = null;
+      if (withAction) {
+        action = document.createElement("button");
+        action.dataset.sidebarActionFor = id;
+        action.textContent = `${id}-action`;
+        li.append(action);
+      }
+      root.append(li);
+      return { btn, action };
+    };
+    const r0 = mountItem("r0");
+    const r1 = mountItem("r1", true);
+    const spacer = document.createElement("li");
+    spacer.dataset.virtualSpacer = "";
+    root.append(spacer);
+    const r3 = mountItem("r3");
+
+    const dispose = installSidebarTree(root, {
+      getRows: () => rows,
+      revealRow: (id, onMounted) => {
+        const existing = root.querySelector<HTMLElement>(`[data-sidebar-row="${id}"]`);
+        if (existing) {
+          onMounted(existing);
+          return;
+        }
+        const mounted = mountItem(id, id === "r2");
+        onMounted(mounted.btn);
+      },
+    });
+    using _cleanup = {
+      [Symbol.dispose]() {
+        dispose();
+        root.remove();
+      },
+    };
+
+    // Tab inside a row stays native (does not preventDefault).
+    r1.btn.focus();
+    expect(press(r1.btn, "Tab").defaultPrevented).toBe(false);
+
+    // Tab from the row's last tabbable across the spacer reveals r2.
+    r1.action!.focus();
+    const tabAcross = press(r1.action!, "Tab");
+    expect(tabAcross.defaultPrevented).toBe(true);
+    expect((document.activeElement as HTMLElement)?.dataset.sidebarRow).toBe("r2");
+
+    // Shift+Tab from pinned r3 across the spacer reveals r2 and lands on its last tabbable control.
+    root.querySelector('[data-sidebar-row="r2"]')?.closest("li")?.remove();
+    r3.btn.focus();
+    const shiftTabAcross = press(r3.btn, "Tab", { shiftKey: true });
+    expect(shiftTabAcross.defaultPrevented).toBe(true);
+    expect((document.activeElement as HTMLElement)?.dataset.sidebarActionFor).toBe("r2");
+
+    // Leaving the list at either logical end preserves native Tab.
+    r0.btn.focus();
+    expect(press(r0.btn, "Tab", { shiftKey: true }).defaultPrevented).toBe(false);
+    r3.btn.focus();
+    expect(press(r3.btn, "Tab").defaultPrevented).toBe(false);
   });
 });
