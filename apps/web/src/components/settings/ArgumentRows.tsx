@@ -18,6 +18,7 @@ export function ArgumentRows({
   onChange,
   commitOnBlur = false,
   readOnly = false,
+  dropped = false,
   children,
 }: {
   readonly rows: ReadonlyArray<ArgumentRow>;
@@ -25,6 +26,8 @@ export function ArgumentRows({
   /** For a form that saves each change at once. */
   readonly commitOnBlur?: boolean;
   readonly readOnly?: boolean;
+  /** The connection dropped: nothing can be changed, and a half-typed argument stays. */
+  readonly dropped?: boolean;
   readonly children: (parts: {
     readonly title: string;
     readonly description: string;
@@ -42,6 +45,7 @@ export function ArgumentRows({
   };
   // A one-line input would run pasted lines together.
   const paste = (id: string, event: ClipboardEvent<HTMLInputElement>) => {
+    if (dropped) return;
     const pasted = event.clipboardData.getData("text/plain");
     // A single line copied with its line break stays in its row.
     if (!addsArgumentLines("", pasted.replace(/^[\r\n]+|[\r\n]+$/g, ""))) return;
@@ -58,6 +62,7 @@ export function ArgumentRows({
         type="button"
         size="sm"
         variant="outline"
+        disabled={dropped}
         onClick={() => {
           const added = newArgumentRow();
           setAddedId(added.id);
@@ -83,6 +88,7 @@ export function ArgumentRows({
               size: "sm",
               font: "mono",
               value: row.value,
+              readOnly: dropped,
               autoFocus: row.id === addedId,
               autoComplete: "off",
               spellCheck: false,
@@ -100,6 +106,7 @@ export function ArgumentRows({
                   type="button"
                   size="icon-micro"
                   variant="ghost-destructive"
+                  disabled={dropped}
                   onClick={() => onChange(rows.filter(({ id }) => id !== row.id))}
                   aria-label={gt`Remove argument ${{ number: index + 1 }}`}
                 >

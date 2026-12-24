@@ -16,6 +16,7 @@ function ProviderCustomColorPanel(props: {
   readonly onPreview: (value: string) => void;
   readonly onCommit: (value: string) => void;
   readonly showAddButton: boolean;
+  readonly disabled: boolean;
 }) {
   const gt = useGT();
   const { onCommit, onPreview } = props;
@@ -57,7 +58,7 @@ function ProviderCustomColorPanel(props: {
 
   return (
     <div className="w-56 bg-popover">
-      <div onPointerDownCapture={startDrag}>
+      <div inert={props.disabled} onPointerDownCapture={startDrag}>
         <ColorSaturationValuePlane
           label={gt`Accent color`}
           value={hsv}
@@ -67,7 +68,7 @@ function ProviderCustomColorPanel(props: {
         />
       </div>
       <div className="grid gap-3 p-3">
-        <div onPointerDownCapture={startDrag}>
+        <div inert={props.disabled} onPointerDownCapture={startDrag}>
           <ColorHueSlider
             label={gt`Accent color hue`}
             value={hsv.h}
@@ -78,6 +79,7 @@ function ProviderCustomColorPanel(props: {
         <Input
           nativeInput
           size="compact"
+          readOnly={props.disabled}
           value={hexDraft ?? currentColor}
           onChange={(event) => {
             const nextColor = event.currentTarget.value;
@@ -86,7 +88,9 @@ function ProviderCustomColorPanel(props: {
             setHsv(hexToHsv(nextColor));
             onCommit(nextColor);
           }}
-          onBlur={() => setHexDraft(null)}
+          onBlur={() => {
+            if (!props.disabled) setHexDraft(null);
+          }}
           font="mono"
           aria-label={gt`Custom hex accent color`}
           spellCheck={false}
@@ -94,7 +98,12 @@ function ProviderCustomColorPanel(props: {
         {props.showAddButton ? (
           <PopoverClose
             render={
-              <Button type="button" size="compact" onClick={() => onCommit(currentColor)}>
+              <Button
+                type="button"
+                size="compact"
+                disabled={props.disabled}
+                onClick={() => onCommit(currentColor)}
+              >
                 <T>Add color</T>
               </Button>
             }
@@ -112,6 +121,7 @@ function ProviderCustomColorPicker(props: {
   readonly onCommit: (value: string) => void;
   readonly onClear: () => void;
   readonly onClose: () => void;
+  readonly disabled: boolean;
 }) {
   const gt = useGT();
   const normalized = normalizeProviderAccentColor(props.value);
@@ -127,6 +137,7 @@ function ProviderCustomColorPicker(props: {
             type="button"
             size="icon-sm"
             variant="ghost-muted"
+            disabled={props.disabled}
             style={normalized ? { backgroundColor: normalized } : undefined}
             aria-label={
               normalized
@@ -157,6 +168,7 @@ function ProviderCustomColorPicker(props: {
           onPreview={props.onPreview}
           onCommit={props.onCommit}
           showAddButton={!normalized}
+          disabled={props.disabled}
         />
         {normalized ? (
           <div className="border-t border-border/60 p-1">
@@ -167,6 +179,7 @@ function ProviderCustomColorPicker(props: {
                   size="compact"
                   variant="ghost-muted"
                   className="w-full justify-start"
+                  disabled={props.disabled}
                   onClick={props.onClear}
                 >
                   <XIcon className="size-3.5" aria-hidden />
@@ -187,6 +200,7 @@ export function ProviderAccentColorPicker(props: {
   readonly onCommit: (value: string) => void;
   readonly description?: string;
   readonly layout?: "stacked" | "inline";
+  readonly disabled?: boolean;
 }) {
   const { description, displayName, layout = "stacked", onCommit } = props;
   const value = props.value ?? "";
@@ -212,6 +226,7 @@ export function ProviderAccentColorPicker(props: {
   const picker = (
     <ProviderCustomColorPicker
       displayName={displayName}
+      disabled={props.disabled === true}
       value={normalizeProviderAccentColor(shownValue)}
       onPreview={(color) =>
         setDraft({

@@ -46,6 +46,8 @@ interface ProviderModelsSectionProps {
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;
   readonly canManageCustomModels: boolean;
+  /** The connection dropped: an open form stays, and saving waits for it to return. */
+  readonly dropped?: boolean;
   readonly canWritePreferences?: boolean;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
@@ -67,6 +69,7 @@ export function ProviderModelsSection({
   models,
   customModels,
   canManageCustomModels,
+  dropped = false,
   canWritePreferences = true,
   hiddenModels,
   favoriteModels,
@@ -127,7 +130,9 @@ export function ProviderModelsSection({
     builtInModels.length > 0 && builtInModels.every((model) => hiddenModels.includes(model.slug));
 
   const handleAdd = async () => {
-    if (!canManageCustomModels || !supportsCustomModels(driverKind) || isSaving) return;
+    if (!canManageCustomModels || dropped || !supportsCustomModels(driverKind) || isSaving) {
+      return;
+    }
     const normalized = input.trim();
     const problem = customModelSlugProblem(normalized, models, customModels, m);
     if (problem !== null) {
@@ -230,7 +235,7 @@ export function ProviderModelsSection({
         isFiltering={isFiltering}
         flagMissingReasoning={flagMissingReasoning}
         canWritePreferences={canWritePreferences}
-        canManageCustomModels={canManageCustomModels}
+        canManageCustomModels={canManageCustomModels && !dropped}
         {...rowHandlers}
       />
     );
@@ -380,7 +385,7 @@ export function ProviderModelsSection({
             spellCheck={false}
           />
           <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="outline" disabled={isSaving} onClick={handleAdd}>
+            <Button size="sm" variant="outline" disabled={isSaving || dropped} onClick={handleAdd}>
               {gt({ context: "verb, adds a custom model" })`Add`}
             </Button>
             <Button size="sm" variant="ghost" onClick={cancelAdd}>

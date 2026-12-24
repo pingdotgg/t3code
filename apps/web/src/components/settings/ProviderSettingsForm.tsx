@@ -32,7 +32,8 @@ function ProviderCommandArguments({
   value,
   onChange,
   managedReason,
-}: Pick<ProviderSettingsFormProps, "value" | "onChange"> & {
+  dropped,
+}: Pick<ProviderSettingsFormProps, "value" | "onChange" | "dropped"> & {
   readonly managedReason: string | undefined;
 }) {
   const args = configuredCommandArgs(value);
@@ -64,6 +65,7 @@ function ProviderCommandArguments({
       onChange={updateArguments}
       commitOnBlur
       readOnly={managedReason !== undefined}
+      dropped={dropped === true}
     >
       {({ title, description, addButton, list }) => (
         <SettingsRow
@@ -89,6 +91,8 @@ interface ProviderSettingsFormProps {
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
   readonly environmentId?: EnvironmentId | undefined;
+  /** The connection dropped: text turns read-only, which keeps a half-typed value. */
+  readonly dropped?: boolean | undefined;
 }
 
 function SecretSettingsControl({
@@ -98,6 +102,7 @@ function SecretSettingsControl({
   descriptionId,
   environmentId,
   onChange,
+  dropped,
 }: {
   readonly field: ProviderSettingsFieldModel;
   readonly value: unknown;
@@ -105,6 +110,7 @@ function SecretSettingsControl({
   readonly descriptionId: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly dropped: ProviderSettingsFormProps["dropped"];
 }) {
   const gt = useGT();
   const sources = useSecretSources(environmentId);
@@ -126,6 +132,7 @@ function SecretSettingsControl({
         configured={reference === undefined && configured}
         sources={sources}
         environmentId={environmentId}
+        readOnly={dropped}
         onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
         onSecretChange={(secret) =>
           onChange(nextProviderConfigWithFieldValue(value, field, secret ?? ""))
@@ -136,6 +143,7 @@ function SecretSettingsControl({
           type="button"
           size="icon-sm"
           variant="ghost-destructive"
+          disabled={dropped}
           onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
           aria-label={gt`Clear ${{ field: field.label }}`}
         >
@@ -153,6 +161,7 @@ function ProviderSettingsSelect({
   size,
   className,
   onChange,
+  dropped,
 }: {
   readonly field: ProviderSettingsFieldModel;
   readonly value: unknown;
@@ -160,6 +169,7 @@ function ProviderSettingsSelect({
   readonly size: "sm" | "xs";
   readonly className?: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly dropped: ProviderSettingsFormProps["dropped"];
 }) {
   const options = field.options ?? [];
   const fallback = options[0]?.value ?? "";
@@ -168,6 +178,7 @@ function ProviderSettingsSelect({
   return (
     <Select
       value={current}
+      disabled={dropped}
       onValueChange={(next) => {
         if (typeof next !== "string") return;
         onChange(nextProviderConfigWithFieldValue(value, field, next === fallback ? "" : next));
@@ -193,12 +204,14 @@ function ProviderSettingsTextInput({
   inputId,
   descriptionId,
   onChange,
+  dropped,
 }: {
   readonly field: ProviderSettingsFieldModel;
   readonly value: unknown;
   readonly inputId: string;
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly dropped: ProviderSettingsFormProps["dropped"];
 }) {
   const persisted = readProviderConfigString(value, field.key);
   const [rejectedState, setRejectedState] = useState<{
@@ -222,6 +235,7 @@ function ProviderSettingsTextInput({
         autoComplete={field.control === "password" ? "off" : undefined}
         value={rejected ?? persisted}
         placeholder={field.placeholder}
+        readOnly={dropped}
         onCommit={(next) => {
           const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
           if (!clears && field.accepts?.(next) === false) {
@@ -248,6 +262,7 @@ interface ProviderSettingsFieldRowProps {
   readonly value: unknown;
   readonly idPrefix: string;
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly dropped: ProviderSettingsFormProps["dropped"];
   readonly managedReason?: string | undefined;
   readonly environmentId: EnvironmentId | undefined;
 }
@@ -257,6 +272,7 @@ function ProviderSettingsFieldRow({
   value,
   idPrefix,
   onChange,
+  dropped,
   managedReason,
   environmentId,
 }: ProviderSettingsFieldRowProps) {
@@ -287,6 +303,7 @@ function ProviderSettingsFieldRow({
   const control =
     field.control === "switch" ? (
       <Switch
+        disabled={dropped}
         checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
         onCheckedChange={(checked) =>
           onChange(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
@@ -302,6 +319,7 @@ function ProviderSettingsFieldRow({
         size="sm"
         className="w-full max-w-full @min-[32rem]/settings-row:w-56"
         onChange={onChange}
+        dropped={dropped}
       />
     ) : field.control === "textarea" ? (
       <Textarea
@@ -310,6 +328,7 @@ function ProviderSettingsFieldRow({
         aria-describedby={descriptionId}
         className="w-full max-w-full @min-[32rem]/settings-row:w-[min(24rem,50cqw)]"
         value={readProviderConfigString(value, field.key)}
+        readOnly={dropped}
         onChange={(event) =>
           onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
         }
@@ -324,6 +343,7 @@ function ProviderSettingsFieldRow({
         descriptionId={descriptionId}
         environmentId={environmentId}
         onChange={onChange}
+        dropped={dropped}
       />
     ) : field.secret ? (
       <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
@@ -334,6 +354,7 @@ function ProviderSettingsFieldRow({
           className="min-w-0 flex-1"
           configured={secretConfigured}
           value=""
+          readOnly={dropped}
           onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
         />
         {secretConfigured ? (
@@ -341,6 +362,7 @@ function ProviderSettingsFieldRow({
             type="button"
             size="icon-sm"
             variant="ghost-destructive"
+            disabled={dropped}
             onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
             aria-label={gt`Clear ${{ field: field.label }}`}
           >
@@ -355,6 +377,7 @@ function ProviderSettingsFieldRow({
         inputId={inputId}
         descriptionId={descriptionId}
         onChange={onChange}
+        dropped={dropped}
       />
     );
 
@@ -379,6 +402,7 @@ export function ProviderSettingsForm({
   onChange,
   managed,
   environmentId,
+  dropped,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
@@ -399,6 +423,7 @@ export function ProviderSettingsForm({
           value={value}
           idPrefix={idPrefix}
           onChange={onChange}
+          dropped={dropped}
           managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
           environmentId={environmentId}
         />
@@ -407,6 +432,7 @@ export function ProviderSettingsForm({
         <ProviderCommandArguments
           value={value}
           onChange={onChange}
+          dropped={dropped}
           managedReason={managed?.keys.has("commandArgs") ? managed.reason : undefined}
         />
       ) : null}

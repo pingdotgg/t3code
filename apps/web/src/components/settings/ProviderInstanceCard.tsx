@@ -144,6 +144,7 @@ function ProviderVersionUpdateAction(props: {
   readonly progress: string | null;
   readonly problem: string | null;
   readonly stretch: boolean;
+  readonly disabled: boolean;
   readonly onRun: () => void;
 }) {
   const { label, isUpdating, progress, problem, stretch, onRun } = props;
@@ -155,7 +156,7 @@ function ProviderVersionUpdateAction(props: {
         size="xs"
         variant="outline"
         className={cn(stretch ? "w-full" : "w-fit")}
-        disabled={isUpdating}
+        disabled={isUpdating || props.disabled}
         onClick={onRun}
       >
         {isUpdating ? <Spinner /> : <DownloadIcon />}
@@ -194,6 +195,8 @@ function ProviderEnvironmentFieldRow(props: {
   ) => void;
   readonly onRemove: (field: ProviderEnvironmentField) => void;
   readonly managedReason?: string | undefined;
+  /** The connection dropped: the box turns read-only, which keeps a half-typed value. */
+  readonly dropped: boolean;
   readonly secretSources: ReadonlyArray<SecretSource>;
   readonly environmentId?: EnvironmentId | undefined;
 }) {
@@ -216,6 +219,7 @@ function ProviderEnvironmentFieldRow(props: {
               className="min-w-0 flex-1"
               autoComplete="off"
               value={typeof value === "string" ? value : ""}
+              readOnly={props.dropped}
               onCommit={(next) => props.onCommit(props.field, next)}
               placeholder={props.field.placeholder}
               spellCheck={false}
@@ -226,6 +230,7 @@ function ProviderEnvironmentFieldRow(props: {
               size="sm"
               className="min-w-0 flex-1"
               value={value}
+              readOnly={props.dropped}
               onCommit={(next) => props.onCommit(props.field, next)}
               placeholder={props.field.placeholder}
               configured={props.variable?.valueRedacted === true}
@@ -241,6 +246,7 @@ function ProviderEnvironmentFieldRow(props: {
               type="button"
               size="icon-sm"
               variant="ghost-destructive"
+              disabled={props.dropped}
               onClick={() => props.onRemove(props.field)}
               aria-label={gt`Clear ${{ field: props.field.label }}`}
             >
@@ -722,6 +728,8 @@ export function ProviderInstanceCard({
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const connected = useEnvironmentConnected(environmentId ?? null);
   const dropped = environmentId !== undefined && !connected;
+  // Never `inert` around a text box: the blur that causes would save what is half-typed.
+  const locked = readOnly || dropped;
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = managedProviderEnableDenial(managedPolicy, instance.driver);
@@ -915,6 +923,7 @@ export function ProviderInstanceCard({
               progress={updateProgress}
               problem={updateProblem}
               stretch
+              disabled={dropped}
               onRun={onRunVersionAction}
             />
           ) : null}
@@ -1026,7 +1035,7 @@ export function ProviderInstanceCard({
               <SettingResetButton
                 ariaLabel={gt`Reset ${{ provider: displayName }} enablement to default`}
                 tooltip={gt`Reset to the device setting`}
-                disabled={projectOverride.disabled}
+                disabled={projectOverride.disabled || dropped}
                 onClick={projectOverride.onReset}
               />
             </span>
@@ -1040,6 +1049,7 @@ export function ProviderInstanceCard({
               mixed={projectOverride?.mixed === true}
               disabled={
                 isProviderSwitchFixed(instance.driver) ||
+                dropped ||
                 (projectOverride ? projectOverride.disabled : readOnly)
               }
               onCheckedChange={(checked) =>
@@ -1063,10 +1073,10 @@ export function ProviderInstanceCard({
       {versionCodeNode}
       {versionAdvisoryNode}
       <span
-        inert={readOnly}
-        aria-disabled={readOnly || undefined}
+        inert={locked}
+        aria-disabled={locked || undefined}
         // Empty, it would still add a flex gap and pull the version off the column edge.
-        className={cn("inline-flex items-center gap-1 empty:hidden", readOnly && "opacity-50")}
+        className={cn("inline-flex items-center gap-1 empty:hidden", locked && "opacity-50")}
       >
         {titleTailNode}
         {onDelete ? (
@@ -1074,7 +1084,7 @@ export function ProviderInstanceCard({
             type="button"
             size="icon-xs"
             variant="ghost-destructive"
-            disabled={readOnly}
+            disabled={locked}
             onClick={onDelete}
             aria-label={gt`Delete instance ${{ instanceId }}`}
           >
@@ -1109,6 +1119,7 @@ export function ProviderInstanceCard({
             progress={updateProgress}
             problem={updateProblem}
             stretch={false}
+            disabled={dropped}
             onRun={onRunVersionAction}
           />
         </div>
@@ -1129,7 +1140,7 @@ export function ProviderInstanceCard({
             size="xs"
             variant="outline"
             className="w-fit"
-            disabled={readOnly}
+            disabled={locked}
           >
             <ExternalLinkIcon />
             <T>Continue authentication</T>
@@ -1147,6 +1158,7 @@ export function ProviderInstanceCard({
       onChange={updateConfig}
       managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
       environmentId={environmentId}
+      dropped={dropped}
     />
   ) : (
     <SettingsRow
@@ -1179,7 +1191,8 @@ export function ProviderInstanceCard({
               aria-disabled={readOnly || undefined}
               className={cn(
                 "flex w-full min-w-0 items-center justify-end gap-2 @min-[32rem]/settings-row:w-auto",
-                readOnly && "opacity-50 select-none",
+                locked && "opacity-50",
+                readOnly && "select-none",
               )}
             >
               <ProviderAccentColorPicker
@@ -1187,6 +1200,7 @@ export function ProviderInstanceCard({
                 displayName={displayName}
                 value={accentColor}
                 onCommit={updateAccentColor}
+                disabled={dropped}
               />
               <DraftInput
                 id={`provider-instance-${instanceId}-display-name`}
@@ -1194,6 +1208,7 @@ export function ProviderInstanceCard({
                 size="sm"
                 className="min-w-0 flex-1 @min-[32rem]/settings-row:w-56"
                 value={instance.displayName ?? ""}
+                readOnly={dropped}
                 onCommit={updateDisplayName}
                 placeholder={driverOption?.label ?? gt`Instance label`}
                 spellCheck={false}
@@ -1208,7 +1223,7 @@ export function ProviderInstanceCard({
             control={
               <Switch
                 checked={instance.usageAccess === "allowed"}
-                disabled={readOnly}
+                disabled={locked}
                 onCheckedChange={(checked) => updateUsageAccess(Boolean(checked))}
                 aria-label={gt`Usage access for ${{ provider: displayName }}`}
               />
@@ -1219,12 +1234,16 @@ export function ProviderInstanceCard({
 
       {setup || environmentFields.length > 0 ? (
         <SettingsSection title={gt`Setup`}>
-          {setup}
+          {setup ? (
+            <div inert={dropped} className={dropped ? "opacity-50" : undefined}>
+              {setup}
+            </div>
+          ) : null}
           {environmentFields.length > 0 ? (
             <div
               inert={readOnly}
               aria-disabled={readOnly || undefined}
-              className={readOnly ? "opacity-50 select-none" : undefined}
+              className={cn(locked && "opacity-50", readOnly && "select-none")}
             >
               {environmentFields.map((field) => (
                 <ProviderEnvironmentFieldRow
@@ -1235,6 +1254,7 @@ export function ProviderInstanceCard({
                   onCommit={updateEnvironmentField}
                   onSecretChange={updateEnvironmentFieldSecret}
                   onRemove={removeEnvironmentField}
+                  dropped={dropped}
                   managedReason={
                     instanceLocks?.wholeEnvironment ||
                     instanceLocks?.environmentNames.has(field.name)
@@ -1254,7 +1274,7 @@ export function ProviderInstanceCard({
         <div
           inert={readOnly}
           aria-disabled={readOnly || undefined}
-          className={readOnly ? "opacity-50 select-none" : undefined}
+          className={cn(locked && "opacity-50", readOnly && "select-none")}
         >
           <FoldedSettingsSection
             key={instanceId}
@@ -1262,7 +1282,7 @@ export function ProviderInstanceCard({
             title={gt`Runtime`}
             headerPlacement="outside"
           >
-            {runtime ?? runtimeFields}
+            {runtime ? <div inert={dropped}>{runtime}</div> : runtimeFields}
           </FoldedSettingsSection>
         </div>
       ) : !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0 ? (
@@ -1270,7 +1290,7 @@ export function ProviderInstanceCard({
           title={gt`Runtime`}
           inert={readOnly}
           aria-disabled={readOnly || undefined}
-          className={readOnly ? "opacity-50 select-none" : undefined}
+          className={cn(locked && "opacity-50", readOnly && "select-none")}
         >
           {runtimeFields}
         </SettingsSection>
@@ -1307,7 +1327,7 @@ export function ProviderInstanceCard({
           instanceId={instanceId}
           provider={liveProvider}
           projects={acpProjects}
-          readOnly={readOnly}
+          readOnly={locked}
         />
       ) : null}
 
@@ -1322,6 +1342,7 @@ export function ProviderInstanceCard({
             </p>
             <ProviderModelsSection
               canManageCustomModels={!readOnly}
+              dropped={dropped}
               canWritePreferences={canWriteSettings}
               instanceId={instanceId}
               driverKind={driverKind}

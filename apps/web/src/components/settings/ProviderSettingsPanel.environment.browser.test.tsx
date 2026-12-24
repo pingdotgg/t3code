@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   settings: null as unknown as UnifiedSettings,
   canManageProviders: true,
   canWriteSettings: true,
+  connected: true,
   searchTargetId: null as string | null,
   readEnvironmentIds: [] as string[],
   updateEnvironmentIds: [] as string[],
@@ -127,7 +128,7 @@ vi.mock(import("../../state/session"), async (original) => {
 });
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironmentConnected: () => true,
+  useEnvironmentConnected: () => state.connected,
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
@@ -232,6 +233,7 @@ async function setup() {
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.canManageProviders = true;
   state.canWriteSettings = true;
+  state.connected = true;
   state.searchTargetId = null;
   state.providerAuth = null;
   state.readEnvironmentIds = [];
@@ -395,6 +397,40 @@ describe("EnvironmentProviderSettings routing", () => {
           config: { enabled: true, setupMode: "existing" },
         },
       },
+      {},
+    );
+  });
+});
+
+describe("EnvironmentProviderSettings dropped connection", () => {
+  it("keeps a half-typed key without saving it until the connection returns", async () => {
+    await setup();
+    const cursorId = ProviderInstanceId.make("cursor");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [cursorId]: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+      },
+    };
+    await using screen = await render(panel({ targetInstanceId: cursorId }));
+    const key = page.getByRole("textbox", { name: "Grok Build API key" });
+    await userEvent.type(key, "half-");
+    state.connected = false;
+    await screen.rerender(panel({ targetInstanceId: cursorId }));
+    await userEvent.click(page.getByRole("textbox", { name: "Display name" }));
+    await expect.element(key).toHaveValue("half-");
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+
+    state.connected = true;
+    await screen.rerender(panel({ targetInstanceId: cursorId }));
+    await userEvent.type(key, "done");
+    await userEvent.tab();
+    expect(state.mutateProviderInstance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        instance: expect.objectContaining({
+          environment: [expect.objectContaining({ value: "half-done" })],
+        }),
+      }),
       {},
     );
   });
