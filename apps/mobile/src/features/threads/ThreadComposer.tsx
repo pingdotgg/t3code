@@ -414,9 +414,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // The typed character's caret is reported next and would be paired with the new text.
     replacedEditRef.current = next;
     // UIKit places its caret after the typed character once this edit returns.
-    requestAnimationFrame(() =>
-      inputRef.current?.setSelection({ start: next.cursor, end: next.cursor }),
-    );
+    requestAnimationFrame(() => {
+      // A key typed before the new text reached native keeps its own text and caret.
+      if (getComposerDraftSnapshot(composerDraftKey).text !== next.text) return;
+      void inputRef.current?.setSelection({ start: next.cursor, end: next.cursor });
+    });
   };
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
