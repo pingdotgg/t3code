@@ -1,13 +1,16 @@
 import { useGT } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
 import { replanScopedWrite } from "@t3tools/client-runtime/scoped-settings";
-import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
+import {
+  createSettingsSaveQueue,
+  droppedSettingKeys,
+} from "@t3tools/client-runtime/settings-save-queue";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
@@ -47,19 +50,28 @@ export function useSettingsWriter() {
     let interrupted = false;
     const outcomes = await Promise.all(
       plan(targets).map(async (entry) => {
+        let write: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
         const result = await queueSettingsSave(
           entry.environmentId,
-          (settings) => replanScopedWrite(targets, plan, entry, settings),
+          (settings) => {
+            const patch = replanScopedWrite(targets, plan, entry, settings);
+            write = settings && { patch, previous: settings };
+            return patch;
+          },
           (patch) => updateSettings({ environmentId: entry.environmentId, input: { patch } }),
         );
-        if (result._tag !== "Failure") return null;
+        const label =
+          targets.find((target) => target.environment.environmentId === entry.environmentId)
+            ?.environment.label ?? entry.environmentId;
+        if (result._tag !== "Failure") {
+          return write !== null && droppedSettingKeys(write, result.value).length > 0
+            ? `${label}: ${gt`This environment does not support this setting. Update T3 Code on it.`}`
+            : null;
+        }
         if (isAtomCommandInterrupted(result)) {
           interrupted = true;
           return null;
         }
-        const label =
-          targets.find((target) => target.environment.environmentId === entry.environmentId)
-            ?.environment.label ?? entry.environmentId;
         const error = squashAtomCommandFailure(result);
         return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
       }),

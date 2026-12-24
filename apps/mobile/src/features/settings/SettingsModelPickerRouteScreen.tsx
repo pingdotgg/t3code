@@ -9,14 +9,15 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
 
+import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
+import { SettingsScreen } from "./components/SettingsScreen";
 import { useScopedSettings } from "./useSettingsWriter";
 
 /** Picks the model of one setting, for every environment or checkout the Settings filter selects. */
@@ -35,7 +36,15 @@ export function SettingsModelPickerRouteScreen({
     readonly over: ModelSelection | null;
     readonly busy: boolean;
   } | null>(null);
-  if (!target) return <View className="flex-1 bg-sheet" />;
+  if (!target) {
+    return (
+      <SettingsScreen title={gt`Choose a model`}>
+        <Text className="p-5 text-base text-foreground-muted">
+          {gt`The environment is not connected.`}
+        </Text>
+      </SettingsScreen>
+    );
+  }
   const saved = scopedSettingsAreMixed(targets, [setting]) ? null : target.settings[setting];
   if (picked !== null && !picked.busy && !Equal.equals(picked.over, saved)) setPicked(null);
   const selection = picked?.selection ?? saved;

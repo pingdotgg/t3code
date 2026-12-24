@@ -226,6 +226,7 @@ export function ToggleRow(props: {
           {props.details === undefined ? null : (
             <Pressable
               onPress={() => alert(props.title, props.details!)}
+              accessibilityTitle={m(msg`Details for ${{ setting: props.title }}`)}
               // The margins keep the 44 pt target from making the row taller.
               layout={{
                 width: 32,
