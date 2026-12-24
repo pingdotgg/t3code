@@ -207,8 +207,8 @@ export const antigravitySignInUnverified = Effect.fn("antigravitySignInUnverifie
     const log = yield* fs.readFileString(logFile);
     // Without a loaded token, a timeout is a blocked keyring and not a failed refresh.
     return (
-      /^I.* keyring\.go:\d+\] keyringAuth: loaded token\b/m.test(log) &&
-      /^W.* keyring\.go:\d+\] keyringAuth: (?:token validation failed due to network error|timed out after )/m.test(
+      /^I.* keyring\.go:\d+\] +keyringAuth: loaded token\b/m.test(log) &&
+      /^W.* keyring\.go:\d+\] +keyringAuth: (?:token validation failed due to network error|timed out after )/m.test(
         log,
       )
     );

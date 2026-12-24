@@ -141,8 +141,12 @@ function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): str
     if (isSetupError(error.value)) {
       return error.value.detail;
     }
-    // The driver wraps a refused runtime's update instruction in a transport error.
-    if (isAcpTransportError(error.value) && isSetupError(error.value.cause)) {
+    // The driver wraps a refused runtime's update instruction in a transport error, and an
+    // unreachable Google in a request error.
+    if (
+      (isAcpTransportError(error.value) || isAcpRequestError(error.value)) &&
+      isSetupError(error.value.cause)
+    ) {
       return error.value.cause.detail;
     }
     if (isAcpProcessExitedError(error.value)) {

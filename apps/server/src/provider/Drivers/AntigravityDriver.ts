@@ -764,7 +764,7 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
-    const explainSignInFailure = Effect.fnUntraced(
+    const explainSignInFailure = Effect.fn("AntigravityDriver.explainSignInFailure")(
       function* (
         cause: AcpErrors.AcpError,
         logFile: string | undefined,
@@ -773,8 +773,11 @@ export const AntigravityDriver: ProviderDriver<
           return yield* cause;
         }
         const detail = ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE;
-        return yield* new AcpErrors.AcpTransportError({
-          detail,
+        // Stays a request error: orchestration replaces the native session after a transport error.
+        return yield* new AcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: detail,
+          method: "authenticate",
           cause: new ProviderSetupError({ instanceId, operation: "runtime", detail, cause }),
         });
       },
@@ -834,8 +837,19 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
+      const explained = <A>(launch: Effect.Effect<A, AcpErrors.AcpError>) =>
+        launch.pipe(
+          Effect.catchIf(isAntigravitySignInRequiredError, (cause) =>
+            explainSignInFailure(cause, logFile),
+          ),
+        );
       return {
         ...runtime,
+        // After a restart, one of these launches agy in place of `start`.
+        newSession: (...args) => explained(runtime.newSession(...args)),
+        loadSession: (...args) => explained(runtime.loadSession(...args)),
+        resumeSession: (...args) => explained(runtime.resumeSession(...args)),
+        forkSession: (...args) => explained(runtime.forkSession(...args)),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -843,10 +857,7 @@ export const AntigravityDriver: ProviderDriver<
             ),
           ),
         start: () =>
-          startCompatible().pipe(
-            Effect.catchIf(isAntigravitySignInRequiredError, (cause) =>
-              explainSignInFailure(cause, logFile),
-            ),
+          explained(startCompatible()).pipe(
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
@@ -1359,7 +1370,7 @@ export const AntigravityDriver: ProviderDriver<
                       cause.operation === "resolve" ||
                       cause.operation === "start")
                   ? cause.detail
-                  : cause._tag === "AcpTransportError" &&
+                  : (cause._tag === "AcpTransportError" || cause._tag === "AcpRequestError") &&
                       isProviderSetupError(cause.cause) &&
                       cause.cause.operation === "runtime"
                     ? cause.cause.detail

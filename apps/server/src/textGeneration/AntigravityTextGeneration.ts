@@ -10,7 +10,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { type AcpError, AcpRequestError, AcpTransportError } from "effect-acp/errors";
+import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
 import {
   antigravityThinkingConfig,
@@ -32,7 +32,7 @@ const ANTIGRAVITY_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 128_000;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
-const isAcpTransportError = Schema.is(AcpTransportError);
+const isAcpRequestError = Schema.is(AcpRequestError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 type AntigravityTextRuntime = Pick<
@@ -329,7 +329,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 operation: input.operation,
                 detail: isProviderSetupError(cause)
                   ? cause.detail
-                  : isAcpTransportError(cause) && isProviderSetupError(cause.cause)
+                  : isAcpRequestError(cause) && isProviderSetupError(cause.cause)
                     ? cause.cause.detail
                     : isAntigravitySignInRequiredError(cause)
                       ? ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE

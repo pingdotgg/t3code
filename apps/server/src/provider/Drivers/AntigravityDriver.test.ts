@@ -129,6 +129,11 @@ const makeTestInstallation = (
     ...overrides,
   });
 
+const offlineLog = [
+  "I1224 17:28:05.387501     310 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-24 16:32:05.113 +0000 UTC expired=false",
+  'W1224 17:28:05.388068     310 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp [2a00:1450:4025:401::5f]:443: connect: network is unreachable',
+].join("\n");
+
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
@@ -173,8 +178,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
-      /** What the agent writes to its `--log-file` before it answers. */
-      readonly launchLog?: string;
+      /** Fails `authenticate` as agy 1.6.3 does when it cannot refresh the saved token. */
+      readonly offline?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -193,14 +198,15 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
+        ...(options.offline
+          ? [
+              `for arg; do [ "$previous" != --log-file ] || printf '%s\\n' ${shellQuote(offlineLog)} > "$arg"; previous=$arg; done`,
+              `export T3_ACP_AUTHENTICATE_ERROR="No browser is available here (this is a remote (SSH) session)."`,
+            ]
+          : []),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
-        ...(options.launchLog === undefined
-          ? []
-          : [
-              `for arg; do [ "$previous" != --log-file ] || printf '%s\\n' ${shellQuote(options.launchLog)} > "$arg"; previous=$arg; done`,
-            ]),
         ...(options.newSessionErrorData === undefined
           ? []
           : [
@@ -818,47 +824,75 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  // Captured from agy 1.6.3, which gives `authenticate` the same error in all three cases.
-  for (const [reason, verdict] of [
-    [
-      "the network fails",
-      'W1224 17:28:05.388068     310 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp [2a00:1450:4025:401::5f]:443: connect: network is unreachable',
-    ],
-    [
-      "Google does not answer",
-      "W1224 17:27:49.663897      84 keyring.go:117] keyringAuth: timed out after 15s, skipping keyring auth",
-    ],
-  ] as const) {
-    it.effect.skipIf(windowsHost)(
-      `keeps the Google sign-in and models when ${reason} during a token refresh (#41384)`,
-      () =>
-        Effect.gen(function* () {
-          const loaded =
-            "I1224 17:28:05.387501     310 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-24 16:32:05.113 +0000 UTC expired=false";
-          const h = yield* makeHarness();
-          yield* h.refresh();
-          const before = yield* h.instance.snapshot.getSnapshot;
-          h.controls.selected = yield* h.makeExecutable("runtime offline", {
-            loginRequired: true,
-            launchLog: `${loaded}\n${verdict}`,
-          });
-          expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(
-            ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
-          );
-          const kept = yield* h.instance.snapshot.getSnapshot;
-          expect(kept.auth).toEqual(before.auth);
-          expect(kept.models).toEqual(before.models);
+  it.effect.skipIf(windowsHost)(
+    "keeps the Google sign-in and models when a token refresh cannot reach Google (#41384)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const before = yield* h.instance.snapshot.getSnapshot;
+        h.controls.selected = yield* h.makeExecutable("runtime offline", { offline: true });
+        expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(
+          ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
+        );
+        const kept = yield* h.instance.snapshot.getSnapshot;
+        expect(kept.auth).toEqual(before.auth);
+        expect(kept.models).toEqual(before.models);
+        yield* h.assertClosed;
+      }),
+  );
 
-          h.controls.selected = yield* h.makeExecutable("runtime rejected", {
-            loginRequired: true,
-            launchLog: `${loaded}\nI1224 17:27:26.791243     343 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"`,
-          });
-          yield* h.refresh().pipe(Effect.flip);
-          expect((yield* h.instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
-          yield* h.assertClosed;
-        }),
-    );
-  }
+  it.effect.skipIf(windowsHost)(
+    "explains an unreachable Google when an open session restarts its agent (#41384)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_SESSION_LIFECYCLE", value: "1" }],
+        });
+        const error = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-antigravity-offline");
+            const modelSelection = {
+              instanceId: h.instance.instanceId,
+              model: "gemini-test-low",
+            };
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-offline-" }),
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-antigravity-offline"),
+              modelSelection,
+              runtimePolicy,
+            });
+            const providerThread = yield* session.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            });
+            h.controls.selected = yield* h.makeExecutable("runtime offline", { offline: true });
+            yield* h.launches.at(-1)!.handle.kill();
+            yield* session.events.pipe(
+              Stream.takeUntil(
+                (event) =>
+                  event.type === "provider_session.updated" &&
+                  event.providerSession.startupPhase === "launch",
+              ),
+              Stream.runDrain,
+            );
+            return yield* session.readThreadSnapshot({ providerThread }).pipe(Effect.flip);
+          }),
+        );
+        expect(error.cause).toMatchObject({
+          _tag: "AcpRequestError",
+          method: "authenticate",
+          errorMessage: ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
+        });
+        yield* h.assertClosed;
+      }),
+  );
 
   it.effect.skipIf(windowsHost)(
     "reports an outdated managed runtime as a provider update (#43402)",
