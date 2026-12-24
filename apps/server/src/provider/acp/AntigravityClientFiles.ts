@@ -22,7 +22,7 @@ interface VerifiedFileIdentity {
   readonly ino: bigint;
 }
 
-interface VerifiedClientFileRoot {
+interface VerifiedPath {
   readonly path: string;
   readonly identity: VerifiedFileIdentity;
 }
@@ -97,37 +97,32 @@ const readBoundedBytes = Effect.fn("AntigravityClientFiles.readBoundedBytes")(fu
   return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
 });
 
+const pointerIdentity = (info: FileSystem.File.Info) =>
+  info.type === "File" && Number(info.size) <= GIT_POINTER_MAX_BYTES
+    ? extractFileIdentity(info)
+    : undefined;
+
 const readGitPointer = Effect.fn("AntigravityClientFiles.readGitPointer")(function* (
   fileSystem: FileSystem.FileSystem,
   filePath: string,
   lstatInfo: FileSystem.File.Info,
 ) {
-  const lstatId = extractFileIdentity(lstatInfo);
-  if (
-    lstatInfo.type !== "File" ||
-    Number(lstatInfo.size) > GIT_POINTER_MAX_BYTES ||
-    lstatId === undefined
-  ) {
-    return undefined;
-  }
+  const lstatId = pointerIdentity(lstatInfo);
+  if (lstatId === undefined) return undefined;
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const file = yield* openNoFollow(fileSystem, filePath);
       const fdInfo = yield* file.stat;
-      if (
-        fdInfo.type !== "File" ||
-        Number(fdInfo.size) > GIT_POINTER_MAX_BYTES ||
-        !sameFileIdentity(lstatId, extractFileIdentity(fdInfo))
-      ) {
-        return undefined;
-      }
+      if (!sameFileIdentity(lstatId, pointerIdentity(fdInfo))) return undefined;
       const bytes = yield* readBoundedBytes(file, GIT_POINTER_MAX_BYTES, Number(fdInfo.size));
       if (bytes === undefined) return undefined;
-      const contents = yield* Effect.try({
-        try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      return yield* Effect.try({
+        try: () => ({
+          contents: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+          identity: lstatId,
+        }),
         catch: () => undefined,
-      }).pipe(Effect.option);
-      return Option.isSome(contents) ? { contents: contents.value, identity: lstatId } : undefined;
+      });
     }),
   );
 });
@@ -141,10 +136,10 @@ const readMetadataLine = (fileSystem: FileSystem.FileSystem, filePath: string) =
     Effect.map((pointer) => lineValue(pointer?.contents)),
   );
 
-const isVerifiedRootIntact = Effect.fn("AntigravityClientFiles.isVerifiedRootIntact")(
-  function* (fileSystem: FileSystem.FileSystem, root: VerifiedClientFileRoot) {
-    if ((yield* realPath(fileSystem, root.path)) !== root.path) return false;
-    return sameFileIdentity(root.identity, yield* statIdentity(fileSystem, root.path, "Directory"));
+const isPathIntact = Effect.fn("AntigravityClientFiles.isPathIntact")(
+  function* (fileSystem: FileSystem.FileSystem, target: VerifiedPath, type: "File" | "Directory") {
+    if ((yield* realPath(fileSystem, target.path)) !== target.path) return false;
+    return sameFileIdentity(target.identity, yield* statIdentity(fileSystem, target.path, type));
   },
   Effect.orElseSucceed(() => false),
 );
@@ -215,7 +210,7 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       if (!sameFileIdentity(pointer.identity, targetIdentity)) return undefined;
 
       const root = { path: gitDirectory, identity: gitDirIdentity };
-      return (yield* isVerifiedRootIntact(fileSystem, root)) ? root : undefined;
+      return (yield* isPathIntact(fileSystem, root, "Directory")) ? root : undefined;
     }
   },
   Effect.orElseSucceed(() => undefined),
@@ -332,14 +327,14 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
         );
         if (read === undefined) return yield* notText();
         if (verifiedRoot !== undefined) {
-          const fdIdentity = extractFileIdentity(fdInfo);
-          const stillInside = yield* Effect.gen(function* () {
-            if (fdIdentity === undefined) return false;
-            if (!(yield* isVerifiedRootIntact(fileSystem, verifiedRoot))) return false;
-            if ((yield* realPath(fileSystem, filePath)) !== filePath) return false;
-            return sameFileIdentity(fdIdentity, yield* statIdentity(fileSystem, filePath, "File"));
-          }).pipe(Effect.orElseSucceed(() => false));
-          if (!stillInside) return yield* outsideWorkspace(input.request.path);
+          const identity = extractFileIdentity(fdInfo);
+          if (
+            identity === undefined ||
+            !(yield* isPathIntact(fileSystem, verifiedRoot, "Directory")) ||
+            !(yield* isPathIntact(fileSystem, { path: filePath, identity }, "File"))
+          ) {
+            return yield* outsideWorkspace(input.request.path);
+          }
         }
         return read;
       }),
