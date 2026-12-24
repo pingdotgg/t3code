@@ -185,7 +185,7 @@ const preparePairingRegistration = Effect.fn(
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }
-  // Redeeming a code for a connection that cannot be saved would spend it for nothing.
+  // Redeeming a code for a connection this device cannot save would spend it for nothing.
   yield* registry.assertCanSave(descriptor.environmentId);
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.

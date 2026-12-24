@@ -125,6 +125,7 @@ describe("DesktopConnectionCatalogStore", () => {
     withStore(
       Effect.gen(function* () {
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        assert.isFalse(yield* store.canSave);
         assert.isFalse(yield* store.set("{}"));
         assert.deepStrictEqual(yield* store.get, Option.none());
       }),
@@ -282,6 +283,12 @@ describe("DesktopConnectionCatalogStore", () => {
         return backups;
       });
       assert.equal((yield* findBackups).length, 1);
+
+      // Checking whether a save is possible must not replace what the original key still opens.
+      assert.isTrue(yield* store.canSave);
+      yield* Ref.set(key, "original-key");
+      assert.deepStrictEqual(yield* store.get, Option.some('{"schemaVersion":1,"targets":[]}'));
+      yield* Ref.set(key, "regenerated-key");
 
       const fresh = '{"schemaVersion":1,"targets":[],"profiles":[]}';
       assert.isTrue(yield* store.set(fresh));

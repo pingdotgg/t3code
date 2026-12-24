@@ -586,12 +586,24 @@ export interface CatalogBackend {
     raw: string,
     sshTunnelClaim?: string,
   ) => Effect.Effect<void, ConnectionTransientError>;
+  /** Fails when `write` is known to be refused, without writing. */
+  readonly assertWritable?: Effect.Effect<void, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
 }
 
 function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
   const bridge = window.desktopBridge;
   if (bridge !== undefined) {
+    const failUnlessSaved = (saved: boolean) =>
+      saved
+        ? Effect.void
+        : catalogFailure(
+            "save",
+            null,
+            navigator.platform.startsWith("Linux")
+              ? msg("No unlocked keyring. Unlock GNOME Keyring or KWallet, then restart T3 Code.")
+              : msg("Desktop secure storage is unavailable in this system context."),
+          );
     return {
       read: Effect.tryPromise({
         try: () => bridge.getConnectionCatalog(),
@@ -601,21 +613,11 @@ function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
         Effect.tryPromise({
           try: () => bridge.setConnectionCatalog(raw, sshTunnelClaim),
           catch: (cause) => catalogError("save", cause),
-        }).pipe(
-          Effect.flatMap((stored) =>
-            stored
-              ? Effect.void
-              : catalogFailure(
-                  "save",
-                  null,
-                  navigator.platform.startsWith("Linux")
-                    ? msg(
-                        "No unlocked keyring. Unlock GNOME Keyring or KWallet, then restart T3 Code.",
-                      )
-                    : msg("Desktop secure storage is unavailable in this system context."),
-                ),
-          ),
-        ),
+        }).pipe(Effect.flatMap(failUnlessSaved)),
+      assertWritable: Effect.tryPromise({
+        try: () => bridge.canSaveConnectionCatalog(),
+        catch: (cause) => catalogError("save", cause),
+      }).pipe(Effect.flatMap(failUnlessSaved)),
     };
   }
 
@@ -831,7 +833,8 @@ export const layer = Layer.effectContext(
       makeDatabaseHandle(),
       (owned) => owned.close,
     );
-    const catalog = yield* makeCatalogStore(makeCatalogBackend(database));
+    const catalogBackend = makeCatalogBackend(database);
+    const catalog = yield* makeCatalogStore(catalogBackend);
     const pullRequestRoutingPermissions = makeBrowserPullRequestRoutingPermissions();
     // Remembers each thread row's encoding, so a save only encodes rows that changed.
     const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
@@ -870,9 +873,9 @@ export const layer = Layer.effectContext(
       ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
-      assertWritable: catalog
-        .update((document) => document)
-        .pipe(Effect.mapError((cause) => persistenceError("register-connection", cause))),
+      assertWritable: (catalogBackend.assertWritable ?? Effect.void).pipe(
+        Effect.mapError((cause) => persistenceError("register-connection", cause)),
+      ),
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
         function (registration, routes, sshTunnelClaim) {
           return catalog

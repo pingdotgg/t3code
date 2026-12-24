@@ -71,9 +71,10 @@ export class ConnectionRegistrationStore extends Context.Service<
   ConnectionRegistrationStore,
   {
     /**
-     * Saves the stored connections again unchanged, so it fails when `register` could not save.
+     * Fails when `register` is known to be refused. It must write nothing: a catalog that is only
+     * unreadable for now would be replaced. Absent where the platform cannot tell beforehand.
      */
-    readonly assertWritable: Effect.Effect<void, ConnectionPersistenceError>;
+    readonly assertWritable?: Effect.Effect<void, ConnectionPersistenceError>;
     /**
      * Records of routes missing from `routes` are dropped.
      */

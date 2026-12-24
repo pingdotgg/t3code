@@ -18,6 +18,16 @@ export const getConnectionCatalog = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const canSaveConnectionCatalog = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CAN_SAVE_CONNECTION_CATALOG_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.connectionCatalog.canSave")(function* () {
+    const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+    return yield* store.canSave;
+  }),
+});
+
 export const setConnectionCatalog = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
   payload: Schema.Union([

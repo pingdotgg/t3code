@@ -132,7 +132,7 @@ export class EnvironmentRegistry extends Context.Service<
       route: ConnectionRoute,
     ) => Effect.Effect<void, ConnectionBlockedError>;
     /**
-     * Fails when `register` could not save the environment. Platform-managed environments pass,
+     * Fails when `register` is known to be unable to save the environment. Platform-managed environments pass,
      * because `register` saves nothing for them.
      */
     readonly assertCanSave: (
@@ -685,7 +685,7 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
   ) {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
-    yield* registrations.assertWritable;
+    yield* registrations.assertWritable ?? Effect.void;
   });
 
   // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
