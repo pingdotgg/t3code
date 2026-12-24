@@ -118,6 +118,7 @@ export type SettingsLinkScreen =
         | "CustomModelChoice"
         | "CustomModelCopy"
         | "ProviderSecret"
+        | "ProviderSessions"
         | "ProviderVariable"
         | "UsageSource"
         | "AddUsageSource"
