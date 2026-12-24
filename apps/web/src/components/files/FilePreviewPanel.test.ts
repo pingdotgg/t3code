@@ -349,13 +349,15 @@ describe("document preview contents", () => {
           // A result is not doubled, and hidden ruby and other equations stay out.
           String.raw`${eq(ruby, "shown")}${eq(ruby, String.raw`\uc0\u12363`)}{\v ${eq(ruby)}}${eq(String.raw`\\f(1,2)`)} ` +
           // An overlong code, or one with a break in it, is left out and the text around it stays.
-          String.raw`${eq(ruby.replace("Arial", "x".repeat(5000)))}${eq(ruby.replace("),", String.raw`),\par `))}end}`,
+          String.raw`${eq(ruby.replace("Arial", "x".repeat(5000)))}${eq(ruby.replace("),", String.raw`),\par `))}${eq(ruby.replace("),", String.raw`),\u08232?`))}end` +
+          // A result can be a single character word, and many escaped backslashes stay quick to read.
+          String.raw`${eq(ruby, String.raw`\emdash`)}${eq(String.raw`\\`.repeat(900), "shown")}}`,
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A<ruby>漢<rt>かん</rt></ruby>B " +
-        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shownか end</p>",
+        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shownか end—shown</p>",
     );
   });
 

@@ -929,9 +929,12 @@ const RTF_UNDERLINE_WORD =
 const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page)$/;
 
 // LibreOffice saves ruby text as EQ \\o\\ad(\\s\\up 9(reading),base) with an empty result.
-// Breaks, notes and nested fields would change the text around the field, so they rule it out.
-const RTF_EMPTY_EQ_FIELD =
-  /^(?:\\[a-z]+-?\d*|[\s{}])*EQ (?:\\\\|(?!\\(?:fld|field|par|line|cell|nest|row|sect|column|page|footnote|chftn|shp|u(?:1[03]\D|823[23]|-5730)|'0|[\r\n]))[^])*\{\\fldrslt(?:\\[a-tv-z][\w-]*|\s|\{(?:\\[a-tv-z][\w-]*|\s)*\})*\}\s*\}/;
+// Only formatting, escapes and plain \u characters may be in it: breaks, notes and nested fields
+// would change the text around the field. No two alternatives match the same text, so it is linear.
+const RTF_FORMAT = String.raw`\\(?:a?[bfi]|a?fs|f?cs|c[bfs]|uc|ul[a-z]*|strike|up|dn|super|sub|nosupersub|plain|lang[a-z]*|kerning|expnd(?:tw)?|charscalex|highlight|noproof|rtlch|ltrch|loch|hich|dbch|[a-z]*rsid)-?\d*(?![\w-])`;
+const RTF_EMPTY_EQ_FIELD = new RegExp(
+  String.raw`^(?:${RTF_FORMAT}|[\s{}])*EQ (?:${RTF_FORMAT}|\\(?:[\\{}~_-]|'(?!0)|u(?!823[23]|6554|-573|-655)-?[1-9]\d{2,4}(?!\d))|[^\\])*\{\\fldrslt(?:${RTF_FORMAT}|\s|\{(?:${RTF_FORMAT}|\s)*\})*\}\s*\}`,
+);
 const RTF_RUBY =
   /^ *EQ (?=.*\) *$)(?:[^\\]|\\(?!o))*\\o(?:\\a[lcrd])?\(\\s\\up ?\d+\((.+?)\),(.+)\) *$/;
 
