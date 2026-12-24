@@ -75,6 +75,17 @@ export function isAgentFinished(agent: {
   return agent.status === "completed" || (agent.status === "idle" && agent.completedAt !== null);
 }
 
+export type SettledGroup = "finished" | "failed";
+
+/** The toggle a settled agent waits behind; null keeps its card in the tree. */
+export function settledGroup(agent: {
+  readonly status: string;
+  readonly completedAt: unknown;
+}): SettledGroup | null {
+  if (agent.status === "failed") return "failed";
+  return isAgentFinished(agent) ? "finished" : null;
+}
+
 /** Alive but not working: on background work, subagents included, or on another thread. */
 export function isThreadWaiting(
   thread: Pick<
@@ -91,8 +102,8 @@ export function isThreadWaiting(
 }
 
 /**
- * Threads whose card stays out of "Finished": the viewed one, running, waiting or failed ones, and every
- * ancestor of those, so the tree never tucks them away with a finished parent.
+ * Threads whose card stays out of "Finished" and "Failed": the viewed one, running or waiting ones, and
+ * every ancestor of those, so the tree never tucks them away with a settled parent.
  */
 export function selectAgentTreeKept(
   viewedThreadId: ThreadId,
@@ -120,7 +131,7 @@ export function selectAgentTreeKept(
   keep(viewedThreadId);
   for (const thread of threads) {
     const { id, status, activityRunStatus } = thread;
-    const live = activityRunStatus != null || status === "queued" || status === "failed";
+    const live = activityRunStatus != null || status === "queued";
     if (live || isThreadWaiting(thread)) keep(id);
   }
   return [...kept];

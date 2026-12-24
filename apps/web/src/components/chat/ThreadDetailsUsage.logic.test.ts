@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  paceTone,
   poolSources,
   providerUsageWindows,
   resolveThreadDetailsLimits,
@@ -144,4 +145,11 @@ describe("providerUsageWindows", () => {
 
     expect(providerUsageWindows(pool).map(({ id }) => id)).toEqual(["gemini-5h"]);
   });
+});
+
+it("colors a quota against what even pace would leave", () => {
+  expect(paceTone(15, 10)).toBe(null);
+  expect(paceTone(40, 60)).toBe("warning");
+  expect(paceTone(20, 60)).toBe("error");
+  expect(paceTone(15, null)).toBe("warning");
 });

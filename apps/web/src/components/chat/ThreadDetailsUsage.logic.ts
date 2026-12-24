@@ -73,6 +73,13 @@ export function resolveThreadHttpQuotas(
   );
 }
 
+/** Tone of a quota against what even pace would leave now; the whole quota when untimed. */
+export function paceTone(remaining: number, expected: number | null) {
+  if (expected === null) return remaining <= 10 ? "error" : remaining <= 20 ? "warning" : null;
+  if (remaining <= 0 || remaining < expected / 2) return "error";
+  return remaining < expected ? "warning" : null;
+}
+
 export function nextPoolReset(window: LimitPoolWindow, now: number) {
   const pooled = window.members.length > 1;
   return (
