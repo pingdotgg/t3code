@@ -1052,7 +1052,7 @@ function codeBlockFrame(
   frame.dataset.wrap = "true";
 
   const header = document.createElement("div");
-  header.className = "t3-chat-codeblock-header select-none";
+  header.className = "t3-chat-codeblock-header t3-chat-codeblock-header-sticky select-none";
   header.setAttribute("data-thread-find-ignore", "");
   const language = document.createElement("span");
   language.className = "t3-chat-codeblock-language";
