@@ -141,7 +141,7 @@ import {
 } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf, workspaceTabRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
-import { WorkspaceSettingsSidebar } from "../settings/WorkspaceSettingsSidebar";
+import { WorkspaceSidebarBeforeIOS26 } from "../settings/WorkspaceSidebarBeforeIOS26";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
 
 export { useAdaptiveWorkspaceLayout, useWorkspacePaneState };
@@ -605,7 +605,10 @@ function AdaptiveWorkspaceLayoutContent(
       setFileInspectorPreferredVisible(false);
       setInspectorSheetRoute(null);
       if (layout.variant === "medium") setPrimarySidebarVisible(false);
-      workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
+      // On iOS only the sidebar drawn here follows the page; elsewhere Back returns to the tab.
+      if (Platform.OS !== "ios" || (!nativeWorkspace && layout.usesSplitView)) {
+        workspace?.dispatch({ type: "select", tab: workspaceTabOf(detail.name) });
+      }
       // A chat the user selects is theirs, also when the app had reopened that same chat.
       if (detail.name === "Thread") markWorkspaceThreadReopened(undefined);
       startOpeningDetail(detail);
@@ -1072,8 +1075,8 @@ function AdaptiveWorkspaceLayoutContent(
               >
                 {/* Without a sidebar route (iPadOS before 26) the columns draw the active tab's list. */}
                 {sidebar ??
-                  (Platform.OS === "ios" && workspace?.settingsOpen ? (
-                    <WorkspaceSettingsSidebar width={layout.listPaneWidth} />
+                  (Platform.OS === "ios" ? (
+                    <WorkspaceSidebarBeforeIOS26 width={layout.listPaneWidth} />
                   ) : (
                     <WorkspaceThreadSidebar />
                   ))}

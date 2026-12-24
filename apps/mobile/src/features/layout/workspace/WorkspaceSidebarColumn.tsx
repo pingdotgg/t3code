@@ -1,10 +1,11 @@
 import { useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useDeviceType } from "../../../native/native-layout-metrics";
+import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { StandaloneStack } from "../nested-stacks";
 import { pageRoute } from "../route-options";
 import { getCompactBrandHeaderOptions } from "./brand-header-options";
@@ -26,6 +27,7 @@ export function WorkspaceSidebarColumn(props: {
     ...pageRoute(),
     ...getCompactBrandHeaderOptions({ fontSize: 18, fontWeight: "800" }, m),
   };
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const showDock = deviceType === "pad" && workspace !== null;
   const stack = (
     <StandaloneStack surface="sidebar" options={options}>
@@ -49,7 +51,7 @@ export function WorkspaceSidebarColumn(props: {
           }}
         >
           {stack}
-          <WorkspaceTabDock placement="column" />
+          {tabActive ? <WorkspaceTabDock placement="column" /> : null}
         </WorkspaceTabsContext>
       ) : (
         stack
