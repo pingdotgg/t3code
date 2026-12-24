@@ -135,9 +135,6 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   // The host answered in the usual time, or T3 Connect answered, so the link is not what keeps a
   // route silent. A late answer from the host shows the opposite: other routes can follow.
   let heardBack = false;
-  // The first request after a wake can hang on a pooled connection that died, so the first attempt
-  // asks a silent route twice. A retry has fresh connections, and a host that is off stays cheap.
-  const isRetry = (options?.silentRouteOffset ?? 0) > 0;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -250,7 +247,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     }
     const usualTime = yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_TIMEOUT_MS));
     const checks = yield* Effect.forEach(routes, (route) =>
-      checkRoute(route, () => !isRetry && !heardBack).pipe(
+      // The first request after a wake can hang on a pooled connection that died. Only the route
+      // used last can have one, and only the first attempt still knows it.
+      checkRoute(
+        route,
+        () => !heardBack && connectionRouteId(route.target) === options?.prioritizedRouteId,
+      ).pipe(
         Effect.tap((check) =>
           Effect.sync(() => {
             if (check === "answered" && usualTime.pollUnsafe() === undefined) heardBack = true;
