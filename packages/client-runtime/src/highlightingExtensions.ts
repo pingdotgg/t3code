@@ -9,6 +9,10 @@ for (const extension of ["asm", "ASM", "s", "S", "nasm", "NASM"]) {
   setCustomExtension(extension, "asm");
 }
 
+// Pierre reads these as Prolog and Wolfram, but in most repositories they are Perl and Objective-C.
+setCustomExtension("pl", "perl");
+setCustomExtension("m", "objective-c");
+
 // Highlights has no lexer for these dialects, so they use their base language's.
 setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
