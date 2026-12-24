@@ -3,6 +3,10 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  scheduledTaskRuntimeModeCwd,
+  scheduledTaskRuntimeModeNotice,
+} from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -1831,11 +1835,10 @@ function ScheduledTaskEditorForm({
   const runtimeModeLimitsFor = runtimeModeLimitsTarget(
     environmentId,
     activeEntry?.instanceId,
-    draft.threadId
-      ? null
-      : draft.workspaceMode === "existing_worktree"
-        ? checkoutPath || null
-        : (selectedProject?.workspaceRoot ?? null),
+    scheduledTaskRuntimeModeCwd(
+      { threadId: draft.threadId, workspace: draft.workspaceMode, checkoutPath },
+      selectedProject?.workspaceRoot,
+    ),
   );
   const runtimeModeLimits = useProviderRuntimeModeLimits(runtimeModeLimitsFor);
   // Opening the menu asks the server again.
@@ -1848,9 +1851,12 @@ function ScheduledTaskEditorForm({
     runtimeModeLimits,
   );
   // A provider can offer the mode again before the next run, so the task keeps it and says so.
-  const runtimeModeNotice = runtimeModes.includes(runtimeMode)
-    ? runtimeModeChoices.find(({ mode }) => mode === runtimeMode)?.disabledReason
-    : gt`The provider does not offer this mode right now. Until it does, runs use Supervised.`;
+  const runtimeModeNotice = scheduledTaskRuntimeModeNotice(
+    runtimeMode,
+    activeEntry?.snapshot.supportedRuntimeModes,
+    runtimeModeLimits,
+    messages,
+  );
 
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(

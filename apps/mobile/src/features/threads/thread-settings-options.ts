@@ -97,11 +97,13 @@ export function resolveNewThreadRuntimeMode(
     : defaultMode;
 }
 
+/** The mode the sheet shows and saves. A scheduled task keeps its own, offered or not. */
 export function compatibleRuntimeModeForChoices(
   runtimeMode: RuntimeMode,
   choices: ReadonlyArray<{ readonly mode: RuntimeMode }>,
+  isScheduledTask = false,
 ): RuntimeMode {
-  return choices.some((choice) => choice.mode === runtimeMode)
+  return isScheduledTask || choices.some((choice) => choice.mode === runtimeMode)
     ? runtimeMode
     : (choices[0]?.mode ?? runtimeMode);
 }

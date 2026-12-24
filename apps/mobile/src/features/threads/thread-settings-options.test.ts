@@ -77,6 +77,7 @@ describe("runtime choices when switching models", () => {
       "full-access",
     ]);
     expect(compatibleRuntimeModeForChoices("auto", choices)).toBe("approval-required");
+    expect(compatibleRuntimeModeForChoices("auto", choices, true)).toBe("auto");
     expect(compatibleRuntimeModeForChoices("full-access", choices)).toBe("full-access");
   });
 });

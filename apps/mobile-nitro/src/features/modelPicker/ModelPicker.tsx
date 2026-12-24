@@ -10,7 +10,9 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ProviderRuntimeModeLimitsResult } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
@@ -23,6 +25,7 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import {
@@ -55,6 +58,7 @@ import {
   newChatDraftAtom,
 } from "../../state/newChat.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { runtimeModeChoices } from "../settings/scheduledTaskDraft.ts";
 import {
   type ComposerSettings,
   composerSettingsAtom,
@@ -87,6 +91,8 @@ export type DraftModelPickerTarget = {
   readonly projectId: ProjectId | null;
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
+  /** The folder whose settings can limit the runs' permissions. */
+  readonly runtimeModeCwd: string | null;
   readonly onSelectModel: (selection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
 };
@@ -97,16 +103,54 @@ function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerT
   return target !== null && "kind" in target && target.kind === "draft";
 }
 
-// apps/mobile's RUNTIME_MODE_CHOICES labels.
-export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
+export type RuntimeModeChoice = {
   readonly mode: RuntimeMode;
   readonly label: string;
-}> = [
+  /** Why a scheduled task's runs cannot use the mode now. */
+  readonly notice?: string;
+};
+
+// apps/mobile's RUNTIME_MODE_CHOICES labels.
+export const RUNTIME_MODE_CHOICES: ReadonlyArray<RuntimeModeChoice> = [
   { mode: "approval-required", label: msg("Supervised") },
   { mode: "auto-accept-edits", label: msg("Auto-accept edits") },
   { mode: "auto", label: msg("Auto") },
   { mode: "full-access", label: msg("Full access") },
 ];
+
+const NO_RUNTIME_MODE_LIMITS = Atom.make(AsyncResult.initial<ProviderRuntimeModeLimitsResult>());
+
+const runtimeModeLimitsAtom = (
+  environmentId: EnvironmentId | undefined,
+  instanceId: ProviderInstanceId | undefined,
+  cwd: string | null | undefined,
+) =>
+  environmentId && instanceId && cwd
+    ? serverEnvironment.providerRuntimeModeLimits({ environmentId, input: { instanceId, cwd } })
+    : NO_RUNTIME_MODE_LIMITS;
+
+/** The modes a scheduled task can pick, plus its own `mode`, with why runs cannot use one now. */
+export function useTaskRuntimeModes(
+  environmentId: EnvironmentId | undefined,
+  instanceId: ProviderInstanceId | undefined,
+  cwd: string | null | undefined,
+  mode: RuntimeMode,
+): ReadonlyArray<RuntimeModeChoice> {
+  const m = useMessages();
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId ?? null));
+  const limits = useAtomValue(runtimeModeLimitsAtom(environmentId, instanceId, cwd));
+  return runtimeModeChoices(
+    RUNTIME_MODE_CHOICES.filter(
+      (choice) =>
+        managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
+        choice.mode === mode,
+    ),
+    mode,
+    config?.providers.find((entry) => entry.instanceId === instanceId)?.supportedRuntimeModes,
+    AsyncResult.getOrElse(limits, () => null)?.limits,
+    m,
+  );
+}
 
 // The picker is one native sheet, reused: these say which thread or draft it edits and what it shows.
 const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
@@ -217,7 +261,7 @@ type OptionsState = {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
-  readonly runtimeModes: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }>;
+  readonly runtimeModes: ReadonlyArray<RuntimeModeChoice>;
   readonly currentModelLabel: string | null;
   readonly showModelSubtitle: boolean;
 };
@@ -573,6 +617,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
           id: choice.mode,
           title: m(choice.label),
           on: choice.mode === state.runtimeMode,
+          ...(choice.notice && { subtitle: choice.notice, disabled: true }),
         }))}
         onSelect={(id) => {
           const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
@@ -727,13 +772,20 @@ function ModelPickerContent() {
     : filtered;
 
   const descriptors = optionDescriptors(current, selection);
-  const runtimeModes = RUNTIME_MODE_CHOICES.filter(
+  const offeredRuntimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
       (current?.supportedRuntimeModes === undefined ||
         current.supportedRuntimeModes.includes(choice.mode)) &&
       (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
         choice.mode === runtimeMode),
   );
+  const taskRuntimeModes = useTaskRuntimeModes(
+    draftTarget?.environmentId,
+    draftTarget?.selection?.instanceId,
+    draftTarget?.runtimeModeCwd,
+    runtimeMode,
+  );
+  const runtimeModes = draftTarget ? taskRuntimeModes : offeredRuntimeModes;
 
   const actionsRef = useRef<PickerActions>({
     selectRail: () => {},
@@ -851,7 +903,7 @@ function ModelPickerContent() {
     current?.key ?? "",
     currentInVisibleRail ? "1" : "0",
     runtimeMode,
-    runtimeModes.map((choice) => choice.mode).join(","),
+    runtimeModes.map((choice) => choice.mode + (choice.notice ?? "")).join(","),
     descriptors
       .map((item) => `${item.id}=${String(getProviderOptionCurrentValue(item, selection) ?? "")}`)
       .join("|"),
@@ -1110,7 +1162,11 @@ function presentModelSheet(target: PickerTarget): void {
     "",
     mNow(msg("Find a model")),
     (text) => appAtomRegistry.set(queryAtom, text),
-    () => appAtomRegistry.set(queryAtom, ""),
+    () => {
+      appAtomRegistry.set(queryAtom, "");
+      // The root stays mounted, so this is what stops reading the closed target.
+      appAtomRegistry.set(targetAtom, null);
+    },
   );
 }
 
@@ -1121,5 +1177,13 @@ export function openModelPicker(ref: ThreadRef): void {
 
 /** Opens the native model sheet for an external draft (e.g. a scheduled task). */
 export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): void {
+  // The editor keeps the limits mounted, so ask again for a setting changed since it opened.
+  appAtomRegistry.refresh(
+    runtimeModeLimitsAtom(
+      target.environmentId,
+      target.selection?.instanceId,
+      target.runtimeModeCwd,
+    ),
+  );
   presentModelSheet({ ...target, kind: "draft" });
 }

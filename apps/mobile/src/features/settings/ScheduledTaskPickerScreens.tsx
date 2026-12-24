@@ -7,7 +7,9 @@ import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
+import { scheduledTaskRuntimeModeCwd } from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -51,14 +53,20 @@ export function ScheduledTaskModelPickerRouteScreen() {
     [config, selectedModel, projectId],
   );
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
+  const projects = useProjects();
 
   if (!editor) return <MissingTaskDraft />;
+
+  const project = projects.find(
+    (entry) => entry.environmentId === editor.environmentId && entry.id === projectId,
+  );
 
   return (
     <ThreadSettingsPickerScreen
       environmentId={editor.environmentId}
       projectId={projectId}
       cwd={null}
+      scheduledTaskCwd={scheduledTaskRuntimeModeCwd(editor.draft, project?.workspaceRoot)}
       providerGroups={providerGroups}
       selectedModel={selectedModel}
       prompt={editor.draft.prompt}
@@ -95,7 +103,10 @@ export function ScheduledTaskModelPickerRouteScreen() {
             : current,
         )
       }
-      runtimeMode={editor.draft.runtimeMode}
+      runtimeMode={
+        clampManagedRuntimeMode(config?.managedPolicy, editor.draft.runtimeMode) ??
+        editor.draft.runtimeMode
+      }
       onUpdateRuntimeMode={(runtimeMode) =>
         setEditor((current) =>
           current
