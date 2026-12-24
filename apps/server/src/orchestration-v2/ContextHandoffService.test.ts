@@ -16,6 +16,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -224,7 +225,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
   );
 
   it.effect(
-    "preserves attached Thread context sources across provider handoff and fork delta",
+    "preserves attached Thread and browser tab sources across provider handoff and fork delta",
     () =>
       Effect.gen(function* () {
         const service = yield* ContextHandoffService.ContextHandoffServiceV2;
@@ -237,7 +238,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         const followUp = importedItem({
           role: "user",
           id: "attached-thread",
-          text: `Coordinate with [Example attached thread](t3-context://v1/thread/${contextId}).`,
+          text: `Coordinate with [Example attached thread](t3-context://v1/thread/${contextId}) on [Docs](t3-context://v1/browser-tab/tab_docs).`,
           ordinal: 1,
         });
         if (followUp.type !== "user_message") return assert.fail("Expected a user message");
@@ -255,10 +256,19 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           contextId: ComposerContextId.make("thread_removed"),
           threadId: ThreadId.make("thread:removed"),
         } as const;
+        const tab = {
+          version: 1,
+          kind: "browser-tab",
+          contextId: ComposerContextId.make("tab_docs"),
+          label: "Docs",
+          environmentId: EnvironmentId.make("local"),
+          tabId: PreviewTabId.make("tab-1"),
+          url: "https://example.com/docs",
+        } as const;
         const items = [
           {
             ...followUp,
-            context: { version: 1, records: [attached, attached, unreferenced] } as const,
+            context: { version: 1, records: [attached, attached, unreferenced, tab] } as const,
           },
         ];
         const handoff = yield* service.prepareProviderHandoff({
@@ -287,19 +297,20 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           deltaItems: items,
           createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
         });
-        const expected = [
+        const expected =
           followUp.text +
-            `\n[Thread ${contextId}: t3_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
-        ];
+          `\n[Thread ${contextId}: t3_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`;
+        const reopen = 'preview_open({"url":"https://example.com/docs"})';
+        const sameThread = `${expected}\n[Browser tab tab_docs: pass {"tabId":"tab-1"} to preview_* calls; if the tab is gone, ${reopen}]`;
         assert.deepEqual(
           handoff.history?.messages.map((message) => message.text),
-          expected,
+          [sameThread],
         );
         assert.deepEqual(
           mergeBack.history?.messages.map((message) => message.text),
-          expected,
+          [`${expected}\n[Browser tab tab_docs: ${reopen}]`],
         );
-        assert.include(handoff.summaryText, expected[0]!);
+        assert.include(handoff.summaryText, sameThread);
       }),
   );
 });

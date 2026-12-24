@@ -456,12 +456,15 @@ function escapeHandoffJson(value: Record<string, string>): string {
 function withContextSources(
   item: OrchestrationV2TurnItem,
   attachmentsDir: string,
+  targetThreadId: ThreadId,
 ): OrchestrationV2TurnItem {
   if (item.type !== "user_message" || (!item.context && item.attachments.length === 0)) return item;
 
   const referenced = new Set(
     collectComposerContextReferences(item.text)
-      .filter((ref) => ref.kind === "response" || ref.kind === "thread")
+      .filter(
+        (ref) => ref.kind === "response" || ref.kind === "thread" || ref.kind === "browser-tab",
+      )
       .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
 
@@ -479,6 +482,16 @@ function withContextSources(
       const { threadId, environmentId } = record;
       const source = escapeHandoffJson({ threadId, environmentId });
       text += `\n[Thread ${record.contextId}: t3_thread_read(${source})]`;
+      emitted.add(key);
+    } else if (record.kind === "browser-tab" && "tabId" in record) {
+      const reopen =
+        record.url === null ? null : `preview_open(${escapeHandoffJson({ url: record.url })})`;
+      // Agents reach only their own thread's tabs, so a fork or merge-back gets the page alone.
+      const source =
+        item.threadId !== targetThreadId
+          ? reopen
+          : `pass ${escapeHandoffJson({ tabId: record.tabId })} to preview_* calls${reopen === null ? "" : `; if the tab is gone, ${reopen}`}`;
+      if (source !== null) text += `\n[Browser tab ${record.contextId}: ${source}]`;
       emitted.add(key);
     }
   }
@@ -615,7 +628,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(
-              limitCommandOutput(withContextSources(item, attachmentsDir)),
+              limitCommandOutput(withContextSources(item, attachmentsDir, input.targetThreadId)),
             );
             return message === null ? [] : [message];
           }),
@@ -696,7 +709,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(
-            limitCommandOutput(withContextSources(item, attachmentsDir)),
+            limitCommandOutput(withContextSources(item, attachmentsDir, input.threadId)),
           );
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
