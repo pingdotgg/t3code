@@ -1352,6 +1352,19 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "connected-apps:sign-in",
       tag: WS_METHODS.connectedAppsSignIn,
     }),
+    minecraftMods: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:minecraft-mods",
+      tag: WS_METHODS.minecraftModsList,
+      staleTimeMs: 0,
+    }),
+    installMinecraftMod: createEnvironmentRpcCommand(runtime, {
+      label: "minecraft-mods:install",
+      tag: WS_METHODS.minecraftModsInstall,
+    }),
+    removeMinecraftMod: createEnvironmentRpcCommand(runtime, {
+      label: "minecraft-mods:remove",
+      tag: WS_METHODS.minecraftModsRemove,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,

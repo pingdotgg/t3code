@@ -1,4 +1,5 @@
 import * as ConnectedApps from "./connectedApps/ConnectedApps.ts";
+import * as MinecraftMods from "./minecraftMods/MinecraftMods.ts";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1450,6 +1451,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const connectedApps = yield* ConnectedApps.ConnectedApps;
+      const minecraftMods = yield* MinecraftMods.MinecraftMods;
       const secretRequests = yield* SecretRequests.SecretRequests;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
@@ -2356,6 +2358,9 @@ export const layerWsRpc = (
         [WS_METHODS.connectedAppsAdd]: (input) => connectedApps.add(input),
         [WS_METHODS.connectedAppsRemove]: (input) => connectedApps.remove(input.id),
         [WS_METHODS.connectedAppsSignIn]: (input) => connectedApps.signIn(input),
+        [WS_METHODS.minecraftModsList]: () => minecraftMods.list,
+        [WS_METHODS.minecraftModsInstall]: (input) => minecraftMods.install(input),
+        [WS_METHODS.minecraftModsRemove]: (input) => minecraftMods.remove(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>

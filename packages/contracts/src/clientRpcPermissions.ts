@@ -71,6 +71,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.connectedAppsAdd]: AuthSettingsWriteScope,
   [WS_METHODS.connectedAppsRemove]: AuthSettingsWriteScope,
   [WS_METHODS.connectedAppsSignIn]: AuthSettingsWriteScope,
+  // A mod is code that runs on this machine, as a terminal command does.
+  [WS_METHODS.minecraftModsInstall]: AuthOrchestrationOperateScope,
+  [WS_METHODS.minecraftModsRemove]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,

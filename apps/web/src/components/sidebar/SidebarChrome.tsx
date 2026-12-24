@@ -4,6 +4,7 @@ import { UsageOverviewMenu } from "../usage/UsageOverview";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BlocksIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
@@ -248,6 +249,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/scheduled-tasks" });
   };
 
+  const handleMinecraftModsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/minecraft-mods" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -294,6 +300,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             icon={<CalendarClockIcon />}
             label="Scheduled tasks"
             onClick={handleScheduledTasksClick}
+          />
+          <SidebarUtilityItem
+            icon={<BlocksIcon />}
+            label="Minecraft mods"
+            onClick={handleMinecraftModsClick}
           />
         </>
       )}

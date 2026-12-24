@@ -56,6 +56,7 @@ import {
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BlocksIcon,
   CalendarClockIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
@@ -1671,6 +1672,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/scheduled-tasks" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:minecraft-mods",
+    searchTerms: ["minecraft", "mods", "lunar", "install", "fabric", "modrinth"],
+    title: "Open Minecraft mods",
+    icon: <BlocksIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/minecraft-mods" });
     },
   });
 

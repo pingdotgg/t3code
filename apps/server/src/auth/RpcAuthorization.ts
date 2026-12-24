@@ -120,6 +120,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.connectedAppsAdd]: AuthSettingsWriteScope,
   [WS_METHODS.connectedAppsRemove]: AuthSettingsWriteScope,
   [WS_METHODS.connectedAppsSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.minecraftModsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.minecraftModsInstall]: AuthOrchestrationOperateScope,
+  [WS_METHODS.minecraftModsRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: AuthOrchestrationOperateScope,

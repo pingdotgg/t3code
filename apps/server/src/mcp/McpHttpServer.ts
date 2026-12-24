@@ -1,5 +1,7 @@
 import { ConnectedAppsToolkit } from "./toolkits/connectedApps/tools.ts";
 import * as ConnectedAppsHandlers from "./toolkits/connectedApps/handlers.ts";
+import { MinecraftModsToolkit } from "./toolkits/minecraftMods/tools.ts";
+import * as MinecraftModsHandlers from "./toolkits/minecraftMods/handlers.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1258,6 +1260,7 @@ export const layerTools = Layer.mergeAll(
   layerProjectRegistration,
   layerEnvironmentToolkit,
   toolkitRegistration(ConnectedAppsToolkit, ConnectedAppsHandlers.layer),
+  toolkitRegistration(MinecraftModsToolkit, MinecraftModsHandlers.layer),
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,

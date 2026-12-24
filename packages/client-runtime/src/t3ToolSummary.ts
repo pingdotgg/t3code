@@ -466,6 +466,15 @@ export function summarizeT3ToolCalls(
     case "device":
       label = phrase("Used", "use", `device controls ${times}`);
       break;
+    case "minecraft-mods-list":
+      label = phrase("Listed", "list", `Minecraft mods ${times}`);
+      break;
+    case "minecraft-mods-install":
+      label = phrase("Installed", "install", quantity(selected.length, "Minecraft mod"));
+      break;
+    case "minecraft-mods-remove":
+      label = phrase("Removed", "remove", quantity(selected.length, "Minecraft mod"));
+      break;
     case "html-preview":
       label = phrase("Previewed", "preview", quantity(selected.length, "HTML page"));
       break;

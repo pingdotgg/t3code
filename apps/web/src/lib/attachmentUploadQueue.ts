@@ -164,6 +164,28 @@ function uploadBytes(input: {
   return { done, abort: () => xhr.abort() };
 }
 
+/** Uploads a file no draft owns. The returned id belongs to whichever call consumes it next. */
+export async function uploadFileOnce(environmentId: EnvironmentId, file: File): Promise<string> {
+  const mimeType = file.type || "application/octet-stream";
+  const result = await runAttachmentUploadCycle({
+    registry: appAtomRegistry,
+    createUploadUrl: attachmentEnvironment.createUploadUrl,
+    remove: attachmentEnvironment.remove,
+    environmentId,
+    upload: { type: "file", name: file.name, mimeType, sizeBytes: file.size },
+    resolveUploadUrl: (relativeUrl) => {
+      const connection = readPreparedConnection(environmentId);
+      return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+    },
+    transport: (url) => uploadBytes({ url, file, mimeType, onProgress: () => {} }),
+  });
+  if (result.status === "uploaded") return result.attachmentId;
+  if (result.attachmentId !== null) deletePendingUpload(environmentId, result.attachmentId);
+  throw result.status === "failed" && result.error instanceof Error
+    ? result.error
+    : new Error("Upload failed");
+}
+
 async function runUpload(job: UploadJob): Promise<void> {
   if (!readEnvironmentScope(job.environmentId, AuthOrchestrationOperateScope)) {
     setUploadState(job.image.id, {

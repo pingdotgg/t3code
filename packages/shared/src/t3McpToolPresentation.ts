@@ -68,7 +68,10 @@ export type T3McpToolSummaryAction =
   | "browser"
   | "device"
   | "html-preview"
-  | "html-render";
+  | "html-render"
+  | "minecraft-mods-list"
+  | "minecraft-mods-install"
+  | "minecraft-mods-remove";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -372,6 +375,15 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_thread_send_attachments: tool(["Send", "Sending", "Sent", "attachments"], "attachment-send"),
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
+  minecraft_mods: tool(["List", "Listing", "Listed", "Minecraft mods"], "minecraft-mods-list"),
+  minecraft_mods_install: tool(
+    ["Install", "Installing", "Installed", "a Minecraft mod"],
+    "minecraft-mods-install",
+  ),
+  minecraft_mods_remove: tool(
+    ["Remove", "Removing", "Removed", "a Minecraft mod"],
+    "minecraft-mods-remove",
+  ),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
@@ -443,6 +455,7 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
+  minecraft_mods: (action) => `minecraft_mods_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,
   t3_thread_transfer: (action) =>
     ({ fork: "t3_thread_fork", merge_back: "t3_thread_merge_back", status: "t3_thread_transfers" })[

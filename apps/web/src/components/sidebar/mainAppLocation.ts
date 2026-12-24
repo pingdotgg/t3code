@@ -3,13 +3,14 @@ import { useNavigate, type AnyRouter } from "@tanstack/react-router";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 
-/** Settings, Usage, and Scheduled tasks open as modals over the last main-app view. */
+/** Settings, Usage, Scheduled tasks, and Minecraft mods open as modals over the last main-app view. */
 export function isAppModalPage(pathname: string) {
   return (
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
     pathname === "/usage" ||
-    pathname === "/scheduled-tasks"
+    pathname === "/scheduled-tasks" ||
+    pathname === "/minecraft-mods"
   );
 }
 

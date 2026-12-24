@@ -16,6 +16,13 @@ import {
   ConnectedAppSignInResult,
 } from "./connectedApps.ts";
 import {
+  MinecraftModInstallInput,
+  MinecraftModInstallResult,
+  MinecraftModRemoveInput,
+  MinecraftModsError,
+  MinecraftModsListResult,
+} from "./minecraftMods.ts";
+import {
   McpAppCallToolInput,
   McpAppCallToolResult,
   McpAppReadResourceInput,
@@ -568,6 +575,9 @@ export const WS_METHODS = {
   connectedAppsAdd: "connectedApps.add",
   connectedAppsRemove: "connectedApps.remove",
   connectedAppsSignIn: "connectedApps.signIn",
+  minecraftModsList: "minecraftMods.list",
+  minecraftModsInstall: "minecraftMods.install",
+  minecraftModsRemove: "minecraftMods.remove",
   secretsAnswerRequest: "secrets.answerRequest",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
@@ -2064,6 +2074,26 @@ const WsConnectedAppsSignInRpc = Rpc.make(WS_METHODS.connectedAppsSignIn, {
   error: ConnectedAppRpcError,
 });
 
+const MinecraftModsRpcError = Schema.Union([MinecraftModsError, EnvironmentAuthorizationError]);
+
+const WsMinecraftModsListRpc = Rpc.make(WS_METHODS.minecraftModsList, {
+  payload: Schema.Struct({}),
+  success: MinecraftModsListResult,
+  error: MinecraftModsRpcError,
+});
+
+const WsMinecraftModsInstallRpc = Rpc.make(WS_METHODS.minecraftModsInstall, {
+  payload: MinecraftModInstallInput,
+  success: MinecraftModInstallResult,
+  error: MinecraftModsRpcError,
+});
+
+const WsMinecraftModsRemoveRpc = Rpc.make(WS_METHODS.minecraftModsRemove, {
+  payload: MinecraftModRemoveInput,
+  success: Schema.Void,
+  error: MinecraftModsRpcError,
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2182,6 +2212,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsConnectedAppsAddRpc,
   WsConnectedAppsRemoveRpc,
   WsConnectedAppsSignInRpc,
+  WsMinecraftModsListRpc,
+  WsMinecraftModsInstallRpc,
+  WsMinecraftModsRemoveRpc,
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,

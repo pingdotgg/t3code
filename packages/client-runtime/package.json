@@ -143,6 +143,10 @@
       "types": "./src/voice-input/index.ts",
       "default": "./src/voice-input/index.ts"
     },
+    "./minecraftMods": {
+      "types": "./src/minecraftMods.ts",
+      "default": "./src/minecraftMods.ts"
+    },
     "./t3ToolSummary": {
       "types": "./src/t3ToolSummary.ts",
       "default": "./src/t3ToolSummary.ts"

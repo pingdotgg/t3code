@@ -1,4 +1,5 @@
 import * as ConnectedApps from "./connectedApps/ConnectedApps.ts";
+import * as MinecraftMods from "./minecraftMods/MinecraftMods.ts";
 import * as ConnectedAppClient from "./connectedApps/ConnectedAppClient.ts";
 import * as ConnectedAppsHttp from "./connectedApps/ConnectedAppsHttp.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -1214,6 +1215,7 @@ const layerMakeServer = Layer.unwrap(
       routerConfig: HTTP_ROUTER_CONFIG,
     }).pipe(
       Layer.provide(layerConnectedApps),
+      Layer.provide(MinecraftMods.layer),
       withUntracedRequests,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );

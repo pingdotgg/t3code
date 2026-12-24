@@ -112,6 +112,7 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
+import { SettingsMinecraftModsRouteScreen } from "./features/settings/SettingsMinecraftModsRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
@@ -288,6 +289,11 @@ const SETTINGS_SCREENS = {
       ...settingsPage("Scheduled tasks"),
       headerTitleStyle: { fontSize: 16, fontWeight: "800" },
     },
+  }),
+  SettingsMinecraftMods: createNativeStackScreen({
+    screen: SettingsMinecraftModsRouteScreen,
+    linking: "settings/minecraft-mods",
+    options: settingsPage("Minecraft mods"),
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({
     screen: SettingsScheduledTaskNewRouteScreen,

@@ -333,6 +333,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
       },
       {
+        key: "minecraftMods",
+        kind: "action",
+        title: "Minecraft mods",
+        searchTerms: ["lunar", "fabric", "modrinth", "install"],
+        run: () => openSettings(navigation, "SettingsMinecraftMods"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: "Usage",
