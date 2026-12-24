@@ -3,6 +3,7 @@ import {
   isLineReferenceQuery,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
+import { foldSearchText } from "@t3tools/shared/path";
 
 export interface ComposerTriggerSnapshot {
   /** Null when only the active trigger's range is known, before the first tracked edit. */
@@ -30,6 +31,7 @@ export function sameComposerTrigger(
       right !== null &&
       left.kind === right.kind &&
       left.query === right.query &&
+      left.searchQuery === right.searchQuery &&
       left.rangeStart === right.rangeStart &&
       left.rangeEnd === right.rangeEnd)
   );
@@ -56,7 +58,8 @@ export function resolveActiveComposerTrigger(
 
 /**
  * Detects the trigger at `cursor`, keeping an already-active `@` search open across spaces while the
- * user edits at its end. Never scans backward through prose to reopen an `@`.
+ * user edits at its end. Never scans backward through prose to reopen an `@`. A new word keeps the
+ * search that was running until `settleComposerSearch` finds a name that goes on that way.
  */
 export function continueComposerTrigger(input: {
   readonly previous: ComposerTriggerSnapshot | null;
@@ -97,10 +100,52 @@ export function continueComposerTrigger(input: {
     return null;
   }
 
+  const wordsStayed =
+    active.searchQuery === undefined && active.query.startsWith(finishedWords(query));
   return {
     kind: "path",
     query,
+    ...(wordsStayed ? {} : { searchQuery: composerSearchQuery(active) }),
     rangeStart: active.rangeStart,
     rangeEnd: cursor,
   };
+}
+
+/** The query up to and including its last space. */
+function finishedWords(query: string): string {
+  return /^.*\s/su.exec(query)?.[0] ?? "";
+}
+
+export function composerSearchQuery(trigger: ComposerTrigger): string {
+  return trigger.searchQuery ?? trigger.query;
+}
+
+/**
+ * Tells a name with spaces from prose after an unpicked `@word`. File search is fuzzy enough to
+ * match almost any sentence, so past a space only results whose name or path contains the typed text
+ * are offered, and the search ends (`trigger: null`) once none contains its finished words.
+ */
+export function settleComposerSearch<
+  T extends { readonly label: string; readonly path?: string },
+>(input: {
+  readonly trigger: ComposerTrigger | null;
+  /** Results for `composerSearchQuery(trigger)`, or earlier ones while it is pending. */
+  readonly results: T[];
+  readonly isPending: boolean;
+}): { readonly trigger: ComposerTrigger | null; readonly items: T[] } {
+  const { trigger, results } = input;
+  if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
+  const named = (text: string) => {
+    const typed = foldSearchText(text);
+    return (item: T) =>
+      foldSearchText(item.label).includes(typed) ||
+      (item.path !== undefined && foldSearchText(item.path).includes(typed));
+  };
+  const items = results.filter(named(trigger.query));
+  if (trigger.searchQuery === undefined) return { trigger, items };
+  if (results.some(named(finishedWords(trigger.query)))) {
+    const { searchQuery: _, ...confirmed } = trigger;
+    return { trigger: confirmed, items };
+  }
+  return { trigger: input.isPending ? trigger : null, items };
 }

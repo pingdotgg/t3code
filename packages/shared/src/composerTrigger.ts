@@ -7,6 +7,8 @@ export type ComposerSlashCommand = "model" | "plan" | "default";
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
   query: string;
+  /** What to search for while no result shows that `query`, typed on across a space, is still a name. */
+  searchQuery?: string;
   rangeStart: number;
   rangeEnd: number;
 }

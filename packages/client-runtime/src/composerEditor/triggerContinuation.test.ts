@@ -5,6 +5,7 @@ import {
   type ComposerTriggerSnapshot,
   continueComposerTrigger,
   resolveActiveComposerTrigger,
+  settleComposerSearch,
 } from "./triggerContinuation.ts";
 
 function typeSequence(...texts: ReadonlyArray<string>) {
@@ -21,7 +22,7 @@ function typeSequence(...texts: ReadonlyArray<string>) {
 describe("continueComposerTrigger", () => {
   it("keeps an @ search on its @ while words are typed and deleted", () => {
     const queries = ["Foreign", "Foreign ", "Foreign Sub", "Foreign ", "Foreign"];
-    expect(typeSequence(...queries.map((query) => `See @${query}`))).toEqual(
+    expect(typeSequence(...queries.map((query) => `See @${query}`))).toMatchObject(
       queries.map((query) => ({
         kind: "path",
         query,
@@ -66,4 +67,31 @@ it("resolves a continued search only while the caret stays at its end", () => {
   const active = typeSequence("@Foreign", text)[1]!;
   expect(resolveActiveComposerTrigger(active, text, text.length)).toEqual(active);
   expect(resolveActiveComposerTrigger(active, text, 10)).toBeNull();
+});
+
+describe("settleComposerSearch", () => {
+  const folder = { label: "Foreign Subsidiaries", path: "docs/Foreign Subsidiaries" };
+  const fuzzy = { label: "foreignKeys.ts", path: "src/foreignKeys.ts" };
+  const settle = (typed: string, results: Array<typeof folder>, isPending = false) =>
+    settleComposerSearch({
+      trigger: typeSequence("@Foreign", typed).at(-1)!,
+      results,
+      isPending,
+    });
+
+  it("searches the whole query once a result goes on with the typed words", () => {
+    const { trigger, items } = settle("@foreign sub", [fuzzy, folder]);
+    expect(trigger).toEqual({ kind: "path", query: "foreign sub", rangeStart: 0, rangeEnd: 12 });
+    expect(items).toEqual([folder]);
+  });
+
+  it("ends at prose, however many results the fuzzy search has", () => {
+    expect(settle("@Foreign can", [fuzzy])).toEqual({ trigger: null, items: [] });
+  });
+
+  it("keeps the search that is running until it answers, offering nothing that does not fit", () => {
+    const { trigger, items } = settle("@Foreign can", [fuzzy], true);
+    expect(trigger).toMatchObject({ query: "Foreign can", searchQuery: "Foreign" });
+    expect(items).toEqual([]);
+  });
 });

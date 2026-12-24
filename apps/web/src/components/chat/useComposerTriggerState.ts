@@ -73,6 +73,11 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
   const resolveTrigger = (text: string, cursor: number) =>
     resolveActiveComposerTrigger(activeTriggerRef.current, text, cursor);
 
+  /** Replaces the open trigger once its results settled, unless an edit came first. */
+  const settleTrigger = (from: ComposerTrigger | null, to: ComposerTrigger | null) => {
+    if (activeTriggerRef.current === from) activate(to);
+  };
+
   const dismissTrigger = (candidate: ComposerTrigger | null) => {
     dismissedTriggerRef.current = candidate;
     activate(null);
@@ -90,6 +95,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     editTrigger,
     followCaret,
     resolveTrigger,
+    settleTrigger,
     dismissTrigger,
     resetTrigger,
   };

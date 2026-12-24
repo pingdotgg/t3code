@@ -21,9 +21,12 @@ vi.mock("../../state/threads", async () => {
   };
 });
 vi.mock("../../state/queries", () => ({
-  useComposerPathSearch: () => ({ entries: [], isPending: false }),
+  useComposerPathSearch: () => ({
+    entries: [{ path: "Foreign Subsidiaries", kind: "directory" }],
+    isPending: false,
+  }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
-  useThreadSearch: () => undefined,
+  useThreadSearch: () => ({ isPending: false }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -269,6 +272,8 @@ it("keeps an active @ search open when text changes before selection catches up"
   await type("Foreign ");
   await reportCaret(9);
   expectSearch("Foreign ");
+  await type("Foreign policy ");
+  expect(menu?.trigger).toBeNull();
   act(() => root.unmount());
 });
 
