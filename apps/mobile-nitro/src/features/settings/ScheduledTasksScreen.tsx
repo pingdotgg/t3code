@@ -77,7 +77,7 @@ import {
 } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -86,7 +86,15 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock, ValueRow } from "./controls.tsx";
+import {
+  ActionRow,
+  Note,
+  SettingsPage,
+  StatusRow,
+  Switch,
+  TextBlock,
+  ValueRow,
+} from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   type SettingsTarget,
@@ -225,13 +233,12 @@ function TaskList(props: {
   );
   return (
     <>
-      <GroupedSection>
+      <GroupedSection separated>
         {failures.map(({ environment, failure }) => (
-          <GroupedRow
+          <StatusRow
             key={`failed:${environment.environmentId}`}
             title={environment.label}
-            subtitle={m(msg("Could not load tasks"))}
-            chevron
+            line={m(msg("Could not load tasks"))}
             onPress={() => alert(environment.label, scheduledTaskListProblem(failure, m))}
           />
         ))}
@@ -272,13 +279,12 @@ function TaskList(props: {
         )}
       </GroupedSection>
       {empty && target !== undefined ? (
-        <GroupedSection title={m(msg("Start from an example"))}>
+        <GroupedSection separated title={m(msg("Start from an example"))}>
           {SCHEDULED_TASK_TEMPLATES.map((template) => (
-            <GroupedRow
+            <StatusRow
               key={template.id}
               title={m(template.title)}
-              subtitle={m(template.badge)}
-              chevron
+              line={m(template.badge)}
               onPress={() =>
                 navigation.push("ScheduledTask", {
                   environmentId: target.environmentId,
@@ -930,7 +936,10 @@ function ScheduledTaskEditor(props: {
           />
         </GroupedSection>
       ) : null}
-      <GroupedSection title={m(msg({ context: "section heading for a scheduled task" })`Task`)}>
+      <GroupedSection
+        separated
+        title={m(msg({ context: "section heading for a scheduled task" })`Task`)}
+      >
         <FormField
           key={`title:${base.title}`}
           label={m(msg("Name"))}
@@ -949,7 +958,10 @@ function ScheduledTaskEditor(props: {
           onChange={(prompt) => updateDraft((current) => ({ ...current, prompt }))}
         />
       </GroupedSection>
-      <GroupedSection title={m(msg({ context: "section heading: project and model" })`Context`)}>
+      <GroupedSection
+        separated
+        title={m(msg({ context: "section heading: project and model" })`Context`)}
+      >
         <ValueRow
           label={m(msg("Project"))}
           value={
@@ -1048,7 +1060,7 @@ function ScheduledTaskEditor(props: {
         />
       </GroupedSection>
       {offersThreadModes || draft.threadMode !== "new_thread" ? (
-        <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
+        <GroupedSection separated title={m(msg("Destination"))} footer={destinationFooter}>
           {offersThreadModes ? (
             <ValueRow
               key="thread-mode"
@@ -1118,7 +1130,7 @@ function ScheduledTaskEditor(props: {
           ) : null}
         </GroupedSection>
       ) : null}
-      <GroupedSection title={m(msg("Workspace"))}>
+      <GroupedSection separated title={m(msg("Workspace"))}>
         <ValueRow
           label={m(msg("Run in"))}
           value={
@@ -1193,6 +1205,7 @@ function ScheduledTaskEditor(props: {
         ) : null}
       </GroupedSection>
       <GroupedSection
+        separated
         title={m(msg({ context: "noun, section heading" })`Schedule`)}
         {...(draft.schedule.mode === "fixed_time"
           ? {
@@ -1406,7 +1419,6 @@ function ScheduledTaskEditor(props: {
         )}
         {offersGateScripts && draft.schedule.mode !== "webhook" ? (
           <View key="gate">
-            <Hairline />
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
@@ -1600,6 +1612,7 @@ function WebhookFilterRows(props: {
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
+          <Hairline />
           <ValueRow
             label={m(msg({ context: "noun, the comparison a webhook filter applies" })`Test`)}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
@@ -1620,6 +1633,7 @@ function WebhookFilterRows(props: {
               />
             }
           />
+          {filter.op === "exists" ? null : <Hairline />}
           {filter.op === "exists" ? null : (
             <FormField
               label={filter.op === "in" ? m(msg("Values, comma-separated")) : m(msg("Value"))}
