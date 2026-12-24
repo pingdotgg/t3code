@@ -1570,7 +1570,7 @@
   "35909301b5036b4a": "5-Stunden-Minimum",
   "62bfb671379a9844": "Wochenminimum",
   "4e24c9a14defef79": "Angesparten Reset einplanen",
-  "67b81578fd3ea124": [["count"], " angespart · wird bei 0 % oder 30 Sekunden vor Ablauf genutzt"],
+  "2223cdcdbe414216": [["count"], " angespart · wird bei 0 % Wochenlimit oder 30 Sekunden vor Ablauf genutzt"],
   "a8c6d7ce0c39c8e8": "5-Stunden-Fenster automatisch starten",
   "72b1931291d7bca7": "Sendet nach jedem Reset eine winzige Anfrage",
   "6ed1f6ebea9e3f63": "Nachricht senden",

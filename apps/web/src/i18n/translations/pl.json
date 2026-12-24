@@ -13643,7 +13643,7 @@
   "62bfb671379a9844": "Minimum tygodniowe",
   "4e24c9a14defef79": "Zaplanuj zgromadzony reset",
   "e791916a6beab422": ["Zaplanuj zgromadzony reset dla konta ", ["account"]],
-  "67b81578fd3ea124": ["Zgromadzone: ", ["count"], " · użycie przy 0% lub 30 sekund przed wygaśnięciem"],
+  "2223cdcdbe414216": ["Zgromadzone: ", ["count"], " · użycie przy 0% limitu tygodniowego lub 30 sekund przed wygaśnięciem"],
   "a8c6d7ce0c39c8e8": "Automatycznie rozpoczynaj okno 5-godzinne",
   "067c84b678a100d5": ["Automatycznie rozpoczynaj okno 5-godzinne dla konta ", ["account"]],
   "72b1931291d7bca7": "Wysyła maleńkie zapytanie po każdym resecie",

@@ -12590,7 +12590,7 @@
   "62bfb671379a9844": "Veckominimum",
   "4e24c9a14defef79": "Schemalägg sparad återställning",
   "e791916a6beab422": ["Schemalägg sparad återställning för ", ["account"]],
-  "67b81578fd3ea124": [["count"], " sparade · används vid 0 % eller 30 sekunder före utgång"],
+  "2223cdcdbe414216": [["count"], " sparade · används vid 0 % av veckogränsen eller 30 sekunder före utgång"],
   "a8c6d7ce0c39c8e8": "Starta 5-timmarsfönstret automatiskt",
   "067c84b678a100d5": ["Starta 5-timmarsfönstret automatiskt för ", ["account"]],
   "72b1931291d7bca7": "Skickar en liten förfrågan efter varje återställning",

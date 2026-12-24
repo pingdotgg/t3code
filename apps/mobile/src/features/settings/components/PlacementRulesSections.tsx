@@ -178,7 +178,7 @@ function AccountRuleSection(props: {
       {account.bankedResets === null ? null : (
         <SettingsSwitchRow
           label={gt`Schedule banked reset`}
-          subtitle={gt`${{ count: account.bankedResets }} banked · used at 0% or 30 seconds before expiry`}
+          subtitle={gt`${{ count: account.bankedResets }} banked · used at 0% weekly or 30 seconds before expiry`}
           value={account.rule?.useBankedResets === true}
           disabled={disabled}
           onValueChange={(useBankedResets) => props.onChange({ useBankedResets })}
