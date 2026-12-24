@@ -1,4 +1,7 @@
-import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
+import {
+  type SecretSettingDraft,
+  settingSecretSources,
+} from "@t3tools/client-runtime/secret-request";
 import {
   type SourceControlDefinition,
   sourceControlClients,
@@ -40,6 +43,8 @@ import {
   secretValueSections,
 } from "./ProviderSecretScreens.tsx";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
+
+const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
 /** A forge's saved tokens, or the fields it names, each opening its own form. */
 export function SourceControlCredentialsSection(props: {
@@ -134,7 +139,8 @@ function CredentialForm(props: {
   const credentialFor = (host: string): SourceControlCredential =>
     sourceControlCredentials(settings, definition, m).find(({ id }) => id === credentialId) ??
     hostTokenCredential(settings, definition, credentialId ?? host, m);
-  const [opened] = useState(() => credentialDraft(credentialFor(definition.publicHost ?? "")));
+  // A token for another host never starts on the public host's reference.
+  const [opened] = useState(() => (adding ? EMPTY_DRAFT : credentialDraft(credentialFor(""))));
   const {
     draft: form,
     setDraft: setForm,
