@@ -35,6 +35,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import {
   makeRun,
@@ -335,10 +336,7 @@ describe("limitRecoveryCommand arming", () => {
           const child = turns.find((entry) => entry.turn.threadId === childThreadId)!;
           const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
             .providerTurns[0]!;
-          const sweep = Effect.andThen(
-            Effect.suspend(() => sweeps.get("usage-limit-recovery")!),
-            worker.drain(),
-          );
+          const sweep = Effect.suspend(() => sweeps.get("usage-limit-recovery")!);
           const scope: McpInvocationScope = {
             environmentId: EnvironmentId.make("environment:task-cancel-limit"),
             requestNamespace: "provider-session:task-cancel-limit",
@@ -404,6 +402,7 @@ describe("limitRecoveryCommand arming", () => {
           yield* Fiber.join(childFailed);
           yield* worker.drain();
           yield* sweep;
+          yield* worker.drain();
           if (cancel === "after its limit") cancelled = yield* cancelTask;
           if (cancel === "never") {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
@@ -442,6 +441,23 @@ describe("limitRecoveryCommand arming", () => {
               message.role === "user" ? [message.text] : [],
             ),
             resumed ? ["Review the change", "Continue where you left off."] : ["Review the change"],
+          );
+          if (resumed) {
+            // Restart after the worker scheduled the resume but before the provider received it.
+            const unsent = childAfter.runs.at(-1)!;
+            assert.equal(unsent.status, "starting");
+            const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+            yield* recovery.reconcile("startup");
+            yield* orchestrator.recoverDelegatedTasks;
+            const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+            const retired = parent.subagents.find((item) => item.id === unsent.delegatedTaskId);
+            assert.equal(retired?.completionDelivery?.state, "disposed");
+            yield* sweep;
+          }
+          yield* worker.drain();
+          assert.lengthOf(
+            turns.filter((entry) => entry.turn.threadId === childThreadId),
+            resumed ? 2 : 1,
           );
         }).pipe(Effect.provide(layerTest));
       }),
