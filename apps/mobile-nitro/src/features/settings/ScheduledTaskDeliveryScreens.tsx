@@ -81,7 +81,7 @@ export function ScheduledTaskDeliveriesScreen() {
         <Note key="empty">{m(msg("No requests yet."))}</Note>
       ) : null}
       {deliveries.length > 0 ? (
-        <GroupedSection key="deliveries">
+        <GroupedSection separated key="deliveries">
           {deliveries.map((delivery) => (
             <StatusRow
               key={delivery.id}
