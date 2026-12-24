@@ -2,6 +2,7 @@ import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -40,15 +41,51 @@ const decodeClip = Schema.decodeUnknownOption(
   }),
 );
 
-export function codexSoundClip(item: McpItem) {
-  if (!isCodexSoundTool(item) || item.status !== "completed" || item.error != null) return;
-  for (const block of item.result?.content ?? []) {
-    const clip = decodeClip(block);
-    if (Option.isSome(clip)) return clip.value;
-  }
+export type CodexSoundClip = Option.Option.Value<ReturnType<typeof decodeClip>>;
+
+export function codexSoundSaveFailure(item: McpItem): McpItem {
+  return {
+    ...item,
+    status: "failed",
+    error: { message: "T3 Code could not save the generated audio." },
+    result: null,
+  };
 }
 
-export type CodexSoundClip = NonNullable<ReturnType<typeof codexSoundClip>>;
+// Keep the text a user can act on, without copying resource links or block metadata.
+export function codexSoundText(result: CodexSchema.V2McpToolCallResult) {
+  const text = result.content.flatMap((block) =>
+    Predicate.isObject(block) && block.type === "text" && typeof block.text === "string"
+      ? [{ type: "text", text: block.text }]
+      : [],
+  );
+  return text.length > 0 ? text : undefined;
+}
+
+export function codexSoundResult(item: McpItem): { item: McpItem; resource?: CodexSoundClip } {
+  if (item.status !== "completed" || !item.result) return { item };
+  const { content, structuredContent } = item.result;
+  if (
+    item.error != null ||
+    (Predicate.isObject(structuredContent) && structuredContent.isError === true) ||
+    content.some((block) => Predicate.isObject(block) && block.isError === true)
+  ) {
+    return { item: { ...item, status: "failed" } };
+  }
+  let hasWav = false;
+  for (const block of content) {
+    if (
+      !Predicate.isObject(block) ||
+      block.type !== "resource_link" ||
+      block.mimeType !== "audio/wav"
+    )
+      continue;
+    hasWav = true;
+    const clip = decodeClip(block);
+    if (Option.isSome(clip)) return { item, resource: clip.value };
+  }
+  return { item: hasWav ? codexSoundSaveFailure(item) : item };
+}
 
 export const saveCodexSound = Effect.fn("CodexSound.save")(
   function* (clip: CodexSoundClip, attachmentsDir: string, threadId: string) {

@@ -65,6 +65,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
+import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
@@ -82,6 +83,7 @@ const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeThreadItem = Schema.decodeUnknownEffect(CodexSchema.V2ThreadItem);
 const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
 );
@@ -5958,7 +5960,8 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       );
       const response = Promise.withResolvers<Response>();
       const urls: string[] = [];
-      const url = "https://sdmnttest.oaiusercontent.com/clip?sig=private";
+      // Recorded Sound response with private fields replaced and the byte count matched to the test WAV.
+      const url = soundWire.item.result.content[0]!._meta!["openai/downloadUrl"];
       yield* Effect.gen(function* () {
         const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
           scenario: "codex-sound",
@@ -5966,43 +5969,11 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
-                const link = {
-                  type: "resource_link",
-                  uri: "sediment://clip",
-                  name: "music-1s-abcdef123456.wav",
-                  mimeType: "audio/wav",
-                  size: wav.length,
-                  _meta: { "openai/downloadUrl": url },
-                };
                 yield* controller.emitItem({
                   phase: "completed",
                   threadId,
                   turnId,
-                  item: {
-                    type: "mcpToolCall",
-                    id: "sound-call",
-                    server: "codex_apps",
-                    tool: "sound.generate_audio",
-                    arguments: {},
-                    status: "completed",
-                    result: {
-                      content: [
-                        {
-                          ...link,
-                          _meta: {
-                            "openai/downloadUrl":
-                              "https://sdmnttest.oaiusercontent.com.example.org/clip",
-                          },
-                        },
-                        {
-                          ...link,
-                          mimeType: "application/octet-stream",
-                          name: "music-1s-abcdef123456.dat",
-                        },
-                        link,
-                      ],
-                    },
-                  },
+                  item: yield* decodeThreadItem(soundWire.item).pipe(Effect.orDie),
                 });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
@@ -6031,6 +6002,66 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("shows Sound errors and failed WAV downloads without exposing resource metadata", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-sound-errors",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const emit = (id: string, content: unknown[]) =>
+                controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    ...soundWire.item,
+                    tool: "sound.generate_audio",
+                    id,
+                    result: { content },
+                  },
+                });
+              const link = soundWire.item.result.content[0]!;
+              yield* emit("quota", [
+                { type: "text", text: "Quota exceeded", isError: true, _meta: link._meta },
+              ]);
+              yield* emit("invalid-host", [
+                {
+                  ...link,
+                  _meta: {
+                    "openai/downloadUrl": "https://sdmnttest.oaiusercontent.com.example.org/clip",
+                  },
+                },
+              ]);
+              yield* emit("expired", [link]);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Recover my clip.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        ({ turnItem }) =>
+          turnItem.nativeItemRef?.nativeId === "expired" && turnItem.status === "failed",
+      );
+      const failures = harness
+        .turnItems()
+        .flatMap((item) =>
+          item.type === "dynamic_tool" && item.status === "failed" ? [item.output] : [],
+        );
+      const notice = { error: "T3 Code could not save the generated audio." };
+      assert.deepEqual(failures, [[{ type: "text", text: "Quota exceeded" }], notice, notice]);
+      assert.isEmpty(harness.eventsOf("message.updated"));
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, (input) => {
+        assert.equal(String(input), soundWire.item.result.content[0]!._meta!["openai/downloadUrl"]);
+        return Promise.resolve(new Response(null, { status: 403 }));
+      }),
+      Effect.scoped,
+      Effect.provide(layerAdapterTest),
+    ),
   );
 
   it.effect("captures an MCP app's resource and holds the turn open until it lands", () =>

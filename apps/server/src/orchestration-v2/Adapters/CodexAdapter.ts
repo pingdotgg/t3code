@@ -160,7 +160,9 @@ import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
-  codexSoundClip,
+  codexSoundResult,
+  codexSoundSaveFailure,
+  codexSoundText,
   isCodexSoundTool,
   saveCodexSound,
   type CodexSoundClip,
@@ -610,9 +612,11 @@ function codexMcpToolOutput(
   item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
 ): unknown | undefined {
   const resultOutput =
-    item.result === null || item.result === undefined || isCodexSoundTool(item)
+    item.result == null
       ? undefined
-      : mcpToolResultOutput(item.result);
+      : isCodexSoundTool(item)
+        ? codexSoundText(item.result)
+        : mcpToolResultOutput(item.result);
 
   if (item.error === null || item.error === undefined) {
     return resultOutput;
@@ -5837,7 +5841,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       ),
                     )
                   : undefined;
-              const artifacts = yield* buildDynamicToolArtifacts(context, item);
+              const artifacts = yield* buildDynamicToolArtifacts(
+                context,
+                typeof resource !== "string" && !audio ? codexSoundSaveFailure(item) : item,
+              );
               const turnItem =
                 reference === undefined || artifacts.turnItem.type !== "dynamic_tool"
                   ? artifacts.turnItem
@@ -7253,11 +7260,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
-              const item = payload.item;
-              const resource =
-                item.type === "mcpToolCall" && isCodexSoundTool(item)
-                  ? codexSoundClip(item)
-                  : codexMcpAppResourceUri(item);
+              const { item, resource } =
+                payload.item.type === "mcpToolCall" && isCodexSoundTool(payload.item)
+                  ? codexSoundResult(payload.item)
+                  : { item: payload.item, resource: codexMcpAppResourceUri(payload.item) };
               if (resource !== undefined && item.type === "mcpToolCall") {
                 yield* captureMcpResult(context, payload.turnId, item, resource).pipe(
                   Effect.uninterruptible,
