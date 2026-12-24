@@ -13064,5 +13064,10 @@
   "9664f8c1deb81b2d": "Ningún ajuste lee de aquí. Los secretos no se modifican.",
   "22580e4e50b5aaa5": [["setting"], " quedará sin valor. Los secretos no se modifican."],
   "46e8aff29e5041b6": [["setting"], " y ", ["count"], " más quedarán sin valor. Los secretos no se modifican."],
-  "96393689235a9e6f": "Cuentas distintas"
+  "96393689235a9e6f": "Cuentas distintas",
+  "e56ad0fd25259308": "Servidor",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " servidor actualizado."], "other": [["count"], " servidores actualizados."] }]],
+  "7801e3c6a59955a4": "Los servidores conectados están actualizados.",
+  "31f40adcb3ad78b5": [["environment"], " no se actualizó"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " servidor no se actualizó"], "other": [["count"], " servidores no se actualizaron"] }]]
 }

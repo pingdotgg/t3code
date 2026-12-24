@@ -12804,5 +12804,10 @@
   "9664f8c1deb81b2d": "Ingen inställning läser från den. Själva hemligheterna påverkas inte.",
   "22580e4e50b5aaa5": [["setting"], " rensas. Själva hemligheterna påverkas inte."],
   "46e8aff29e5041b6": [["setting"], " och ", ["count"], " till rensas. Själva hemligheterna påverkas inte."],
-  "96393689235a9e6f": "Olika konton"
+  "96393689235a9e6f": "Olika konton",
+  "e56ad0fd25259308": "Server",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " server uppdaterad."], "other": [["count"], " servrar uppdaterade."] }]],
+  "7801e3c6a59955a4": "Anslutna servrar är uppdaterade.",
+  "31f40adcb3ad78b5": [["environment"], " uppdaterades inte"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server uppdaterades inte"], "other": [["count"], " servrar uppdaterades inte"] }]]
 }

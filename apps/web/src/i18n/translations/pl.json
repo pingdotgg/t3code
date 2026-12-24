@@ -13857,5 +13857,10 @@
   "9664f8c1deb81b2d": "Żadne ustawienie z niego nie korzysta. Same sekrety pozostają bez zmian.",
   "22580e4e50b5aaa5": [["setting"], " zostanie wyczyszczone. Same sekrety pozostają bez zmian."],
   "46e8aff29e5041b6": [["setting"], " i jeszcze ", ["count"], " zostaną wyczyszczone. Same sekrety pozostają bez zmian."],
-  "96393689235a9e6f": "Różne konta"
+  "96393689235a9e6f": "Różne konta",
+  "e56ad0fd25259308": "Serwer",
+  "a2e678c91d964003": [["count", "plural", { "one": ["Zaktualizowano ", ["count"], " serwer."], "few": ["Zaktualizowano ", ["count"], " serwery."], "many": ["Zaktualizowano ", ["count"], " serwerów."], "other": ["Zaktualizowano ", ["count"], " serwera."] }]],
+  "7801e3c6a59955a4": "Połączone serwery są aktualne.",
+  "31f40adcb3ad78b5": ["Nie zaktualizowano: ", ["environment"]],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serwer nie został zaktualizowany"], "few": [["count"], " serwery nie zostały zaktualizowane"], "many": [["count"], " serwerów nie zostało zaktualizowanych"], "other": [["count"], " serwera nie zostało zaktualizowane"] }]]
 }

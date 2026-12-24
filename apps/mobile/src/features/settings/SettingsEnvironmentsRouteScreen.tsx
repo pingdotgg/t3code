@@ -16,6 +16,7 @@ import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
+import { UpdateAllServersSection } from "./UpdateAllServersSection";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
@@ -206,6 +207,16 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        {connectedEnvironments.length > 1 ? (
+          <View className="mt-6">
+            <UpdateAllServersSection
+              connected={connectedEnvironments.some(
+                (environment) =>
+                  environment.isEnabled && environment.connectionState === "connected",
+              )}
+            />
+          </View>
+        ) : null}
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

@@ -13318,5 +13318,10 @@
   "9664f8c1deb81b2d": "Keine Einstellung liest daraus. Die Secrets selbst bleiben unverändert.",
   "22580e4e50b5aaa5": [["setting"], " wird geleert. Die Secrets selbst bleiben unverändert."],
   "46e8aff29e5041b6": [["setting"], " und ", ["count"], " weitere werden geleert. Die Secrets selbst bleiben unverändert."],
-  "96393689235a9e6f": "Unterschiedliche Konten"
+  "96393689235a9e6f": "Unterschiedliche Konten",
+  "e56ad0fd25259308": "Server",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " Server aktualisiert."], "other": [["count"], " Server aktualisiert."] }]],
+  "7801e3c6a59955a4": "Verbundene Server sind auf dem neuesten Stand.",
+  "31f40adcb3ad78b5": [["environment"], " wurde nicht aktualisiert"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " Server wurde nicht aktualisiert"], "other": [["count"], " Server wurden nicht aktualisiert"] }]]
 }

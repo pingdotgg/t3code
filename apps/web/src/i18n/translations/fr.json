@@ -13123,5 +13123,10 @@
   "9664f8c1deb81b2d": "Aucun réglage ne l'utilise. Les secrets restent intacts.",
   "22580e4e50b5aaa5": [["setting"], " sera effacé. Les secrets restent intacts."],
   "46e8aff29e5041b6": [["setting"], " et ", ["count"], " de plus seront effacés. Les secrets restent intacts."],
-  "96393689235a9e6f": "Comptes différents"
+  "96393689235a9e6f": "Comptes différents",
+  "e56ad0fd25259308": "Serveur",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " serveur mis à jour."], "other": [["count"], " serveurs mis à jour."] }]],
+  "7801e3c6a59955a4": "Les serveurs connectés sont à jour.",
+  "31f40adcb3ad78b5": [["environment"], " n’a pas été mis à jour"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serveur n’a pas été mis à jour"], "other": [["count"], " serveurs n’ont pas été mis à jour"] }]]
 }

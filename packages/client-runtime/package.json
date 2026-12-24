@@ -312,7 +312,9 @@
     "./source-control-accounts": "./src/sourceControlAccounts.ts",
     "./version-control": "./src/versionControl.ts",
     "./version-control-icons": "./src/versionControlIcons.ts",
-    "./secret-providers": "./src/secretProviders.ts"
+    "./secret-providers": "./src/secretProviders.ts",
+    "./environment-identity": "./src/environmentIdentity.ts",
+    "./update-servers": "./src/updateServers.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

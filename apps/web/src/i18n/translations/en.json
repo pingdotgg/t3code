@@ -12530,5 +12530,10 @@
   "9664f8c1deb81b2d": "No setting reads from it. The secrets themselves are untouched.",
   "22580e4e50b5aaa5": [["setting"], " will be unset. The secrets themselves are untouched."],
   "46e8aff29e5041b6": [["setting"], " and ", ["count"], " more will be unset. The secrets themselves are untouched."],
-  "96393689235a9e6f": "Different accounts"
+  "96393689235a9e6f": "Different accounts",
+  "e56ad0fd25259308": "Server",
+  "a2e678c91d964003": [["count", "plural", { "one": ["Updated ", ["count"], " server."], "other": ["Updated ", ["count"], " servers."] }]],
+  "7801e3c6a59955a4": "Connected servers are up to date.",
+  "31f40adcb3ad78b5": [["environment"], " was not updated"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server was not updated"], "other": [["count"], " servers were not updated"] }]]
 }
