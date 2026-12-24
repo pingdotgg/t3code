@@ -1,6 +1,7 @@
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
+  collectComposerContextIds,
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
@@ -41,14 +42,13 @@ export function firstLaterAttachmentPosition(prompt: string, ids: ReadonlySet<st
       toKindScopedComposerContextId("image", id),
     ]),
   );
-  return collectComposerContextReferences(prompt).find(({ contextId }) => contextIds.has(contextId))
-    ?.start;
+  return collectComposerContextReferences(prompt, contextIds).find(({ contextId }) =>
+    contextIds.has(contextId),
+  )?.start;
 }
 
 export function collectInlineContextIds(prompt: string): string[] {
-  return Array.from(
-    new Set(collectComposerContextReferences(prompt).map((occurrence) => occurrence.contextId)),
-  );
+  return Array.from(collectComposerContextIds(prompt));
 }
 
 export function stripInlineContextReferences(prompt: string): string {
@@ -150,10 +150,9 @@ export function removeInlineContextReference(
   prompt: string,
   contextId: string | ReadonlySet<string>,
 ): { prompt: string; cursor: number } {
-  const occurrences = collectComposerContextReferences(prompt).filter((candidate) =>
-    typeof contextId === "string"
-      ? candidate.contextId === contextId
-      : contextId.has(candidate.contextId),
+  const targets = typeof contextId === "string" ? new Set([contextId]) : contextId;
+  const occurrences = collectComposerContextReferences(prompt, targets).filter((candidate) =>
+    targets.has(candidate.contextId),
   );
   if (occurrences.length === 0) return { prompt, cursor: prompt.length };
   let result = prompt;

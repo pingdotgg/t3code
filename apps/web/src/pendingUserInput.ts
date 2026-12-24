@@ -8,7 +8,7 @@ import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
 import {
   projectComposerContextForProvider,
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
@@ -63,7 +63,7 @@ export function projectPendingUserInputAnswer(
 ) {
   if (typeof answer !== "string" || records.length === 0) return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
-  return replaceComposerContextReferences(answer, (reference) => {
+  return replaceEveryComposerContextReference(answer, (reference) => {
     const record = recordsById.get(reference.contextId);
     if (record?.kind !== reference.kind) return reference.source;
     return record.kind === "thread"

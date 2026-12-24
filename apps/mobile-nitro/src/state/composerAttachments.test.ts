@@ -455,10 +455,31 @@ vi.mock("./threads.ts", () => ({
 const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
 
-it("saves without the queued file and mention whose chips were deleted", async () => {
+const inCodeBlock = (link: string) => `\n\`\`\`\n${link}\n\`\`\``;
+
+it.each([
+  [
+    "drops the queued file and mention after deleting their last inline chips",
+    String,
+    () => "",
+    false,
+  ],
+  [
+    "keeps the queued file and mention when their links move into a code block",
+    String,
+    inCodeBlock,
+    true,
+  ],
+  [
+    "drops the queued file and mention after deleting their code block links",
+    inCodeBlock,
+    () => "",
+    false,
+  ],
+])("%s", async (name, before, after, kept) => {
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
-  const { environmentId } = environment("backspace", "connected", {
+  const { environmentId } = environment(name, "connected", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
   });
   const ref = { environmentId, threadId: ThreadId.make("thread") };
@@ -480,7 +501,8 @@ it("saves without the queued file and mention whose chips were deleted", async (
     sizeBytes: file.sizeBytes,
   } as const;
   const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
-  const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
+  const links = [record, mention].map(formatComposerContextReference).join(" ");
+  const originalText = `Summarize ${before(links)}`;
   beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
@@ -492,10 +514,10 @@ it("saves without the queued file and mention whose chips were deleted", async (
   });
   const key = composerDraftKey(ref);
   expect(readComposerDraft(key).text).toBe(originalText);
-  setComposerDraftText(key, "Summarize ");
+  setComposerDraftText(key, `Summarize ${after(links)}`);
   const text = readComposerDraft(key).text.trim();
-  expect(text).toBe("Summarize");
+  expect(text).toBe(`Summarize ${after(links)}`.trim());
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
-  expect(saved?.edit?.attachments).toEqual([]);
-  expect(saved?.edit?.context?.records).toEqual([]);
+  expect(saved?.edit?.attachments).toEqual(kept ? [file] : []);
+  expect(saved?.edit?.context?.records).toEqual(kept ? [record, mention] : []);
 });

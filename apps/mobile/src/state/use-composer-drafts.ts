@@ -71,6 +71,7 @@ import {
   formatComposerContextReference,
   sanitizeComposerContextLabel,
   replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -783,7 +784,7 @@ function restoreMissingComposerFileReferences(
   const records = [...(context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
   const referenced = new Set(
-    collectComposerContextReferences(text).map(
+    collectComposerContextReferences(text, usedIds).map(
       (reference) => `${reference.kind}:${reference.contextId}`,
     ),
   );
@@ -1811,7 +1812,7 @@ export function replaceComposerDraftAttachments(
         .filter((record) => "attachmentId" in record && !retainedIds.has(record.attachmentId))
         .map((record) => record.contextId),
     );
-    const text = replaceComposerContextReferences(existing.text, (ref) =>
+    const text = replaceEveryComposerContextReference(existing.text, (ref) =>
       droppedContextIds.has(ref.contextId) ? "" : ref.source,
     );
     const draft = {
@@ -1836,7 +1837,7 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
         .filter((record) => "attachmentId" in record && record.attachmentId === imageId)
         .map((record) => record.contextId),
     );
-    const text = replaceComposerContextReferences(existing.text, (ref) =>
+    const text = replaceEveryComposerContextReference(existing.text, (ref) =>
       removedIds.has(ref.contextId) ? "" : ref.source,
     );
     const draft = {

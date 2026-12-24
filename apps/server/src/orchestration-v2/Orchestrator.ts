@@ -596,8 +596,9 @@ function withQueuedContextLinks(
     isSlashCommand({ text, attachments: attachments ?? queued.attachments })
   )
     return text;
-  for (const { contextId } of collectComposerContextReferences(text)) attached.delete(contextId);
-  const missing = collectComposerContextReferences(queued.text).filter(({ contextId }) =>
+  for (const { contextId } of collectComposerContextReferences(text, attached))
+    attached.delete(contextId);
+  const missing = collectComposerContextReferences(queued.text, attached).filter(({ contextId }) =>
     attached.delete(contextId),
   );
   return missing.length === 0 ? text : `${text}\n\n${missing.map((ref) => ref.source).join(" ")}`;

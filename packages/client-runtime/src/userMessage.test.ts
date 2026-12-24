@@ -3,7 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+  withoutVoiceReferences,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -72,6 +77,48 @@ describe("resolveUserMessageFileCards", () => {
       }),
     ).toBeNull();
   });
+});
+
+it("lifts recordings and quoted file lines out of a code block", () => {
+  const fenced = (link: string) => `Look\n\`\`\`\n${link}\n\`\`\``;
+  const voice = {
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: ComposerContextId.make("voice"),
+    label: "Voice",
+    attachmentId: "voice",
+    name: "recording-1790000000000-3000ms.m4a",
+    mimeType: "audio/mp4",
+    sizeBytes: 10,
+  };
+  expect(
+    withoutVoiceReferences(
+      fenced("[voice](t3-context://v1/file/voice)"),
+      { version: 1, records: [voice] },
+      [{ id: "voice" }],
+    ),
+  ).toBe(fenced(""));
+
+  const quote = {
+    version: 1 as const,
+    kind: "review-comment" as const,
+    contextId: ComposerContextId.make("quote"),
+    label: "notes.md:L5",
+    sectionId: "file:notes.md",
+    sectionTitle: "File comment",
+    filePath: "notes.md",
+    startIndex: 4,
+    endIndex: 4,
+    rangeLabel: "L5",
+    text: "",
+    diff: "retry twice",
+  };
+  const split = splitUserMessageFileQuotes(
+    fenced("[notes.md:L5](t3-context://v1/review-comment/quote)"),
+    [quote],
+  );
+  expect(split.text).toBe(fenced(""));
+  expect(split.quotes.map(({ record }) => record.contextId)).toEqual(["quote"]);
 });
 
 describe("resolveUserMessagePresentation", () => {

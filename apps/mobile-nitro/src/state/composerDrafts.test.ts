@@ -111,12 +111,12 @@ it("sends the renamed thread's record for a chip written before the rename", () 
   expect(composerDraftContext("renamed", text)).toEqual([after]);
 });
 
-it("does not send a record whose chip sits inside a fenced code block", () => {
+it("sends a record whose chip sits inside a fenced code block", () => {
   const record = threadContextRecord(ref, "Title");
   addComposerDraftRecord("fenced", record);
   const text = `\`\`\`\n${formatComposerContextReference(record)}\n\`\`\``;
 
-  expect(composerDraftContext("fenced", text)).toEqual([]);
+  expect(composerDraftContext("fenced", text)).toEqual([record]);
 });
 
 it("keeps the follow-up typed while a failed send was pending", () => {

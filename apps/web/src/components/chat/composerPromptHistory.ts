@@ -7,8 +7,9 @@ import {
 } from "@t3tools/contracts/composerContext";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextIds,
   collectComposerContextReferences,
-  replaceComposerContextReferences,
+  replaceEveryComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import {
   indexOfStandaloneTerminalLabel,
@@ -185,7 +186,7 @@ export function recallComposerMessage(
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
   const prompt = restoreTrailingTokenSpace(
-    replaceComposerContextReferences(
+    replaceEveryComposerContextReference(
       recallableComposerPrompt(
         message.text,
         new Set([
@@ -198,9 +199,7 @@ export function recallComposerMessage(
     collectComposerPromptInlineTokens,
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
-  const referenced = new Set<string>(
-    collectComposerContextReferences(prompt).map((reference) => reference.contextId),
-  );
+  const referenced = collectComposerContextIds(prompt);
   return {
     prompt,
     mentions: {

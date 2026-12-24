@@ -62,6 +62,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -2281,6 +2282,51 @@ describe("MessagesTimeline attachments", () => {
     );
     await click(screen.button(/^File attachment, photo\.jfif,/));
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
+  });
+
+  it("copies a file out of a code block and keeps the card that opens it", async () => {
+    setup();
+    const attachment = { id: "log", name: "build.log", mimeType: "text/plain", sizeBytes: 70 };
+    const { id: attachmentId, ...details } = attachment;
+    const file = {
+      ...details,
+      version: 1 as const,
+      kind: "file" as const,
+      contextId: ComposerContextId.make("file_log"),
+      label: "build.log",
+      attachmentId,
+    };
+    const onFileOpen = vi.fn();
+    await using screen = await renderTimeline(
+      [
+        message(`Why?\n\`\`\`text\n${formatComposerContextReference(file)}\n\`\`\``, {
+          createdBy: "agent",
+          senderThreadId: SENDER_THREAD_ID,
+          attachments: [{ ...attachment, type: "file" }],
+          context: { version: 1, records: [file] },
+        }),
+      ],
+      { onFileOpen },
+    );
+    await click(screen.button("Why?"));
+    await click(screen.button("Preview build.log"));
+    expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "log" }));
+
+    const block = await vi.waitFor(() => {
+      const pre = screen.container.querySelector("pre:not([aria-hidden])");
+      expect(pre?.textContent).toContain("t3-context://v1/file/file_log");
+      return pre!;
+    });
+    const selection = window.getSelection()!;
+    for (const selected of [block, block.closest("[data-user-message-bubble]")!]) {
+      selection.selectAllChildren(selected);
+      const clipboardData = new DataTransfer();
+      block.dispatchEvent(
+        new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+      );
+      expect(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)).toContain("file_log");
+    }
+    selection.removeAllRanges();
   });
 
   it("expands a photo sent as a generic file beside an image attachment", async () => {

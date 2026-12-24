@@ -34,8 +34,8 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
+  collectComposerContextIds,
+  replaceEveryComposerContextReference,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
@@ -45,7 +45,6 @@ import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
-import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
 import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -320,8 +319,18 @@ function withoutAttachmentChips(
       "attachmentId" in record && dropped(record.attachmentId) ? [record.contextId] : [],
     ),
   );
-  return replaceComposerContextReferences(text, (reference) =>
+  return replaceEveryComposerContextReference(text, (reference) =>
     chipIds.has(reference.contextId) ? "" : reference.source,
+  );
+}
+
+/** The queued message's attachments that `text` links to, also from inside a code block. */
+function linkedAttachmentIds(edit: QueuedRunEdit, text: string): ReadonlySet<string> {
+  const linked = collectComposerContextIds(text);
+  return new Set(
+    edit.context?.records.flatMap((record) =>
+      "attachmentId" in record && linked.has(record.contextId) ? [record.attachmentId] : [],
+    ),
   );
 }
 
@@ -329,8 +338,8 @@ function withoutAttachmentChips(
 const startedChipIds = new WeakMap<QueuedRunEdit, ReadonlySet<string>>();
 
 /**
- * A server file that had a chip in the original text is dropped while the draft holds no chip for
- * it, and kept again once one is back. Images outlive their chips, as on web and in apps/mobile.
+ * A server file that had a link in the original text is dropped while the draft holds no link to
+ * it, and kept again once one is back. Images outlive their links, as on web and in apps/mobile.
  */
 export function keptQueuedEditAttachments(
   edit: QueuedRunEdit,
@@ -338,11 +347,11 @@ export function keptQueuedEditAttachments(
 ): ReadonlyArray<ChatAttachment> {
   let started = startedChipIds.get(edit);
   if (started === undefined) {
-    started = inlineReferencedAttachmentIds({ text: edit.originalText, context: edit.context });
+    started = linkedAttachmentIds(edit, edit.originalText);
     startedChipIds.set(edit, started);
   }
   if (started.size === 0) return edit.existingAttachments;
-  const live = inlineReferencedAttachmentIds({ text, context: edit.context });
+  const live = linkedAttachmentIds(edit, text);
   const kept = edit.existingAttachments.filter(
     (attachment) =>
       attachment.type !== "file" || !started.has(attachment.id) || live.has(attachment.id),
@@ -460,9 +469,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   globalVoiceSession.cancel(key);
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
-  const referenced = new Set(
-    collectComposerContextReferences(edit.originalText).map((reference) => reference.contextId),
-  );
+  const referenced = collectComposerContextIds(edit.originalText);
   // The message keeps its own attachments; its mentions travel with the edit draft.
   restoreComposerDraft(
     queuedEditDraftKey(key, edit.runId),

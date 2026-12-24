@@ -35,6 +35,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
+  collectComposerContextIds,
   collectComposerContextReferences,
   formatComposerContextProviderPayload,
 } from "@t3tools/shared/composerContextReferences";
@@ -468,7 +469,7 @@ function withContextSources(
   if (item.type !== "user_message" || (!item.context && item.attachments.length === 0)) return item;
 
   const referenced = new Set(
-    collectComposerContextReferences(item.text)
+    collectComposerContextReferences(item.text, { has: () => true })
       .filter((ref) => ref.kind === "response" || ref.kind === "thread")
       .map((ref) => `${ref.kind}:${ref.contextId}`),
   );
@@ -517,9 +518,7 @@ export function attachedContext(
   excerptChars: number,
 ): HistoricalAttachedContext | undefined {
   if (item.type !== "user_message" || !item.context) return undefined;
-  const referenced = new Set(
-    collectComposerContextReferences(item.text).map((ref) => ref.contextId),
-  );
+  const referenced = collectComposerContextIds(item.text);
   const comments: Array<string> = [];
   const excerpts: Array<string> = [];
   let room = excerptChars;

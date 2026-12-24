@@ -420,6 +420,26 @@ describe("provider projection", () => {
     const crlf = `\`\`\`md\r\n${link}\r\n${link}\r\n\`\`\``;
     expect(projectComposerContextForProvider({ text: crlf, records: [] })).toBe(crlf);
   });
+
+  it.each([
+    ["backtick", (body: string) => `\`\`\`\n${body}\n\`\`\``],
+    ["tilde", (body: string) => `~~~md\n${body}\n~~~`],
+    ["nested", (body: string) => `> - \`\`\`\`\n>   \`\`\`\n>   ${body}\n>   \`\`\`\n>   \`\`\`\``],
+  ])("sends context attached inside a closed %s block once, beside an example", (_kind, block) => {
+    const attached = "[Build](t3-context://v1/mention/build)";
+    const example = "[example](t3-context://v1/file/demo)";
+    const record = {
+      version: 1 as const,
+      kind: "mention" as const,
+      contextId: ctx("build"),
+      label: "Build",
+      path: "build.log",
+    };
+    const text = `${block(`${attached} ${example}`)}\n\nExplain ${attached}`;
+    expect(projectComposerContextForProvider({ text, records: [record] })).toBe(
+      `${block(`[Mention: Build; ref=build] ${example}`)}\n\nExplain [Mention: Build; ref=build]\n\n<t3_context version="1">\n<context kind="mention" id="build">\npath: build.log\n</context>\n</t3_context>`,
+    );
+  });
 });
 
 describe("threadContextsOutsideEnvironment", () => {

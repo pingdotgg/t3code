@@ -54,6 +54,7 @@ import {
   type RichTextMark,
 } from "./richText.ts";
 import {
+  collectComposerContextIds,
   collectComposerContextReferences,
   type ComposerContextReferenceOccurrence,
 } from "@t3tools/shared/composerContextReferences";
@@ -2073,13 +2074,12 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
     pmBlockStart += block.nodeSize;
   });
 
-  const contextReferences = collectComposerContextReferences(acc.value);
   return {
     value: acc.value,
     runs: acc.runs,
     docLength: acc.flat,
-    contextIds: Array.from(new Set(contextReferences.map((reference) => reference.contextId))),
-    contextReferences,
+    contextIds: Array.from(collectComposerContextIds(acc.value)),
+    contextReferences: collectComposerContextReferences(acc.value),
   };
 }
 

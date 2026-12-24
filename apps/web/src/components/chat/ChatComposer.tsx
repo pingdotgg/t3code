@@ -227,6 +227,7 @@ import {
   type TerminalContextSelection,
 } from "../../lib/terminalContext";
 import {
+  collectComposerContextReferences,
   environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
@@ -911,9 +912,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const queuedEditOwnsComposer =
     questionAttachmentTarget === null && pendingUserInputs.length === 0;
   const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
+  const prompt = composerDraft.prompt;
+  // Without record ids: a code block draws no chip, so its attachment keeps the card.
+  const chipIds = new Set<string>(
+    collectComposerContextReferences(prompt).map((reference) => reference.contextId),
+  );
   const queuedTiles = activeEditingQueuedAttachments?.filter(
     ({ attachment, contextIds }) =>
-      !contextIds?.length ||
+      !contextIds?.some((contextId) => chipIds.has(contextId)) ||
       !isQueuedFileAttachment(attachment) ||
       voiceMessageDuration(attachment) === null,
   );
@@ -971,15 +977,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
   }, []);
   const questionPreparations = useQuestionAttachmentPreparation((state) => state.counts);
-  const prompt = composerDraft.prompt;
   const composerImages = attachmentDraft.images;
   const composerFiles = attachmentDraft.files;
   const inlineFileIdSet = (() => {
     if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
-    const contextIds = new Set(collectInlineContextIds(prompt));
     return new Set(
       composerFiles
-        .filter((file) => contextIds.has(toKindScopedComposerContextId("file", file.id)))
+        .filter((file) => chipIds.has(toKindScopedComposerContextId("file", file.id)))
         .map((file) => file.id),
     );
   })();
