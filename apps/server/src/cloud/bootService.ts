@@ -1953,10 +1953,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           );
         };
         if (!execMatches(systemdState.execStartPath)) {
-          yield* runStep("reloading systemd user units", "systemctl", [
-            "--user",
-            "daemon-reload",
-          ]).pipe(Effect.ignore);
+          yield* runStep("reloading systemd user units", "systemctl", ["--user", "daemon-reload"], {
+            timeout: relaunchCommandTimeout,
+          }).pipe(Effect.ignore);
           systemdState = yield* readSystemdState;
           if (systemdState?.mainPid !== expectedPid || !execMatches(systemdState.execStartPath)) {
             return yield* skip("systemd-exec-start-stale", {
