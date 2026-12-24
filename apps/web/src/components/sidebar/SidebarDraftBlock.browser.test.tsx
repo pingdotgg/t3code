@@ -219,3 +219,33 @@ it("claims file drags so the sidebar folder drop zone leaves them alone", async 
     expect.objectContaining({ name: "shot.png" }),
   ]);
 });
+
+it("keeps the discard button outside the control that opens the draft", async () => {
+  const initial = useComposerDraftStore.getState();
+  using _store = {
+    [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
+  };
+  useComposerDraftStore.setState({
+    draftsByThreadKey: {},
+    draftThreadsByThreadKey: {},
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
+  const draftId = DraftId.make("draft-actions");
+  initial.setProjectDraftThreadId(
+    scopeProjectRef(
+      EnvironmentId.make("draft-actions-environment"),
+      ProjectId.make("draft-actions-project"),
+    ),
+    draftId,
+    { threadId: ThreadId.make("draft-actions-thread") },
+  );
+  initial.setPrompt(draftId, "Discard me");
+  await using screen = await render(
+    <ul>
+      <DraftBlock />
+    </ul>,
+  );
+  const discard = screen.getByRole("button", { name: "Discard draft" });
+  await expect.element(discard).toBeInTheDocument();
+  expect(discard.element().parentElement?.closest("button, [role='button']")).toBeNull();
+});
