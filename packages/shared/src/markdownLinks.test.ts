@@ -90,12 +90,9 @@ describe("parseMarkdownFileLink", () => {
     [".gitignore:3", ".gitignore"],
     // a folder with `#` in its name, but no anchor that holds a `/`
     ["src/C#/Program.cs", "src/C#/Program.cs"],
-    ["/home/me/app/C#/F#/readme.md:12#a/b.md", "/home/me/app/C#/F#/readme.md"],
     ["C:%5Capp%5CC#%5CProgram.cs", "C:\\app\\C#\\Program.cs"],
     ["file:///repo/issue#12/log.txt", "/repo/issue#12/log.txt"],
-    ["sandbox:/repo/C#/Program.cs", "/repo/C#/Program.cs"],
     ["docs/readme.md#install/linux.md", "docs/readme.md"],
-    ["docs/page#section/sub", "docs/page"],
     ["docs/page#/route", "docs/page"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);

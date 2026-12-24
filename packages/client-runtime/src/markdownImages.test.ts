@@ -10,6 +10,7 @@ describe("classifyMarkdownImageSource", () => {
       "C:\\Users\\dara\\project",
       "C:\\Users\\dara\\project\\images\\result.png",
     ],
+    ["src/C#/shot.png", "/workspace/project", "/workspace/project/src/C#/shot.png"],
     ["file:///workspace/project/image%20one.png", null, "/workspace/project/image one.png"],
   ])("maps %s to a workspace file", (source, workspaceRoot, path) => {
     expect(classifyMarkdownImageSource(source, workspaceRoot)).toEqual({

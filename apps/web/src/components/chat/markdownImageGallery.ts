@@ -1,3 +1,4 @@
+import { escapeHashFolders } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -18,7 +19,7 @@ export function markdownImageGallery(
     if (!registered) continue;
     const link = image.closest("a");
     const href = link?.getAttribute("href") ?? "";
-    if (link && mediaKindFromPath(href) !== "image") continue;
+    if (link && mediaKindFromPath(escapeHashFolders(href)) !== "image") continue;
     const linkedSource =
       resolveExternalWebLinkHost(href) !== null ? resolveProtocolRelativeMediaUrl(href) : null;
     const reference = mediaUrlReference(href);

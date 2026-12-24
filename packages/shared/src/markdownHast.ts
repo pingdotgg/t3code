@@ -4,6 +4,7 @@ import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 
 import { CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES } from "./codexArtifactTemplates.ts";
 import {
+  escapeHashFolders,
   isWindowsDrivePathHref,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -296,6 +297,8 @@ export function chatMarkdownImageSource(
   const authoredSrc = normalizeMarkdownLinkDestination(source);
   return {
     authoredSrc,
-    classifiedSrc: typeof localSrc === "string" ? authoredSrc.replaceAll("\\", "/") : authoredSrc,
+    classifiedSrc: escapeHashFolders(
+      typeof localSrc === "string" ? authoredSrc.replaceAll("\\", "/") : authoredSrc,
+    ),
   };
 }

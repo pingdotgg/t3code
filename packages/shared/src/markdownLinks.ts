@@ -404,7 +404,8 @@ export function splitMarkdownLinkSearchAndHash(value: string): {
  * The decoded path a markdown destination names on the host, before any workspace resolution, or
  * null for a `file:` URL that does not parse. Clients and the guest media route both read it here.
  */
-export function markdownDestinationHostPath(source: string): string | null {
+export function markdownDestinationHostPath(destination: string): string | null {
+  const source = escapeHashFolders(destination);
   if (/^file:/i.test(source)) {
     const target = parseFileUrlHref(source);
     return target === null
@@ -608,10 +609,11 @@ function isHashFolder(segment: string): boolean {
 }
 
 /**
- * Escapes the `#` of folders such as `C#`, so the path goes on after them. Null unless it then ends
- * in a file name, so `a.md#x/y` and `docs/page#/route` keep their anchor.
+ * Escapes the `#` of folders such as `C#`, so the path goes on after them. Unchanged unless it then
+ * ends in a file name, so `a.md#x/y` and `docs/page#/route` keep their anchor.
  */
-function escapeHashFolders(href: string): string | null {
+export function escapeHashFolders(href: string): string {
+  if (DIRECT_IMAGE_SOURCE_PATTERN.test(href) || !href.includes("#")) return href;
   // Each segment keeps its separator.
   const segments = href.split("?", 1)[0]!.split(/(?<=[\\/]|%5c)/i);
   const file = segments.findIndex(
@@ -629,11 +631,11 @@ function escapeHashFolders(href: string): string | null {
     VERSION_SUFFIX_PATTERN.test(fileName) ||
     looksLikeHostname(segments[0]!.replace(/(?:[\\/]|%5c)$/i, ""), true)
   ) {
-    return null;
+    return href;
   }
   const escaped = folders.replaceAll("#", "%23") + href.slice(folders.length);
   // A stray `%` keeps the path from decoding, which would leave the `%23` in it.
-  return safeDecodeURIComponent(escaped) === escaped ? null : escaped;
+  return safeDecodeURIComponent(escaped) === escaped ? href : escaped;
 }
 
 export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | null {
@@ -665,13 +667,14 @@ const STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX =
   /^[\u200B-\u200D\u2060\uFEFF]+(?=\/(?![\\/])|[A-Za-z]:[\\/])/;
 
 export function parseMarkdownFileLink(href: string): FilePathPosition | null {
-  const link = parseFileLinkToFirstHash(href);
-  const escaped = link && escapeHashFolders(normalizeMarkdownLinkDestination(href));
-  return escaped ? (parseFileLinkToFirstHash(escaped) ?? link) : link;
+  const normalized = normalizeMarkdownLinkDestination(href);
+  const link = parseFileLinkToFirstHash(normalized);
+  if (!link) return null;
+  const escaped = escapeHashFolders(normalized);
+  return escaped === normalized ? link : (parseFileLinkToFirstHash(escaped) ?? link);
 }
 
-function parseFileLinkToFirstHash(href: string): FilePathPosition | null {
-  const normalized = normalizeMarkdownLinkDestination(href);
+function parseFileLinkToFirstHash(normalized: string): FilePathPosition | null {
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
     return null;
   }
