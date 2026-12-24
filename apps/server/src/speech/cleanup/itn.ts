@@ -513,8 +513,9 @@ function url(tokens: ReadonlyArray<string>): string | undefined {
   const words = kept.map(norm);
   // “question mark q equals” names the symbol, but in “question mark equals” mark is the key.
   const question = words.indexOf("question");
-  const key = words[question + 2];
-  if (question >= 0 && words[question + 1] === "mark" && key && !SYMBOLS.has(key)) {
+  const [mark, key, afterKey] = words.slice(question + 1);
+  const keyIsSymbol = SYMBOLS.has(key ?? "") || (key === "forward" && afterKey === "slash");
+  if (question >= 0 && mark === "mark" && key && !keyIsSymbol) {
     words.splice(question + 1, 1);
     kept.splice(question + 1, 1);
   }
