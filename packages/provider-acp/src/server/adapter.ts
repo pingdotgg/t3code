@@ -3088,12 +3088,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const recordLivePicker = Effect.fnUntraced(function* (
           target: AcpSessionRuntime.AcpSessionRuntime["Service"],
           sessionId: string,
-          appliedModel?: string,
+          write?: {
+            readonly before: AcpSessionRuntime.AcpSessionRuntimeStartResult | null;
+            readonly model: string;
+          },
         ) {
           const picker = findModelConfigOption(yield* target.getConfigOptions);
-          const model = picker?.currentValue ?? appliedModel;
-          if (runtime === target && model !== undefined)
-            yield* recordSessionModel(sessionId, model);
+          yield* Ref.update(activeSessionSetup, (setup) => {
+            if (runtime !== target || setup?.sessionId !== sessionId) return setup;
+            // An in-flight report wins, even if a later notification removed the picker.
+            const applied = write?.before === setup ? write.model : undefined;
+            return AcpSessionRuntime.withCurrentModel(setup, picker?.currentValue ?? applied);
+          });
         });
         const lastPublishedCatalogKey = yield* Ref.make<{
           readonly epoch: number;
@@ -10013,14 +10019,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
-          const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          const setup = yield* Ref.get(activeSessionSetup);
+          const models = setup?.sessionSetupResult.models;
           // A live picker can omit the model the session is already running.
-          if ((option?.currentValue ?? models?.currentModelId) === model) return;
+          const current = option?.currentValue ?? models?.currentModelId ?? setup?.lastPickerModel;
+          if (current === model) return;
           const available =
             option?.type === "select"
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
               : models?.availableModels.some((choice) => choice.modelId === model);
-          if (available === false) {
+          if (available === false || (available === undefined && current !== undefined)) {
             return yield* new AcpModelSelectionError({
               model: modelSelection.model,
               cause: EffectAcpErrors.AcpRequestError.invalidParams(
@@ -10057,8 +10065,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Stored catalog choices can expire; explicitly configured custom IDs
             // are validated by the agent instead.
             const isCustomModel = flavor.customModels?.includes(requestedModel) === true;
-            const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
-            const modelState = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+            const modelOption = findModelConfigOption(yield* target.getConfigOptions);
+            const before = yield* Ref.get(activeSessionSetup);
+            const modelState = before?.sessionSetupResult.models;
             if (modelOption?.type === "select") {
               if (
                 !isCustomModel &&
@@ -10079,12 +10088,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 modelState.availableModels.some((model) => model.modelId === requestedModel))
             ) {
               if (modelState.currentModelId !== requestedModel) {
-                yield* runtime.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
+                yield* target.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
               }
             } else {
               return false;
             }
-            yield* recordLivePicker(target, startResult.sessionId, requestedModel);
+            yield* recordLivePicker(target, startResult.sessionId, {
+              before,
+              model: requestedModel,
+            });
             return true;
           });
           let modelPending = false;

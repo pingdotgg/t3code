@@ -1561,6 +1561,7 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
 
 export interface SessionLoadGate {
   readonly sessionId: string;
+  readonly candidateModel?: string | undefined;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
 }
 
