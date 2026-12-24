@@ -258,6 +258,33 @@ it.effect("only a trusted touch restores an expired token with its original scop
   }),
 );
 
+it.effect("a token goes idle only after the last overlapping turn ends", () =>
+  Effect.gen(function* () {
+    let timestamp = 1_000;
+    const registry = yield* makeRegistry(() => timestamp);
+    const threadId = ThreadId.make("thread-turns");
+    const issued = yield* registry.issue({
+      threadId,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    });
+    const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+    yield* registry.keepAliveDuring(
+      threadId,
+      Effect.gen(function* () {
+        yield* registry.keepAliveDuring(threadId, Effect.void);
+        timestamp += 101;
+        expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+        timestamp += 101;
+      }),
+    );
+    timestamp += 100;
+    expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+    timestamp += 101;
+    expect(yield* registry.resolve(token)).toBeUndefined();
+  }),
+);
+
 it.effect.each(["provider-session", "thread", "all"] as const)(
   "never restores an expired token after %s revocation",
   (revocation) =>
