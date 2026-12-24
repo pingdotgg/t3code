@@ -1,6 +1,7 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  previewFrameMatchesViewport,
   previewStreamModifiers,
   type PreviewStreamClient,
   type PreviewStreamControl,
@@ -297,6 +298,8 @@ export function start(configuration: PreviewStreamConfiguration) {
   const pagePoint = (clientX: number, clientY: number, clamp: boolean) => {
     if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller !== "you")
       return null;
+    // New input must aim at what is painted. A held button still maps, so its drag can end.
+    if (!clamp && !previewFrameMatchesViewport(canvas, viewport)) return null;
     const rect = canvas.getBoundingClientRect();
     const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const width = canvas.width * fit;
