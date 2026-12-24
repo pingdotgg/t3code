@@ -1414,6 +1414,7 @@ export function CloudVoiceScreen() {
           title={m(msg("Back to providers"))}
           disabled={busy}
           onPress={() => {
+            signIn.leave();
             setDraft("");
             setModel("");
             setEditing(null);
