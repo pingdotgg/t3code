@@ -88,6 +88,7 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
+  | { readonly name: "AccessClient"; readonly clientKey: string }
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
@@ -100,19 +101,29 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "AccessEnvironment"
+        | "AccessClient"
         | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
         | "Provider"
         | "ProviderSecret"
         | "ProviderVariable"
-        | "ClaudeAccount"
+        | "AddProvider"
+        | "AddProviderEnvironments"
+        | "AddProviderAgent"
+        | "AddProviderDetails"
+        | "AddProviderSecret"
+        | "AddProviderVariable"
+        | "AddProviderSignIn"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
+        | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"
         | "Project"

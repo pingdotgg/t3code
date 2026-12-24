@@ -22,6 +22,7 @@ import {
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -44,10 +45,7 @@ import {
 import { useEnvironmentQuery } from "~/state/query";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import { serverEnvironment } from "~/state/server";
-import {
-  matchesPullRequestQuery,
-  rankPullRequestMatches,
-} from "../pullRequest/pullRequestList.logic";
+import { rankPullRequestMatches } from "../pullRequest/pullRequestList.logic";
 import { isHiddenFromPanel } from "../preview/agentOpenedPreviews";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";

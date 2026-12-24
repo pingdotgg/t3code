@@ -1,4 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  getProviderRestartNotice,
+  isProviderUpdateActive,
+} from "@t3tools/client-runtime/provider-update";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
@@ -22,12 +26,6 @@ export type ProviderUpdateCandidate = ServerProvider & {
   readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
     readonly status: "behind_latest";
     readonly latestVersion: string;
-  };
-};
-
-export type ProviderSettingsUpdateCandidate = ServerProvider & {
-  readonly versionAdvisory: NonNullable<ServerProvider["versionAdvisory"]> & {
-    readonly canUpdate: true;
   };
 };
 
@@ -95,18 +93,6 @@ function getProviderUpdatedTitle(
     : resolve(msg`${{ provider: providerName }} updated`);
 }
 
-// Only OpenCode reports an installed CLI apart from a running external server.
-export function getProviderRestartNotice(
-  provider: Pick<ServerProvider, "version" | "installedVersion" | "updateState">,
-): string | null {
-  return provider.updateState?.status === "succeeded" &&
-    provider.installedVersion != null &&
-    provider.version != null &&
-    provider.installedVersion !== provider.version
-    ? provider.updateState.message
-    : null;
-}
-
 function getProviderUpdatedDescription(providerCount: number, resolve: MessageResolver): string {
   return providerCount === 1
     ? resolve(msg("New sessions will use the updated provider."))
@@ -138,26 +124,10 @@ export function isProviderUpdateCandidate(
   );
 }
 
-export function isProviderUpdateActive(provider: Pick<ServerProvider, "updateState">): boolean {
-  return provider.updateState?.status === "queued" || provider.updateState?.status === "running";
-}
-
 function collectProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
 ): ProviderUpdateCandidate[] {
   return dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate));
-}
-
-export function isProviderSettingsUpdateCandidate(
-  provider: ServerProvider,
-): provider is ProviderSettingsUpdateCandidate {
-  return (
-    provider.enabled &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
-    provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" &&
-    provider.versionAdvisory?.status === "behind_latest" &&
-    provider.versionAdvisory.canUpdate === true
-  );
 }
 
 function hasOneClickUpdateProviderCandidate(
