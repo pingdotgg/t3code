@@ -835,7 +835,8 @@ private constructor(
 
     private val WHITESPACE_RE = Regex("\\s+")
 
-    private fun fenceOpening(trimmed: String): Boolean = trimmed.startsWith("```") || trimmed.startsWith("~~~")
+    private fun fenceOpening(trimmed: String): Boolean =
+      trimmed.startsWith("~~~") || (trimmed.startsWith("```") && '`' !in trimmed.trimStart('`'))
 
     /** The document's `[label]: destination` lines outside fenced code, which draw nothing themselves. */
     /** `lines` without the markers of the quotes they are in, as the blocks inside a quote see them. */
@@ -1046,8 +1047,6 @@ private constructor(
       return 0
     }
 
-    private fun isIndentedCode(line: String): Boolean = line.startsWith("    ") || line.startsWith("\t")
-
     private fun codeSegment(code: String, langHint: String, quoteDepth: Int, context: RenderContext): CodeSegment {
       val style = context.style
       val body = SpannableStringBuilder(code.ifEmpty { " " })
@@ -1081,6 +1080,10 @@ private constructor(
       var first = true
       var afterList = false
       var i = 0
+
+      // List continuations can be indented like code. The shared parser never marks math inside code.
+      fun isIndentedCode(line: String) =
+        (line.startsWith("    ") || line.startsWith("\t")) && context.math?.containsFormula(line) != true
 
       // The margins between this block and the one before it in these lines, or -1 for the first.
       fun nextGap(marginTop: Float, marginAfter: Float): Int {
@@ -1143,15 +1146,19 @@ private constructor(
           // CommonMark: a closing fence has no info string and is at least as long as the opener.
           fun isClosingFence(candidate: String) =
             candidate.length >= fenceLength && candidate.all { it == fenceChar }
-          while (i < lines.size && !isClosingFence(lines[i].trim())) {
-            // A fence inside a list item is indented with it; its code is not.
+          while (i < lines.size) {
             val codeLine = lines[i]
+            if (isClosingFence(codeLine.trim())) {
+              i++
+              break
+            }
+            if (context.math?.containsFormula(codeLine) == true) break
+            // A fence inside a list item is indented with it; its code is not.
             var drop = 0
             while (drop < fenceIndent && drop < codeLine.length && codeLine[drop] == ' ') drop++
             codeLines.add(codeLine.substring(drop))
             i++
           }
-          if (i < lines.size) i++
           beginView()
           out.emit(codeSegment(codeLines.joinToString("\n"), langHint, quoteDepth, context))
           afterList = false

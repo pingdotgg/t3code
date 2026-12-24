@@ -774,7 +774,22 @@ function splitParagraphLineImages(
   };
 }
 
-const mediaScanSource = cached(maskMultilineCodeSpans);
+const mediaScanSource = cached((markdown) => {
+  const scan = maskMultilineCodeSpans(markdown);
+  if (!/!\[|<img\b/i.test(scan)) return scan;
+  // A factorial followed by coefficient notation, n![x^n](f), looks like a Markdown image.
+  // Hide image openers in formulas without shifting offsets into the original source.
+  let masked = "";
+  let cursor = 0;
+  for (const { start, end } of markdownMathRanges(markdown)) {
+    const formula = scan.slice(start, end);
+    const hidden = formula.replace(/!(?=\[)|<(?=img\b)/gi, "x");
+    if (hidden === formula) continue;
+    masked += scan.slice(cursor, start) + hidden;
+    cursor = end;
+  }
+  return cursor === 0 ? scan : masked + scan.slice(cursor);
+});
 
 export function markdownWithReadOnlyTasks(markdown: string): string {
   if (!/\[[ xX]\]/.test(markdown)) return markdown;

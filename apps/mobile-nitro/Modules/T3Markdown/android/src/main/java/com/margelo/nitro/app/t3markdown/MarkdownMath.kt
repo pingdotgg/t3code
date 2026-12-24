@@ -176,6 +176,8 @@ internal class MarkdownMath(raw: String, json: String, style: MarkdownStyle) {
     }
   }
 
+  fun containsFormula(line: String): Boolean = line.any { it in formulas }
+
   fun isDisplay(line: String): Boolean = line.singleOrNull()?.let { formulas[it]?.display } == true
 
   fun block(line: String): Formula? =

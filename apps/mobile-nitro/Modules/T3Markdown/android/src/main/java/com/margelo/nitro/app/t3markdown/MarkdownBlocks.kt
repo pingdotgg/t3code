@@ -975,10 +975,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     // and the toolbar when that touch lifts. The finger still belongs to the run below, which
     // passes the rest of the touch on.
     val now = SystemClock.uptimeMillis()
-    // A replacement span has no interior offsets. Android rounds a press on its right half
-    // to the next word, so start at the formula and select its entire source.
-    val hitX = if (formulaSpan == null) x else drawn.getPrimaryHorizontal(content.getSpanStart(formulaSpan))
-    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, hitX, y, 0)
+    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
     view.dispatchTouchEvent(down)
     down.recycle()
     if (!view.performLongClick() || !view.hasSelection()) {

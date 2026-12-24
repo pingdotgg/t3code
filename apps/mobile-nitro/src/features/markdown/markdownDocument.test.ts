@@ -188,6 +188,17 @@ describe("markdownParts", () => {
 });
 
 describe("inline markdown image extraction and rewriting", () => {
+  it("keeps factorial notation in math while resolving adjacent images", () => {
+    const formula = "\\[\nn![x^n](f)\n\\]";
+    const markdown = formula + "\n![plot](./plot.png)";
+    expect(markdownParts(markdown)).toEqual([
+      { kind: "markdown", line: 0, text: formula },
+      { kind: "image", line: 3, image: { alt: "plot", url: "./plot.png" } },
+    ]);
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./plot.png"]);
+    expect(rewriteInlineMarkdownImageUrls(markdown, new Map([["f", "signed"]]))).toBe(markdown);
+  });
+
   it("extracts and rewrites nested images in lists and tables without touching code", () => {
     const markdown = [
       "- ![Shot](/Users/julius/a.png)",
