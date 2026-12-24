@@ -1191,7 +1191,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
 
 // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
 it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
-  "checkpoints capture in one staging and restore when a folder holds a file named NUL",
+  "checkpoints capture and restore when a folder holds a file named NUL",
   () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1218,12 +1218,15 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
       yield* writeStray(path.join(cwd, "NUL"));
       yield* writeStray(path.join(cwd, "nested", "nul"));
 
-      // The second capture reuses the index the first one saved.
-      for (const contents of ["first\n", "second\n"]) {
+      // The first capture learns that the folder holds the file; later ones stage once, also when
+      // the user ignores it.
+      for (const contents of ["first\n", "second\n", "ignored\n"]) {
+        if (contents === "ignored\n")
+          yield* fileSystem.writeFileString(path.join(cwd, ".git", "info", "exclude"), "/NUL\n");
         stagings = 0;
         yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), contents);
         yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-        assert.strictEqual(stagings, 1);
+        if (contents !== "first\n") assert.strictEqual(stagings, 1);
         assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, contents);
       }
       assert.strictEqual(
@@ -1236,7 +1239,7 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
       yield* fileSystem.writeFileString(path.join(cwd, "later", "new.txt"), "later\n");
       yield* writeStray(path.join(cwd, "later", "NUL"));
       assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
-      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "file.txt")), "second\n");
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "file.txt")), "ignored\n");
       assert.isFalse(yield* fileSystem.exists(path.join(cwd, "later", "new.txt")));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

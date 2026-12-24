@@ -795,6 +795,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       readonly maxOutputBytes?: number;
       readonly outputMode?: VcsProcess.VcsProcessInput["outputMode"];
       readonly appendTruncationMarker?: boolean;
+      readonly classifyFailure?: VcsProcess.VcsProcessInput["classifyFailure"];
     },
   ) =>
     process.run({
@@ -815,6 +816,9 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       ...(options?.outputMode !== undefined ? { outputMode: options.outputMode } : {}),
       ...(options?.appendTruncationMarker !== undefined
         ? { appendTruncationMarker: options.appendTruncationMarker }
+        : {}),
+      ...(options?.classifyFailure !== undefined
+        ? { classifyFailure: options.classifyFailure }
         : {}),
     }),
 );
@@ -1290,10 +1294,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
   // `> NUL` in a POSIX shell creates a real file on Windows that Git can neither open nor remove,
-  // which fails all of `git add` and `git clean`. Only this device name: each extra pattern is
-  // matched against every path. Git compares `*/nul` as a plain suffix, cheaper than a `**/` glob.
-  const unreadableDevicePathspecs =
-    hostPlatform === "win32" ? [":(exclude,icase)nul", ":(exclude,icase)*/nul"] : [];
+  // which fails all of `git add` and `git clean`. Git matches a pathspec against every path, so
+  // only folders where staging has failed on such a file pay for one.
+  const nulFileFolders = new Set<string>();
+  // Keep the wildcard: add fails on an ignored path that a literal pathspec names, even to exclude it.
+  const excludeNulFiles = ":(exclude,icase,glob)**/nul";
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
@@ -2376,11 +2381,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
-        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
-          execute({
+        const addFiles = (exclusions: ReadonlyArray<string>, ignoreErrors: boolean) =>
+          gitCommand(
+            vcsProcess,
             operation,
-            cwd: input.cwd,
-            args: [
+            input.cwd,
+            [
               ...indexConfig,
               ...durableWrite,
               ...longPaths,
@@ -2396,11 +2402,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...exclusionPathspecs,
-              ...unreadableDevicePathspecs,
+              ...(nulFileFolders.has(input.cwd) ? [excludeNulFiles] : []),
               ...exclusions,
             ],
-            env: commitEnv,
-            ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+            {
+              env: commitEnv,
+              ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+              classifyFailure: (stderr) => {
+                if (hostPlatform === "win32" && /["'/]nul["']/i.test(stderr))
+                  nulFileFolders.add(input.cwd);
+                return null;
+              },
+            },
+          );
+        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
+          Effect.suspend(() => {
+            const excluded = nulFileFolders.has(input.cwd);
+            return addFiles(exclusions, ignoreErrors).pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "VcsProcessExitError" &&
+                  !excluded &&
+                  nulFileFolders.has(input.cwd),
+                () => addFiles(exclusions, ignoreErrors),
+              ),
+            );
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
