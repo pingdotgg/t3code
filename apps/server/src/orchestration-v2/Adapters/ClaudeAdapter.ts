@@ -13226,16 +13226,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               current.has(message.task_id) ? current : new Set(current).add(message.task_id),
             );
           }
-          // Update before routing because a wait can arrive while the start is buffered for a wake.
-          if (message.type === "system" && message.subtype === "task_started") {
-            if (message.is_backgrounded === false && !isClaudeNonSubagentTask(message)) {
-              foregroundLaunchedSubagentTaskIds.add(message.task_id);
-            } else {
-              foregroundLaunchedSubagentTaskIds.delete(message.task_id);
-            }
-          } else if (message.type === "system" && message.subtype === "task_notification") {
-            foregroundLaunchedSubagentTaskIds.delete(message.task_id);
-          }
           if (message.type === "rate_limit_event") {
             const rateLimitInfo = message.rate_limit_info;
             if (!rateLimitInfo) return;
@@ -16888,6 +16878,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     message.status === "stopped"
                   ) {
                     return;
+                  }
+                  // Tracked as frames arrive: handling can hold a start back, or replay an old one.
+                  if (message.type === "system" && message.subtype === "task_started") {
+                    if (message.is_backgrounded === false && !isClaudeNonSubagentTask(message)) {
+                      foregroundLaunchedSubagentTaskIds.add(message.task_id);
+                    } else {
+                      foregroundLaunchedSubagentTaskIds.delete(message.task_id);
+                    }
+                  } else if (message.type === "system" && message.subtype === "task_notification") {
+                    foregroundLaunchedSubagentTaskIds.delete(message.task_id);
                   }
                   yield* handleSdkMessage({ query: querySession, message });
                   if (isInit) {
