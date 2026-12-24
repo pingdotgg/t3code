@@ -289,8 +289,10 @@ function listenInFrame(frame: FrameElement): void {
   for (const type of FRAME_INPUT_EVENTS)
     page.defaultView?.addEventListener(type, forwardFrameInput, { capture: true, passive: false });
   page.addEventListener("load", onFrameLoad, true);
+  if (!activeSession) return;
+  // Starting a session visits every frame, so loads outside one skip the search for nested frames.
   listenInFramesOf(page);
-  activeSession?.handleFrameLoad(page);
+  activeSession.handleFrameLoad(page);
 }
 
 function listenInFramesOf(page: Document): void {
@@ -1757,8 +1759,10 @@ function startAnnotation(
       if (isSameOriginFrame(element)) {
         // Content scrolled out of the frame must not match a region drawn beside it.
         const visible = intersectRects(rect, visibleElementRect(element));
-        const inner = elementsInRect(element.contentDocument, visible);
-        if (inner.length > 0) return inner;
+        if (visible.width > 0 && visible.height > 0) {
+          const inner = elementsInRect(element.contentDocument, visible);
+          if (inner.length > 0) return inner;
+        }
       }
       const { HTMLAnchorElement, HTMLButtonElement } = realmOf(element);
       const selectable =
