@@ -24,7 +24,7 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -43,7 +43,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -63,6 +63,12 @@ import {
   uniformMobileSetting,
 } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { saveSettings, useWithPendingSettings } from "./settingsWriter.ts";
+import {
+  SaveTextsOnLeave,
+  type WorktreeTextKey,
+  type WorktreeTexts,
+  useWorktreeTexts,
+} from "./useWorktreeTexts.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
@@ -275,78 +281,15 @@ function AutoSettleDaysField(props: {
 
 function BranchNamingSettings(props: {
   readonly mode: BranchNamingMode | null;
-  readonly prefix: string | null;
-  readonly instructions: string | null;
+  readonly texts: WorktreeTexts;
   readonly disabled: Readonly<Record<"mode" | "prefix" | "instructions", boolean>>;
   readonly footer?: string;
   readonly onChange: (patch: ServerSettingsPatch) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  type Field = "branchNamePrefix" | "branchNameInstructions";
-  const drafts = useRef<Partial<Record<Field, { text: string; over: string | null }>>>({});
-  const onChangeRef = useRef(props.onChange);
-  const savedRef = useRef({ prefix: props.prefix, instructions: props.instructions });
-  useEffect(() => {
-    onChangeRef.current = props.onChange;
-    savedRef.current = { prefix: props.prefix, instructions: props.instructions };
-  });
-
-  const [prefixDirty, setPrefixDirty] = useState(false);
-  const [instructionsDirty, setInstructionsDirty] = useState(false);
-
-  const edit = (field: Field, text: string) => {
-    const saved =
-      field === "branchNamePrefix" ? savedRef.current.prefix : savedRef.current.instructions;
-    drafts.current[field] = { text, over: saved };
-    const dirty = saved === null || text.trim() !== saved;
-    if (field === "branchNamePrefix") setPrefixDirty(dirty);
-    else setInstructionsDirty(dirty);
-  };
-
-  const take = (field: Field): ServerSettingsPatch => {
-    const draft = drafts.current[field];
-    delete drafts.current[field];
-    if (field === "branchNamePrefix") setPrefixDirty(false);
-    else setInstructionsDirty(false);
-    const saved =
-      field === "branchNamePrefix" ? savedRef.current.prefix : savedRef.current.instructions;
-    if (draft === undefined || draft.over !== saved) return {};
-    const value = draft.text.trim();
-    return saved === null || value !== saved ? { [field]: value } : {};
-  };
-
-  const send = (patch: ServerSettingsPatch) => {
-    if (Object.keys(patch).length > 0) onChangeRef.current(patch);
-  };
-
-  // Flush unsent text drafts when leaving the screen so Back never discards typed values.
-  useEffect(
-    () => () => {
-      const patch = {
-        ...(() => {
-          const d = drafts.current.branchNamePrefix;
-          delete drafts.current.branchNamePrefix;
-          if (d === undefined || d.over !== savedRef.current.prefix) return {};
-          const v = d.text.trim();
-          return savedRef.current.prefix === null || v !== savedRef.current.prefix
-            ? { branchNamePrefix: v }
-            : {};
-        })(),
-        ...(() => {
-          const d = drafts.current.branchNameInstructions;
-          delete drafts.current.branchNameInstructions;
-          if (d === undefined || d.over !== savedRef.current.instructions) return {};
-          const v = d.text.trim();
-          return savedRef.current.instructions === null || v !== savedRef.current.instructions
-            ? { branchNameInstructions: v }
-            : {};
-        })(),
-      };
-      if (Object.keys(patch).length > 0) onChangeRef.current(patch);
-    },
-    [],
-  );
+  const prefix = props.texts.field("branchNamePrefix");
+  const instructions = props.texts.field("branchNameInstructions");
 
   return (
     <GroupedSection
@@ -369,7 +312,7 @@ function BranchNamingSettings(props: {
       ))}
       {props.mode === "static" ? (
         <View
-          key={`prefix:${props.prefix ?? "mixed"}`}
+          key={`prefix:${prefix.fieldKey}`}
           layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}
         >
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
@@ -382,28 +325,18 @@ function BranchNamingSettings(props: {
             style={{ background: theme.inputBackground, cornerRadius: 12 }}
           >
             <TextInput
-              defaultValue={props.prefix ?? ""}
-              placeholder={props.prefix === null ? m(msg("Mixed")) : m(msg("No prefix"))}
-              onTextChanged={(change) => edit("branchNamePrefix", change.text)}
+              defaultValue={prefix.text}
+              placeholder={prefix.mixed ? m(msg("Mixed")) : m(msg("No prefix"))}
+              onTextChanged={(change) => prefix.setText(change.text)}
               onBeforeTextChange={(e) => (props.disabled.prefix ? e.text : e.proposedText)}
               layout={{ minHeight: 36 }}
             />
           </View>
-          {prefixDirty ? (
-            <View layout={{ alignItems: "flex-end" }}>
-              <Button
-                label={m(msg("Save prefix"))}
-                tone="secondary"
-                disabled={props.disabled.prefix}
-                onPress={() => send(take("branchNamePrefix"))}
-              />
-            </View>
-          ) : null}
         </View>
       ) : null}
       {props.mode === "custom" ? (
         <View
-          key={`instructions:${props.instructions ?? "mixed"}`}
+          key={`instructions:${instructions.fieldKey}`}
           layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 14 }}
         >
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
@@ -414,30 +347,20 @@ function BranchNamingSettings(props: {
             style={{ background: theme.inputBackground, cornerRadius: 12 }}
           >
             <TextInput
-              defaultValue={props.instructions ?? ""}
+              defaultValue={instructions.text}
               placeholder={
-                props.instructions === null
+                instructions.mixed
                   ? m(msg("Mixed. Enter instructions for all selected targets."))
                   : m(
                       msg`Use ${{ prefix: "julius/" }} followed by the issue ID and a short description.`,
                     )
               }
               multiline
-              onTextChanged={(change) => edit("branchNameInstructions", change.text)}
+              onTextChanged={(change) => instructions.setText(change.text)}
               onBeforeTextChange={(e) => (props.disabled.instructions ? e.text : e.proposedText)}
               layout={{ minHeight: 92 }}
             />
           </View>
-          {instructionsDirty ? (
-            <View layout={{ alignItems: "flex-end" }}>
-              <Button
-                label={m(msg("Save instructions"))}
-                tone="secondary"
-                disabled={props.disabled.instructions}
-                onPress={() => send(take("branchNameInstructions"))}
-              />
-            </View>
-          ) : null}
         </View>
       ) : null}
     </GroupedSection>
@@ -482,7 +405,7 @@ export function ServerSettingsScreen() {
   };
 
   const write = (patch: ServerSettingsPatch) =>
-    void saveSettings(selectedTargets, (current) =>
+    saveSettings(selectedTargets, (current) =>
       planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteNow }, m),
     );
 
@@ -491,9 +414,31 @@ export function ServerSettingsScreen() {
       planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
     );
 
+  const savedText = (key: WorktreeTextKey) =>
+    uniformMobileSetting(availability([key]).targets, key);
+  const texts = useWorktreeTexts({
+    targetsKey,
+    saved: {
+      branchNamePrefix: savedText("branchNamePrefix"),
+      branchNameInstructions: savedText("branchNameInstructions"),
+    },
+    write,
+  });
+
   const navBar = (
     <NavigationBar
       itemStyle="standard"
+      {...(texts.changed
+        ? {
+            confirm: {
+              label: m(msg("Save")),
+              onPress: () => {
+                dismissKeyboard();
+                texts.save();
+              },
+            },
+          }
+        : {})}
       title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
       {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
     />
@@ -503,6 +448,7 @@ export function ServerSettingsScreen() {
     return (
       <View layout={{ flex: 1 }}>
         {navBar}
+        <SaveTextsOnLeave key={targetsKey} save={texts.save} />
         <SettingsPage lazy>
           <Note>
             {scopeConfigPending
@@ -625,6 +571,7 @@ export function ServerSettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
+      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <SettingsPage lazy>
         {targets.some((target) => canWriteNow(target.environmentId)) ? null : (
           <Note>
@@ -886,10 +833,8 @@ export function ServerSettingsScreen() {
             </GroupedSection>
             {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
             <BranchNamingSettings
-              key={targetsKey}
               mode={uniform("branchNamingMode")}
-              prefix={uniform("branchNamePrefix")}
-              instructions={uniform("branchNameInstructions")}
+              texts={texts}
               disabled={{
                 mode: disabledFor("branchNamingMode"),
                 prefix: disabledFor("branchNamePrefix"),

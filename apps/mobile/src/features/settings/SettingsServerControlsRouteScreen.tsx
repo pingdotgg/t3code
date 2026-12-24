@@ -20,7 +20,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RUNTIME_MODE_CHOICES } from "../threads/thread-settings-options";
@@ -36,6 +36,7 @@ import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { SaveTextsOnLeave, useWorktreeTexts } from "./useWorktreeTexts";
 import { useSettingsWriter, useWithPendingSettings } from "./useSettingsWriter";
 import {
   planEnvironmentPatches,
@@ -215,13 +216,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   };
   const projectKeys = PAGE_PROJECT_KEYS[props.page];
   const write = (patch: ServerSettingsPatch) =>
-    void saveSettings(selectedTargets, (current) =>
+    saveSettings(selectedTargets, (current) =>
       planScopedSettingsPatch(scope, current, patch, { canWrite: canWriteNow }, m),
     );
   const clearProjectOverrides = () =>
     void saveSettings(selectedTargets, (current) =>
       planScopedSettingsClear(scope, current, projectKeys, { canWrite: canWriteNow }, m),
     );
+  const texts = useWorktreeTexts({
+    targetsKey,
+    saved: {
+      branchNamePrefix: uniform("branchNamePrefix"),
+      branchNameInstructions: uniform("branchNameInstructions"),
+    },
+    write,
+  });
   const lockNote = (key: string) => availability([key]).note;
   // A locked row keeps its explanation and says who manages it, or where it stays as it is.
   const managedSubtitle = (key: string, subtitle: string) => {
@@ -236,7 +245,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ));
 
   return (
-    <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={m(PAGE_TITLES[props.page])}
+      menus={[environmentMenu]}
+      {...(texts.changed
+        ? {
+            confirm: {
+              label: gt`Save`,
+              onPress: () => {
+                Keyboard.dismiss();
+                texts.save();
+              },
+            },
+          }
+        : {})}
+    >
+      <SaveTextsOnLeave key={targetsKey} save={texts.save} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -550,14 +574,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   ))}
                 </SettingsSection>
                 <BranchNamingSettings
-                  key={targetsKey}
                   footer={
                     availability(["branchNamingMode", "branchNamePrefix", "branchNameInstructions"])
                       .note
                   }
                   mode={uniform("branchNamingMode")}
-                  prefix={uniform("branchNamePrefix")}
-                  instructions={uniform("branchNameInstructions")}
+                  texts={texts}
                   disabled={{
                     mode: disabledFor("branchNamingMode"),
                     prefix: disabledFor("branchNamePrefix"),

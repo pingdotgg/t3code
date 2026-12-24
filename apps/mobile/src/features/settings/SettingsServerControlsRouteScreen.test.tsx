@@ -16,12 +16,17 @@ const { Children, mocks } = vi.hoisted(() => ({
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
     projectSelected: false,
+    inputs: {} as Record<
+      string,
+      { accessibilityLabel: string; value: string; onChangeText: (text: string) => void }
+    >,
   },
 }));
 
 vi.mock("react-native", () => ({
   View: Children,
   Alert: { alert: mocks.alert },
+  Keyboard: { dismiss: () => {} },
   Pressable: ({
     children,
     disabled,
@@ -76,7 +81,13 @@ vi.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
 }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/AppText", () => ({
+  AppText: Children,
+  AppTextInput: (props: (typeof mocks.inputs)[string]) => {
+    mocks.inputs[props.accessibilityLabel] = props;
+    return null;
+  },
+}));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/Notice", () => ({ Notice: () => null }));
 vi.mock("../../components/ui/Button", () => ({
@@ -94,7 +105,19 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+vi.mock("./components/SettingsScreen", () => ({
+  SettingsScreen: (props: {
+    children?: ReactNode;
+    confirm?: { label: string; onPress: () => void };
+  }) => (
+    <>
+      {props.confirm ? (
+        <button onClick={props.confirm.onPress}>{props.confirm.label}</button>
+      ) : null}
+      {props.children}
+    </>
+  ),
+}));
 vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => ({
     title: "Filter",
@@ -128,7 +151,6 @@ vi.mock("./components/SettingsSwitchRow", () => ({
   ),
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
-vi.mock("./components/BranchNamingSettings", () => ({ BranchNamingSettings: () => null }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
@@ -147,7 +169,10 @@ vi.mock("./settings-environment-filter", () => ({
   }),
 }));
 
-import { SettingsThreadsRouteScreen } from "./SettingsServerControlsRouteScreen";
+import {
+  SettingsThreadsRouteScreen,
+  SettingsWorktreesRouteScreen,
+} from "./SettingsServerControlsRouteScreen";
 
 function environment(environmentId: string, label: string) {
   return {
@@ -199,6 +224,31 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
       environmentId: "local",
       input: { patch: { sidebarAutoSettleOnMerge: true } },
+    });
+  });
+
+  // regression: #18381 branch naming text saves when you leave the screen
+  it("keeps typed text after a failed save, to save again or on leaving the page", async () => {
+    mocks.updateSettings.mockImplementation(() => {
+      throw new Error("Disconnected");
+    });
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    const prefix = () => mocks.inputs["Branch prefix"]!;
+    const saveButton = () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent === "Save");
+    expect(saveButton()).toBeUndefined();
+    act(() => prefix().onChangeText("feat/"));
+    await act(async () => saveButton()!.click());
+
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    expect(prefix().value).toBe("feat/");
+    expect(saveButton()).toBeDefined();
+
+    await act(async () => root.render(null));
+    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      environmentId: "local",
+      input: { patch: { branchNamePrefix: "feat/" } },
     });
   });
 
