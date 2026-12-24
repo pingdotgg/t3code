@@ -10,7 +10,7 @@ import {
   deviceHostConnectionKey,
   type DeviceHostCheck,
   type DeviceHostCheckTarget,
-} from "./deviceHostConnectionChecks";
+} from "@t3tools/client-runtime/device-sources";
 import { useMessages, msg } from "gt-react";
 
 export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTarget>) {
@@ -42,6 +42,7 @@ export function useHostConnectionChecks(targets: ReadonlyArray<DeviceHostCheckTa
           [key]: { ...current[key], [environmentId]: result },
         }));
       },
+      m,
     )
       .then(() => results)
       .finally(() => running.current.delete(key));

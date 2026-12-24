@@ -1,4 +1,4 @@
-import { translatableError, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { translatableError, thrownErrorMessage } from "../errors/index.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type DeviceHostSummary,
@@ -6,7 +6,7 @@ import {
   SshDeviceHostConfig,
 } from "@t3tools/contracts/device";
 import * as Schema from "effect/Schema";
-import { getMessages, msg } from "gt-react";
+import { type M, msg } from "gt-i18n";
 
 export interface DeviceHostCheckTarget {
   environmentId: EnvironmentId;
@@ -42,6 +42,7 @@ export async function checkDeviceHostConnections(
   host: SshDeviceHostConfig,
   probe: (environmentId: EnvironmentId, host: SshDeviceHostConfig) => Promise<DeviceHostSummary>,
   report: (environmentId: EnvironmentId, result: DeviceHostCheck) => void,
+  resolve: M,
 ) {
   await Promise.all(
     targets.map(async (target) => {
@@ -60,12 +61,11 @@ export async function checkDeviceHostConnections(
               },
         );
       } catch (error) {
-        const m = await getMessages();
         report(target.environmentId, {
           status: "failed",
           error:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, resolve) ?? error.message)
               : String(error),
         });
       }

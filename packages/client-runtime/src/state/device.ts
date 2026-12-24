@@ -58,6 +58,10 @@ export function createDeviceEnvironmentAtoms<R, E>(
       label: "environment-data:device:eas-account",
       tag: WS_METHODS.deviceEasAccount,
     }),
+    simlockIdentity: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:simlock-identity",
+      tag: WS_METHODS.deviceSimlockIdentity,
+    }),
     list: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:list",
       tag: WS_METHODS.deviceList,

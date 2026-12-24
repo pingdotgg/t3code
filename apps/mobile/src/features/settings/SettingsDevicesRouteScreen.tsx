@@ -1,0 +1,276 @@
+import { useNavigation } from "@react-navigation/native";
+import {
+  type DeviceSourceKind,
+  deviceHubReadiness,
+  deviceSourceMatrixRow,
+  deviceSourceNote,
+  deviceSwitchValue,
+  deviceTools,
+  type DeviceToolSummary,
+} from "@t3tools/client-runtime/device-sources";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { DeviceConfigureInput } from "@t3tools/contracts/device";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { Menu } from "../../components/ui/Menu";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { uuidv4 } from "../../lib/uuid";
+import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { useDeviceSources } from "./useDeviceSources";
+
+const SOURCE_ICONS = {
+  local: "iphone",
+  ssh: "desktopcomputer",
+  eas: "cloud",
+  simlock: "server.rack",
+} as const satisfies Record<"local" | DeviceSourceKind, AppSymbolName>;
+
+export function SettingsDevicesRouteScreen() {
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const devices = useDeviceSources();
+  const { targets, members, rows, projectSelected } = devices;
+  const [pending, setPending] = useState<
+    { readonly hub: boolean } | { readonly agent: boolean } | "check" | "hub" | "agent" | null
+  >(null);
+  const hub =
+    typeof pending === "object" && pending && "hub" in pending
+      ? pending.hub
+      : deviceSwitchValue(members.map(({ settings }) => settings?.enableDeviceSupport === true));
+  const agent =
+    typeof pending === "object" && pending && "agent" in pending
+      ? pending.agent
+      : deviceSwitchValue(targets.map(({ settings }) => settings.enableAgentDeviceAccess));
+  const starting = members.some(({ state }) => state && deviceHubReadiness(state).busy);
+  const hubLock = devices.lockedReason("enableDeviceSupport");
+  const agentLock = devices.lockedReason("enableAgentDeviceAccess");
+  const busy = pending !== null;
+
+  const showFailures = (
+    title: string,
+    results: ReadonlyArray<{ readonly label: string; readonly error: unknown }>,
+  ) => {
+    if (results.length === 0) return;
+    Dialog.alert(
+      title,
+      results
+        .map(({ label, error }) => {
+          const reason =
+            error instanceof Error
+              ? (errorDisplayMessage(error, m) ?? error.message)
+              : String(error);
+          return `${label}: ${reason}`;
+        })
+        .join("\n\n"),
+    );
+  };
+
+  /** Asks every selected environment at once, and names the ones that failed. */
+  const onEach = async (
+    during: typeof pending,
+    title: string,
+    ids: ReadonlyArray<string>,
+    ask: (
+      environmentId: (typeof members)[number]["environmentId"],
+    ) => ReturnType<typeof devices.list> | ReturnType<typeof devices.configure>,
+  ) => {
+    setPending(during);
+    const asked = members.filter(({ environmentId }) => ids.includes(environmentId));
+    const results = await Promise.all(
+      asked.map(async ({ environmentId, label }) => {
+        const result = await ask(environmentId);
+        return result._tag === "Failure"
+          ? [{ label, error: squashAtomCommandFailure(result) }]
+          : [];
+      }),
+    );
+    setPending(null);
+    showFailures(title, results.flat());
+  };
+  const everywhere = members.map(({ environmentId }) => environmentId);
+  const configure = (during: typeof pending, input: DeviceConfigureInput) =>
+    void onEach(during, gt`Could not save device settings`, everywhere, (environmentId) =>
+      devices.configure({ environmentId, input }),
+    );
+
+  const tools = deviceTools(members, m);
+  const canInspect = members.filter(
+    ({ settings, state }) => settings?.enableDeviceSupport && state?.supportsToolInspection,
+  );
+  const updateTool = ({ tool, outdated }: DeviceToolSummary) =>
+    void onEach(tool, gt`Could not update the tool`, outdated, (environmentId) =>
+      devices.list({ environmentId, input: { updateTool: tool } }),
+    );
+
+  const open = (kind: "local" | DeviceSourceKind, hostId: string, environmentId?: string) =>
+    navigation.navigate("SettingsDeviceSource", {
+      kind,
+      hostId,
+      ...(environmentId === undefined ? {} : { environmentId }),
+    });
+  const add = (kind: DeviceSourceKind) =>
+    navigation.navigate("SettingsDeviceSource", { kind, hostId: uuidv4(), isNew: true });
+
+  return (
+    <SettingsScreen title={gt`Devices`} menus={[environmentMenu]}>
+      <ScreenScrollView
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {members.length === 0 ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            {devices.pending
+              ? gt`Loading…`
+              : projectSelected
+                ? gt`Select a project with a checkout on a connected environment.`
+                : gt`Use the filter above to select a connected environment.`}
+          </Text>
+        ) : (
+          <>
+            <SettingsSection
+              footer={
+                hubLock ??
+                agentLock ??
+                gt`Opens simulators and emulators in a thread, on these sources.`
+              }
+            >
+              <SettingsSwitchRow
+                label={gt`Use devices`}
+                {...(starting ? { subtitle: gt`Starting…` } : {})}
+                value={hub}
+                disabled={hubLock !== undefined || busy}
+                onValueChange={(enabled) =>
+                  configure(
+                    { hub: enabled },
+                    enabled
+                      ? { enabled, onboardingCompleted: true }
+                      : { enabled, agentAccessEnabled: false },
+                  )
+                }
+              />
+              <SettingsSwitchRow
+                label={gt`Agents can use devices`}
+                value={agent}
+                disabled={agentLock !== undefined || busy || (!projectSelected && hub === false)}
+                onValueChange={(enabled) => {
+                  if (projectSelected)
+                    void devices.write(() => ({ enableAgentDeviceAccess: enabled }));
+                  else configure({ agent: enabled }, { agentAccessEnabled: enabled });
+                }}
+              />
+            </SettingsSection>
+            {projectSelected || tools.length === 0 ? null : (
+              <SettingsSection
+                title={gt`Tool versions`}
+                footer={gt`Tools update automatically when a device needs them.`}
+              >
+                {tools.map((summary) => (
+                  <ListRow
+                    key={summary.tool}
+                    label={summary.label}
+                    detail={m(summary.version)}
+                    onPress={() => Dialog.alert(summary.label, summary.detail)}
+                  />
+                ))}
+                {hubLock !== undefined
+                  ? null
+                  : tools
+                      .filter((summary) => summary.outdated.length > 0)
+                      .map((summary) => (
+                        <ListActionRow
+                          key={`update:${summary.tool}`}
+                          icon="arrow.down.circle"
+                          label={gt`Update ${{ tool: summary.label }}`}
+                          loading={pending === summary.tool}
+                          disabled={busy || starting}
+                          onPress={() => updateTool(summary)}
+                        />
+                      ))}
+                {canInspect.length === 0 || hubLock !== undefined ? null : (
+                  <ListActionRow
+                    icon="arrow.clockwise"
+                    label={gt`Check versions`}
+                    loading={pending === "check"}
+                    disabled={busy || starting}
+                    onPress={() =>
+                      void onEach(
+                        "check",
+                        gt`Could not check versions`,
+                        canInspect.map(({ environmentId }) => environmentId),
+                        (environmentId) =>
+                          devices.list({ environmentId, input: { inspectOnly: true } }),
+                      )
+                    }
+                  />
+                )}
+              </SettingsSection>
+            )}
+            <EnvironmentMatrix
+              title={gt`Device sources`}
+              rows={rows.map((row) => deviceSourceMatrixRow(row, members))}
+              environments={targets
+                .filter(
+                  ({ environment }, index) =>
+                    targets.findIndex(
+                      (other) => other.environment.environmentId === environment.environmentId,
+                    ) === index,
+                )
+                .map(({ environment }) => ({
+                  environmentId: environment.environmentId,
+                  label: environment.label,
+                  machine: resolveEnvironmentMachineKind(environment.serverConfig),
+                  online: true,
+                }))}
+              renderIcon={({ source }) => (
+                <SymbolView
+                  name={SOURCE_ICONS[source.kind]}
+                  size={22}
+                  tintColorClassName="accent-icon"
+                  type="monochrome"
+                />
+              )}
+              note={({ source }) => deviceSourceNote(source)}
+              onOpen={({ source }) =>
+                open(source.kind, source.host?.id ?? "local", source.only && [...source.only][0])
+              }
+            >
+              {hubLock !== undefined ? null : (
+                <Menu
+                  actions={[
+                    { id: "ssh", title: gt`Machine over SSH` },
+                    ...(devices.supports.eas ? [{ id: "eas", title: gt`Expo Simulators` }] : []),
+                    ...(devices.supports.simlock
+                      ? [{ id: "simlock", title: gt`Simlock pool` }]
+                      : []),
+                  ]}
+                  onPressAction={({ nativeEvent }) => add(nativeEvent.event as DeviceSourceKind)}
+                >
+                  <ListActionRow icon="plus" label={gt`Add source`} onPress={() => {}} />
+                </Menu>
+              )}
+            </EnvironmentMatrix>
+          </>
+        )}
+      </ScreenScrollView>
+    </SettingsScreen>
+  );
+}

@@ -3,10 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 
-import {
-  newSimlockDeviceHost,
-  planSimlockDeviceHostSave,
-} from "./simlockDeviceHostsSettings.logic";
+import { newSimlockDeviceHost, planSimlockDeviceHostSave } from "./simlockHosts.ts";
 
 const host = {
   ...newSimlockDeviceHost("simlock"),

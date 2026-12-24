@@ -134,6 +134,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Word timing"),
     msg("Speech API key"),
   ],
+  SettingsDevices: [
+    msg("Use devices"),
+    msg("Agents can use devices"),
+    msg("Tool versions"),
+    msg("Device sources"),
+    msg({ context: "settings search keyword" })`simulator`,
+    msg({ context: "settings search keyword" })`emulator`,
+    "Expo",
+    "Simlock",
+    "SSH",
+  ],
   SettingsTools: [
     "mcp",
     msg({ context: "settings search keyword" })`MCP servers`,

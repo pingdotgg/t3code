@@ -35,7 +35,7 @@ import {
   simlockDeviceHostProblem,
   type SimlockHostEnvironment,
   type SimlockTokenEntry,
-} from "./simlockDeviceHostsSettings.logic";
+} from "@t3tools/client-runtime/device-sources";
 
 const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);

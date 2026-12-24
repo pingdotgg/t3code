@@ -22,7 +22,7 @@ import {
   deviceHostConnectionKey,
   parseDeviceHostDraft,
   type DeviceHostCheckTarget,
-} from "./deviceHostConnectionChecks";
+} from "@t3tools/client-runtime/device-sources";
 
 const EXAMPLE_HOST_NAME = "Mac mini";
 

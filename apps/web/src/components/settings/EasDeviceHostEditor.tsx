@@ -27,7 +27,7 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
-import { parseEasDeviceHostDraft } from "./easDeviceHostsSettings.logic";
+import { parseEasDeviceHostDraft } from "@t3tools/client-runtime/device-sources";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 
 const FROM_THREAD_PROJECT = "thread-project";
