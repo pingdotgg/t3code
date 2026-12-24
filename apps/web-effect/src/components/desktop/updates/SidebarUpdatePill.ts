@@ -641,6 +641,16 @@ export const SidebarUpdatePill = Html.component({
           key: "confirm-install",
           m,
           state: model.confirmingInstall,
+          // apps/web: read the changelog before restarting into the update.
+          details:
+            state !== null && state.releaseNotes.length > 0
+              ? [
+                  h.section
+                    .attr("aria-label", m(msg("Update release notes")))
+                    .class("border-t pt-3")
+                    .children(ReleaseNotes(h, state, m, appClockMs(h.reads.now), true)),
+                ]
+              : null,
           onConfirm: SidebarUpdatePillMessage.ConfirmedInstall(),
           onCancel: SidebarUpdatePillMessage.CancelledInstall(),
         }),
