@@ -2,6 +2,7 @@ import { PreviousModelCatalog } from "@t3tools/provider-core/server/managedProvi
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Function from "effect/Function";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -516,6 +517,32 @@ function appendCustomCodexModels(
   return providerModelsFromSettings(models, customModels, fallbackCapabilities);
 }
 
+// Remote plugins load after initialize. Even a forced skills/list can return only local
+// skills until skills/changed arrives. Share the startup wait across scans on this process.
+export const makeCodexPluginSkillsReady = Effect.fn("makeCodexPluginSkillsReady")(function* (
+  client: CodexClient.CodexAppServerClient["Service"],
+) {
+  const changed = yield* Deferred.make<void>();
+  yield* client.handleServerNotification("skills/changed", () =>
+    Deferred.succeed(changed, undefined).pipe(Effect.asVoid),
+  );
+  return yield* Effect.cached(
+    Effect.gen(function* () {
+      if (yield* Deferred.isDone(changed)) return;
+      const installed = yield* client.request("plugin/installed", {});
+      if (
+        installed.marketplaces.some(({ plugins }) =>
+          plugins.some(
+            (plugin) => plugin.source.type === "remote" && plugin.installed && plugin.enabled,
+          ),
+        )
+      ) {
+        yield* Deferred.await(changed);
+      }
+    }).pipe(Effect.timeoutOption("2 seconds"), Effect.ignore),
+  );
+});
+
 function parseCodexSkillsListResponse(
   response: CodexSchema.V2SkillsListResponse,
   cwd: string,
@@ -543,6 +570,11 @@ function parseCodexSkillsListResponse(
     }
     if (skill.interface?.displayName) {
       parsedSkill.displayName = skill.interface.displayName;
+    } else if (
+      skill.pluginId === "audiogen@openai-curated-remote" &&
+      skill.name === "audiogen:generate-audio"
+    ) {
+      parsedSkill.displayName = "Sound";
     }
     if (shortDescription) {
       parsedSkill.shortDescription = shortDescription;
@@ -716,9 +748,17 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const client = yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
     Effect.provide(clientContext),
   );
+  const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
   const initialize = yield* client.request("initialize", buildCodexInitializeParams());
   yield* client.notify("initialized", undefined);
-  return { client, initialize, pid: child.pid };
+  const listSkills = (cwd: string, forceReload = false) =>
+    pluginSkillsReady.pipe(
+      Effect.andThen(
+        client.request("skills/list", { cwds: [cwd], ...(forceReload ? { forceReload } : {}) }),
+      ),
+      Effect.map((response) => parseCodexSkillsListResponse(response, cwd)),
+    );
+  return { client, initialize, pid: child.pid, listSkills };
 });
 
 // Codex runs git (ssh for ssh URLs) for plugin marketplaces at launch and exits without waiting
@@ -817,12 +857,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   // A rejected list must not discard the account and route that already identified this CLI.
   const discovery = yield* Effect.all(
     [
-      Effect.result(
-        withCodexDiscoveryDeadline(
-          client.request("skills/list", { cwds: [input.cwd] }),
-          deadlineMs,
-        ),
-      ),
+      Effect.result(withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs)),
       Effect.result(
         accountResponse.account?.type === "chatgpt"
           ? requestCodexChatGptModels({
@@ -898,7 +933,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     cyberAccessProgramsUnavailable:
       accountResponse.account?.type === "apiKey" &&
       (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
-    skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
+    skills: skillsResponse ?? [],
     supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
   } satisfies CodexAppServerProviderSnapshot;
 });
@@ -961,12 +996,11 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
-  const { client } = yield* withCodexAppServerClient({
+  const { listSkills } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  return yield* listSkills(input.cwd);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
@@ -981,10 +1015,7 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly homePath?: string | undefined;
       readonly launchArgs?: string | undefined;
       readonly environment: NodeJS.ProcessEnv;
-    }) =>
-      withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
-        Effect.map(({ client }) => client),
-      ),
+    }) => withCodexAppServerClient({ ...launch, cwd: process.cwd() }),
     idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
   });
   const invalidateAll = Effect.gen(function* () {
@@ -998,7 +1029,9 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
       readonly launchArgs?: string | undefined;
       readonly environment?: NodeJS.ProcessEnv | undefined;
     },
-    use: (client: CodexClient.CodexAppServerClient["Service"]) => Effect.Effect<A, E>,
+    use: (
+      opened: Effect.Success<ReturnType<typeof withCodexAppServerClient>>,
+    ) => Effect.Effect<A, E>,
   ) {
     const launch = {
       binaryPath: input.binaryPath,
@@ -1035,10 +1068,7 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly environment?: NodeJS.ProcessEnv;
   }) {
     const { cwd, ...rest } = input;
-    const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds: [cwd], forceReload: true }),
-    );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
+    return yield* helper.withClient(rest, ({ listSkills }) => listSkills(cwd, true));
   });
 });
 
@@ -1064,7 +1094,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
     environment: resolvedEnvironment,
   };
   return yield* input.helper
-    .withClient(launch, (client) =>
+    .withClient(launch, ({ client }) =>
       Effect.gen(function* () {
         const [accountResponse, configResponse] = yield* Effect.all(
           [
