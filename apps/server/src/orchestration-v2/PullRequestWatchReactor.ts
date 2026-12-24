@@ -55,6 +55,8 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  isRunWithoutJobs,
+  mayLackRequiredChecks,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -143,6 +145,7 @@ interface LastRead {
   readonly inFlight: boolean;
   readonly pullRequest: string;
   readonly pendingChecks?: string;
+  readonly runWithoutJobs: boolean;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
@@ -212,6 +215,14 @@ const snapshotFingerprint = ({ link }: WatchTarget) => {
         snapshot.reviewDecision,
         snapshot.isDraft,
       ].join(" ");
+};
+
+const UNLISTED_CHECKS: PullRequestDetail["checks"][number] = {
+  name: "Unlisted checks",
+  status: "pending",
+  description: null,
+  url: null,
+  placeholder: true,
 };
 
 const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
@@ -715,6 +726,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const readGroup = Effect.fn("PullRequestWatchReactor.readGroup")(function* (
     group: WatchGroup,
     fingerprint: ProviderChangeRequestWatchFingerprint | null,
+    polled = false,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const last = lastReads.get(group.key);
@@ -899,6 +911,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
         }),
+      runWithoutJobs: detail.checks.some(isRunWithoutJobs),
       remarksComplete: plan.activity
         ? remarks !== null && !reread
         : (last?.remarksComplete ?? false),
@@ -906,8 +919,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
+    // Polls often land between jobs. Failures still wake, but a pass waits for the run or a sweep.
+    const evaluated =
+      polled && mayLackRequiredChecks(detail.checks)
+        ? { ...detail, checks: [...detail.checks, UNLISTED_CHECKS] }
+        : detail;
     yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = evaluatePullRequestWatch(target.watch, evaluated, remarks, now);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -945,10 +963,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     )
       return;
     // GitLab's fingerprint sees pipeline changes before its cached detail and checks expire.
-    if (last.status !== null) {
-      const fingerprint = yield* fingerprintOf(group);
-      if (fingerprint === "paused" || fingerprint?.status === last.status) return;
-      if (fingerprint !== null) return yield* readGroup(group, fingerprint);
+    const probes = last.status !== null;
+    const fingerprint = probes ? yield* fingerprintOf(group) : null;
+    if (fingerprint === "paused") return;
+    if (fingerprint !== null) {
+      if (fingerprint.status !== last.status) return yield* readGroup(group, fingerprint, true);
+      // The fingerprint counts jobs, so it misses a run ending after its last job.
+      if (!last.runWithoutJobs) return;
     }
     const reference = referenceOf(group);
     const result = yield* pullRequests.checks(reference);
@@ -959,7 +980,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       return;
     // Check results carry no head SHA. Confirm the transition against fresh detail before waking.
     yield* pullRequests.invalidate({ reference });
-    yield* readGroup(group, null);
+    yield* readGroup(group, fingerprint, probes);
   });
 
   const inBackgroundVcs = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

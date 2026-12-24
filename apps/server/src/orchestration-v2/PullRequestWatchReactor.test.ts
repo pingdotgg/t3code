@@ -859,7 +859,21 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           reviewState: null,
         };
         let status: "pending" | "success" = "pending";
-        const checks = () => [{ name: "ci", status, description: null, url: null }];
+        let required: "pending" | "success" = "pending";
+        const run = "https://github.com/team/repo/actions/runs/1";
+        const checks = () =>
+          github
+            ? [
+                {
+                  name: "test",
+                  status: required,
+                  description: null,
+                  url: `${run}/job/1`,
+                  required: true,
+                },
+                { name: "ci", status, description: null, url: `${run}/job/2` },
+              ]
+            : [{ name: "ci", status, description: null, url: null }];
         let probes = 0;
         let details = 0;
         const provider = fakePullRequestProvider(kind, {
@@ -867,7 +881,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             changeRequestEvents: () => (live ? Stream.never : Stream.empty),
             getChangeRequestWatchFingerprint: () => {
               probes++;
-              return Effect.succeed({ status, remarks: "1" });
+              return Effect.succeed({ status: `${required} ${status}`, remarks: "1" });
             },
           }),
           getChangeRequest: () => {
@@ -932,6 +946,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         assert.deepEqual(yield* summaries, ["#470: new comments"]);
         assert.equal(details, 1);
         const probesWhileRunning = probes;
+        if (feed === "refused") {
+          // The run still has a job going, so GitHub may not list all its required ones yet.
+          required = "success";
+          yield* TestClock.adjust("17 seconds");
+          yield* worker.drain();
+          assert.deepEqual(yield* summaries, ["#470: new comments"]);
+          status = "success";
+          yield* TestClock.adjust("30 seconds");
+          yield* worker.drain();
+          assert.deepEqual(yield* summaries, ["#470: new comments", "#470: checks passed"]);
+          yield* setWatching(false);
+          return;
+        }
         // Only the commit status changes. At t=60 the detail cached at t=10 is still valid.
         status = "success";
         yield* TestClock.adjust("17 seconds");

@@ -53,6 +53,17 @@ const isFailedCheck = (check: PullRequestCheck) =>
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
+/** A pending entry for the run itself, shown while none of its jobs is running. */
+export const isRunWithoutJobs = (check: PullRequestCheck) =>
+  check.status === "pending" && workflowRunOf(check.url) !== null && !isRunJob(check);
+/** GitHub lists a job only once those it needs are done, so a required one can still be missing. */
+export const mayLackRequiredChecks = (checks: ReadonlyArray<PullRequestCheck>) => {
+  const runs = new Set(
+    checks.filter((check) => check.required === true).map((check) => workflowRunOf(check.url)),
+  );
+  runs.delete(null);
+  return checks.some((check) => check.status === "pending" && runs.has(workflowRunOf(check.url)));
+};
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
 // Older versions saved the bare run URL for both.
 const approvalKey = (check: PullRequestCheck) => {
