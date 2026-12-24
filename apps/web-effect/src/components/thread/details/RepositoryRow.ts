@@ -21,7 +21,7 @@ import { localeOf, messagesFor } from "../../../i18n/messages.ts";
 import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
 import { commitDialogStatus, LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
-import { PlainButton, Toast } from "../../../ui/index.ts";
+import { PlainButton, Toast, Tooltip } from "../../../ui/index.ts";
 import { icon, LABEL, ROW, TONE_MUTED } from "../detailsStyles.ts";
 import { accessOf, canCreateFeatureBranch, GetGitAccess, type GitAccess } from "../gitAccess.ts";
 import { gitActionsControl, pendingDefaultBranchDialog } from "../gitActionViews.ts";
@@ -324,63 +324,96 @@ export const RepositoryRow = Html.component({
           : !summary.isRepository
             ? m(msg("Not a Git repository"))
             : (summary.branch ?? m(msg("Detached HEAD")));
+      const detailDir = summary?.isRepository === true && summary.branch !== null ? "ltr" : "auto";
       return h.div
         .attr("role", "group")
         .attr("aria-label", m(msg`Repository ${{ name: props.name }}`))
         .attr("data-thread-details-repository-overflow", props.overflow ? "true" : undefined)
         .class("flex flex-col")
         .children(
-          (expandable
-            ? PlainButton(h, { onPress: RepositoryRowMessage.PressedHeader() })
-                .attr("aria-expanded", expanded ? "true" : "false")
-                .attr("aria-controls", expanded ? bodyId : undefined)
-            : h.div
-          )
-            .attr("title", props.cwd)
-            .class(ROW)
-            .children(
-              icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
-              h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
+          // apps/web: hovering the row shows its name and the whole branch the row truncates.
+          Tooltip.Trigger(h, {
+            key: "row",
+            side: "left",
+            // Rows sit 8px inside the card; clear its edge instead of overlapping it.
+            sideOffset: 16,
+            describesTrigger: expandable,
+            label: h.span
+              .class("flex flex-col gap-0.5")
+              .children(
                 h.span
-                  .class("min-w-0 max-w-2/3 truncate", LABEL)
                   .attr("dir", textDirection(props.name))
+                  .class("font-medium")
                   .children(props.name),
-                h.span
-                  .attr("dir", "ltr")
-                  .class("min-w-0 flex-1 truncate font-normal text-muted-foreground")
-                  .children(detail),
-                summary?.isRepository === true &&
-                  h.span
-                    .class("ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums")
-                    .children(
-                      summary.pullRequest !== null &&
-                        h.span
-                          .class("font-sans font-normal text-muted-foreground")
-                          .children(`#${summary.pullRequest.number}`),
-                      summary.changedFiles > 0 &&
-                        h.span
-                          .attr("role", "group")
-                          .attr(
-                            "aria-label",
-                            diffCountsLabel(m, {
-                              additions: summary.insertions,
-                              deletions: summary.deletions,
-                            }),
-                          )
-                          .class("flex items-baseline gap-2")
-                          .children(
-                            h.span
-                              .attr("aria-hidden", "true")
-                              .class("text-diff-addition-foreground")
-                              .children(`+${diffTotal(summary.insertions, localeOf(m))}`),
-                            h.span
-                              .attr("aria-hidden", "true")
-                              .class("text-diff-deletion-foreground")
-                              .children(`-${diffTotal(summary.deletions, localeOf(m))}`),
-                          ),
-                    ),
+                detail !== "" &&
+                  h.span.attr("dir", detailDir).class("text-muted-foreground").children(detail),
               ),
-            ),
+            render: (trigger) =>
+              (expandable
+                ? PlainButton(h, {
+                    element: trigger(h.button),
+                    onPress: RepositoryRowMessage.PressedHeader(),
+                  })
+                    .attr("aria-expanded", expanded ? "true" : "false")
+                    .attr("aria-controls", expanded ? bodyId : undefined)
+                    .class(ROW)
+                : // A focusable group as apps/web's, so keyboard users reach the full branch too.
+                  trigger(h.button)
+                    .attr("type", "button")
+                    .attr("role", "group")
+                    .attr(
+                      "aria-label",
+                      detail === ""
+                        ? props.name
+                        : m(msg`${{ label: props.name }}: ${{ value: detail }}`),
+                    )
+                    .class(ROW, "cursor-default active:scale-100")
+              ).children(
+                icon(h, expanded ? ChevronDown : ChevronRight, expandable ? "" : "invisible"),
+                h.span.class("flex min-w-0 flex-1 items-baseline gap-1.5").children(
+                  h.span
+                    .class("min-w-0 max-w-2/3 truncate", LABEL)
+                    .attr("dir", textDirection(props.name))
+                    .children(props.name),
+                  h.span
+                    .attr("dir", detailDir)
+                    .class("min-w-0 flex-1 truncate font-normal text-muted-foreground")
+                    .children(detail),
+                  summary?.isRepository === true &&
+                    h.span
+                      .class(
+                        "ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums",
+                      )
+                      .children(
+                        summary.pullRequest !== null &&
+                          h.span
+                            .class("font-sans font-normal text-muted-foreground")
+                            .children(`#${summary.pullRequest.number}`),
+                        summary.changedFiles > 0 &&
+                          h.span
+                            .attr("role", "group")
+                            .attr(
+                              "aria-label",
+                              diffCountsLabel(m, {
+                                additions: summary.insertions,
+                                deletions: summary.deletions,
+                              }),
+                            )
+                            .class("flex items-baseline gap-2")
+                            .children(
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class("text-diff-addition-foreground")
+                                .children(`+${diffTotal(summary.insertions, localeOf(m))}`),
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class("text-diff-deletion-foreground")
+                                .children(`-${diffTotal(summary.deletions, localeOf(m))}`),
+                            ),
+                      ),
+                ),
+              ),
+          }),
           expanded &&
             h.div
               .attr("id", bodyId)
