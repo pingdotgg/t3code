@@ -51,7 +51,7 @@ export function parseJiraIssueUrl(url: URL) {
   const path = url.pathname.split("/");
   const named =
     path[1] === "jira"
-      ? (url.searchParams.get("selectedIssue") ?? path.at(-1))
+      ? url.searchParams.get("selectedIssue") || path.at(-1)
       : path[1] === "browse"
         ? path[2]
         : undefined;
