@@ -18,14 +18,14 @@ import {
   lowerTelemetryTier,
   type TelemetryTier,
 } from "@t3tools/contracts/settings";
-import { msg } from "gt-react";
+import { msg } from "gt-i18n";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
-import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
 
 export const TIERS = ["off", "minimal", "full"] as const satisfies ReadonlyArray<TelemetryTier>;
 
@@ -75,7 +75,8 @@ export interface TelemetryHost {
   readonly status?: ServerTelemetryStatus | undefined;
 }
 
-function describeTelemetryHost(input: {
+/** A host from its connection, its session's write access and its server config. */
+export function describeTelemetryHost(input: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly connected: boolean;
@@ -571,3 +572,38 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
 }
 
 export type TelemetryFleet = ReturnType<typeof createTelemetryFleet>;
+
+/** A host whose level an environment variable or a managed policy decides. */
+export type PrimaryTelemetryLock = TelemetryHost & { readonly status: ServerTelemetryStatus };
+
+/**
+ * The lock of this device's own computer: the desktop app's server, or the server the page was
+ * opened from. `previous` stays while that computer reports no status, so a disconnect does not
+ * let this device send what the lock held back. Undefined until it first reports.
+ */
+export function nextPrimaryTelemetryLock(
+  hosts: ReadonlyArray<TelemetryHost>,
+  primary: EnvironmentId | null,
+  previous: PrimaryTelemetryLock | null | undefined,
+): PrimaryTelemetryLock | null | undefined {
+  const host = hosts.find((candidate) => candidate.environmentId === primary);
+  if (host?.status === undefined) return previous;
+  return host.status.lockedBy === undefined ? null : { ...host, status: host.status };
+}
+
+/**
+ * Where a client keeps its own computer's lock level from the last session, for the time before
+ * that computer reports again: a saved remote computer can connect first.
+ */
+export const TELEMETRY_PRIMARY_LOCK_STORAGE_KEY = "t3code:telemetry-primary-lock";
+
+/**
+ * What this device sends at: its choice, capped by a lock on its own computer. A person who set
+ * DO_NOT_TRACK there does not expect this device to give its IDs to other computers. The cap only
+ * lowers, and it is never saved as a choice.
+ */
+export const deviceTelemetryTier = (
+  chosen: TelemetryTier | null,
+  lock: TelemetryTier | undefined,
+): TelemetryTier | null =>
+  chosen !== null && lock !== undefined && isTelemetryTierBelow(lock, chosen) ? lock : chosen;

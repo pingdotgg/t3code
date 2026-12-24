@@ -86,6 +86,7 @@
     "./telemetryId": "./src/telemetryId.ts",
     "./fileContentRevision": "./src/fileContentRevision.ts",
     "./telemetryScrub": "./src/telemetryScrub.ts",
+    "./telemetryTierWrite": "./src/telemetryTierWrite.ts",
     "./relayAuth": "./src/relayAuth.ts",
     "./relayUrl": "./src/relayUrl.ts",
     "./relayJwt": "./src/relayJwt.ts",
