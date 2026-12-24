@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { and, eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
@@ -134,6 +137,34 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       );
     },
   );
+
+  it.effect("names the host when it does not answer a connect request in time", () => {
+    const alice = Story.User.ref("user_slow_host");
+    const box = Story.Host.ref("env-slow-1");
+    const dpop = Story.Dpop.ref("slow-host-mobile");
+
+    return story(
+      Story.User.link(alice, box),
+      Story.do("connect while the host is stalled", (state) =>
+        Effect.gen(function* () {
+          const called = yield* Deferred.make<void>();
+          state.ctx.http.hostResponders.set(state.getLinkedHost(box).hostname, () =>
+            Deferred.succeed(called, undefined).pipe(Effect.andThen(Effect.never)),
+          );
+          const response = yield* Effect.forkChild(
+            state.dpopHttp(alice, dpop, "POST", `/v1/environments/${box.id}/connect`, {
+              body: { clientProofKeyThumbprint: state.ensureDpop(dpop).key.thumbprint },
+            }),
+          );
+          yield* Deferred.await(called);
+          // Clients give up on the relay after 10 seconds.
+          yield* TestClock.adjust("10 seconds");
+          yield* Fiber.join(response);
+        }),
+      ),
+      Story.status(504, { code: "environment_endpoint_timed_out" }),
+    );
+  });
 
   it.effect(
     "provisions with checkpointed retries, enforces loopback origins, releases without deleting DNS, and recovers or force-disconnects",
