@@ -787,4 +787,36 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
     );
   });
+
+  it.effect("[#32279] a delegate is not settled before its background command has woken it", () => {
+    const backgroundCommandStory = Story.make({
+      name: "delegate-background-command",
+      providers: {
+        codex: {
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          backgroundTasksEndWithProcess: true,
+        },
+      },
+    });
+    const parent = Thread.ref("background-command-parent");
+    const child = Thread.ref("background-command-child");
+    return backgroundCommandStory(
+      Story.runningTurn(parent, "delegate a check"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.backgroundTasks(child, [{ taskId: "checks", kind: "command" }])),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_STARTED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /CHECKS_STARTED/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      Story.when(Thread.autoSettle(child)),
+      Story.rejected("OrchestratorDispatchError", /still has a running background command/),
+      Story.projection(child, (p) => {
+        assert.isNull(p.thread.settledAt);
+        assert.lengthOf(p.providerSessions, 1);
+      }),
+    );
+  });
 });

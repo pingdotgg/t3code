@@ -2269,9 +2269,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
-  // A delegate can deliver its result while a silent command still runs in the provider.
-  // Allow one idle interval after the provider drops the wait. A command blocked on
-  // stdin may never exit, so settlement sweeps must not renew the deadline.
+  // A delegate can deliver its result while a command still runs in the provider. A listed one
+  // stays listed until its end has woken the delegate; settling sooner loses that reply.
+  // For a silent one, allow one idle interval after the provider drops the wait: blocked on
+  // stdin it may never exit, so settlement sweeps must not renew the deadline.
   const delegateCommandHoldsSettlement = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
     projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "turnItems">,
@@ -2285,16 +2286,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.status === "running" &&
         item.providerThreadId === owner.id,
     );
-    if (!running) return false;
+    const listed = (owner.pendingBackgroundTasks ?? []).length > 0;
+    if (!running && !listed) return false;
     const runtime = Option.getOrUndefined(
       yield* providerSessions.get(owner.providerSessionId, { touchActivity: false }),
     );
     if (
       runtime?.backgroundTasksEndWithProcess !== true ||
-      runtime.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession ||
-      runtime.idleTimeoutMs === undefined ||
-      runtime.hasRunningDetachedCommand === undefined
+      runtime.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession
     )
+      return false;
+    if (listed) return true;
+    if (runtime.idleTimeoutMs === undefined || runtime.hasRunningDetachedCommand === undefined)
       return false;
     const deadline = DateTime.toEpochMillis(owner.updatedAt) + runtime.idleTimeoutMs;
     if (DateTime.toEpochMillis(yield* DateTime.now) >= deadline) return false;
