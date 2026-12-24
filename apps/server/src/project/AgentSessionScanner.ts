@@ -194,8 +194,21 @@ const AntigravityCliHistoryEntry = Schema.Struct({
   display: Schema.optional(Schema.String),
 });
 const decodeAntigravitySummaryRow = Schema.decodeUnknownOption(AntigravitySummaryRow);
-const decodeAntigravityWorkspaceUris = Schema.decodeUnknownOption(AntigravityWorkspaceUris);
-const decodeAntigravityCliHistoryEntry = Schema.decodeUnknownOption(AntigravityCliHistoryEntry);
+const decodeAntigravityCliHistoryEntry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AntigravityCliHistoryEntry),
+);
+const decodeAntigravityWorkspaceUrisJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AntigravityWorkspaceUris),
+);
+
+class AntigravitySummaryReadError extends Schema.TaggedError<AntigravitySummaryReadError>()(
+  "AntigravitySummaryReadError",
+  { databasePath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Could not read Antigravity conversation summaries from ${this.databasePath}.`;
+  }
+}
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
@@ -1749,12 +1762,18 @@ export const make = Effect.gen(function* () {
                 reserve,
                 (jsonPath, kind) =>
                   selectTranscriptPath(jsonPath) &&
-                  (source !== "antigravity" ||
-                    jsonPath[0] !== "content" ||
-                    (kind === "string" &&
-                      (antigravityRecordType === undefined ||
-                        antigravityRecordType === "USER_INPUT" ||
-                        antigravityRecordType === "PLANNER_RESPONSE"))),
+                  // content/created_at/model are Antigravity record fields;
+                  // other providers' records must not assemble (or charge
+                  // the history budget for) a same-named top-level value.
+                  (source === "antigravity"
+                    ? jsonPath[0] !== "content" ||
+                      (kind === "string" &&
+                        (antigravityRecordType === undefined ||
+                          antigravityRecordType === "USER_INPUT" ||
+                          antigravityRecordType === "PLANNER_RESPONSE"))
+                    : jsonPath[0] !== "content" &&
+                      jsonPath[0] !== "created_at" &&
+                      jsonPath[0] !== "model"),
                 {
                   onTopLevelString: (key, value) => {
                     if (source === "antigravity" && key === "type") {
@@ -2211,11 +2230,19 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
+  // A workspace recorded in a summary database or history file is
+  // untrusted input: a UNC path (\\server\share, \\?\, \\.\) would make
+  // the existence checks below reach out to a network share on Windows.
+  const isUncPath = (value: string): boolean => value.startsWith("\\") || value.startsWith("//");
+
   const parseFileUriPath = (uri: string): string | null => {
     const normalized = uri.trim();
     if (!normalized.toLowerCase().startsWith("file://")) return null;
     try {
-      return NodeURL.fileURLToPath(normalized);
+      const url = new NodeURL.URL(normalized);
+      if (url.hostname !== "" && url.hostname.toLowerCase() !== "localhost") return null;
+      const parsed = NodeURL.fileURLToPath(normalized);
+      return isUncPath(parsed) ? null : parsed;
     } catch {
       return null;
     }
@@ -2246,6 +2273,7 @@ export const make = Effect.gen(function* () {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
         return;
       }
+      if (isUncPath(cwd) || cwd.length > 8192) return;
       // Reserve for both transcript stats and their canonical-path checks.
       if (operationsRemaining < 4) {
         truncated = true;
@@ -2315,31 +2343,57 @@ export const make = Effect.gen(function* () {
       )
         continue;
       const rowLimit = Math.max(operationsRemaining, 0);
-      const rows = yield* Effect.try({
+      // Cap every column in SQL and iterate under a byte budget: the
+      // summary database is another program's file, and one row must not
+      // be able to allocate unbounded title/workspace strings.
+      const summaryRead = yield* Effect.try({
         try: () => {
           const database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
           try {
             database.exec("PRAGMA busy_timeout = 100");
-            return database
-              .prepare(
-                "SELECT conversation_id, title, workspace_uris, parent_conversation_id FROM conversation_summaries ORDER BY rowid DESC LIMIT ?",
-              )
-              .all(rowLimit + 1);
+            const rows: Array<unknown> = [];
+            let bytesRemaining = 8 * 1024 * 1024;
+            let overflow = false;
+            const statement = database.prepare(
+              "SELECT substr(conversation_id, 1, 64) AS conversation_id, " +
+                "substr(title, 1, 1024) AS title, " +
+                "substr(workspace_uris, 1, 8192) AS workspace_uris, " +
+                "substr(parent_conversation_id, 1, 64) AS parent_conversation_id " +
+                "FROM conversation_summaries ORDER BY rowid DESC LIMIT ?",
+            );
+            for (const row of statement.iterate(rowLimit + 1)) {
+              if (rows.length > rowLimit) {
+                overflow = true;
+                break;
+              }
+              if (row !== null && typeof row === "object") {
+                for (const value of Object.values(row)) {
+                  if (typeof value === "string") bytesRemaining -= value.length * 2;
+                }
+              }
+              if (bytesRemaining < 0) {
+                overflow = true;
+                break;
+              }
+              rows.push(row);
+            }
+            return { rows, overflow };
           } finally {
             database.close();
           }
         },
-        catch: (cause) => cause,
+        catch: (cause) => new AntigravitySummaryReadError({ databasePath: dbPath, cause }),
       }).pipe(
         Effect.catch((cause) => {
           truncated = true;
           return Effect.logWarning("Could not read Antigravity conversation summaries", {
             databasePath: dbPath,
             cause,
-          }).pipe(Effect.as([] as Array<unknown>));
+          }).pipe(Effect.as({ rows: [] as Array<unknown>, overflow: false }));
         }),
       );
-      if (rows.length > rowLimit) truncated = true;
+      const rows = summaryRead.rows;
+      if (summaryRead.overflow || rows.length > rowLimit) truncated = true;
       for (const rawRow of rows) {
         if (operationsRemaining <= 0) {
           truncated = true;
@@ -2355,24 +2409,22 @@ export const make = Effect.gen(function* () {
         if (conversationId.length === 0) continue;
         let cwd: string | null = null;
         if (row.workspace_uris?.trim()) {
-          try {
-            const parsed: unknown = JSON.parse(row.workspace_uris);
-            const uris = decodeAntigravityWorkspaceUris(parsed);
-            if (Option.isSome(uris)) {
-              const values = Array.isArray(uris.value) ? uris.value : [uris.value];
-              for (const uri of values) {
-                cwd = parseFileUriPath(uri);
-                if (cwd !== null) break;
-              }
+          const uris = decodeAntigravityWorkspaceUrisJson(row.workspace_uris);
+          if (Option.isSome(uris)) {
+            const values = Array.isArray(uris.value) ? uris.value.slice(0, 16) : [uris.value];
+            for (const uri of values) {
+              cwd = parseFileUriPath(uri);
+              if (cwd !== null) break;
             }
-          } catch {
+          } else if (!row.workspace_uris.trim().startsWith("[")) {
+            // Not a JSON array: a bare file URI recorded directly.
             cwd = parseFileUriPath(row.workspace_uris.trim());
           }
         }
         if (cwd === null) continue;
         const title =
           typeof row.title === "string" && row.title.trim().length > 0
-            ? row.title.trim()
+            ? graphemePrefix(row.title.trim().split("\n", 1)[0] ?? "", 100).trim() || undefined
             : undefined;
         yield* addTranscript(storeDir, conversationId, cwd, title);
       }
@@ -2412,15 +2464,17 @@ export const make = Effect.gen(function* () {
         >();
         for (const line of contents.split("\n")) {
           if (line.trim().length === 0) continue;
-          try {
-            const entry = decodeAntigravityCliHistoryEntry(JSON.parse(line));
+          {
+            const entry = decodeAntigravityCliHistoryEntry(line);
             if (Option.isNone(entry)) continue;
             const conversationId = entry.value.conversationId?.trim() ?? "";
             const workspace = entry.value.workspace?.trim() ?? "";
             const cwd =
               parseFileUriPath(workspace) ??
-              (workspace.toLowerCase().startsWith("file://") ? "" : workspace);
-            if (conversationId.length === 0 || cwd.length === 0) continue;
+              (workspace.toLowerCase().startsWith("file://") || isUncPath(workspace)
+                ? ""
+                : workspace);
+            if (conversationId.length === 0 || cwd.length === 0 || cwd.length > 8192) continue;
             const title = entry.value.display?.trim()
               ? graphemePrefix(entry.value.display.trim().split("\n", 1)[0] ?? "", 100)
               : undefined;
@@ -2448,8 +2502,6 @@ export const make = Effect.gen(function* () {
                 title: existing.title ?? title,
               });
             }
-          } catch {
-            // Skip malformed history lines
           }
         }
         for (const meta of Array.from(cliConversations.values()).reverse()) {

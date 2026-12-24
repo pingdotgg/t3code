@@ -1571,7 +1571,7 @@ it.effect(
           title: "my project",
           sources: ["antigravity"],
           threadCount: 3,
-          lastActiveAt: new Date(nowMs - 500).toISOString(),
+          lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 500)),
           alreadyImported: false,
           git: null,
         },
@@ -1652,15 +1652,23 @@ it.effect(
         const importedTranscripts = (
           runtime.runtimePayload as { importedTranscripts?: ReadonlyArray<{ filePath: string }> }
         ).importedTranscripts;
-        expect(importedTranscripts).toHaveLength(1);
-        expect(importedTranscripts?.[0]?.filePath).toContain(
-          path.join(
-            geminiHome,
-            entry.store,
-            "brain",
-            entry.nativeConversationId ?? entry.conversationId,
-          ),
-        );
+        if (entry.conversationId === cliId) {
+          // No native database yet: history imports, but the transcript
+          // stays unrecorded so a later pass retries the native copy.
+          expect(importedTranscripts).toBeUndefined();
+        } else {
+          // The IDE copy is refused deterministically (symlinked brain
+          // entry), so it records as history-only instead of retrying.
+          expect(importedTranscripts).toHaveLength(1);
+          expect(importedTranscripts?.[0]?.filePath).toContain(
+            path.join(
+              geminiHome,
+              entry.store,
+              "brain",
+              entry.nativeConversationId ?? entry.conversationId,
+            ),
+          );
+        }
         eventCounts.set(
           threadId,
           (yield* events.read({ threadId }).pipe(Stream.runCollect)).length,
@@ -1730,7 +1738,7 @@ it.effect(
           "logs",
           "transcript.jsonl",
         ),
-      }).pipe(Effect.match({ onFailure: () => true, onSuccess: () => false }));
+      }).pipe(Effect.isFailure);
       expect(symlinkRejected).toBe(true);
       const traversalRejected = yield* importAntigravitySessionState({
         stateDir,
@@ -1743,7 +1751,7 @@ it.effect(
           "../outside",
           "transcript.jsonl",
         ),
-      }).pipe(Effect.match({ onFailure: () => true, onSuccess: () => false }));
+      }).pipe(Effect.isFailure);
       expect(traversalRejected).toBe(true);
 
       // A second import of the same stores creates nothing new.
@@ -1856,7 +1864,7 @@ it.effect(
           projectId,
           sources: ["antigravity"],
           threadCount: 3,
-          lastActiveAt: new Date(nowMs - 500).toISOString(),
+          lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 500)),
           alreadyImported: true,
           git: null,
         },
@@ -1865,4 +1873,204 @@ it.effect(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
     ),
+);
+
+const ANTIGRAVITY_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("antigravity"),
+  model: "antigravity-default",
+};
+
+// One Antigravity conversation on disk plus the candidate the scanner would
+// emit for it, importing into a fresh server base directory.
+const makeAntigravityImportFixture = Effect.fn(function* (input: {
+  readonly withDatabase: boolean;
+  readonly brainSymlink?: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-imp-" }));
+  const workspace = path.join(root, "workspace");
+  const baseDir = path.join(root, "server");
+  const conversationId = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+  const storeDir = path.join(root, "gemini", "antigravity");
+  const transcriptPath = path.join(
+    storeDir,
+    "brain",
+    conversationId,
+    ".system_generated",
+    "logs",
+    "transcript.jsonl",
+  );
+  yield* fs.makeDirectory(workspace, { recursive: true });
+  yield* fs.makeDirectory(path.dirname(transcriptPath), { recursive: true });
+  yield* fs.writeFileString(transcriptPath, "{}\n");
+  const sourceDatabase = path.join(storeDir, "conversations", `${conversationId}.db`);
+  const writeSourceState = (value: string) =>
+    Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(sourceDatabase), { recursive: true });
+      yield* Effect.sync(() => {
+        const database = new NodeSqlite.DatabaseSync(sourceDatabase);
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS native_state (value TEXT NOT NULL); DELETE FROM native_state;",
+          );
+          database.prepare("INSERT INTO native_state VALUES (?)").run(value);
+        } finally {
+          database.close();
+        }
+      });
+    });
+  if (input.withDatabase) yield* writeSourceState("source snapshot");
+  if (input.brainSymlink === true) {
+    yield* fs.symlink(transcriptPath, path.join(storeDir, "brain", conversationId, "linked.jsonl"));
+  }
+  const directories = yield* resolveAntigravityInstanceDirectories(
+    path.join(baseDir, "userdata"),
+    ANTIGRAVITY_MODEL_SELECTION.instanceId,
+  );
+  const destinationDatabase = path.join(
+    directories.profile,
+    "antigravity-acp",
+    "conversations",
+    `${conversationId}.db`,
+  );
+  const readDestinationState = Effect.sync(() => {
+    const database = new NodeSqlite.DatabaseSync(destinationDatabase, { readOnly: true });
+    try {
+      const row = database.prepare("SELECT value FROM native_state").get() as
+        | { value: string }
+        | undefined;
+      return row?.value;
+    } finally {
+      database.close();
+    }
+  });
+  const base = candidate(ANTIGRAVITY_MODEL_SELECTION, conversationId, "antigravity");
+  const antigravityCandidate = {
+    ...base,
+    source: { ...base.source, filePath: transcriptPath },
+    thread: {
+      ...base.thread,
+      nativeSessionId: conversationId,
+      nativeStateSourceFilePaths: [transcriptPath],
+    },
+  } satisfies AgentSessionScanner.AgentSessionRecentThread;
+  const runImport = (candidateOverride = antigravityCandidate) =>
+    makeImporter([candidateOverride], Effect.void, undefined, undefined, undefined, {
+      workspaceRoot: workspace,
+      baseDir,
+    }).pipe(Effect.flatMap((importer) => importer.run));
+  return {
+    conversationId,
+    destinationDatabase,
+    readDestinationState,
+    runImport,
+    threadId: importId(base),
+    writeSourceState,
+    antigravityCandidate,
+  };
+});
+
+it.effect("re-import with runs leaves the Antigravity snapshot untouched", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const fixture = yield* makeAntigravityImportFixture({ withDatabase: true });
+    expect(yield* fixture.runImport()).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* fixture.readDestinationState).toBe("source snapshot");
+
+    // A turn runs in T3 and advances the native snapshot; the source
+    // conversation also moves on. The unchanged transcript re-imports
+    // through the with-runs path, which must not refresh the snapshot.
+    yield* Effect.sync(() => {
+      const database = new NodeSqlite.DatabaseSync(fixture.destinationDatabase);
+      try {
+        database.prepare("UPDATE native_state SET value = ?").run("advanced in T3");
+      } finally {
+        database.close();
+      }
+    });
+    yield* fixture.writeSourceState("continued outside T3");
+    const { thread } = yield* projections.getThreadRecords(fixture.threadId, []);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${fixture.threadId}:run`),
+          type: "run.updated",
+          threadId: fixture.threadId,
+          occurredAt: now,
+          payload: {
+            id: RunId.make(`${fixture.threadId}:run`),
+            threadId: fixture.threadId,
+            ordinal: 1,
+            providerInstanceId: thread.providerInstanceId,
+            modelSelection: thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`${fixture.threadId}:prompt`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "queued",
+            requestedAt: now,
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      ],
+    });
+
+    expect(yield* fixture.runImport()).toEqual({ importedCount: 0, skippedCount: 0 });
+    expect(yield* fixture.readDestinationState).toBe("advanced in T3");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("a missing Antigravity database stays unrecorded until it appears", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const fixture = yield* makeAntigravityImportFixture({ withDatabase: false });
+    expect(yield* fixture.runImport()).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* fs.exists(fixture.destinationDatabase)).toBe(false);
+    const pending = yield* runtimeOf(fixture.threadId);
+    expect(
+      (pending?.runtimePayload as { importedTranscripts?: unknown } | undefined)
+        ?.importedTranscripts,
+    ).toBeUndefined();
+
+    // The database appears later: the retry copies it and records.
+    yield* fixture.writeSourceState("late snapshot");
+    expect(yield* fixture.runImport()).toEqual({ importedCount: 0, skippedCount: 0 });
+    expect(yield* fixture.readDestinationState).toBe("late snapshot");
+    const recorded = yield* runtimeOf(fixture.threadId);
+    expect(
+      (recorded?.runtimePayload as { importedTranscripts?: ReadonlyArray<unknown> } | undefined)
+        ?.importedTranscripts,
+    ).toHaveLength(1);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("an unsafe Antigravity source records as history only", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const fixture = yield* makeAntigravityImportFixture({
+      withDatabase: true,
+      brainSymlink: true,
+    });
+    expect(yield* fixture.runImport()).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* fs.exists(fixture.destinationDatabase)).toBe(false);
+    const recorded = yield* runtimeOf(fixture.threadId);
+    expect(
+      (recorded?.runtimePayload as { importedTranscripts?: ReadonlyArray<unknown> } | undefined)
+        ?.importedTranscripts,
+    ).toHaveLength(1);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(persistence, NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
 );

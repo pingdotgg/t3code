@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
@@ -17,6 +18,7 @@ import {
   importAntigravitySessionState,
 } from "./AntigravitySessionImport.ts";
 
+const isImportError = Schema.is(AntigravitySessionImportError);
 const conversationId = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
 const providerInstanceId = ProviderInstanceId.make("antigravity");
 
@@ -64,6 +66,14 @@ const makeFixture = Effect.fn(function* () {
   yield* fs.writeFileString(transcriptPath, "{}\n");
   yield* fs.makeDirectory(path.dirname(sourceDatabase), { recursive: true });
   yield* writeNativeState(sourceDatabase, "previous snapshot");
+  const sourceMetadata = path.join(sourceStore, "conversations", `${conversationId}.meta`);
+  yield* fs.writeFileString(
+    sourceMetadata,
+    JSON.stringify({ cwd: path.join(root, "workspace", "subdir"), title: "kept" }),
+  );
+  const sourceBrainNote = path.join(sourceStore, "brain", conversationId, "notes", "note.txt");
+  yield* fs.makeDirectory(path.dirname(sourceBrainNote), { recursive: true });
+  yield* fs.writeFileString(sourceBrainNote, "previous brain");
 
   const stateDir = path.join(root, "state");
   yield* fs.makeDirectory(stateDir, { recursive: true });
@@ -71,20 +81,40 @@ const makeFixture = Effect.fn(function* () {
   const acpDirectory = path.join(directories.profile, "antigravity-acp");
   const destinationDatabase = path.join(acpDirectory, "conversations", `${conversationId}.db`);
   const destinationBrain = path.join(acpDirectory, "brain", conversationId);
+  const destinationMetadata = path.join(acpDirectory, "conversations", `${conversationId}.meta`);
+  const destinationCwd = path.join(root, "workspace");
   const importState = (refreshExisting: boolean) =>
     importAntigravitySessionState({
       stateDir,
       providerInstanceId,
       conversationId,
       sourceFilePath: transcriptPath,
+      destinationCwd,
       refreshExisting,
     });
 
   expect(yield* importState(false)).toEqual({ status: "copied" });
   expect(yield* readNativeState(destinationDatabase)).toBe("previous snapshot");
   yield* writeNativeState(sourceDatabase, "refreshed snapshot");
+  yield* fs.writeFileString(sourceBrainNote, "refreshed brain");
+  yield* fs.writeFileString(
+    sourceMetadata,
+    JSON.stringify({ cwd: path.join(root, "workspace", "subdir"), title: "refreshed" }),
+  );
 
-  return { acpDirectory, destinationBrain, destinationDatabase, importState };
+  return {
+    acpDirectory,
+    destinationBrain,
+    destinationCwd,
+    destinationDatabase,
+    destinationMetadata,
+    importState,
+    sourceBrainNote,
+    sourceDatabase,
+    sourceMetadata,
+    stateDir,
+    transcriptPath,
+  };
 });
 
 it.effect("refresh replaces the snapshot and leaves no previous copy behind", () =>
@@ -140,8 +170,8 @@ it.effect("a failed rollback restore preserves the previous snapshot and names i
     expect(exit._tag).toBe("Failure");
     if (exit._tag !== "Failure") return;
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).toBeInstanceOf(AntigravitySessionImportError);
-    if (!(error instanceof AntigravitySessionImportError)) return;
+    expect(isImportError(error)).toBe(true);
+    if (!isImportError(error)) return;
     // The path is named once, in the message, and the cause chains the
     // original install failure together with the restore failure.
     expect(error.message.split(error.path)).toHaveLength(2);
@@ -200,8 +230,8 @@ it.effect("a defect mid-rollback still preserves the previous snapshot and names
     expect(exit._tag).toBe("Failure");
     if (exit._tag !== "Failure") return;
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).toBeInstanceOf(AntigravitySessionImportError);
-    if (!(error instanceof AntigravitySessionImportError)) return;
+    expect(isImportError(error)).toBe(true);
+    if (!isImportError(error)) return;
     expect(error.message.split(error.path)).toHaveLength(2);
     const preservedDatabase = path.join(error.path, `${conversationId}.db`);
     expect(yield* readNativeState(preservedDatabase)).toBe("previous snapshot");
@@ -243,7 +273,13 @@ it.effect("a removal failure with a successful restore claims no preserved snaps
             )
           : fs.rename(from, to);
       },
-      remove: (target: string, options?: { readonly recursive?: boolean }) =>
+      remove: (
+        target: string,
+        options?: {
+          readonly recursive?: boolean | undefined;
+          readonly force?: boolean | undefined;
+        },
+      ) =>
         target === fixture.destinationDatabase
           ? Effect.fail(
               PlatformError.systemError({
@@ -262,7 +298,10 @@ it.effect("a removal failure with a successful restore claims no preserved snaps
     expect(exit._tag).toBe("Failure");
     if (exit._tag !== "Failure") return;
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).not.toBeInstanceOf(AntigravitySessionImportError);
+    // The install failure is a filesystem error: typed and retryable, so
+    // the importer leaves the transcript unrecorded for a later pass.
+    expect(isImportError(error)).toBe(true);
+    if (isImportError(error)) expect(error.retryable).toBe(true);
     expect(yield* readNativeState(fixture.destinationDatabase)).toBe("previous snapshot");
     expect(yield* fs.exists(fixture.destinationBrain)).toBe(true);
     const leftovers = (yield* fs.readDirectory(fixture.acpDirectory)).filter((entry) =>
@@ -301,7 +340,13 @@ it.effect("a removal failure without a previous snapshot reports the install fai
             )
           : fs.rename(from, to);
       },
-      remove: (target: string, options?: { readonly recursive?: boolean }) =>
+      remove: (
+        target: string,
+        options?: {
+          readonly recursive?: boolean | undefined;
+          readonly force?: boolean | undefined;
+        },
+      ) =>
         target === fixture.destinationDatabase
           ? Effect.fail(
               PlatformError.systemError({
@@ -320,7 +365,10 @@ it.effect("a removal failure without a previous snapshot reports the install fai
     expect(exit._tag).toBe("Failure");
     if (exit._tag !== "Failure") return;
     const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
-    expect(error).not.toBeInstanceOf(AntigravitySessionImportError);
+    // The install failure is a filesystem error: typed and retryable, so
+    // the importer leaves the transcript unrecorded for a later pass.
+    expect(isImportError(error)).toBe(true);
+    if (isImportError(error)) expect(error.retryable).toBe(true);
     // The created database could not be removed, but no preserved
     // snapshot directory is invented or leaked.
     expect(yield* fs.exists(fixture.destinationDatabase)).toBe(true);
@@ -351,6 +399,153 @@ it.effect("a successful refresh removes superseded preserved snapshots of this c
     expect(yield* fixture.importState(true)).toEqual({ status: "refreshed" });
     expect(yield* fs.exists(stale)).toBe(false);
     expect(yield* fs.exists(otherConversation)).toBe(true);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("refresh rewrites the metadata cwd and replaces brain contents", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixture = yield* makeFixture();
+
+    // The source recorded a subdirectory of the destination workspace;
+    // resume matching compares the sidecar cwd exactly, so the staged
+    // copy must name the destination workspace and keep other fields.
+    expect(JSON.parse(yield* fs.readFileString(fixture.destinationMetadata))).toEqual({
+      cwd: fixture.destinationCwd,
+      title: "kept",
+    });
+    expect(yield* fs.readFileString(path.join(fixture.destinationBrain, "notes", "note.txt"))).toBe(
+      "previous brain",
+    );
+
+    expect(yield* fixture.importState(true)).toEqual({ status: "refreshed" });
+    expect(JSON.parse(yield* fs.readFileString(fixture.destinationMetadata))).toEqual({
+      cwd: fixture.destinationCwd,
+      title: "refreshed",
+    });
+    expect(yield* fs.readFileString(path.join(fixture.destinationBrain, "notes", "note.txt"))).toBe(
+      "refreshed brain",
+    );
+    if (path.sep !== "\\") {
+      expect((yield* fs.lstat(fixture.destinationDatabase)).mode & 0o777).toBe(0o600);
+      expect((yield* fs.lstat(fixture.destinationMetadata)).mode & 0o777).toBe(0o600);
+      expect(
+        (yield* fs.lstat(path.join(fixture.destinationBrain, "notes", "note.txt"))).mode & 0o777,
+      ).toBe(0o600);
+      expect((yield* fs.lstat(fixture.destinationBrain)).mode & 0o777).toBe(0o700);
+      expect((yield* fs.lstat(fixture.acpDirectory)).mode & 0o777).toBe(0o700);
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("a partial destination is completed instead of kept as existing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixture = yield* makeFixture();
+
+    // Annotation, metadata, and brain without a database: not resumable.
+    yield* fs.remove(fixture.destinationDatabase, { force: true });
+    const annotation = path.join(fixture.acpDirectory, "annotations", `${conversationId}.pbtxt`);
+    yield* fs.makeDirectory(path.dirname(annotation), { recursive: true });
+    yield* fs.writeFileString(annotation, "kept annotation");
+    expect((yield* fixture.importState(false)).status).not.toBe("existing");
+    expect(yield* readNativeState(fixture.destinationDatabase)).toBe("refreshed snapshot");
+    expect(yield* fs.readFileString(annotation)).toBe("kept annotation");
+
+    // A database without its brain is partial too when the source has one.
+    yield* fs.remove(fixture.destinationBrain, { recursive: true, force: true });
+    yield* writeNativeState(fixture.destinationDatabase, "partial snapshot");
+    expect((yield* fixture.importState(false)).status).not.toBe("existing");
+    expect(yield* readNativeState(fixture.destinationDatabase)).toBe("refreshed snapshot");
+    expect(yield* fs.readFileString(path.join(fixture.destinationBrain, "notes", "note.txt"))).toBe(
+      "refreshed brain",
+    );
+
+    // Complete now: a non-refresh import keeps it.
+    yield* writeNativeState(fixture.destinationDatabase, "advanced snapshot");
+    expect(yield* fixture.importState(false)).toEqual({ status: "existing" });
+    expect(yield* readNativeState(fixture.destinationDatabase)).toBe("advanced snapshot");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("an over-budget brain aborts the copy and cleans up staging", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixture = yield* makeFixture();
+    const huge = path.join(path.dirname(fixture.sourceBrainNote), "huge.bin");
+    yield* fs.writeFileString(huge, "");
+    // Sparse: the size check must refuse before any bytes are copied.
+    yield* fs.truncate(huge, 600 * 1024 * 1024);
+
+    const exit = yield* fixture.importState(true).pipe(Effect.exit);
+    expect(exit._tag).toBe("Failure");
+    if (exit._tag !== "Failure") return;
+    const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+    expect(isImportError(error)).toBe(true);
+    if (isImportError(error)) expect(error.retryable).toBe(false);
+    // Previous snapshot untouched, no staging left behind.
+    expect(yield* readNativeState(fixture.destinationDatabase)).toBe("previous snapshot");
+    const leftovers = (yield* fs.readDirectory(fixture.acpDirectory)).filter((entry) =>
+      entry.startsWith(".import-"),
+    );
+    expect(leftovers).toEqual([]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("concurrent imports of one conversation serialize", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const fixture = yield* makeFixture();
+    yield* fs.remove(fixture.destinationDatabase, { force: true });
+    yield* fs.remove(fixture.destinationBrain, { recursive: true, force: true });
+    yield* fs.remove(fixture.destinationMetadata, { force: true });
+
+    const results = yield* Effect.all([fixture.importState(false), fixture.importState(false)], {
+      concurrency: 2,
+    });
+    expect(results.map((result) => result.status).sort()).toEqual(["copied", "existing"]);
+    expect(yield* readNativeState(fixture.destinationDatabase)).toBe("refreshed snapshot");
+    const leftovers = (yield* fs.readDirectory(fixture.acpDirectory)).filter((entry) =>
+      entry.startsWith(".import-"),
+    );
+    expect(leftovers).toEqual([]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
+  ),
+);
+
+it.effect("a symlinked brain entry is a permanent refusal", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const fixture = yield* makeFixture();
+    yield* fs.symlink(
+      fixture.sourceDatabase,
+      path.join(path.dirname(fixture.sourceBrainNote), "linked.db"),
+    );
+
+    const exit = yield* fixture.importState(true).pipe(Effect.exit);
+    expect(exit._tag).toBe("Failure");
+    if (exit._tag !== "Failure") return;
+    const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+    expect(isImportError(error)).toBe(true);
+    if (isImportError(error)) expect(error.retryable).toBe(false);
   }).pipe(
     Effect.scoped,
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),

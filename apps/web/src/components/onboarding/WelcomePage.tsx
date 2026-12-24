@@ -618,7 +618,7 @@ function AgentsSection({
     managedInstanceLocks(managedPolicy, provider.driver, m)?.configKeys.has("setupMode") ?? false;
   const stepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, setupModeLocked(provider));
-    // With no sign-in command to type, such as Antigravity on an older server, Settings signs in.
+    // Providers without a terminal sign-in command sign in from Settings, so that step is done here.
     return step === "terminalSignIn" &&
       serverConfig !== null &&
       terminalCommandFor(provider, serverConfig) === null

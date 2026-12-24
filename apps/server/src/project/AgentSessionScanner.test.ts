@@ -1349,7 +1349,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           title: "my project",
           sources: ["antigravity"],
           threadCount: 4,
-          lastActiveAt: new Date(nowMs - 500).toISOString(),
+          lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 500)),
           alreadyImported: false,
           git: null,
         },
@@ -1744,7 +1744,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const homeDir = yield* makeTempDir("t3code-antigravity-windows-home-");
       const workspace = path.join(homeDir, "workspace");
-      const geminiHome = path.join(homeDir, ".gemini");
+      // Non-default home: the default ~/.gemini fallback must not be what
+      // makes this pass.
+      const geminiHome = path.join(homeDir, "custom-gemini");
       const conversationId = "abcdefab-cdef-4abc-8def-abcdefabcdef";
       const storeDir = path.join(geminiHome, "antigravity");
       const workspaceUri = NodeURL.pathToFileURL(workspace).href;
@@ -1795,6 +1797,99 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       );
 
       expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
+    }),
+  );
+
+  it.effect("rejects UNC Antigravity workspaces and caps summary titles", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+      yield* TestClock.setTime(nowMs);
+      const homeDir = yield* makeTempDir("t3code-antigravity-unc-home-");
+      const workspace = path.join(homeDir, "workspace");
+      const geminiHome = path.join(homeDir, ".gemini");
+      const storeDir = path.join(geminiHome, "antigravity");
+      const cliDir = path.join(geminiHome, "antigravity-cli");
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      const transcriptFor = (conversationId: string) =>
+        writeTranscript({
+          filePath: path.join(
+            storeDir,
+            "brain",
+            conversationId,
+            ".system_generated",
+            "logs",
+            "transcript.jsonl",
+          ),
+          contents: `${encodeTranscriptRecord({ type: "USER_INPUT", content: "<USER_REQUEST>prompt</USER_REQUEST>" })}\n${encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: "reply" })}`,
+          mtimeMs: nowMs,
+        });
+      const validId = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+      const uncId = "abcdefab-cdef-4abc-8def-abcdefabcde0";
+      const historyUncId = "abcdefab-cdef-4abc-8def-abcdefabcde1";
+      yield* transcriptFor(validId);
+      yield* transcriptFor(uncId);
+      yield* writeTranscript({
+        filePath: path.join(
+          cliDir,
+          "brain",
+          historyUncId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        ),
+        contents: `${encodeTranscriptRecord({ type: "USER_INPUT", content: "<USER_REQUEST>prompt</USER_REQUEST>" })}\n${encodeTranscriptRecord({ type: "PLANNER_RESPONSE", content: "reply" })}`,
+        mtimeMs: nowMs,
+      });
+      yield* fs.makeDirectory(storeDir, { recursive: true });
+      yield* Effect.sync(() => {
+        const database = new NodeSqlite.DatabaseSync(
+          path.join(storeDir, "conversation_summaries.db"),
+        );
+        try {
+          database.exec(
+            "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT)",
+          );
+          const insert = database.prepare(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?, NULL)",
+          );
+          insert.run(
+            validId,
+            "x".repeat(10_000),
+            JSON.stringify([NodeURL.pathToFileURL(workspace).href]),
+          );
+          insert.run(uncId, "UNC chat", JSON.stringify(["file://evil.example/share"]));
+        } finally {
+          database.close();
+        }
+      });
+      yield* writeTranscript({
+        filePath: path.join(cliDir, "history.jsonl"),
+        contents: `${encodeTranscriptRecord({
+          conversationId: historyUncId,
+          workspace: "\\\\evil.example\\share",
+          display: "History UNC chat",
+        })}\n`,
+        mtimeMs: nowMs,
+      });
+
+      const threads = yield* runRecentThreads({
+        claudeHomePath: path.join(homeDir, "claude"),
+        codexHomePath: path.join(homeDir, "codex"),
+        workspaceRoot: workspace,
+        providerInstances: {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            config: {},
+            environment: [{ name: "GEMINI_HOME", value: geminiHome, sensitive: false }],
+          },
+        },
+      }).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+
+      expect(threads.map((thread) => thread.providerSessionId)).toEqual([validId]);
+      expect(threads[0]?.title).toBe("x".repeat(100));
     }),
   );
 

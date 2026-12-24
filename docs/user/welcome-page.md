@@ -38,7 +38,8 @@ T3 Code scans directories used by Claude Code, Codex, Pi, and Antigravity. If An
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects). Use **Review all** to customize the selection.
 - Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `t3 project add ~`, and it appears in **Review all** with its conversations.
 - Codex chats kept in its scratch folder count toward their Codex project.
-- Conversations active in the last 30 days are imported so you can continue them in T3 Code. Antigravity imports copy the original native ACP session state when it is available. T3 resumes that session when its profile and workspace match; otherwise it starts a new session seeded with the imported messages. T3's imported timeline keeps visible user and assistant messages only; it does not import tool activity, reasoning, or attachments. If the native conversation database is missing or its state cannot be copied, the thread can continue from the imported messages in a new session.
+- Conversations active in the last 30 days are imported so you can continue them in T3 Code. Antigravity imports copy the original native ACP session state when it is available. T3 resumes that session when its profile and workspace match; otherwise it starts a new session seeded with the imported messages. T3's imported timeline keeps visible user and assistant messages only; it does not import tool activity, reasoning, or attachments. If the native conversation database is missing or its state cannot be copied, the thread can continue from the imported messages in a new session, and a later import retries the copy when the database appears.
+- Antigravity scanning reads the `GEMINI_HOME` configured on the provider instance (or the host environment) as the source store, but copied native state always lands in that instance's private T3 profile. Changing `GEMINI_HOME` changes where sessions are discovered from; it does not move the profile T3 resumes from.
 
 ### Import limits
 
@@ -47,3 +48,4 @@ Conversation import is best-effort:
 - Keeps the first user prompt and the most recent visible user/assistant messages (up to 200 messages total), omitting tool activity and attachments.
 - Skips malformed/empty sessions, files over 4 GiB, sessions over 32 MiB of kept text/metadata, or sessions with over 100,000 records.
 - Each import pass reads up to 100 conversations and 4 GiB per project. Reopen the Welcome page and select the project in **Review all** to continue importing a larger batch; already-imported conversations are skipped.
+- Antigravity native-state copies are limited to 512 MiB total (database, metadata, and brain files together), 10,000 entries, and 32 levels of nesting. A session over the limit imports its visible history only and continues in a new session.

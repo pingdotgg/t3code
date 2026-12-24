@@ -47,6 +47,7 @@ import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
+const isAntigravitySessionImportError = Schema.is(AntigravitySessionImportError);
 // Keeps each IN (?) query below SQLite's 32,766 bound-parameter limit.
 const THREAD_METADATA_BATCH_SIZE = 10_000;
 const CLAUDE_SESSION_ID_PATTERN =
@@ -293,12 +294,8 @@ const make = Effect.gen(function* () {
                 : { threadId: nativeThreadId },
             runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
           });
-          // Copy the native snapshot a resume will load. Returns false when the
-          // copy failed transiently, so the caller leaves the transcript
-          // unrecorded and a later import retries instead of treating the
-          // thread as complete. A source refused as unsafe (a symlink, a path
-          // escaping its store) will never copy, so it records as history only
-          // instead of rescanning forever.
+          // False = copy may succeed later; leave unrecorded and retry.
+          // Deterministic refusals record as history only.
           const copyAntigravityState = (refreshExisting: boolean) =>
             thread.source !== "antigravity"
               ? Effect.succeed(true)
@@ -308,9 +305,10 @@ const make = Effect.gen(function* () {
                   conversationId: thread.nativeSessionId ?? thread.providerSessionId,
                   sourceFilePath: source.filePath,
                   sourceFilePaths: thread.nativeStateSourceFilePaths,
+                  destinationCwd: outcome.worktree?.path ?? project.workspaceRoot,
                   refreshExisting,
                 }).pipe(
-                  Effect.as(true),
+                  Effect.map((result) => result.status !== "missing-database"),
                   Effect.catch((cause) =>
                     Effect.logWarning(
                       "Could not copy Antigravity session state for native resume; imported history only.",
@@ -319,12 +317,7 @@ const make = Effect.gen(function* () {
                         sessionId: thread.providerSessionId,
                         cause,
                       },
-                    ).pipe(
-                      Effect.as(
-                        cause instanceof AntigravitySessionImportError &&
-                          !cause.detail.startsWith("Could not"),
-                      ),
-                    ),
+                    ).pipe(Effect.as(isAntigravitySessionImportError(cause) && !cause.retryable)),
                   ),
                 );
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
@@ -341,39 +334,27 @@ const make = Effect.gen(function* () {
             }
           }
           if (Option.isSome(existing) && existing.value.thread.deletedAt === null) {
-            // A transcript can change after the import. A thread without runs holds only
-            // imported history, so it takes the changed messages; record the transcript
-            // only once the thread holds exactly its messages.
             // Hold the thread lock from the no-runs decision through the
-            // native-state refresh and its runtime writes: Orchestrator
-            // dispatch takes this same lock to create a run, so a send
-            // cannot start a turn between the check and the refresh
-            // replacing the snapshot that turn would advance. The copy is
-            // filesystem-only and the runtime writes are plain SQL, so
-            // neither re-acquires this (non-reentrant) lock.
+            // refresh and runtime writes: dispatch takes it to create a
+            // run, so no turn can advance the snapshot mid-refresh.
             const current = yield* threadCommands.withLock(
               threadId,
               Effect.gen(function* () {
-                const finishExisting = () =>
-                  Effect.gen(function* () {
-                    yield* persistRuntime;
+                const finishExisting = Effect.fn("finishExisting")(function* () {
+                  yield* persistRuntime;
+                  yield* runtimes.recordImportedTranscript({ threadId, source });
+                  return "existing" as const;
+                });
+                const finishRefreshed = Effect.fn("finishRefreshed")(function* () {
+                  // No runs: refresh the snapshot with the history, and
+                  // record only once the snapshot matches it.
+                  const copied = yield* copyAntigravityState(true);
+                  yield* persistRuntime;
+                  if (copied) {
                     yield* runtimes.recordImportedTranscript({ threadId, source });
-                    return "existing" as const;
-                  });
-                const finishRefreshed = () =>
-                  Effect.gen(function* () {
-                    // The thread has no runs, so its native snapshot is
-                    // still the imported one: refresh it with the history
-                    // just imported, or a native resume would continue
-                    // from the earlier snapshot. Only record the
-                    // transcript once the snapshot matches it.
-                    const copied = yield* copyAntigravityState(true);
-                    yield* persistRuntime;
-                    if (copied) {
-                      yield* runtimes.recordImportedTranscript({ threadId, source });
-                    }
-                    return "existing" as const;
-                  });
+                  }
+                  return "existing" as const;
+                });
                 const {
                   thread: lockedThread,
                   messages: stored,
@@ -537,26 +518,32 @@ const make = Effect.gen(function* () {
               payload: providerThread,
             },
           ];
-          // A deleted thread comes back as its transcript alone. Finish its purge, then create
-          // it again in the tombstone: clients reload a thread whose replay holds a creation.
-          const committed = Option.isNone(existing)
-            ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
-            : yield* threadCommands.withLock(
-                threadId,
-                Effect.gen(function* () {
-                  yield* maintenance.purgeDeletedThread(threadId);
-                  // The purge leaves a thread that a live fork still shows or that queued teardown
-                  // still reads; its title marks one that ran. That teardown works by thread id,
-                  // so it must not find the thread restored.
-                  const kept = yield* orchestrator.getThreadRecords(threadId, []);
-                  if (
-                    kept.thread.deletedAt === null ||
-                    kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
-                  ) {
-                    return null;
-                  }
-                  // The tombstone keeps the first import's creation event, and its id with it.
-                  return yield* eventSink.write({
+          // Hold the thread lock from creation through copy and runtime
+          // writes, like refresh: dispatch takes it to create a run, so no
+          // turn can advance the snapshot mid-install. Neither re-acquires it.
+          const created = yield* threadCommands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              // A deleted thread comes back as its transcript alone. Finish
+              // its purge, then create it again in the tombstone: clients
+              // reload a thread whose replay holds a creation.
+              let committed: ReadonlyArray<unknown> | null;
+              if (Option.isSome(existing)) {
+                yield* maintenance.purgeDeletedThread(threadId);
+                // The purge leaves a thread that a live fork still
+                // shows or that queued teardown still reads; its title
+                // marks one that ran. That teardown works by thread
+                // id, so it must not find the thread restored.
+                const kept = yield* orchestrator.getThreadRecords(threadId, []);
+                if (
+                  kept.thread.deletedAt === null ||
+                  kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
+                ) {
+                  committed = null;
+                } else {
+                  // The tombstone keeps the first import's creation
+                  // event, and its id with it.
+                  committed = yield* eventSink.write({
                     unlessNativeThreadOwned: providerThread,
                     events: yield* Effect.forEach(events, (event) =>
                       Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
@@ -565,16 +552,24 @@ const make = Effect.gen(function* () {
                       })),
                     ),
                   });
-                }),
-              );
-          if (committed === null) return "thread-deleting" as const;
-          if (committed.length === 0) return "existing" as const;
-          const copied = yield* copyAntigravityState(false);
-          yield* persistRuntime;
-          if (copied) {
-            yield* runtimes.recordImportedTranscript({ threadId, source });
-          }
-          return "imported" as const;
+                }
+              } else {
+                committed = yield* eventSink.write({
+                  unlessNativeThreadOwned: providerThread,
+                  events,
+                });
+              }
+              if (committed === null) return "thread-deleting" as const;
+              if (committed.length === 0) return "existing" as const;
+              const copied = yield* copyAntigravityState(false);
+              yield* persistRuntime;
+              if (copied) {
+                yield* runtimes.recordImportedTranscript({ threadId, source });
+              }
+              return "imported" as const;
+            }),
+          );
+          return created;
         }).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not import an agent session", {
