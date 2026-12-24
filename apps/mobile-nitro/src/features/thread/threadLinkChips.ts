@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -8,6 +9,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -48,6 +50,32 @@ const threadTitleAtom = Atom.family((key: string) => {
       : FALLBACK_THREAD_TITLE;
   }).pipe(Atom.withLabel(`nitro:thread-link-title:${key}`));
 });
+
+const NO_THREAD_TITLE_ATOM = Atom.make<string | null>(null);
+
+/**
+ * web's useThreadTitle: a thread's live title, asked of its environment when the shells leave the
+ * thread out, as they do for archived and older settled ones. Null until it is known.
+ */
+const liveThreadTitleAtom = Atom.family((key: string) => {
+  const [environmentId, threadId] = decodeThreadKey(JSON.parse(key));
+  return Atom.make((get): string | null => {
+    const shell = get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+    if (shell !== null) return shell.title;
+    const connection = get(environmentPresentations.presentationAtom(environmentId))?.connection;
+    if (connection?.phase !== "connected") return null;
+    const titles = get(
+      orchestrationEnvironment.threadTitles({ environmentId, input: { threadIds: [threadId] } }),
+    );
+    return AsyncResult.getOrElse(titles, () => null)?.[threadId] ?? null;
+  }).pipe(Atom.withLabel(`nitro:thread-title:${key}`));
+});
+
+export function useThreadTitle(ref: ScopedThreadRef | null): string | null {
+  return useAtomValue(
+    ref === null ? NO_THREAD_TITLE_ATOM : liveThreadTitleAtom(threadLinkKey(ref)),
+  );
+}
 
 /** The titles of one message's linked threads; its key is the message's environment, then theirs. */
 const threadLinkTitlesAtom = Atom.family((key: string) => {

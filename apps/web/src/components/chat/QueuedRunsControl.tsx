@@ -22,7 +22,11 @@ import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contrac
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  foldedUserMessageSummary,
+  resolveUserMessagePresentation,
+  type UserMessageAttribution,
+} from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
@@ -30,6 +34,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   Clock3Icon,
+  type LucideIcon,
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
@@ -43,7 +48,11 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection } from "../../state/entities";
 import { useThreadTitle } from "../../state/threadTitles";
-import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
+import {
+  messageSenderReference,
+  messageSenderTitle,
+  threadReferenceRef,
+} from "@t3tools/client-runtime/thread-origin";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
@@ -600,6 +609,13 @@ function QueuedMessageText(props: {
   );
 }
 
+interface QueuedMessageFold {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly fitLabel: boolean;
+  readonly summary: string;
+}
+
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
@@ -621,29 +637,32 @@ function QueuedMessage(props: {
   const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
-  const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
-  const summaryText =
-    attribution === "automation" || attribution === "agent"
-      ? assistantCitationsToPlainText(props.previewText).trim()
-      : "";
-  const fold =
-    attribution === "automation"
-      ? {
+  const senderTitle = messageSenderTitle(useThreadTitle(senderRef, props.environmentId), sender);
+  const foldOf = (from: UserMessageAttribution): QueuedMessageFold | null => {
+    const summaryText = () => assistantCitationsToPlainText(props.previewText).trim();
+    switch (from) {
+      case "automation":
+        return {
           icon: CalendarClockIcon,
           label: gt`Automation`,
           fitLabel: true,
-          summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
-        }
-      : attribution === "agent"
-        ? {
-            icon: MessagesSquareIcon,
-            label:
-              senderTitle ||
-              gt({ context: "fallback name of the agent that sent a message" })`Agent`,
-            fitLabel: !senderTitle,
-            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
-          }
-        : null;
+          summary: taskTitle ?? summaryText().split(/\r?\n/, 1)[0] ?? "",
+        };
+      case "agent":
+        return {
+          icon: MessagesSquareIcon,
+          label:
+            senderTitle ?? gt({ context: "fallback name of the agent that sent a message" })`Agent`,
+          fitLabel: senderTitle === null,
+          summary: foldedUserMessageSummary(summaryText()),
+        };
+      case "t3code":
+      case "guest":
+      case null:
+        return null;
+    }
+  };
+  const fold = foldOf(attribution);
   const bodyVisible = fold === null || expanded;
 
   return (
