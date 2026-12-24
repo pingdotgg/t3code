@@ -1,6 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -123,6 +123,7 @@ import {
   pendingTasksAtom,
   selectNewChatProject,
 } from "../../state/newChat.ts";
+import { handoffTargetsAtom } from "../../state/peerLinks.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import {
   showMoreOlderSettled,
@@ -684,6 +685,8 @@ function ChatsContent() {
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
+  // Thread menus name linked machines without waiting for them.
+  useAtomMount(handoffTargetsAtom);
   const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
   const serverConfigs = useAtomValueWhileVisible(environmentServerConfigsAtom, focused);
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);

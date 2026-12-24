@@ -693,14 +693,15 @@ const make = Effect.gen(function* () {
       .set(secretName, new TextEncoder().encode(issued.access_token))
       .pipe(Effect.catch(failStorage));
     // A token no row names could never be removed.
-    const previous = yield* Effect.gen(function* () {
+    const { previous, landed } = yield* Effect.gen(function* () {
       const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
-      const { previous, landed } = yield* sql
+      return yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const previous = yield* readRow(peer.environmentId);
-            // Another link can land during the sign-in, and plain http must not replace it unchecked.
-            const landed = sendsInClear(primary)
+            // Another link can land during the sign-in. It serves whoever only needed one, and
+            // plain http must not replace it unchecked.
+            const landed = keepLinked || sendsInClear(primary)
               ? Option.filter(
                   previous,
                   ({ secret_name }) => Option.isNone(row) || secret_name !== row.value.secret_name,
@@ -732,16 +733,23 @@ const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.catchTags({ SqlError: failStorage }));
-      if (Option.isSome(landed)) {
-        // It may be encrypted, and this link's other addresses never saw the token.
-        yield* revokeAtPeer(peer.environmentId, landed.value.urls_json, issued.access_token);
-        return yield* new PeerLinkError({
-          reason: "pairing_rejected",
-          message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
-        });
-      }
-      return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    if (Option.isSome(landed)) {
+      yield* secrets.remove(secretName).pipe(Effect.ignore);
+      // Never over plain http when either link is encrypted, nor to an address that saw neither.
+      yield* revokeAtPeer(
+        peer.environmentId,
+        sendsInClear(primary)
+          ? landed.value.urls_json
+          : yield* encodeUrls([primary]).pipe(Effect.catch(failStorage)),
+        issued.access_token,
+      );
+      if (keepLinked) return { link: yield* toLink(landed.value), alreadyLinked: true };
+      return yield* new PeerLinkError({
+        reason: "pairing_rejected",
+        message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
+      });
+    }
     // Linking again replaces the old token and ends its session there, through the address that
     // just signed in: the old ones may be offline or plain http, and new alternates are unproven.
     // A racing link may leave its own behind; it is unused either way.
@@ -762,7 +770,7 @@ const make = Effect.gen(function* () {
   });
 
   const link: PeerLinks["Service"]["link"] = (input) =>
-    linkWith(input, false).pipe(Effect.map((result) => result.link));
+    linkWith(input, input.unlessLinked === true).pipe(Effect.map((result) => result.link));
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
     linkWith(input, true);
 

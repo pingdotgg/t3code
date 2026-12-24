@@ -119,7 +119,7 @@ export class HandoffBranchCheckedOutError extends Schema.TaggedError<HandoffBran
   }
 }
 
-/** The branch here has commits the handed-off work lacks. */
+/** A carried subagent branch here has commits the handed-off work lacks. */
 export class HandoffBranchDivergedError extends Schema.TaggedError<HandoffBranchDivergedError>()(
   "HandoffBranchDivergedError",
   { branch: Schema.String },
@@ -2281,9 +2281,8 @@ const make = Effect.gen(function* () {
       const branch = yield* repoLocks.withLock(
         resolvedCommonDir,
         Effect.gen(function* () {
-          // A returning subagent branch follows the same fast-forward and rollback rules
-          // as the thread's own branch. The thread's branch stays with a checkout that already
-          // has it, whatever its commit there, and the moved work arrives detached.
+          // A thread can arrive detached when its branch is taken or has local commits.
+          // Subagent work needs its named branch because it has no checkout of its own.
           let targetBranch = input.branch;
           const branches = [
             ...extras,
@@ -2320,6 +2319,10 @@ const make = Effect.gen(function* () {
               previous === null ||
               (yield* ok(repoRoot, ["merge-base", "--is-ancestor", previous, commit]));
             if (!canAdvance) {
+              if (name === targetBranch) {
+                targetBranch = null;
+                continue;
+              }
               return yield* new HandoffBranchDivergedError({ branch: name });
             }
             // Register undo only for a successful compare-and-swap. A later change wins.

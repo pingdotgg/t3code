@@ -119,9 +119,13 @@ export function usePeerLinkHosts() {
  * The user's other machines, for picking one to link `environmentId` to,
  * including those only on their T3 Connect account. Reads that environment's
  * links only while `enabled`, since listing them asks every linked machine
- * whether it answers.
+ * whether it answers. Without `readLinks`, none reads as linked.
  */
-export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
+export function useLinkableMachines(
+  environmentId: EnvironmentId,
+  enabled: boolean,
+  readLinks = enabled,
+) {
   const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
@@ -136,7 +140,7 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     if (enabled) discoverIfUnasked();
   }, [enabled]);
   const links = useEnvironmentQuery(
-    enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
+    readLinks ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
   return linkableMachines({
     environments,

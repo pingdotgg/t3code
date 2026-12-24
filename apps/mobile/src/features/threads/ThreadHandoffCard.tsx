@@ -138,7 +138,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     setCancelling(true);
     const result = await cancel({
       environmentId: thread.environmentId,
-      input: { threadId: thread.id },
+      input: { threadId: thread.id, handoffId: handoff.handoffId },
     });
     setCancelling(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -165,7 +165,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
 
   const title =
     handoff.state === "pending"
-      ? gt`Moving to ${{ machine }} when this turn ends`
+      ? gt`Moving to ${{ machine }} once its work finishes`
       : handoff.state === "departing"
         ? gt`Moving to ${{ machine }}…`
         : handoff.state === "departed"
@@ -180,7 +180,9 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         ? gt`This copy is read-only.`
         : handoff.state === "failed"
           ? handoff.lastError
-          : null;
+          : handoff.confirmingImport
+            ? gt`Setting it up there. You can work in other threads.`
+            : gt`Sending its conversation and files. You can work in other threads.`;
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
@@ -192,7 +194,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
       >
         {title}
       </Text>
-      {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
+      <Text className="text-sm text-foreground-secondary">{detail}</Text>
       {handoff.state === "pending" ? (
         <Button
           label={gt`Keep it here`}
