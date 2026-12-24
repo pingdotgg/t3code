@@ -196,6 +196,8 @@ interface HostedTab {
   favicon: DesktopPreviewFavicon | null;
   lastSize: { readonly width: number; readonly height: number };
   crashes: ReadonlyArray<number>;
+  /** Replaces a guest the desktop lost at once, at `url` when given; false while it is alive. */
+  replaceLost: (url?: string) => boolean;
   readonly dispose: Array<() => void>;
 }
 
@@ -495,15 +497,21 @@ const make = Effect.gen(function* () {
     webview.className = "absolute top-0 flex overflow-hidden bg-white";
     webview.style.transformOrigin = "top left";
     let registered = false;
+    let guestId: number | null = null;
+    let lost = false;
     const register = () => {
       void enqueue(tab, async () => {
         if (tab.webview !== webview) return;
         const webContentsId = webview.getWebContentsId();
         if (!Number.isInteger(webContentsId) || webContentsId <= 0) return;
+        guestId = webContentsId;
         await bridge.registerWebview(tab.runtimeTabId, webContentsId);
-        registered = true;
         await bridge.setShown(tab.runtimeTabId, tab.shown);
       }).catch(() => undefined);
+    };
+    const remount = () => {
+      webview.remove();
+      attachWebview(tab, tab.url, config);
     };
     const recover = () =>
       runInLayer(
@@ -513,10 +521,7 @@ const make = Effect.gen(function* () {
           if (tab.webview !== webview || recent.length >= MAX_CRASH_RECOVERIES) return;
           tab.crashes = [...recent, now];
           yield* Effect.sleep(Duration.millis(250 * 2 ** recent.length));
-          if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) {
-            webview.remove();
-            attachWebview(tab, tab.url, config);
-          }
+          if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) remount();
         }),
       );
     // Guest clicks never reach this document, so replay one to dismiss the app's popups.
@@ -529,16 +534,36 @@ const make = Effect.gen(function* () {
     };
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
       if (changedTabId !== tab.runtimeTabId) return;
-      if (state.navStatus.kind !== "Idle") tab.url = state.navStatus.url;
-      // The desktop clears a destroyed guest's id; nothing reattaches this element.
-      if (registered && state.webContentsId === null) {
-        registered = false;
-        recover();
+      // The reply to registerWebview can arrive after the guest is gone; these events are in order.
+      if (state.webContentsId !== null && state.webContentsId === guestId) registered = true;
+      // The desktop clears a destroyed guest's id, as when a page closes itself; nothing
+      // reattaches this element.
+      if (state.webContentsId !== null || !registered) {
+        if (state.navStatus.kind !== "Idle") tab.url = state.navStatus.url;
+        return;
       }
+      registered = false;
+      lost = true;
+      tab.url = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
+      recover();
     });
+    // A guest that dies before the desktop registers it gets no state event.
+    const guestDestroyed = () => {
+      if (registered || lost) return;
+      lost = true;
+      recover();
+    };
+    tab.replaceLost = (url) => {
+      if (!lost || tab.webview !== webview) return false;
+      if (url !== undefined) tab.url = url;
+      tab.crashes = [];
+      remount();
+      return true;
+    };
     webview.addEventListener("did-attach", register);
     webview.addEventListener("dom-ready", register);
     webview.addEventListener("render-process-gone", recover);
+    webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissPopups);
     webview.addEventListener("ipc-message", guestMessage);
     tab.dispose.push(() => {
@@ -546,6 +571,7 @@ const make = Effect.gen(function* () {
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recover);
+      webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissPopups);
       webview.removeEventListener("ipc-message", guestMessage);
     });
@@ -800,6 +826,7 @@ const make = Effect.gen(function* () {
       favicon: null,
       lastSize: { width: window.innerWidth, height: window.innerHeight },
       crashes: [],
+      replaceLost: () => false,
       dispose: [],
     };
     tabs.set(key, tab);
@@ -917,16 +944,21 @@ const make = Effect.gen(function* () {
 
   const run = (threadId: string, tabId: string, action: BrowserAction) => {
     switch (action._tag) {
+      // Only loading an address or reloading replaces a guest the desktop lost.
       case "Navigate":
-        return call("navigate", threadId, tabId, (id) => bridge.navigate(id, action.url));
+        return call("navigate", threadId, tabId, async (id) => {
+          await bridge.navigate(id, action.url);
+          tabs.get(keyOf(threadId, tabId))?.replaceLost(action.url);
+        });
       case "History":
         return call("history", threadId, tabId, (id) =>
           action.delta < 0 ? bridge.goBack(id) : bridge.goForward(id),
         );
       case "Reload":
-        return call("reload", threadId, tabId, (id) =>
-          action.ignoreCache ? bridge.hardReload(id) : bridge.refresh(id),
-        );
+        return call("reload", threadId, tabId, async (id) => {
+          if (tabs.get(keyOf(threadId, tabId))?.replaceLost() === true) return;
+          await (action.ignoreCache ? bridge.hardReload(id) : bridge.refresh(id));
+        });
       case "StopLoading":
         return call("stopLoading", threadId, tabId, (id) => bridge.stopLoading(id));
       default:
