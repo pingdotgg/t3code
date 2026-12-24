@@ -2579,11 +2579,49 @@ export const makeClaudeQueryRunner = (
       );
     });
 
+    // The CLI loads only the messages after the newest compaction, so it refuses to resume at a
+    // rollback's head from before it. A fork that ends on that head resumes without one.
+    const forkAtUnreachableHead = Effect.fn("ClaudeAgentSdkQueryRunner.forkAtUnreachableHead")(
+      function* (input: ClaudeAgentSdkQueryOpenInput) {
+        const { resumeSessionAt, ...options } = input.options;
+        if (options.resume === undefined || resumeSessionAt === undefined) return input;
+        const source = {
+          sessionId: options.resume,
+          environment: options.env ?? hostEnvironment,
+        };
+        const messages = yield* runClaudeWorker({ ...source, method: "getSessionMessages" }).pipe(
+          Effect.flatMap(decodeClaudeHistoryMessages),
+        );
+        if (messages.some((message) => message.uuid === resumeSessionAt)) return input;
+        const forked = yield* forkClaudeSessionInWorker({
+          ...source,
+          options: { upToMessageId: resumeSessionAt },
+          threadId: input.threadId,
+          providerSessionId: input.providerSessionId,
+        });
+        // The adapter adopts the fork's id from the init message, as it does after /clear.
+        return { ...input, options: { ...options, resume: forked.sessionId } };
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(Path.Path, path),
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration-v2.claude-unreachable-head-fork-failed", {
+              threadId: input.threadId,
+              cause,
+            }).pipe(Effect.as(input)),
+          ),
+        ),
+    );
+
     return ClaudeAgentSdkQueryRunner.of({
       allocateSessionId: random.uuidV4(),
       open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (
-        input: ClaudeAgentSdkQueryOpenInput,
+        requested: ClaudeAgentSdkQueryOpenInput,
       ) {
+        // Before the first attempt, so a reopen does not copy the transcript again.
+        const input = yield* forkAtUnreachableHead(requested);
         // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
         // the adapter adopts it from the init message, as it does after /clear.
         const reopen = Effect.fnUntraced(function* (retry: ClaudeAgentSdkQueryOpenInput) {
