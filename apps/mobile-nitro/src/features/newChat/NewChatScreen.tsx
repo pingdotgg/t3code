@@ -405,7 +405,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       },
       mNow,
     );
-    if (approval.status === "proceed") return null;
+    if (approval.status === "proceed") {
+      // The project or environment can be switched while this asks; the yes was for the old one.
+      return appAtomRegistry.get(newChatDraftAtom) === draft
+        ? null
+        : mNow(msg("Draft changed while preparing this message. Review it and send again."));
+    }
     return approval.status === "blocked" ? approval.message : false;
   };
 

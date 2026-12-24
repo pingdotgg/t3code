@@ -1364,6 +1364,11 @@ export const Composer = memo(function Composer(props: {
       references = uploaded.references;
     }
     if (props.beforeSend) {
+      const attachmentIds = () =>
+        readDraftAttachments(draftKey)
+          .map((attachment) => attachment.id)
+          .join("\n");
+      const idsBefore = attachmentIds();
       setHandingOff(true);
       const refusal = await props
         .beforeSend()
@@ -1374,7 +1379,7 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       // Something shared to this draft while it asked is not part of what was sent.
-      if (readComposerDraft(draftKey).text !== typed) {
+      if (readComposerDraft(draftKey).text !== typed || attachmentIds() !== idsBefore) {
         setError(m(msg("Draft changed while preparing this message. Review it and send again.")));
         return;
       }
