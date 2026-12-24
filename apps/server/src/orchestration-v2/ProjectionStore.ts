@@ -944,6 +944,14 @@ export interface ProjectionStoreV2Shape {
   readonly listPendingAppOwnedTaskOwnerThreadIds: (
     childThreadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** The follow-up task of the newest run in `preferredRunIds` that names one, else of the newest run that does. */
+  readonly findLatestFollowupTaskId: (
+    childThreadId: ThreadId,
+    options: {
+      readonly preferredRunIds: ReadonlyArray<RunId>;
+      readonly excludeRunId?: RunId | undefined;
+    },
+  ) => Effect.Effect<NodeId | undefined, ProjectionStoreV2Error>;
   /** Undeleted subagents and side chats in the thread's root family, archived or not, with their parent. */
   readonly listLiveNestedThreads: (
     threadId: ThreadId,
@@ -14793,6 +14801,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.mapError(controlReadError(childThreadId)),
         );
 
+    const findLatestFollowupTaskId: ProjectionStoreV2Shape["findLatestFollowupTaskId"] = (
+      childThreadId,
+      { preferredRunIds, excludeRunId },
+    ) =>
+      sql<{ readonly task_id: string }>`
+        SELECT json_extract(payload_json, '$.delegatedTaskId') AS task_id
+        FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
+        WHERE thread_id = ${childThreadId}
+          AND json_valid(payload_json)
+          AND json_extract(payload_json, '$.delegatedTaskId') IS NOT NULL
+          ${excludeRunId === undefined ? sql`` : sql`AND run_id <> ${excludeRunId}`}
+        ORDER BY
+          run_id IN (SELECT value FROM json_each(${encodeIdList(preferredRunIds)})) DESC,
+          ordinal DESC
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => (rows[0] === undefined ? undefined : NodeId.make(rows[0].task_id))),
+        Effect.mapError(controlReadError(childThreadId)),
+      );
+
     const countThreads = Effect.fn("ProjectionStore.countThreads")(function* () {
       const rows = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -15321,6 +15350,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listIdleAppOwnedChildThreadIds: readOnReader(listIdleAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listPendingAppOwnedTaskOwnerThreadIds: readOnReader(listPendingAppOwnedTaskOwnerThreadIds),
+      findLatestFollowupTaskId: readOnReader(findLatestFollowupTaskId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

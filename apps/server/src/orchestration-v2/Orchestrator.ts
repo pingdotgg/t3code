@@ -8792,21 +8792,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     childThreadId: ThreadId,
     excludeRunId?: RunId,
   ) {
-    const records = yield* projectionStore.getThreadRecords(childThreadId, [
-      "runs",
-      "providerThreads",
-    ]);
-    const workRunIds = new Set(
-      records.providerThreads.flatMap((thread) =>
-        (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-          task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
-        ),
+    const { providerThreads } = yield* projectionStore.getThreadRecords(
+      childThreadId,
+      ["providerThreads"],
+      { providerThreadsWithPendingBackgroundTasksOnly: true },
+    );
+    const preferredRunIds = providerThreads.flatMap((thread) =>
+      (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+        task.runId !== undefined && backgroundWorkHoldsCompletion([task]) ? [task.runId] : [],
       ),
     );
-    const followups = records.runs
-      .filter((row) => row.id !== excludeRunId && row.delegatedTaskId !== undefined)
-      .toSorted((a, b) => b.ordinal - a.ordinal);
-    return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])?.delegatedTaskId;
+    return yield* projectionStore.findLatestFollowupTaskId(childThreadId, {
+      preferredRunIds,
+      excludeRunId,
+    });
   });
 
   // A wake naming the child's own tasks continues the follow-up whose run started them.
