@@ -608,10 +608,9 @@ export const layer = Layer.effect(
         if ((strategy.repositories ?? []).length > 0) return strategy;
         // A repository with no commits can get one before the task fires, so saving keeps its worktree.
         if (!firing && !(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
-        const resolved = yield* threadLaunch
+        return yield* threadLaunch
           .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
           .pipe(Effect.orElseSucceed(() => strategy));
-        return resolved.type === "root" ? resolved : strategy;
       },
     );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
