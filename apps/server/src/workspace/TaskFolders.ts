@@ -1130,7 +1130,7 @@ const make = Effect.gen(function* () {
         // concurrent `git worktree add`'s folder before Git locks it.
         if (laidOut) {
           yield* git
-            .pruneWorktrees({ cwd: checkout.repositoryPath })
+            .pruneWorktrees({ cwd: checkout.repositoryPath, path: checkout.worktreePath })
             .pipe(Effect.ignoreCause({ log: true }));
         }
         return true;
@@ -1640,7 +1640,10 @@ const make = Effect.gen(function* () {
               layoutStarted
                 ? Effect.forEach(
                     checkedOutFrom,
-                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    (cwd) =>
+                      git
+                        .pruneWorktrees({ cwd, path: mapped(empty, cwd) })
+                        .pipe(Effect.ignoreCause({ log: true })),
                     { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                   )
                 : Effect.void,
