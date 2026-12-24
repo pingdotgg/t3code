@@ -308,7 +308,8 @@ private final class ComposerTextView: UITextView {
       return
     }
     // Paste as Text leaves out the line break a browser copies after a triple-clicked line.
-    if bypassTextPasteInterception, let text = pasteboard.strings?.joined(),
+    // Native paste puts a space between items.
+    if bypassTextPasteInterception, let text = pasteboard.strings?.joined(separator: " "),
        text.last?.isNewline == true {
       if let end = text.lastIndex(where: { !$0.isNewline }) {
         insertText(String(text[...end]))
