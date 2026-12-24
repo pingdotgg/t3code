@@ -93,7 +93,9 @@ export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingEr
   { host: Schema.String },
 ) {
   override get message(): string {
-    return `No GitHub credential for ${this.host}: set GH_TOKEN, or install the GitHub CLI and run \`gh auth login\`.`;
+    return isGitHubDotCom(this.host)
+      ? `No GitHub credential for ${this.host}: set GH_TOKEN, or install the GitHub CLI and run \`gh auth login\`.`
+      : `No GitHub credential for ${this.host}: set GH_ENTERPRISE_TOKEN and GH_HOST, or install the GitHub CLI and run \`gh auth login --hostname ${this.host}\`.`;
   }
 
   get userFacingDetail(): string {
