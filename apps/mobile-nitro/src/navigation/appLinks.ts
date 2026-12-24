@@ -112,6 +112,7 @@ export type SettingsLinkScreen =
         | "AddEnvironment"
         | "ServerSettings"
         | "TextSetting"
+        | "SettingSources"
         | "ProviderEnvironments"
         | "Provider"
         | "ProviderModels"

@@ -13040,5 +13040,19 @@
   "13c99e288a2f97be": "Enviarla a tus teléfonos",
   "151615723cf5ecd3": "Retener webhooks",
   "078f435792420947": "Entregarlos cuando vuelva",
-  "6d742512a8304825": "Cerrar no lo detiene. Verás un mensaje si falla."
+  "6d742512a8304825": "Cerrar no lo detiene. Verás un mensaje si falla.",
+  "689d91ae7834064f": "Varía según el entorno",
+  "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " proyecto difiere"], "other": [["count"], " proyectos difieren"] }]],
+  "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " definidos aquí"] }]],
+  "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Con excepciones: ", ["count"]] }]],
+  "51c201901ebc6d67": ["¿Restablecer ", ["setting"], "?"],
+  "8af7292c0cdec1f0": ["Vuelve al valor predeterminado en ", ["environments"], "."],
+  "08a065b1363cc866": [["project"], " vuelve a usar el valor del entorno."],
+  "b6f1471ef58d8b59": "Restablecer",
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " proyectos vuelven a usar el valor del entorno."] }]],
+  "7fc9b5db11995463": "Al terminar el turno",
+  "edb858c509e59378": "Párrafos terminados",
+  "a46fffaf5622b6f4": "Instrucciones para nombres de rama",
+  "b88b311fbef74019": "Supervisado",
+  "9df697d5f989cd8f": "Este proyecto"
 }

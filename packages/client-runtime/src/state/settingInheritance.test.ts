@@ -1,11 +1,10 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./SettingInheritance";
+import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./settingInheritance.ts";
 
-const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
 
 describe("settingInheritanceLayers", () => {
@@ -44,7 +43,6 @@ describe("settingInheritanceLayers", () => {
     for (const [settings, expected] of cases) {
       const layers = settingInheritanceLayers(
         {
-          environmentId,
           label: "Laptop",
           projectId: null,
           ...resolveProjectSettings(settings, projectId),
@@ -69,7 +67,6 @@ describe("settingInheritanceLayers", () => {
     };
     const layers = settingInheritanceLayers(
       {
-        environmentId,
         label: "Laptop",
         projectId: null,
         ...resolveProjectSettings(settings, projectId),
@@ -112,7 +109,6 @@ describe("settingInheritanceLayers", () => {
     };
     const layers = settingInheritanceLayers(
       {
-        environmentId,
         label: "Laptop",
         projectId,
         ...resolveProjectSettings(settings, projectId),
@@ -135,7 +131,6 @@ describe("settingInheritanceLayers agent feedback", () => {
     const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "off" as const } };
     const layers = settingInheritanceLayers(
       {
-        environmentId,
         label: "Laptop",
         projectId: null,
         ...resolveProjectSettings(settings, projectId),

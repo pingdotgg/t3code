@@ -304,7 +304,9 @@
     "./cloud-link": "./src/cloudLink.ts",
     "./t3-connect-state": "./src/t3ConnectState.ts",
     "./scoped-settings": "./src/scopedSettings.ts",
-    "./source-control-writing": "./src/sourceControlWriting.ts"
+    "./source-control-writing": "./src/sourceControlWriting.ts",
+    "./state/mobile-setting-sources": "./src/state/mobileSettingSources.ts",
+    "./state/setting-inheritance": "./src/state/settingInheritance.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

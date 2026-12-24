@@ -50,6 +50,7 @@ import {
   AddProviderSignInScreen,
 } from "./AddProviderScreens.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
+import { SettingSourcesScreen } from "./SettingSourcesScreen.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import {
   CustomModelChoiceScreen,
@@ -365,6 +366,12 @@ export function SettingsTab() {
         name="WritingInstructions"
         component={WritingInstructionsScreen}
         options={{ title: m(msg("Instructions")) }}
+      />
+      <SettingsStack.Screen
+        name="SettingSources"
+        component={SettingSourcesScreen}
+        getId={({ params }) => `${params.page}:${params.setting ?? ""}`}
+        options={{ title: m(msg("Defaults and overrides")) }}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"

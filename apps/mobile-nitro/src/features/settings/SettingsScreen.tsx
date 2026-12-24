@@ -134,6 +134,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "TextSetting":
       return "threads";
     case "ServerSettings":
+    case "SettingSources":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
     case "ScheduledTask":

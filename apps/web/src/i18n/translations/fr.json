@@ -13099,5 +13099,19 @@
   "13c99e288a2f97be": "L’envoyer à vos téléphones",
   "151615723cf5ecd3": "Retenir les webhooks",
   "078f435792420947": "Les livrer à son retour",
-  "6d742512a8304825": "La fermeture ne l’interrompt pas. Un message s’affichera en cas d’échec."
+  "6d742512a8304825": "La fermeture ne l’interrompt pas. Un message s’affichera en cas d’échec.",
+  "689d91ae7834064f": "Diffère selon l’environnement",
+  "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " projet diffère"], "other": [["count"], " projets diffèrent"] }]],
+  "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " définis ici"] }]],
+  "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Avec exceptions : ", ["count"]] }]],
+  "51c201901ebc6d67": ["Réinitialiser ", ["setting"], " ?"],
+  "8af7292c0cdec1f0": ["La valeur par défaut s’applique de nouveau sur ", ["environments"], "."],
+  "08a065b1363cc866": [["project"], " utilise de nouveau la valeur de l’environnement."],
+  "b6f1471ef58d8b59": "Réinitialiser",
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projets utilisent de nouveau la valeur de l’environnement."] }]],
+  "7fc9b5db11995463": "Après le tour",
+  "edb858c509e59378": "Paragraphes terminés",
+  "a46fffaf5622b6f4": "Instructions pour les noms de branche",
+  "b88b311fbef74019": "Supervisé",
+  "9df697d5f989cd8f": "Ce projet"
 }

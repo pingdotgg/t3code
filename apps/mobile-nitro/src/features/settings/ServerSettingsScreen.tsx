@@ -83,6 +83,7 @@ import {
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
+import { SettingSourcesRow } from "./SettingSourcesScreen.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 import {
   useWorktreeLocation,
@@ -1149,6 +1150,8 @@ export function ServerSettingsScreen() {
             write={write}
           />
         ) : null}
+
+        <SettingSourcesRow page={page} />
       </SettingsPage>
     </View>
   );

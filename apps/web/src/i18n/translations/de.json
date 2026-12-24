@@ -13294,5 +13294,19 @@
   "13c99e288a2f97be": "An deine Telefone senden",
   "151615723cf5ecd3": "Webhooks zurückhalten",
   "078f435792420947": "Zustellen, wenn wieder online",
-  "6d742512a8304825": "Das Schließen bricht es nicht ab. Falls es fehlschlägt, siehst du eine Meldung."
+  "6d742512a8304825": "Das Schließen bricht es nicht ab. Falls es fehlschlägt, siehst du eine Meldung.",
+  "689d91ae7834064f": "Je nach Umgebung verschieden",
+  "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " Projekt weicht ab"], "other": [["count"], " Projekte weichen ab"] }]],
+  "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " hier gesetzt"] }]],
+  "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["In Projekten geändert: ", ["count"]] }]],
+  "51c201901ebc6d67": [["setting"], " zurücksetzen?"],
+  "8af7292c0cdec1f0": ["Auf ", ["environments"], " gilt wieder der Standard."],
+  "08a065b1363cc866": [["project"], " verwendet wieder den Wert der Umgebung."],
+  "b6f1471ef58d8b59": "Zurücksetzen",
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " Projekte verwenden wieder den Wert der Umgebung."] }]],
+  "7fc9b5db11995463": "Nach der Runde",
+  "edb858c509e59378": "Fertige Absätze",
+  "a46fffaf5622b6f4": "Anweisungen für Branch-Namen",
+  "b88b311fbef74019": "Beaufsichtigt",
+  "9df697d5f989cd8f": "Dieses Projekt"
 }

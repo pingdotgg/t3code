@@ -1,3 +1,4 @@
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
@@ -395,6 +396,11 @@ export type SettingsRoutes = {
   TextSetting: { readonly setting: TextSettingKey; readonly draft?: string };
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };
+  /** Where the values of a server settings page come from, or all about one of them. */
+  SettingSources: {
+    readonly page: ServerSettingsPage;
+    readonly setting?: keyof ServerSettings;
+  };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

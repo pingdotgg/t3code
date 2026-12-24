@@ -13000,5 +13000,19 @@
   "13c99e288a2f97be": "Enviar aos seus celulares",
   "151615723cf5ecd3": "Reter webhooks",
   "078f435792420947": "Entregar quando voltar",
-  "6d742512a8304825": "Fechar não interrompe. Você verá uma mensagem se falhar."
+  "6d742512a8304825": "Fechar não interrompe. Você verá uma mensagem se falhar.",
+  "689d91ae7834064f": "Varia por ambiente",
+  "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " projeto difere"], "other": [["count"], " projetos diferem"] }]],
+  "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " definidos aqui"] }]],
+  "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": ["Com exceções: ", ["count"]] }]],
+  "51c201901ebc6d67": ["Redefinir ", ["setting"], "?"],
+  "8af7292c0cdec1f0": ["Volta ao padrão em ", ["environments"], "."],
+  "08a065b1363cc866": [["project"], " volta a usar o valor do ambiente."],
+  "b6f1471ef58d8b59": "Redefinir",
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projetos voltam a usar o valor do ambiente."] }]],
+  "7fc9b5db11995463": "Depois do turno",
+  "edb858c509e59378": "Parágrafos concluídos",
+  "a46fffaf5622b6f4": "Instruções para nomes de branch",
+  "b88b311fbef74019": "Supervisionado",
+  "9df697d5f989cd8f": "Este projeto"
 }

@@ -12780,5 +12780,19 @@
   "13c99e288a2f97be": "Skicka till dina telefoner",
   "151615723cf5ecd3": "Håll kvar webhooks",
   "078f435792420947": "Leverera när den är tillbaka",
-  "6d742512a8304825": "Att stänga avbryter det inte. Du får ett meddelande om det misslyckas."
+  "6d742512a8304825": "Att stänga avbryter det inte. Du får ett meddelande om det misslyckas.",
+  "689d91ae7834064f": "Skiljer sig mellan miljöer",
+  "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " projekt avviker"], "other": [["count"], " projekt avviker"] }]],
+  "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " angivna här"] }]],
+  "2f0a7c0d7e4c6fb3": [["count", "plural", { "other": [["count"], " med undantag"] }]],
+  "51c201901ebc6d67": ["Återställ ", ["setting"], "?"],
+  "8af7292c0cdec1f0": ["Går tillbaka till standardvärdet på ", ["environments"], "."],
+  "08a065b1363cc866": [["project"], " använder miljöns värde igen."],
+  "b6f1471ef58d8b59": "Återställ",
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projekt använder miljöns värde igen."] }]],
+  "7fc9b5db11995463": "Efter omgången",
+  "edb858c509e59378": "Färdiga stycken",
+  "a46fffaf5622b6f4": "Instruktioner för branchnamn",
+  "b88b311fbef74019": "Övervakat",
+  "9df697d5f989cd8f": "Det här projektet"
 }

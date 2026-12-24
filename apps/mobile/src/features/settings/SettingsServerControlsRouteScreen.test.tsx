@@ -19,6 +19,7 @@ const { Children, mocks } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("./SettingSourcesRouteScreen", () => ({ SettingSourcesRow: () => null }));
 vi.mock("react-native", () => ({
   View: Children,
   Alert: { alert: mocks.alert },

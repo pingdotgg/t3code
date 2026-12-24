@@ -12506,5 +12506,19 @@
   "13c99e288a2f97be": "Send it to your phones",
   "151615723cf5ecd3": "Hold webhooks",
   "078f435792420947": "Deliver them when it's back",
-  "6d742512a8304825": "Closing doesn't stop it. You'll see a message if it fails."
+  "6d742512a8304825": "Closing doesn't stop it. You'll see a message if it fails.",
+  "689d91ae7834064f": "Differs between environments",
+  "b428be37fc46ba3c": [["count", "plural", { "one": [["count"], " project differs"], "other": [["count"], " projects differ"] }]],
+  "32687aa5c723c5c2": [["count", "plural", { "other": [["count"], " set here"] }]],
+  "2f0a7c0d7e4c6fb3": [["count", "plural", { "one": [["count"], " overridden"], "other": [["count"], " overridden"] }]],
+  "51c201901ebc6d67": ["Reset ", ["setting"], "?"],
+  "8af7292c0cdec1f0": ["It goes back to the default on ", ["environments"], "."],
+  "08a065b1363cc866": [["project"], " uses the environment's value again."],
+  "b6f1471ef58d8b59": "Reset",
+  "afec369c618169ef": [["count", "plural", { "other": [["count"], " projects use the environment's value again."] }]],
+  "7fc9b5db11995463": "After the turn",
+  "edb858c509e59378": "Finished paragraphs",
+  "a46fffaf5622b6f4": "Branch name instructions",
+  "b88b311fbef74019": "Supervised",
+  "9df697d5f989cd8f": "This project"
 }

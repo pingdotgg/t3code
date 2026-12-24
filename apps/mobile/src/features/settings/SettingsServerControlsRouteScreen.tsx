@@ -69,6 +69,7 @@ import {
   useWorktreeLocation,
 } from "./WorktreeSettings";
 import { MERGE_METHODS } from "../pull-requests/pullRequestActions";
+import { SettingSourcesRow } from "./SettingSourcesRouteScreen";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { BackgroundActivitySection, StorageCleanupSections } from "./MaintenanceSections";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
@@ -893,6 +894,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 ) : null}
               </>
             ) : null}
+            <SettingSourcesRow page={props.page} />
           </>
         )}
       </ScrollView>
