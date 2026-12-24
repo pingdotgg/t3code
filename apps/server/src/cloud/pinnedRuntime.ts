@@ -653,10 +653,9 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         }),
     ),
   );
-  // Writes normally refresh this file's mtime, so prunes in other processes keep it while it grows and
-  // collect it once a dead download is an hour old. If the machine sleeps for an hour mid-download, a
-  // prune can win the race and this install fails; retrying works. A directory's mtime does not
-  // follow its files, so stage it afterwards.
+  // Writes refresh this file's mtime, so prunes in other processes keep it while it grows. If the
+  // machine sleeps for an hour mid-download, a prune can win and the install has to be retried.
+  // A directory's mtime does not follow its files, so staging waits for the download.
   const archivePath = input.path.join(
     versionsDir,
     `${PINNED_RUNTIME_STAGING_PREFIX}archive-${NodeCrypto.randomUUID()}`,
