@@ -17,6 +17,7 @@ import { VoiceNoteElement } from "./components/media/VoiceNote.ts";
 import { MarkdownMentionElement } from "./components/thread/MarkdownMention.ts";
 import { systemUiLanguages } from "./components/app/desktopShell.ts";
 import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
+import { removeBootShell } from "./lib/bootShell.ts";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom.ts";
 import { applyT3ThemeColors } from "./lib/theme.ts";
 import { AppRoute } from "./routes.ts";
@@ -73,12 +74,14 @@ const launch = (): void => {
     Effect.tapCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.void
-        : Effect.sync(() =>
+        : Effect.sync(() => {
+            // apps/web's boot error replaces the shell; this page renders beneath it.
+            removeBootShell();
             renderCrashPage(root, crashErrorOf(cause), () => {
               root.replaceChildren();
               launch();
-            }),
-          ),
+            });
+          }),
     ),
     Effect.runFork,
   );
@@ -86,6 +89,7 @@ const launch = (): void => {
 // Development only: `?fixture=pull-requests` shows the pull request page over the tests' fake server,
 // `?fixture=background-work` the Background work line and its Details with subagent rows.
 const fixture = import.meta.env.DEV ? new URLSearchParams(location.search).get("fixture") : null;
+if (fixture !== null) removeBootShell();
 if (import.meta.env.DEV && fixture === "pull-requests") {
   void import("./dev/pullRequestFixture.ts").then(({ mountPullRequestFixture }) =>
     Effect.runFork(Layer.launch(mountPullRequestFixture(root))),
