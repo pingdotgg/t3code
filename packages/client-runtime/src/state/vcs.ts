@@ -464,6 +464,11 @@ export function createVcsEnvironmentAtoms<R, E>(
       label: "environment-data:vcs:cancel-worktree-setup",
       tag: WS_METHODS.worktreeSetupCancel,
     }),
+    // Outside the serial queue: the delete question must not wait behind a remote refresh.
+    listWorktreeChanges: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:list-worktree-changes",
+      tag: WS_METHODS.vcsListWorktreeChanges,
+    }),
     removeWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:remove-worktree",
       tag: WS_METHODS.vcsRemoveWorktree,

@@ -612,6 +612,54 @@ it.live("refuses a forced retry after another thread takes the worktree", () =>
   ),
 );
 
+it.live("lists everything a forced removal of a task folder would discard", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const write = (...segments: ReadonlyArray<string>) =>
+        fileSystem.writeFileString(path.join(...(segments as [string])), "uncommitted\n");
+
+      // A repository project with one repository beside it and one nested inside it.
+      const app = yield* repository("x/app");
+      const api = yield* repository("x/api");
+      const lib = yield* repository("x/app/libs/lib");
+      state.workspaceRoot = app;
+      state.trackedFolders = tracked(api, lib);
+      const { root, projectPath } = (yield* create("feature")).taskFolder;
+      assert.deepEqual(yield* taskFolders.listWorktreeChanges(projectPath), {
+        count: 0,
+        paths: [],
+      });
+      yield* write(root, "api", "README.md");
+      yield* write(projectPath, "libs", "lib", "new.txt");
+      yield* write(root, "notes.md");
+      assert.deepEqual(yield* taskFolders.listWorktreeChanges(projectPath), {
+        count: 3,
+        paths: ["api/README.md", "app/libs/lib/new.txt", "notes.md"],
+      });
+      // Removing one repository's worktree takes only that one.
+      assert.deepEqual((yield* taskFolders.listWorktreeChanges(path.join(root, "api"))).paths, [
+        "README.md",
+      ]);
+
+      // A plain project folder is no checkout: links go unnoticed, files written there do not.
+      const shop = path.join(tmp, "shop");
+      const web = yield* repository("shop/web");
+      yield* write(shop, "AGENTS.md");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(web);
+      const plain = (yield* create("plain")).taskFolder;
+      assert.isFalse(plain.projectIsWorktree);
+      assert.equal((yield* taskFolders.listWorktreeChanges(plain.projectPath)).count, 0);
+      yield* write(plain.projectPath, "draft.md");
+      assert.deepEqual((yield* taskFolders.listWorktreeChanges(plain.projectPath)).paths, [
+        "draft.md",
+      ]);
+    }),
+  ),
+);
+
 it.live("keeps a nested checkout until the thread using its task folder is deleted", () =>
   withState((state) =>
     Effect.gen(function* () {

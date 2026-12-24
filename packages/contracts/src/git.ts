@@ -191,6 +191,19 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
+export const VcsListWorktreeChangesInput = Schema.Struct({
+  /** The path `vcs.removeWorktree` would be given. */
+  path: NonBlankString,
+});
+
+/** What a forced removal of the worktree would discard. */
+export const VcsWorktreeChanges = Schema.Struct({
+  count: NonNegativeInt,
+  /** The first few of them. */
+  paths: Schema.Array(Schema.String),
+});
+export type VcsWorktreeChanges = typeof VcsWorktreeChanges.Type;
+
 export const VcsCreateRefInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,

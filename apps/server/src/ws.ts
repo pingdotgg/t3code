@@ -5032,6 +5032,8 @@ const layerWsRpc = (
               ),
               Effect.tap(() => refreshStatusForCwd(input.cwd)),
             ),
+          [WS_METHODS.vcsListWorktreeChanges]: (input) =>
+            taskFolders.listWorktreeChanges(input.path),
           [WS_METHODS.vcsRemoveWorktree]: (input) =>
             taskFolders
               .removeWorktree({

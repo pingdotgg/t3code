@@ -73,6 +73,7 @@ import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import type { VcsWorktreeChanges } from "@t3tools/contracts/git";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -349,6 +350,31 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
+/** `changes` is null when the read failed, which must never look like a clean worktree. */
+function describeWorktreeChanges(changes: VcsWorktreeChanges | null, m: M): string[] {
+  if (changes === null) {
+    return [
+      m(msg("Could not check it for uncommitted changes. Anything not committed will be lost.")),
+    ];
+  }
+  const { count, paths } = changes;
+  if (count === 0) return [];
+  const more = count - paths.length;
+  return [
+    m(
+      msg`${plural(
+        { count },
+        {
+          one: part`It has uncommitted changes in ${{ count }} file. They will be lost:`,
+          other: part`It has uncommitted changes in ${{ count }} files. They will be lost:`,
+        },
+      )}`,
+    ),
+    ...paths.map((path) => `  ${path}`),
+    ...(more > 0 ? [m(msg`  and ${{ more }} more`)] : []),
+  ];
+}
+
 function threadOperationFailure(target: ScopedThreadRef, m: M) {
   return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
     ? null
@@ -435,6 +461,9 @@ export function useThreadActions() {
     },
   );
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
+    reportFailure: false,
+  });
+  const listWorktreeChanges = useAtomCommand(vcsEnvironment.listWorktreeChanges, {
     reportFailure: false,
   });
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
@@ -748,11 +777,21 @@ export function useThreadActions() {
       ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
       : false;
     if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
+      // Removal below is forced, so Git's own dirty check never runs. Name what would be lost.
+      const changesResult = await listWorktreeChanges({
+        environmentId: threadRef.environmentId,
+        input: { path: orphanedWorktreePath! },
+      });
+      const changeLines = describeWorktreeChanges(
+        changesResult._tag === "Success" ? changesResult.value : null,
+        m,
+      );
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
             m(msg("This thread is the only one linked to this worktree:")),
             displayWorktreePath ?? orphanedWorktreePath,
+            ...(changeLines.length === 0 ? [] : ["", ...changeLines]),
             "",
             m(msg("Delete the worktree too?")),
           ].join("\n"),

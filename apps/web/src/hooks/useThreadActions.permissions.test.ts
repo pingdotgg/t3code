@@ -53,6 +53,7 @@ const state = vi.hoisted(() => ({
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
+  worktreeChanges: null as { count: number; paths: string[] } | null,
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
   onArchivedSnapshotRead: undefined as (() => void) | undefined,
@@ -95,6 +96,11 @@ vi.mock("../state/use-atom-command", () => ({
         return AsyncResult.failure(Cause.fail(new Error("Server denied the request")));
       }
       state.afterRequest?.(action);
+      if (action === "listWorktreeChanges") {
+        return state.worktreeChanges === null
+          ? AsyncResult.failure(Cause.fail(new Error("git status failed")))
+          : AsyncResult.success(state.worktreeChanges);
+      }
       return AsyncResult.success(undefined);
     },
 }));
@@ -157,7 +163,11 @@ vi.mock("../state/threads", () => ({
   ),
 }));
 vi.mock("../state/vcs", () => ({
-  vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
+  vcsEnvironment: {
+    removeWorktree: "removeWorktree",
+    refreshStatus: "refreshStatus",
+    listWorktreeChanges: "listWorktreeChanges",
+  },
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
@@ -361,6 +371,7 @@ beforeEach(() => {
   state.requests = [];
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
+  state.worktreeChanges = { count: 0, paths: [] };
   state.toasts = [];
   state.afterRequest = undefined;
   state.onArchivedSnapshotRead = undefined;
@@ -508,6 +519,7 @@ describe("thread action permissions", () => {
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledTimes(expected === "removed" ? 1 : 0);
     expect(state.requests.map((request) => request.action)).toEqual([
+      ...(expected === "removed" ? ["listWorktreeChanges"] : []),
       ...(source === "live" ? ["stopSession"] : []),
       "delete",
       ...(expected === "removed" ? ["removeWorktree", "refreshStatus"] : []),
@@ -579,10 +591,42 @@ describe("thread action permissions", () => {
       { variant: "destructive" },
     );
     expect(state.requests.map((request) => request.action)).toEqual([
+      "listWorktreeChanges",
       "delete",
       "removeWorktree",
       "refreshStatus",
     ]);
+  });
+
+  it("names the uncommitted changes a worktree delete would discard", async () => {
+    state.threads = [];
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.archivedThreads = [archivedShell(target.threadId, "/worktrees/dirty-thread")];
+    state.worktreeChanges = { count: 7, paths: ["src/edited.ts", "notes/untracked.md"] };
+    state.confirm.mockResolvedValue(false);
+
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    const question = state.confirm.mock.calls[0]![0];
+    expect(question).toContain("It has uncommitted changes in 7 files. They will be lost:");
+    expect(question).toContain("  src/edited.ts\n  notes/untracked.md\n  and 5 more");
+    // Declining keeps the worktree.
+    expect(state.requests.map((request) => request.action)).toEqual([
+      "listWorktreeChanges",
+      "delete",
+    ]);
+    expect(state.requests[0]).toMatchObject({ input: { path: "/worktrees/dirty-thread" } });
+
+    // A read that fails never looks clean.
+    state.archivedThreads = [archivedShell(target.threadId, "/worktrees/dirty-thread")];
+    state.worktreeChanges = null;
+    state.confirm.mockClear();
+    await useThreadActions().deleteThread(target);
+    expect(state.confirm.mock.calls[0]![0]).toContain(
+      "Could not check it for uncommitted changes.",
+    );
   });
 
   it("keeps an archived thread's worktree when another thread or project uses it", async () => {
@@ -630,7 +674,10 @@ describe("thread action permissions", () => {
     };
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledOnce();
-    expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
+    expect(state.requests.map((request) => request.action)).toEqual([
+      "listWorktreeChanges",
+      "delete",
+    ]);
     state.onArchivedSnapshotRead = undefined;
     state.threads = [];
 
