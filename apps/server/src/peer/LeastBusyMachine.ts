@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Tool from "effect/ai/Tool";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -21,6 +22,8 @@ const ANSWER_TIMEOUT = Duration.seconds(8);
 /** Until a subagent sent off shows among the threads its machine reports. One here shows at once. */
 const UNSEEN_THERE_MS = 60_000;
 const UNSEEN_HERE_MS = 5_000;
+/** An outside client launches its thread itself, once it knows where. */
+const UNSEEN_CLIENT_MS = 15_000;
 
 /** The agent that wrote `task` was not told it could run elsewhere, so what it names decides. */
 const taskNamesThisMachine = (task: string) => LOCAL_REFERENCE.test(task);
@@ -30,12 +33,13 @@ export type Clones = NonNullable<
   Tool.Success<typeof EnvironmentToolkit.tools.t3_environment_read>["clones"]
 >;
 
-/** Picks the machine a subagent starts on, by the rule Auto uses for new threads. */
+/** Picks the machine an agent's or an outside client's work starts on, by the rule Auto uses in the app. */
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const links = yield* PeerLinks.PeerLinks;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const hostResources = yield* HostResources.HostResources;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   // Several subagents often start together, before any of them shows in a machine's load.
   let unseen: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly until: number }> = [];
@@ -58,19 +62,27 @@ export const make = Effect.gen(function* () {
       Effect.map((current) => current.autoPlacement),
       Effect.orElseSucceed(() => ({ enabled: false, weights: {} as Record<string, number> })),
     );
-    if (!enabled || links.disabled !== undefined || taskNamesThisMachine(task)) return null;
+    // A client's thread is not tied to the machine it asked, as an agent's work is to its own.
+    const fromClient = scope.thread === undefined;
+    if (!enabled || links.disabled !== undefined) return null;
+    if (!fromClient && taskNamesThisMachine(task)) return null;
     const weightOf = (environmentId: EnvironmentId) => weights[environmentId] ?? 50;
     const linked = (yield* links.names.pipe(Effect.orElseSucceed(() => []))).filter(
       ({ environmentId }) => weightOf(environmentId) > 0,
     );
     if (linked.length === 0) return null;
+    const { alwaysOn, platform } = yield* environment.getDescriptor;
 
     const readHere = Effect.all({
       resources: hostResources.read,
       workingThreads: threads.countWorkingThreads().pipe(Effect.orElseSucceed(() => 0)),
     }).pipe(
-      // The task stops with this machine wherever it runs, so being off often does not count here.
-      Effect.map((read) => ({ ...read, environmentId: scope.environmentId, alwaysOn: true })),
+      Effect.map((read) => ({
+        ...read,
+        environmentId: scope.environmentId,
+        // An agent's task stops with this machine wherever it runs, so being off often does not count.
+        alwaysOn: fromClient ? alwaysOn : true,
+      })),
     );
     const readThere = Effect.fn("LeastBusyMachine.readThere")(
       function* (environmentId: EnvironmentId) {
@@ -126,8 +138,10 @@ export const make = Effect.gen(function* () {
     unseen = unseen.filter(({ until }) => now < until);
     const machines = there.flat();
     const leastBusy = <M extends (typeof machines)[number]>(among: ReadonlyArray<M>) => {
+      const macsOnly =
+        fromClient && platform.os !== "darwin" && among.length > 0 && taskNeedsMac(task);
       const chosen = chooseLoadBalancedEnvironment(
-        [{ ...here, projectId: undefined }, ...among].map((machine) => ({
+        [...(macsOnly ? [] : [{ ...here, projectId: undefined }]), ...among].map((machine) => ({
           ...machine,
           needsClone: machine.projectId === null,
           receivedAt: now,
@@ -148,7 +162,9 @@ export const make = Effect.gen(function* () {
     );
     const placed = {
       environmentId: target?.environmentId ?? scope.environmentId,
-      until: now + (target === undefined ? UNSEEN_HERE_MS : UNSEEN_THERE_MS),
+      until:
+        now +
+        (fromClient ? UNSEEN_CLIENT_MS : target === undefined ? UNSEEN_HERE_MS : UNSEEN_THERE_MS),
     };
     unseen = [...unseen, placed];
     if (best?.projectId === null && best.clones !== undefined) {

@@ -3,8 +3,8 @@ import {
   MessageId,
   NodeId,
   RuntimeRequestId,
+  ProjectId,
   type EnvironmentId,
-  type ProjectId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
@@ -152,6 +152,9 @@ type ThreadToPlace = Omit<LaunchInput, "environmentId"> & {
   readonly runtimeMode: RuntimeMode;
 };
 
+/** Stands for the No project of a machine, which only a launch there resolves. */
+const NO_PROJECT = ProjectId.make("no-project");
+
 type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
   readonly environmentId: EnvironmentId;
 };
@@ -199,6 +202,24 @@ export class RemoteDelegation extends Context.Service<
       | null,
       OrchestratorMcpFailure
     >;
+    /**
+     * The machine Auto picks for a thread an outside client then launches there itself, null when
+     * Auto has no say in it. Without a project the thread runs in No project.
+     */
+    readonly placeForClient: (
+      scope: McpInvocationContext.McpInvocationScope,
+      input: {
+        readonly projectId: ProjectId | undefined;
+        readonly message: string;
+        readonly runs: PlacedRun["runs"];
+      },
+    ) => Effect.Effect<{
+      readonly environmentId: EnvironmentId;
+      /** The linked machine's name, absent for this one. */
+      readonly label?: string;
+      /** The project's id there. */
+      readonly projectId?: ProjectId;
+    } | null>;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
      * one of this thread's tasks that has its result: like a follow-up to a
@@ -325,7 +346,7 @@ const make = Effect.gen(function* () {
   });
 
   const projectsThere = Effect.fn("RemoteDelegation.projectsThere")(function* (
-    scope: ThreadScope,
+    scope: McpInvocationContext.McpInvocationScope,
     environmentId: EnvironmentId,
     key: string,
   ) {
@@ -996,7 +1017,7 @@ const make = Effect.gen(function* () {
 
   /** Whether the environment can start a task the way it would run here now. */
   const canRunThere = Effect.fn("RemoteDelegation.canRunThere")(function* (
-    scope: ThreadScope,
+    scope: McpInvocationContext.McpInvocationScope,
     environmentId: EnvironmentId,
     runs: PlacedRun["runs"],
   ) {
@@ -1042,7 +1063,7 @@ const make = Effect.gen(function* () {
 
   /** Clones the parent's project where it is missing. That can take longer than a task should wait. */
   const bringProject = Effect.fn("RemoteDelegation.bringProject")(function* (
-    scope: ThreadScope,
+    scope: McpInvocationContext.McpInvocationScope,
     environmentId: EnvironmentId,
     parentProjectId: ProjectId,
     clones: LeastBusyMachine.Clones,
@@ -1093,10 +1114,13 @@ const make = Effect.gen(function* () {
     }
   };
 
-  /** The least busy machine that can run `task` in this project, as `LeastBusyMachine` returns it. */
+  /**
+   * The least busy machine that can run `task` in this project, as `LeastBusyMachine` returns it.
+   * Without one it runs in No project, which every machine has.
+   */
   const chooseFor = (
-    scope: ThreadScope,
-    parentProjectId: ProjectId,
+    scope: McpInvocationContext.McpInvocationScope,
+    parentProjectId: ProjectId | undefined,
     task: string,
     runs: PlacedRun["runs"],
   ) =>
@@ -1114,9 +1138,15 @@ const make = Effect.gen(function* () {
             message: "A task failed there a short while ago.",
           });
         }
-        const { key } = yield* repositoryHere(parentProjectId);
         const [matches, canRun] = yield* Effect.all(
-          [projectsThere(scope, environmentId, key), canRunThere(scope, environmentId, runs)],
+          [
+            parentProjectId === undefined
+              ? Effect.succeed([{ id: NO_PROJECT }])
+              : repositoryHere(parentProjectId).pipe(
+                  Effect.flatMap(({ key }) => projectsThere(scope, environmentId, key)),
+                ),
+            canRunThere(scope, environmentId, runs),
+          ],
           { concurrency: "unbounded" },
         );
         if (matches.length > 1) {
@@ -1132,17 +1162,35 @@ const make = Effect.gen(function* () {
         });
       }),
       (environmentId, clones) =>
-        bringProject(scope, environmentId, parentProjectId, clones).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Auto could not bring a project to a linked machine", {
-              environmentId,
-              reason: error.message,
-            }),
-          ),
-          Effect.forkIn(followers),
-          Effect.asVoid,
-        ),
+        parentProjectId === undefined
+          ? Effect.void
+          : bringProject(scope, environmentId, parentProjectId, clones).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Auto could not bring a project to a linked machine", {
+                  environmentId,
+                  reason: error.message,
+                }),
+              ),
+              Effect.forkIn(followers),
+              Effect.asVoid,
+            ),
     );
+
+  const placeForClient: RemoteDelegation["Service"]["placeForClient"] = Effect.fn(
+    "RemoteDelegation.placeForClient",
+  )(function* (scope, { projectId, message, runs }) {
+    const chosen = yield* chooseFor(scope, projectId, message, runs);
+    if (chosen === null) return null;
+    if (chosen === undefined) return { environmentId: scope.environmentId };
+    const link = (yield* links.names.pipe(Effect.orElseSucceed(() => []))).find(
+      (candidate) => candidate.environmentId === chosen.environmentId,
+    );
+    return {
+      environmentId: chosen.environmentId,
+      ...(link === undefined ? {} : { label: link.label }),
+      ...(projectId === undefined ? {} : { projectId: chosen.projectId }),
+    };
+  });
 
   const delegateToLeastBusy: RemoteDelegation["Service"]["delegateToLeastBusy"] = Effect.fn(
     "RemoteDelegation.delegateToLeastBusy",
@@ -2160,6 +2208,7 @@ const make = Effect.gen(function* () {
     delegate,
     delegateToLeastBusy,
     launchOnLeastBusy,
+    placeForClient,
     followUp,
     cancel,
     runStatus,
