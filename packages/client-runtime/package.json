@@ -40,6 +40,8 @@
     "./acp-agents": "./src/acpAgents.ts",
     "./environment-form": "./src/environmentForm.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
+    "./environment-identity": "./src/environmentIdentity.ts",
+    "./update-servers": "./src/updateServers.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",

@@ -12395,5 +12395,10 @@
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
   "33a463528e3f883a": "Unused pairing links stop working too.",
   "bac62ec12d456c64": "Start with every session",
-  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port."
+  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
+  "e56ad0fd25259308": "Server",
+  "a2e678c91d964003": [["count", "plural", { "one": ["Updated ", ["count"], " server."], "other": ["Updated ", ["count"], " servers."] }]],
+  "7801e3c6a59955a4": "Connected servers are up to date.",
+  "31f40adcb3ad78b5": [["environment"], " was not updated"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server was not updated"], "other": [["count"], " servers were not updated"] }]]
 }

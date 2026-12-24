@@ -13716,5 +13716,10 @@
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
-  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
+  "e56ad0fd25259308": "Serwer",
+  "a2e678c91d964003": [["count", "plural", { "one": ["Zaktualizowano ", ["count"], " serwer."], "few": ["Zaktualizowano ", ["count"], " serwery."], "many": ["Zaktualizowano ", ["count"], " serwerów."], "other": ["Zaktualizowano ", ["count"], " serwera."] }]],
+  "7801e3c6a59955a4": "Połączone serwery są aktualne.",
+  "31f40adcb3ad78b5": ["Nie zaktualizowano: ", ["environment"]],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serwer nie został zaktualizowany"], "few": [["count"], " serwery nie zostały zaktualizowane"], "many": [["count"], " serwerów nie zostało zaktualizowanych"], "other": [["count"], " serwera nie zostało zaktualizowane"] }]]
 }

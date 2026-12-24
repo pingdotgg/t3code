@@ -12669,5 +12669,10 @@
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
   "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
   "bac62ec12d456c64": "Starta med varje session",
-  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
+  "e56ad0fd25259308": "Server",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " server uppdaterad."], "other": [["count"], " servrar uppdaterade."] }]],
+  "7801e3c6a59955a4": "Anslutna servrar är uppdaterade.",
+  "31f40adcb3ad78b5": [["environment"], " uppdaterades inte"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server uppdaterades inte"], "other": [["count"], " servrar uppdaterades inte"] }]]
 }
