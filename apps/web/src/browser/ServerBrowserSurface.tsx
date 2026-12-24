@@ -980,14 +980,7 @@ export function ServerBrowserSurface(props: {
           controlPosition === "bottom" ? "order-last border-t" : "border-b",
         )}
       >
-        <span
-          role="status"
-          className={cn(
-            "text-xs text-muted-foreground",
-            // One line, so the bar's height cannot depend on the width its owner derives from it.
-            controlPosition === "bottom" && "min-w-0 truncate",
-          )}
-        >
+        <span role="status" className="text-xs text-muted-foreground">
           {previewStreamControlLabel(control, resolve)}
         </span>
         {control?.canOperate ? (

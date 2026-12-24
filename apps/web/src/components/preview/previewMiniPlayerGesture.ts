@@ -86,7 +86,12 @@ export function settlePreviewMiniPlayerResize(input: {
   readonly container: PreviewMiniPlayerSize;
 }): PreviewMiniPlayerFrame | null {
   const { frame, direction, held, source, container } = input;
-  if (held.width * source.height === source.width * held.height) return null;
+  if (
+    held.width * source.height === source.width * held.height &&
+    (held.barHeight ?? 0) === (source.barHeight ?? 0)
+  ) {
+    return null;
+  }
   return resizePreviewMiniPlayer({
     start: frame,
     direction,

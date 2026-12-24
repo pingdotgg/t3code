@@ -116,8 +116,9 @@ const availableArea = (
 const widthForFrameHeight = (height: number, source: PreviewMiniPlayerSourceSize) =>
   ((height - (source.barHeight ?? 0)) * source.width) / source.height;
 
-const minimumPreviewMiniPlayerWidth = (source: PreviewMiniPlayerSourceSize) =>
-  widthForFrameHeight(PREVIEW_MINI_PLAYER_MIN_SIZE.height, source);
+// The minimum and default sizes are the picture's, so the control bar does not make a player narrower.
+const minimumPreviewMiniPlayerWidth = (source: PreviewMiniPlayerSize) =>
+  (PREVIEW_MINI_PLAYER_MIN_SIZE.height * source.width) / source.height;
 
 function fitPreviewMiniPlayerWidth(
   desiredWidth: number,
@@ -136,10 +137,10 @@ function fitPreviewMiniPlayerWidth(
   };
 }
 
-function defaultPreviewMiniPlayerWidth(source: PreviewMiniPlayerSourceSize): number {
+function defaultPreviewMiniPlayerWidth(source: PreviewMiniPlayerSize): number {
   return Math.min(
     PREVIEW_MINI_PLAYER_DEFAULT_BOX.width,
-    widthForFrameHeight(PREVIEW_MINI_PLAYER_DEFAULT_BOX.height, source),
+    (PREVIEW_MINI_PLAYER_DEFAULT_BOX.height * source.width) / source.height,
   );
 }
 

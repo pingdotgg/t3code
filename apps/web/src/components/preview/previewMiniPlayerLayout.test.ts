@@ -59,34 +59,6 @@ describe("resolvePreviewMiniPlayerFrame", () => {
   });
 });
 
-describe("control bar", () => {
-  it.each([
-    ["wide page", 1_376, 800],
-    ["phone page", 390, 844],
-  ])("leaves the picture the shape of a %s at every frame size", (_, width, height) => {
-    const page = { width, height, barHeight: 33 };
-    const pictureGap = (frame: { width: number; height: number }) =>
-      Math.abs(frame.height - page.barHeight - (frame.width * height) / width);
-    const roundingGap = 0.5 + (0.5 * height) / width;
-    for (const stored of [null, 100, 240, 655, 5_000]) {
-      const frame = resolvePreviewMiniPlayerFrame({
-        width: stored,
-        position: null,
-        source: page,
-        container,
-      });
-      expect(pictureGap(frame)).toBeLessThanOrEqual(roundingGap);
-      expect(frame.height).toBeLessThanOrEqual(container.height - gap * 2);
-      for (const direction of ["east", "south", "northwest"] as const) {
-        const resize = (delta: { x: number; y: number }) =>
-          resizePreviewMiniPlayer({ start: frame, direction, delta, source: page, container });
-        expect(pictureGap(resize({ x: -30, y: -20 }))).toBeLessThanOrEqual(roundingGap);
-        expect(Math.abs(resize({ x: 0, y: 0 }).width - frame.width)).toBeLessThanOrEqual(1);
-      }
-    }
-  });
-});
-
 describe("resizePreviewMiniPlayer", () => {
   const start = { x: 300, y: 200, width: 320, height: 200 };
 

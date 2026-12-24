@@ -67,6 +67,7 @@ import {
   resolveDeviceMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 import {
+  forgetStreamedSource,
   miniPlayerDeviceViewId,
   reportStreamedSource,
   streamedSourceKey,
@@ -139,6 +140,8 @@ function BrowserMiniPlayer({
     threadRef,
     previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops this player's measurements from the shared store on unmount
+  useEffect(() => () => forgetStreamedSource(streamedKey), [streamedKey]);
 
   const openInPanel = () => {
     usePreviewMiniPlayerStore.getState().close(hostRef);
