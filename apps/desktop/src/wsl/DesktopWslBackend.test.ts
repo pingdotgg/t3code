@@ -166,11 +166,10 @@ describe("DesktopWslBackend", () => {
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
       const nextSpec = registeredSpec;
       if (!nextSpec?.onStartupFailure) throw new Error("Expected startup failure callback");
-      yield* nextSpec.onStartupFailure({
-        kind: "incompatible-database",
-        reason: "Incompatible database",
-        output: "",
-      });
+      yield* nextSpec.onStartupFailure(
+        { kind: "incompatible-database", reason: "Incompatible database", output: "" },
+        0,
+      );
       yield* backend.reconcile;
       assert.equal(startCount, 2);
       assert.deepEqual(yield* backend.lastPreflightError, Option.some("Incompatible database"));
