@@ -66,6 +66,7 @@ import { installMovedThreadDrafts } from "./state/threadRun.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
+import { PageBar } from "./ui/NavigationBar.tsx";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
 
@@ -138,6 +139,15 @@ function IssuesTab() {
   );
 }
 
+function UsageTabAccountScreen() {
+  return (
+    <>
+      <PageBar />
+      <UsageAccountScreen />
+    </>
+  );
+}
+
 function UsageTab() {
   const m = useMessages();
   return (
@@ -149,7 +159,7 @@ function UsageTab() {
       />
       <UsageStack.Screen
         name="UsageAccount"
-        component={UsageAccountScreen}
+        component={UsageTabAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
       <UsageStack.Screen

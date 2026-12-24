@@ -48,7 +48,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type Ref, useRef, useState } from "react";
+import { type ReactNode, type Ref, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -74,6 +74,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { PageBar } from "../../ui/NavigationBar.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
@@ -99,6 +100,15 @@ function useEnvironmentFromParam(environmentId: EnvironmentId | undefined) {
   return resolveAddProjectEnvironment(
     sortAddProjectEnvironmentsByLabel(environments),
     environmentId ?? null,
+  );
+}
+
+function Page(props: { readonly children: ReactNode }) {
+  return (
+    <>
+      <PageBar />
+      <SettingsPage lazy>{props.children}</SettingsPage>
+    </>
   );
 }
 
@@ -203,7 +213,7 @@ export function AddProjectScreen() {
         ];
 
   return (
-    <SettingsPage lazy>
+    <Page>
       {selected === null ? <EmptyEnvironmentState key="empty" /> : null}
       {environments.length > 1 || (selected !== null && !connected) ? (
         <EnvironmentChoices
@@ -281,7 +291,7 @@ export function AddProjectScreen() {
           <ActivityIndicator />
         </View>
       ) : null}
-    </SettingsPage>
+    </Page>
   );
 }
 
@@ -350,7 +360,7 @@ export function AddProjectRepositoryScreen() {
   };
 
   return (
-    <SettingsPage lazy>
+    <Page>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -384,7 +394,7 @@ export function AddProjectRepositoryScreen() {
           />
         </View>
       )}
-    </SettingsPage>
+    </Page>
   );
 }
 
@@ -635,7 +645,7 @@ function LocalFolderScreen(props: {
   };
 
   return (
-    <SettingsPage lazy>
+    <Page>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -688,7 +698,7 @@ function LocalFolderScreen(props: {
       {environment === null ? null : (
         <FolderBrowser key="browser" environment={environment} path={path} onNavigate={browseTo} />
       )}
-    </SettingsPage>
+    </Page>
   );
 }
 
@@ -850,7 +860,7 @@ export function AddProjectDestinationScreen() {
   };
 
   return (
-    <SettingsPage lazy>
+    <Page>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -903,7 +913,7 @@ export function AddProjectDestinationScreen() {
           onNavigate={browseTo}
         />
       )}
-    </SettingsPage>
+    </Page>
   );
 }
 
@@ -1015,7 +1025,7 @@ export function AddProjectNewScreen() {
   ) : null;
 
   return (
-    <SettingsPage lazy>
+    <Page>
       {error === null ? null : (
         <Note key="error" tone="danger">
           {error}
@@ -1115,6 +1125,6 @@ export function AddProjectNewScreen() {
           </GroupedSection>
         </>
       )}
-    </SettingsPage>
+    </Page>
   );
 }

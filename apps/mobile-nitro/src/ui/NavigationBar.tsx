@@ -457,6 +457,11 @@ export function NavigationBar(props: {
   );
 }
 
+/** For a pushed page with no bar of its own: iOS starts its list under the title until a bar claims it. */
+export function PageBar() {
+  return Platform.OS === "ios" ? <NavigationBar /> : null;
+}
+
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
