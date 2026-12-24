@@ -1491,6 +1491,7 @@ describe("agent session release on close", () => {
 
       const error = yield* service.close({ ...target, shutdown: true }).pipe(Effect.flip);
       expect(error.message).toContain("no matching session in this thread");
+      expect(error.message).toContain("no shutdown was attempted");
       expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(false);
       expect((yield* service.state).devices.find((device) => device.id === deviceId)?.booted).toBe(
         true,
