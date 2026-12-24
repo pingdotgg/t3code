@@ -16798,9 +16798,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               },
               ClaudeLiveQueryContext | null,
             ] => {
-              if (signInOnly) uninstalledSignInQuery = undefined;
               const other = openedMeanwhile(replaced);
               if (signInOnly && other !== null) return [{ kept: other, closes: null }, replaced];
+              if (signInOnly) uninstalledSignInQuery = undefined;
               if (replaced !== null) {
                 replaced.handedOffSubagents = new Set(
                   [...context.subagentsFromEarlierProcesses].filter(
