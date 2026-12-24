@@ -54,6 +54,7 @@ import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { encodeThreadHistoryCursor } from "../orchestration-v2/threadHistoryPaging.ts";
+import * as ThreadArtifactService from "../orchestration-v2/ThreadArtifactService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -118,7 +119,10 @@ const serveBox = <E = never, R = never>(options?: {
         ),
       },
     ).pipe(Layer.provide(layerPlatform));
-    const coreContext = yield* ThreadManagement.layer.pipe(
+    const coreContext = yield* Layer.merge(
+      ThreadManagement.layer,
+      ThreadArtifactService.layer,
+    ).pipe(
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
