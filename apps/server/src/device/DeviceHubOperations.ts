@@ -711,5 +711,6 @@ export const makeDeviceHubOperations = (options: {
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
 
-  return { list, boot, attach, shutdown, screenshot };
+  // serve-sim's start boots a simulator that is off and waits for its boot to finish.
+  return { list, boot, attach, shutdown, screenshot, fixedIdPlatforms: ["ios"] };
 };

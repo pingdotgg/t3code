@@ -230,17 +230,23 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const at = "2026-09-01T00:00:00.000Z";
-    const insertRun = (id: string, ordinal: number, status: string) =>
+    const insertRun = (id: string, ordinal: number, status: string, payload = "{}") =>
       sql`
         INSERT INTO orchestration_v2_projection_runs (
           run_id, thread_id, ordinal, provider, status, requested_at, payload_json
         ) VALUES (
-          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, '{}'
+          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, ${payload}
         )
       `;
 
     yield* insertRun("run-completed", 1, "completed");
-    yield* insertRun("run-queued", 2, "queued");
+    yield* insertRun("run-queued", 2, "queued", '{"queueHeld":true}');
+    // A held message can sit for days, so it must not hold back provider updates.
+    expect(yield* KeepAwake.hasProviderWork).toBe(false);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{"queueHeld":false}'
+      WHERE run_id = 'run-queued'`;
+    expect(yield* KeepAwake.hasProviderWork).toBe(true);
+
     yield* insertRun("run-waiting", 3, "waiting");
     expect(yield* KeepAwake.hasActiveWork).toBe(false);
 
