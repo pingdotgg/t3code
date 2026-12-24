@@ -1,8 +1,19 @@
-import { createContext, use, type ComponentProps } from "react";
-import { View } from "react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { hasSettingTitle, settingsJumpAtom } from "@t3tools/client-runtime/mobile-settings-search";
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+} from "react";
+import { View, type ViewInstance } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ListSection } from "../../../components/ui/ListSection";
+import { ScreenScrollContext } from "../../../components/ui/ScreenScrollView";
 
 /**
  * Set while the Settings list is a split view's sidebar, naming the page open beside it. Like the
@@ -12,8 +23,47 @@ export const SettingsSidebarContext = createContext<{ readonly selected: string 
   null,
 );
 
+/** Scrolls its page here when the settings search opened the page for something inside. */
+export function SettingsJumpTarget(props: {
+  readonly title?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const jump = useAtomValue(settingsJumpAtom);
+  const scrollTo = use(ScreenScrollContext);
+  const view = useRef<ViewInstance | null>(null);
+  const targeted =
+    jump !== null &&
+    scrollTo !== null &&
+    (props.title === jump.title || hasSettingTitle(props.children, jump.title));
+  const go = useEffectEvent(() => {
+    if (view.current !== null) scrollTo?.(view.current);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native view once the target is laid out
+  useEffect(() => {
+    if (targeted && jump !== null) go();
+  }, [targeted, jump]);
+  return (
+    <View
+      ref={view}
+      collapsable={false}
+      // What loads above it can still push it down.
+      onLayout={() => {
+        if (targeted && view.current !== null) scrollTo(view.current);
+      }}
+    >
+      {props.children}
+    </View>
+  );
+}
+
 export function SettingsSection(props: ComponentProps<typeof ListSection>) {
-  if (!use(SettingsSidebarContext)) return <ListSection {...props} />;
+  if (!use(SettingsSidebarContext)) {
+    return (
+      <SettingsJumpTarget title={props.title}>
+        <ListSection {...props} />
+      </SettingsJumpTarget>
+    );
+  }
   return (
     <View className="gap-1">
       {props.title ? (

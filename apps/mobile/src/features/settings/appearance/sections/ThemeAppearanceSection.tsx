@@ -19,6 +19,7 @@ import {
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
+import { SettingsJumpTarget } from "../../components/SettingsSection";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
@@ -326,42 +327,46 @@ export function ThemeAppearanceSection() {
 
   return (
     <View className="gap-6">
-      <View className="gap-2">
-        <SectionLabel>{gt`Color scheme`}</SectionLabel>
-        <View accessibilityRole="radiogroup" className="flex-row gap-2">
-          {APPEARANCE_MODES.map((mode) => (
-            <ModeCard
-              disabled={!isReady}
-              key={mode.id}
-              label={m(mode.label)}
-              mode={mode.id}
-              onPress={() => setThemeMode(mode.id)}
-              selected={mode.id === themeMode}
-              themeIds={themeIds}
-            />
-          ))}
+      <SettingsJumpTarget title={gt`Color scheme`}>
+        <View className="gap-2">
+          <SectionLabel>{gt`Color scheme`}</SectionLabel>
+          <View accessibilityRole="radiogroup" className="flex-row gap-2">
+            {APPEARANCE_MODES.map((mode) => (
+              <ModeCard
+                disabled={!isReady}
+                key={mode.id}
+                label={m(mode.label)}
+                mode={mode.id}
+                onPress={() => setThemeMode(mode.id)}
+                selected={mode.id === themeMode}
+                themeIds={themeIds}
+              />
+            ))}
+          </View>
         </View>
-      </View>
+      </SettingsJumpTarget>
 
-      <View className="gap-3">
-        <SectionLabel>{gt`Themes`}</SectionLabel>
-        <View className="flex-row flex-wrap gap-3">
-          {MOBILE_THEME_OPTIONS.filter(
-            (theme) => theme.id !== "material-you" || systemColorsAvailable,
-          ).map((theme) => (
-            <ThemeCard
-              disabled={!isReady}
-              key={theme.id}
-              label={themeName(theme, m)}
-              darkSelected={theme.id === themeIds.dark}
-              lightSelected={theme.id === themeIds.light}
-              onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
-              onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
-              themeId={theme.id}
-            />
-          ))}
+      <SettingsJumpTarget title={gt`Themes`}>
+        <View className="gap-3">
+          <SectionLabel>{gt`Themes`}</SectionLabel>
+          <View className="flex-row flex-wrap gap-3">
+            {MOBILE_THEME_OPTIONS.filter(
+              (theme) => theme.id !== "material-you" || systemColorsAvailable,
+            ).map((theme) => (
+              <ThemeCard
+                disabled={!isReady}
+                key={theme.id}
+                label={themeName(theme, m)}
+                darkSelected={theme.id === themeIds.dark}
+                lightSelected={theme.id === themeIds.light}
+                onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
+                onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
+                themeId={theme.id}
+              />
+            ))}
+          </View>
         </View>
-      </View>
+      </SettingsJumpTarget>
     </View>
   );
 }

@@ -12,7 +12,10 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import {
+  ScreenScrollContext,
+  ScreenScrollView as ScrollView,
+} from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigationState } from "@react-navigation/native";
@@ -31,7 +34,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
+import { searchSettings, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
@@ -194,7 +197,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
-  const sections = filterSettingsSections(
+  const { sections, settings } = searchSettings<SettingsListRow, SettingsListSection>(
     [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
     query,
     m,
@@ -217,14 +220,36 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               : Math.max(Math.max(insets.bottom, 18) + 18, workspace?.bottomClearance ?? 0),
         }}
       >
-        {sections.length ? (
-          sections.map((section, index) => (
-            <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
-              ))}
-            </SettingsSection>
-          ))
+        {sections.length || settings.length ? (
+          // The rows found here carry a setting's title, but its page is what scrolls to it.
+          <ScreenScrollContext value={null}>
+            {sections.map((section, index) => (
+              <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
+                {section.rows.map(({ id, terms: _terms, ...row }) => (
+                  <SettingsRow key={id} {...row} />
+                ))}
+              </SettingsSection>
+            ))}
+            {settings.length ? (
+              <SettingsSection
+                key="settings"
+                title={gt({ context: "single settings found by the search" })`Settings`}
+              >
+                {settings.map(({ title, row: { icon, label, disabled, target } }) => (
+                  <SettingsRow
+                    key={`${label}:${title}`}
+                    icon={icon}
+                    label={title}
+                    value={label}
+                    valuePosition="below"
+                    disabled={disabled}
+                    target={target}
+                    setting={title}
+                  />
+                ))}
+              </SettingsSection>
+            ) : null}
+          </ScreenScrollContext>
         ) : (
           <EmptyState
             variant="plain"

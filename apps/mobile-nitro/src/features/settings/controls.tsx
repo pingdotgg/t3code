@@ -1,4 +1,6 @@
 import { Platform } from "nitro-ui-core";
+import { useAtomValue } from "@effect/atom-react";
+import { hasSettingTitle, settingsJumpAtom } from "@t3tools/client-runtime/mobile-settings-search";
 import { msg } from "gt-i18n";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -14,6 +16,20 @@ import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
+
+/** For ScrollPage: accepts the block with the setting the search opened the page for. */
+export function useSettingsJump(): ((block: ReactNode) => boolean) | null {
+  const jump = useAtomValue(settingsJumpAtom);
+  return jump === null ? null : (block) => hasSettingTitle(block, jump.title);
+}
+
+/** Names what a component draws inside, which its page can't see when the search looks for it. */
+export function SettingsJumpTarget(props: {
+  readonly title: string;
+  readonly children: ReactNode;
+}) {
+  return props.children;
+}
 
 /**
  * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
@@ -33,8 +49,10 @@ export function SettingsPage(props: {
   readonly gap?: number;
 }) {
   const theme = useTheme();
+  const holdAtTop = useSettingsJump();
   return (
     <ScrollPage
+      holdAtTop={holdAtTop}
       gap={props.gap ?? SETTINGS_SECTION_GAP}
       paddingTop={Platform.OS === "ios" ? rem(1) : 16}
       paddingBottom={24}

@@ -25,7 +25,7 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -45,7 +45,14 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
+import {
+  ChoiceRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  SettingsJumpTarget,
+  SettingsPage,
+  ToggleRow,
+} from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -935,31 +942,64 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
-            <BranchNamingSettings
-              key={targetsKey}
-              mode={uniform("branchNamingMode")}
-              prefix={uniform("branchNamePrefix")}
-              instructions={uniform("branchNameInstructions")}
-              disabled={{
-                mode: disabledFor("branchNamingMode"),
-                prefix: disabledFor("branchNamePrefix"),
-                instructions: disabledFor("branchNameInstructions"),
-              }}
-              {...footerOf(
-                managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
-              )}
-              onChange={write}
-            />
+            <SettingsJumpTarget title={m(msg("Worktree branch naming"))}>
+              <BranchNamingSettings
+                key={targetsKey}
+                mode={uniform("branchNamingMode")}
+                prefix={uniform("branchNamePrefix")}
+                instructions={uniform("branchNameInstructions")}
+                disabled={{
+                  mode: disabledFor("branchNamingMode"),
+                  prefix: disabledFor("branchNamePrefix"),
+                  instructions: disabledFor("branchNameInstructions"),
+                }}
+                {...footerOf(
+                  managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
+                )}
+                onChange={write}
+              />
+            </SettingsJumpTarget>
           </>
         ) : null}
 
         {page === "maintenance" ? (
-          <MaintenanceSections
-            projectSelected={projectSelected}
-            toggle={toggle}
-            onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
-            targets={selectedTargets}
-          />
+          <>
+            {projectSelected ? null : (
+              <MaintenanceEnvironments
+                targets={selectedTargets}
+                onOpenEnvironment={(environmentId) =>
+                  navigation.push("Environment", { environmentId })
+                }
+              />
+            )}
+            {/* Here and not in a component, so that the settings search finds its rows. */}
+            <GroupedSection title={m(msg("Updates"))}>
+              {toggle(
+                "enableProviderUpdateChecks",
+                m(msg("Check provider updates")),
+                m(
+                  msg(
+                    "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
+                  ),
+                ),
+              )}
+              {toggle(
+                "continueThreadsAfterServerUpdate",
+                m(msg("Continue after restart")),
+                m(msg("Resume interrupted threads after an update or restart.")),
+              )}
+              {toggle(
+                "keepAwakeWhileAgentsWork",
+                m(msg("Keep awake while agents work")),
+                m(
+                  msg(
+                    "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
+                  ),
+                ),
+              )}
+            </GroupedSection>
+            {projectSelected ? null : <MaintenanceFeedback targets={selectedTargets} />}
+          </>
         ) : null}
 
         {error === null ? null : <Note tone="danger">{error}</Note>}
@@ -970,73 +1010,42 @@ export function ServerSettingsScreen() {
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
-function MaintenanceSections(props: {
-  readonly projectSelected: boolean;
+function MaintenanceEnvironments(props: {
   readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly toggle: (
-    key:
-      | "enableProviderUpdateChecks"
-      | "continueThreadsAfterServerUpdate"
-      | "keepAwakeWhileAgentsWork",
-    title: string,
-    description: string,
-  ) => ReactNode;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
-  const feedback = props.projectSelected
-    ? []
-    : props.targets.filter(
-        (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
-      );
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
-      {props.projectSelected ? null : (
-        <DatabaseStorageNotice
-          targets={props.targets.filter(
-            (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
-          )}
-        />
-      )}
-      {props.projectSelected ? null : (
-        <GroupedSection title={m(msg("Manage environments"))}>
-          {props.targets.map((target) => (
-            <GroupedRow
-              key={target.environmentId}
-              icon="server.rack"
-              title={target.label}
-              detail={m(msg("Server and provider updates"))}
-              chevron
-              onPress={() => props.onOpenEnvironment(target.environmentId)}
-            />
-          ))}
-        </GroupedSection>
-      )}
-      <GroupedSection title={m(msg("Updates"))}>
-        {props.toggle(
-          "enableProviderUpdateChecks",
-          m(msg("Check provider updates")),
-          m(
-            msg(
-              "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
-            ),
-          ),
+      <DatabaseStorageNotice
+        targets={props.targets.filter(
+          (target) => target.serverConfig.environment.capabilities.databaseStorage === true,
         )}
-        {props.toggle(
-          "continueThreadsAfterServerUpdate",
-          m(msg("Continue after restart")),
-          m(msg("Resume interrupted threads after an update or restart.")),
-        )}
-        {props.toggle(
-          "keepAwakeWhileAgentsWork",
-          m(msg("Keep awake while agents work")),
-          m(
-            msg(
-              "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
-            ),
-          ),
-        )}
+      />
+      <GroupedSection title={m(msg("Manage environments"))}>
+        {props.targets.map((target) => (
+          <GroupedRow
+            key={target.environmentId}
+            icon="server.rack"
+            title={target.label}
+            detail={m(msg("Server and provider updates"))}
+            chevron
+            onPress={() => props.onOpenEnvironment(target.environmentId)}
+          />
+        ))}
       </GroupedSection>
+    </View>
+  );
+}
+
+function MaintenanceFeedback(props: { readonly targets: ReadonlyArray<SettingsTarget> }) {
+  const m = useMessages();
+  const feedback = props.targets.filter(
+    (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  if (feedback.length === 0) return null;
+  return (
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}

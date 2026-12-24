@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
+vi.mock("./components/SettingsSection", () => ({
+  SettingsJumpTarget: (props: { children: ReactNode }) => props.children,
+}));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({ readAloud: mocks.settings }),
 }));

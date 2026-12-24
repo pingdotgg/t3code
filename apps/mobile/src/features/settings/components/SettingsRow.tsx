@@ -1,3 +1,4 @@
+import { startSettingsJump } from "@t3tools/client-runtime/mobile-settings-search";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
@@ -6,6 +7,7 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
 import { openSettings, pushSettingsPage } from "../settings-navigation";
@@ -17,6 +19,8 @@ export function SettingsRow(props: {
   readonly value?: string;
   readonly valuePosition?: "below" | "trailing";
   readonly target?: SettingsPageTarget;
+  /** The setting on `target` this row is for; the page scrolls to it. */
+  readonly setting?: string;
   readonly fullScreenTarget?: SettingsLegalDocumentTarget;
   readonly onPress?: () => void;
 }) {
@@ -36,6 +40,7 @@ export function SettingsRow(props: {
   };
   const onPress = () => {
     if (props.target) {
+      if (props.setting) startSettingsJump(appAtomRegistry, props.setting);
       if (inList) openSettings(navigation, props.target);
       else pushSettingsPage(navigation, props.target);
     } else if (props.fullScreenTarget) {
@@ -45,7 +50,10 @@ export function SettingsRow(props: {
     }
   };
   if (sidebar) {
-    const selected = props.target !== undefined && props.target === sidebar.selected;
+    const selected =
+      props.target !== undefined &&
+      props.setting === undefined &&
+      props.target === sidebar.selected;
     return (
       <RowPressable
         accessibilityRole="button"
