@@ -56,6 +56,16 @@ const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
 
+/** The OS has not answered for a scanned folder, so what it holds is unknown rather than nothing. */
+export class FolderScanStalledError extends Schema.TaggedError<FolderScanStalledError>()(
+  "FolderScanStalledError",
+  { root: Schema.String },
+) {
+  override get message(): string {
+    return `Reading the folders in ${this.root} is taking too long.`;
+  }
+}
+
 export class WorkspaceFolders extends Context.Service<
   WorkspaceFolders,
   {
@@ -95,12 +105,10 @@ const DETECTION_CONCURRENCY = 8;
 const PROBE_SLOTS = 2;
 const PROBE_LIMIT_MS = 10_000;
 const probeSlots = Semaphore.makeUnsafe(PROBE_SLOTS);
-const openSlots = new Map<string, Semaphore.Semaphore>();
+const openSlots = new Map<string, { readonly permit: Semaphore.Semaphore; users: number }>();
 const runningProbes = new Set<{ readonly root: string; readonly startedAt: number }>();
 
 const probeIn = (root: string) => {
-  const openSlot = openSlots.get(root) ?? Semaphore.makeUnsafe(1);
-  openSlots.set(root, openSlot);
   const look = <A, E, R>(call: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
       Effect.map(Clock.currentTimeMillis, (startedAt) => {
@@ -111,20 +119,24 @@ const probeIn = (root: string) => {
       () => Effect.uninterruptible(call),
       (running) => Effect.sync(() => runningProbes.delete(running)),
     ).pipe(probeSlots.withPermit);
-  const open = <A, E, R>(call: Effect.Effect<A, E, R>) => openSlot.withPermit(look(call));
+  const open = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const slot = openSlots.get(root) ?? { permit: Semaphore.makeUnsafe(1), users: 0 };
+        slot.users += 1;
+        openSlots.set(root, slot);
+        return slot;
+      }),
+      (slot) => slot.permit.withPermit(look(call)),
+      (slot) =>
+        Effect.sync(() => {
+          slot.users -= 1;
+          if (slot.users === 0) openSlots.delete(root);
+        }),
+    );
   return { look, open };
 };
 type Probe = ReturnType<typeof probeIn>;
-
-/** The OS has not answered for a scanned folder, so what it holds is unknown rather than nothing. */
-export class FolderScanStalledError extends Schema.TaggedError<FolderScanStalledError>()(
-  "FolderScanStalledError",
-  { root: Schema.String },
-) {
-  override get message(): string {
-    return `Reading the folders in ${this.root} is taking too long.`;
-  }
-}
 
 /** Fails once `root`'s own probe, or every slot, has been held past the limit. */
 const failWhenStalled =
