@@ -56,8 +56,8 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked("12.50", " USD");
   amount.data = "8.00";
   await expectMasked("8.00", " USD");
-  shadow.textContent = "Math such as $x^2$ costs 3$ or ^20 USD";
-  await expectMasked("3$", "20 USD");
+  shadow.textContent = "Math such as $x^2$ costs 3$, then ^20$ or ^20$US";
+  await expectMasked("3$", "20$", "20$US");
   shadow.textContent = "192.0.2.1";
   await expectMasked("192.0.2.1");
   preview.remove();
