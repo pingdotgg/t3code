@@ -674,7 +674,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   startedAt,
                   finishedAt: yield* nowIso,
                   message:
-                    targetVersion !== undefined
+                    recommendedVersion !== undefined || (targetVersion !== undefined && !command)
                       ? "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings."
                       : unverifiedLatest
                         ? "Could not verify the latest provider version. Check the network connection and try again."

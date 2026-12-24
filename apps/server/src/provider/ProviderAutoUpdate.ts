@@ -1,3 +1,4 @@
+import { makeTargetedProviderUpdateAction } from "@t3tools/provider-core/server/maintenanceResolver";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -49,11 +50,12 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     )
       continue;
     // Accounts sharing one CLI share its record; separate CLIs of one provider each have their own.
+    const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
+      instanceId,
+      next.driver,
+    );
     const installation =
-      ProviderMaintenanceRunner.installationTargetKey(
-        next.driver,
-        yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
-      ) ?? instanceId;
+      ProviderMaintenanceRunner.installationTargetKey(next.driver, capabilities) ?? instanceId;
     if (compatibility === "broken" || compatibility === "unsupported") {
       yield* sql`DELETE FROM provider_auto_update_releases WHERE installation = ${installation}`;
       continue;
@@ -68,7 +70,7 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
       FROM provider_auto_update_releases WHERE installation = ${installation}`;
     const finishesWait =
       release?.attempts === 0 &&
-      next.versionAdvisory.canInstallVersion === true &&
+      makeTargetedProviderUpdateAction(capabilities, release.version) !== null &&
       compareSemverVersions(release.version, latest) < 0 &&
       compareSemverVersions(release.version, next.versionAdvisory.currentVersion ?? latest) > 0;
     if (!release || (release.version !== latest && !finishesWait)) {
@@ -81,6 +83,14 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
     const { version: waited } = release;
+    // A newer version can be installed by hand or by another server while the update waits its turn.
+    const isStillOlder = registry.refreshInstance(instanceId).pipe(
+      Effect.map((providers) => {
+        const current = providers.find((p) => p.instanceId === instanceId);
+        const version = current?.installedVersion ?? current?.version;
+        return version != null && compareSemverVersions(version, waited) < 0;
+      }),
+    );
     const finishedAt = next.updateState?.finishedAt;
     yield* runner
       .updateProvider({
@@ -92,7 +102,11 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
         // installing is trusted with the one checked here.
         canStart: (version) =>
           version === null || version.replace(/^v/, "") === waited.replace(/^v/, "")
-            ? isEligible
+            ? Effect.filterOrElse(
+                isEligible,
+                (eligible) => !eligible || waited === latest,
+                () => isStillOlder,
+              )
             : Effect.succeed(false),
       })
       .pipe(Effect.ignore);
