@@ -3332,6 +3332,7 @@ export const layer: Layer.Layer<
         runId: run.id,
         activeAttemptId: attempt.id,
         expectedStatus: "starting",
+        loadedFromBackgroundTasks: providerThread.pendingBackgroundTasks ?? [],
         events,
       });
       if (!runningWrite.committed) {

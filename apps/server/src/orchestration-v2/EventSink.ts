@@ -172,6 +172,11 @@ export interface EventSinkV2Shape {
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: EffectCancellation;
+    /**
+     * The roster the provider loaded this thread with, for a write in "starting". What the load
+     * added or dropped is applied to the stored roster; without it the stored roster stays.
+     */
+    readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
   }) => Effect.Effect<
@@ -637,19 +642,28 @@ const layerBase: Layer.Layer<
     // the starting run read earlier must not put ended work back.
     const keepStoredBackgroundTasks = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
+      loadedFrom: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-      if (event.type !== "provider-thread.updated" || !event.payload.pendingBackgroundTasks?.length)
-        return event;
+      if (event.type !== "provider-thread.updated") return event;
+      const loaded = event.payload.pendingBackgroundTasks ?? [];
+      if (loaded.length === 0) return event;
       const stored = yield* readStoredProviderThread(event.payload.id);
-      return stored === undefined
-        ? event
-        : {
-            ...event,
-            payload: {
-              ...event.payload,
-              pendingBackgroundTasks: stored.pendingBackgroundTasks ?? [],
-            },
-          };
+      if (stored === undefined) return event;
+      const storedTasks = stored.pendingBackgroundTasks ?? [];
+      const idsOf = (tasks: typeof loaded) => new Set(tasks.map((task) => task.taskId));
+      const before = idsOf(loadedFrom ?? loaded);
+      const loadedIds = idsOf(loaded);
+      const storedIds = idsOf(storedTasks);
+      return {
+        ...event,
+        payload: {
+          ...event.payload,
+          pendingBackgroundTasks: [
+            ...storedTasks.filter((task) => !before.has(task.taskId) || loadedIds.has(task.taskId)),
+            ...loaded.filter((task) => !before.has(task.taskId) && !storedIds.has(task.taskId)),
+          ],
+        },
+      };
     });
 
     const normalizeEvents = (
@@ -1022,7 +1036,9 @@ const layerBase: Layer.Layer<
 
             const events =
               input.expectedStatus === "starting"
-                ? yield* Effect.forEach(input.events, keepStoredBackgroundTasks)
+                ? yield* Effect.forEach(input.events, (event) =>
+                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+                  )
                 : input.events;
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
