@@ -4399,8 +4399,22 @@ export const layerWithOptions = (
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
-                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
+                const { thread, providerTurns } = projection.value;
+                const deleted = thread.deletedAt !== null;
+                // A deletion has already recorded its running turn as cancelled, so the latest turn is
+                // stopped whatever its status, along with the background work it left.
+                const endsWithThread = (turn: (typeof providerTurns)[number]) =>
+                  deleted &&
+                  providerThreads.get(turn.providerThreadId)?.appThreadId === input.threadId &&
+                  !providerTurns.some(
+                    (other) =>
+                      other.providerThreadId === turn.providerThreadId &&
+                      other.ordinal > turn.ordinal,
+                  );
+                const activeTurns = providerTurns.filter(
+                  (turn) =>
+                    providerThreads.has(turn.providerThreadId) &&
+                    (turn.status === "running" || endsWithThread(turn)),
                 );
                 yield* Effect.forEach(
                   activeTurns,
@@ -4409,6 +4423,7 @@ export const layerWithOptions = (
                       .interruptTurn({
                         providerThread: providerThreads.get(turn.providerThreadId)!,
                         providerTurnId: turn.id,
+                        ...(deleted ? { requestRuntimeRestart: true } : {}),
                       })
                       .pipe(
                         Effect.catchCause((cause) =>

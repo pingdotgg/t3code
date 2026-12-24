@@ -123,9 +123,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     for (const start of startingSends.values()) {
       if (start.sessionId === sessionId) start.controller.abort();
     }
+    // Closing the agent leaves the command its run started running, so the run is cancelled first.
     for (const [sendId, entry] of activeRuns.entries()) {
       if (entry.sessionId === sessionId) {
         activeRuns.delete(sendId);
+        yield* entry.run.cancel.pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore);
       }
     }
     if (current === undefined) {

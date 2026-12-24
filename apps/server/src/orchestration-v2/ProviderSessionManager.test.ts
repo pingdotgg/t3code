@@ -2854,7 +2854,51 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).interruptCount, 1);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
 
+        // Deleting a thread records its turn as cancelled before the detach runs.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "provider-thread.updated",
+              threadId: secondThreadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: secondProviderThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "provider-turn.updated",
+              threadId: secondThreadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.providerTurn({
+                  driver: CODEX_DRIVER,
+                  nativeTurnId: "native-turn-shared-runtime-b",
+                }),
+                providerThreadId: secondProviderThread.id,
+                nodeId: idAllocator.derive.rootNode({
+                  runId: idAllocator.derive.run({ threadId: secondThreadId, ordinal: 1 }),
+                }),
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "cancelled",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "thread.deleted",
+              threadId: secondThreadId,
+              occurredAt: now,
+              payload: { ...appThread, deletedAt: now },
+            },
+          ],
+        });
         yield* manager.detach({ providerSessionId, threadId: secondThreadId });
+        assert.equal((yield* Ref.get(state)).interruptCount, 2);
         yield* TestClock.adjust("2 minutes");
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       });
