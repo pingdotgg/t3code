@@ -210,14 +210,14 @@ it.effect.each([
     input: {},
     open: true,
     message:
-      "Device screenshot failed: Could not communicate with device support. Try refreshing devices.",
+      "Device screenshot failed: Could not communicate with device support. Try refreshing devices. If the device is still open, try once with the agent-device command device_open returned: screenshot <path> (after open <app>), then read the file. If that fails too, report both failures and stop.",
   },
   {
     input: {},
     open: true,
     rejected: true,
     message:
-      "Device screenshot failed: The device hub could not complete the request. Call device_list to check the device state, and device_open if it needs to be reopened.",
+      "Device screenshot failed: The device hub could not complete the request. Call device_list to check the device state, and device_open if it needs to be reopened. If the device is still open, try once with the agent-device command device_open returned: screenshot <path> (after open <app>), then read the file. If that fails too, report both failures and stop.",
   },
 ])(
   "preserves actionable screenshot failure text: $message",
