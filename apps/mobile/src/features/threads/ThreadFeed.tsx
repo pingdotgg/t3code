@@ -1400,6 +1400,7 @@ interface MarkdownLinkHandlers {
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
   readonly windowsDrivePaths?: boolean;
+  readonly fileEnvironmentId?: EnvironmentId;
 }
 
 interface MarkdownStyleSets {
@@ -4244,6 +4245,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
     windowsDrivePaths,
+    fileEnvironmentId: props.environmentId,
     ...(detailRef
       ? {
           checkpointSummariesAtom: (reply) =>

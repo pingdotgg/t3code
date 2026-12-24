@@ -21,6 +21,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
+import { createMissingInlineCodeFilesAtom } from "./missingInlineCodeFiles.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("metadata-environment");
 const OTHER_ENVIRONMENT_ID = EnvironmentId.make("metadata-other-environment");
@@ -134,6 +135,33 @@ describe("file metadata", () => {
         { concurrency: "unbounded" },
       );
       expect(h.batches.slice(1)).toEqual([["/workspace/new"], ["/workspace/new"]]);
+    }),
+  );
+
+  it.effect("reports only host paths the environment lacks as missing inline code", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.values.set("/home/me/real.md", { kind: "file", byteLength: 5 });
+      const missing = createMissingInlineCodeFilesAtom(h.atoms.metadata)({
+        environmentId: ENVIRONMENT_ID,
+        cwd: "/workspace",
+        homeDirectory: "/home/me",
+        // A click searches other folders for `src/a.ts`, so its absence here proves nothing.
+        spans: ["~/real.md", "~/planned.md:12", "/tmp/gone.md", "src/a.ts", "//host/share/a.md"],
+      });
+      h.registry.mount(missing);
+      expect([...h.registry.get(missing)]).toEqual([]);
+      yield* Effect.forEach(["/home/me/planned.md", "/tmp/gone.md"], (path) => h.read(path));
+      expect([...h.registry.get(missing)]).toEqual(["~/planned.md:12", "/tmp/gone.md"]);
+      expect(h.batches).toEqual([["/home/me/real.md", "/home/me/planned.md", "/tmp/gone.md"]]);
+
+      h.values.set("/tmp/gone.md", { kind: "file", byteLength: 1 });
+      yield* h.atoms
+        .invalidate("/tmp/gone.md")
+        .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, h.supervisor));
+      h.atoms.refreshPath(ENVIRONMENT_ID, "/tmp/gone.md", h.registry);
+      yield* h.read("/tmp/gone.md");
+      expect([...h.registry.get(missing)]).toEqual(["~/planned.md:12"]);
     }),
   );
 

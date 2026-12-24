@@ -232,12 +232,44 @@ const inlineCodeFileLinkRegex = (drives: string) =>
 export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
 const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
 
+interface InlineCodeFileLinkRules {
+  readonly drivePaths: boolean;
+  readonly missing: ReadonlySet<string>;
+}
+const MAX_MISSING_FILE_REGEXES = 64;
+const missingFileRegexes = new Map<string, RegExp>();
+const missingFileRules = new WeakMap<RegExp, InlineCodeFileLinkRules>();
+
 /** The inline code file pattern for a host. Only a host that says it cannot open drive paths
- * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
-export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
-  return windowsDrivePaths === false
-    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
-    : INLINE_CODE_FILE_LINK_REGEX;
+ * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. The
+ * `missing` spans name files the host does not have, so they stay code. */
+export function inlineCodeFileLinkRegexFor(
+  windowsDrivePaths: boolean | undefined,
+  missing?: ReadonlySet<string>,
+): RegExp {
+  const drivePaths = windowsDrivePaths !== false;
+  const base = drivePaths
+    ? INLINE_CODE_FILE_LINK_REGEX
+    : INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX;
+  if (missing === undefined || missing.size === 0) return base;
+  const names = [...missing].map((span) => span.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).sort();
+  const source = `^(?!(?:${names.join("|")})$)${base.source.slice(1)}`;
+  let regex = missingFileRegexes.get(source);
+  if (regex === undefined) {
+    if (missingFileRegexes.size >= MAX_MISSING_FILE_REGEXES) missingFileRegexes.clear();
+    regex = new RegExp(source, "u");
+    missingFileRegexes.set(source, regex);
+    missingFileRules.set(regex, { drivePaths, missing });
+  }
+  return regex;
+}
+
+/** Whether `fileLink`, from `inlineCodeFileLinkRegexFor`, is for a host that opens `C:\x`. */
+export function linksDrivePaths(fileLink: RegExp): boolean {
+  return (
+    missingFileRules.get(fileLink)?.drivePaths ??
+    fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
+  );
 }
 
 /** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
@@ -245,7 +277,8 @@ export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefine
 export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   if (fileLink.test(code)) return true;
   if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
-  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
+  if (missingFileRules.get(fileLink)?.missing.has(code)) return false;
+  return linksDrivePaths(fileLink) || !isWindowsDrivePath(code);
 }
 
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);

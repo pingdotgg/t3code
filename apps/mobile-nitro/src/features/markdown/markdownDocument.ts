@@ -1125,7 +1125,15 @@ export function preparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
+  missingFiles?: ReadonlySet<string>,
 ): string {
+  // The renderer matches single-line paths itself, so only a path across lines is prepared here.
+  if (missingFiles !== undefined && missingFiles.size > 0) {
+    return multilineFileLinks(
+      markdownWithoutFileLinks(text, nativeAutolinks),
+      inlineCodeFileLinkRegexFor(windowsDrivePaths, missingFiles),
+    ).markdown;
+  }
   const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {

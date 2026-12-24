@@ -116,6 +116,7 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
+import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
@@ -1035,6 +1036,24 @@ function useChatMarkdownState(
       `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const metadataThreadRef = use(FileMetadataThreadContext);
+  const missingInlineCodeFiles = useAtomValue(
+    projectEnvironment.missingInlineCodeFiles(
+      environmentId !== null && canReadFiles
+        ? {
+            environmentId,
+            threadId:
+              metadataThreadRef?.environmentId === environmentId
+                ? metadataThreadRef.threadId
+                : undefined,
+            cwd,
+            homeDirectory,
+            spans: [...inlineCodeFileLinkMetaByText.keys()],
+          }
+        : null,
+    ),
+  );
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1394,6 +1413,7 @@ function useChatMarkdownState(
     mediaSizes,
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
+    missingInlineCodeFiles,
     inline,
     mathEnabled,
     isStreaming,
@@ -1482,6 +1502,7 @@ function MarkdownCode({
     homeDirectory,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
+    missingInlineCodeFiles,
     fileLinkChip,
     sourceControlContent,
     windowsDrivePaths,
@@ -1495,6 +1516,7 @@ function MarkdownCode({
     // file on another machine, so it stays code instead of a chip that opens nothing.
     if (
       fileLinkMeta &&
+      !missingInlineCodeFiles.has(codeText.trim()) &&
       (windowsDrivePaths !== false || !isWindowsDrivePath(fileLinkMeta.filePath))
     ) {
       return fileLinkChip(

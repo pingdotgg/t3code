@@ -51,6 +51,20 @@ describe("absolute paths in prose", () => {
 });
 
 describe("inline code that names a file", () => {
+  it("leaves files the host does not have as code", () => {
+    const missing = new Set(["/tmp/gone (1).md", "~/.config/planned.md"]);
+    for (const windowsDrivePaths of [true, false]) {
+      expect(
+        markdownWithInlineFileLinks(
+          "See `/tmp/gone (1).md`, `~/.config/planned.md` and `~/.config/planned.md.bak`.",
+          inlineCodeFileLinkRegexFor(windowsDrivePaths, missing),
+        ),
+      ).toBe(
+        "See `/tmp/gone (1).md`, `~/.config/planned.md` and [~/.config/planned.md.bak](<~/.config/planned.md.bak>).",
+      );
+    }
+  });
+
   it("leaves drive paths as code on a host that cannot open them", () => {
     const markdown = "See `C:\\repo\\a.ts`, `C:\\Program Files\\app\\a.exe` and `/home/a/b.ts`.";
     const linked = (windowsDrivePaths: boolean | undefined) =>
