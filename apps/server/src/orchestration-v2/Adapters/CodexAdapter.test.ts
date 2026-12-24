@@ -3043,6 +3043,42 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { reply: "an internal error", code: -32603, message: "hooks failed", starts: false },
+    { reply: "an unrelated bad request", code: -32600, message: "bad cwd", starts: false },
+    {
+      reply: "an unknown method",
+      code: -32600,
+      message: "Invalid request: unknown variant `hooks/list`, expected one of `initialize`",
+      starts: true,
+    },
+  ])("answers $reply to hooks/list: thread starts is $starts", ({ code, message, starts }) =>
+    Effect.gen(function* () {
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: `codex-hooks-list-error-${code}-${starts}`,
+        ensureThread: false,
+        client: {
+          onRequest: (method, _params, _controller, defaultHandle) =>
+            method === "hooks/list"
+              ? Effect.fail(codexRpcError(method, code, message))
+              : defaultHandle(),
+        },
+      });
+      const exit = yield* Effect.exit(harness.ensureThread({ threadId: harness.defaultThreadId }));
+      assert.equal(Exit.isSuccess(exit), starts);
+      assert.equal(
+        controller.requests().some(({ method }) => method === "thread/start"),
+        starts,
+      );
+      if (Exit.isFailure(exit)) {
+        assert.include(
+          makeProviderFailure({ cause: exit.cause }).message,
+          "could not list its hooks",
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #5024 Codex trusts a new project during thread/start and lists its hooks only then
   it.effect("refuses a new project whose hooks appear once thread/start trusts it", () =>
     Effect.gen(function* () {

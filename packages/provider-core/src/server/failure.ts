@@ -169,6 +169,7 @@ function curatedCauseMessages(cause: unknown): {
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
         case "CodexHooksNeedReviewError":
+        case "CodexHooksUnreadableError":
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":

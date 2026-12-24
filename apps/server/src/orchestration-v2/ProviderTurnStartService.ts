@@ -339,9 +339,8 @@ const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
-// Only the user can clear these. A retry fails the same way, and a fresh session would drop the
-// native conversation without clearing them.
-const NEEDS_USER_TAGS = ["CodexHooksNeedReviewError"] as const;
+// These wait for the user: a fresh session would drop the native conversation without clearing them.
+const NEEDS_USER_TAGS = ["CodexHooksNeedReviewError", "CodexHooksUnreadableError"] as const;
 
 const needsUser = (error: unknown): boolean =>
   NEEDS_USER_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||

@@ -460,14 +460,21 @@ function isCodexActiveWriterError(error: unknown): boolean {
   );
 }
 
-// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
-function isCodexGoalsUnsupportedError(error: unknown): boolean {
+function isCodexUnknownMethodError(error: unknown): boolean {
   return (
     isCodexAppServerRequestError(error) &&
     (error.code === -32601 ||
-      (error.code === -32600 &&
-        (error.errorMessage === "goals feature is disabled" ||
-          error.errorMessage.startsWith("Invalid request: unknown variant"))))
+      (error.code === -32600 && error.errorMessage.startsWith("Invalid request: unknown variant")))
+  );
+}
+
+// How a Codex without goals answers a goal request: the feature is off, or the method is unknown.
+function isCodexGoalsUnsupportedError(error: unknown): boolean {
+  return (
+    isCodexUnknownMethodError(error) ||
+    (isCodexAppServerRequestError(error) &&
+      error.code === -32600 &&
+      error.errorMessage === "goals feature is disabled")
   );
 }
 
@@ -664,6 +671,16 @@ class CodexHooksNeedReviewError extends Schema.TaggedError<CodexHooksNeedReviewE
     const subject = this.count === 1 ? "1 hook that is" : `${this.count} hooks that are`;
     const home = this.homePath ? ` with CODEX_HOME set to ${this.homePath}` : "";
     return `Codex would skip ${subject} new or changed and not approved yet (${this.events.join(", ")}), so your message was not sent. Run codex${home} in this project's folder in a terminal, approve or disable hooks in /hooks, then send your message again.`;
+  }
+}
+
+/** Without the list, T3 Code cannot tell whether Codex would skip a hook. */
+class CodexHooksUnreadableError extends Schema.TaggedError<CodexHooksUnreadableError>()(
+  "CodexHooksUnreadableError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Codex could not list its hooks, so T3 Code cannot tell whether any wait for approval and did not send your message. Send it again; if this keeps happening, check the hooks in your Codex config and the server logs.";
   }
 }
 
@@ -2138,6 +2155,24 @@ const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
   Schema.Struct({ thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }) }),
 );
 
+// Only what the review check reads, so a hook event or source that a newer Codex adds cannot stop
+// every thread. A Codex that sends no trustStatus has no hook review.
+const decodeCodexHooksList = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    data: Schema.Array(
+      Schema.Struct({
+        hooks: Schema.Array(
+          Schema.Struct({
+            enabled: Schema.Boolean,
+            eventName: Schema.String,
+            trustStatus: Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    ),
+  }),
+);
+
 const CodexChildSelection = Schema.Struct({
   thread: Schema.Struct({ id: Schema.String }),
   model: Schema.NullOr(Schema.String),
@@ -2909,10 +2944,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           cwd: string | null | undefined,
         ) {
           const { data } = yield* ensureInitialized.pipe(
-            Effect.andThen(client.request("hooks/list", { cwds: cwd == null ? [] : [cwd] })),
-            // A Codex without hooks/list has no approvals to wait for.
-            Effect.catch(() =>
-              Effect.logDebug("Codex hooks read failed.").pipe(Effect.as({ data: [] })),
+            Effect.andThen(
+              client.raw.request("hooks/list", { cwds: cwd == null ? [] : [cwd] }).pipe(
+                Effect.flatMap(decodeCodexHooksList),
+                Effect.catchTags({
+                  // A Codex without hooks/list has no approvals to wait for.
+                  CodexAppServerRequestError: (cause) =>
+                    isCodexUnknownMethodError(cause)
+                      ? Effect.succeed({ data: [] })
+                      : Effect.fail(new CodexHooksUnreadableError({ cause })),
+                  SchemaError: (cause) => Effect.fail(new CodexHooksUnreadableError({ cause })),
+                }),
+              ),
             ),
             withAppServerDeadline("hooks/list"),
           );
@@ -10345,19 +10388,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   })
                   .pipe(
                     // thread/start can trust a new project, and only then does Codex list its hooks.
-                    Effect.tap((response) =>
-                      codexTrustsFolder(mcpServerNames.projects, threadInput.runtimePolicy.cwd)
-                        ? Effect.void
-                        : requireReviewedHooks(threadInput.runtimePolicy.cwd).pipe(
-                            Effect.catchTags({
-                              CodexHooksNeedReviewError: (error) =>
-                                unsubscribeNativeThread(response.thread.id).pipe(
-                                  Effect.ignore,
-                                  Effect.andThen(Effect.fail(error)),
-                                ),
-                            }),
-                          ),
-                    ),
+                    Effect.tap((response) => {
+                      const { cwd } = threadInput.runtimePolicy;
+                      if (codexTrustsFolder(mcpServerNames.projects, cwd)) return Effect.void;
+                      const refuse = (
+                        error: CodexHooksNeedReviewError | CodexHooksUnreadableError,
+                      ) =>
+                        unsubscribeNativeThread(response.thread.id).pipe(
+                          Effect.ignore,
+                          Effect.andThen(Effect.fail(error)),
+                        );
+                      return requireReviewedHooks(cwd).pipe(
+                        Effect.catchTags({
+                          CodexHooksNeedReviewError: refuse,
+                          CodexHooksUnreadableError: refuse,
+                        }),
+                      );
+                    }),
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         recordLoad(
