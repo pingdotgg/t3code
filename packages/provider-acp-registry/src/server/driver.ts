@@ -1341,7 +1341,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         )
         .pipe(Effect.andThen(hasRegistryAgent ? catalog.invalidateIndex() : Effect.void)),
-      orchestrationAdapter: { ...orchestrationAdapter, holdUnconfirmedRestartPrompt: true },
+      orchestrationAdapter,
       textGeneration: yield* makeLazyProviderTextGeneration({
         driver: DRIVER_KIND,
         load: Effect.promise(() => import("./textGeneration.ts")).pipe(

@@ -1748,16 +1748,22 @@ export const layer: Layer.Layer<
       // A cut turn the provider did not keep may itself have carried an earlier stopped request,
       // which is lost with it, so keep asking back to a turn the provider kept.
       const droppedCutTurns: Array<NonNullable<typeof cutTurn>> = [];
+      const requestKept = Effect.fnUntraced(
+        function* ({ run: cutRun, nativeTurnId }: NonNullable<typeof cutTurn>) {
+          if (session.nativeTurnKept === undefined) return true;
+          const messages = yield* projectionStore.getMessagesById(threadId, [cutRun.userMessageId]);
+          return yield* session.nativeTurnKept({
+            providerThread,
+            nativeTurnId,
+            requestText: messages.get(cutRun.userMessageId)?.text,
+          });
+        },
+        // As when the turn ends: an unknown answer resends the request rather than losing it.
+        Effect.orElseSucceed(() => false),
+      );
       for (
         let candidate = cutTurn;
-        candidate !== undefined &&
-        session.nativeTurnKept !== undefined &&
-        !(yield* (
-          session
-            .nativeTurnKept({ providerThread, nativeTurnId: candidate.nativeTurnId })
-            // As when the turn ends: an unknown answer resends the request rather than losing it.
-            .pipe(Effect.orElseSucceed(() => false))
-        ));
+        candidate !== undefined && !(yield* requestKept(candidate));
         candidate = unsettledStoppedProviderTurn(
           { runs: projection.runs, providerTurns },
           candidate.run,
@@ -2346,7 +2352,7 @@ export const layer: Layer.Layer<
           const isIncludedRun = (source: OrchestrationV2Run) =>
             source.ordinal >= boundary &&
             source.ordinal < run.ordinal &&
-            ContextHandoffService.isHandoffSourceRun(source);
+            source.status !== "rolled_back";
           const includedRunIds = new Set<OrchestrationV2Run["id"]>();
           let to = from;
           for (const source of runs) {
@@ -2554,6 +2560,16 @@ export const layer: Layer.Layer<
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
+                sourceRunHasAssistantMessage: projectionStore
+                  .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
+                    messageRunIds: [sourceRun.id],
+                    messageRoles: ["assistant"],
+                    recentMessageLimit: 1,
+                  })
+                  .pipe(
+                    Effect.map(({ messages }) => messages.length > 0),
+                    Effect.orElseSucceed(() => true),
+                  ),
                 sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
