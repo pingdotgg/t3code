@@ -655,6 +655,39 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("refuses an address it cannot read instead of using it as the name", () => {
+    const requests: Array<string> = [];
+    return Effect.gen(function* () {
+      const gh = yield* makeProvider({
+        rest: (input) =>
+          Effect.sync(() => {
+            requests.push(`${input.method ?? "GET"} ${input.path}`);
+            return restResponse({
+              full_name: "me/web",
+              html_url: "https://github.com/me/web",
+              ssh_url: "git@github.com:me/web.git",
+            });
+          }),
+      });
+      for (const repository of [
+        "https://github.com/acme/web/tree/main",
+        "ssh://git@github.com/acme/web.git",
+      ]) {
+        const error = yield* Effect.flip(
+          gh.createRepository({ cwd: "/repo", repository, visibility: "private" }),
+        );
+        assert.strictEqual(
+          userFacingSourceControlDetail(error.cause),
+          "Repositories are named owner/name.",
+        );
+      }
+      assert.deepStrictEqual(requests, []);
+
+      yield* gh.createRepository({ cwd: "/repo", repository: "web", visibility: "private" });
+      assert.deepStrictEqual(requests, ["POST user/repos"]);
+    });
+  });
+
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
     return Effect.gen(function* () {
