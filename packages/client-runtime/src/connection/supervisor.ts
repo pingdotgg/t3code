@@ -865,6 +865,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
+    restartPendingRenewals: boolean,
   ) {
     // Only the first attempt after a session leads with its route; retries use the saved order.
     const plan = yield* planFrom(yield* Ref.getAndSet(lastRouteId, Option.none()));
@@ -875,7 +876,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ? Ref.update(synchronizedRoutes, (count) => count + 1)
           : Effect.void
         ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      { ...plan.options, silentRouteOffset: Math.max(0, attempt - 1) },
+      {
+        ...plan.options,
+        silentRouteOffset: Math.max(0, attempt - 1),
+        restartPendingRenewals,
+      },
     );
   });
 
@@ -983,9 +988,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     synchronizedRoutes: Ref.Ref<number>,
+    restartPendingRenewals: boolean,
   ) =>
     traceEstablishment(
-      establishConnection(attempt, nextGeneration, lastFailure, synchronizedRoutes),
+      establishConnection(
+        attempt,
+        nextGeneration,
+        lastFailure,
+        synchronizedRoutes,
+        restartPendingRenewals,
+      ),
       attempt,
       nextGeneration,
       pendingRetry,
@@ -1109,7 +1121,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
 
   let wokeDuringSetup = false;
-  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
+  const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (
+    ignoreOffline: boolean,
+    reconnecting: boolean,
+  ) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
@@ -1142,6 +1157,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "Wakeup":
           // An attempt that ran into a long suspension is likely stuck.
           if (next.reason === "application-active-long") {
+            return true;
+          }
+          // So is a reconnect that ran while the tab was hidden. An SSH one may be
+          // waiting for a password, and a restart would ask for it again.
+          if (
+            next.reason === "application-active" &&
+            reconnecting &&
+            !connectionRoutes(yield* Ref.get(currentEntry)).some(
+              (route) => connectionRouteKind(route) === "ssh",
+            )
+          ) {
             return true;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
@@ -1549,6 +1575,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               lastFailure,
               pendingRetry,
               synchronizedRoutes,
+              // Set when this attempt replaces a running one, on a wake or an explicit retry.
+              ignoreOffline,
             ),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
@@ -1556,7 +1584,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           exit,
         })),
       ),
-      waitForEstablishmentInterrupt(ignoreOffline).pipe(
+      waitForEstablishmentInterrupt(ignoreOffline, nextGeneration > 1 || lastFailure !== null).pipe(
         Effect.map((resetRetry): EstablishmentEvent => ({
           _tag: "Interrupted",
           resetRetry,

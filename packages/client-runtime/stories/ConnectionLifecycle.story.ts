@@ -980,10 +980,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectTransport(box, {
           httpRequests: { pathname: "/oauth/token", minIncrease: 1 },
         }),
+        // The host reads its behavior a few turns after it records the request.
+        Story.settle(12),
 
         // The network is healthy again when the tab returns.
         Connection.setOAuthTokenBehavior(box, "ok"),
         Story.Network.wakeup("application-active"),
+        Story.settle(40),
         Story.advance("5 seconds"),
         Story.do("record the phase after the tab returned", (state) =>
           Effect.map(state.currentState(box.environmentId), (current) => {

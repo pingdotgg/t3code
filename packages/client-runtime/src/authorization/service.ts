@@ -40,6 +40,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -123,6 +124,11 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       descriptor: Option.Option<ExecutionEnvironmentDescriptor>,
       keepsItsHost: boolean,
     ) => Effect.Effect<void>;
+    /**
+     * Sends the environment's pending credential renewals again. Everything
+     * already waiting on one gets the new answer.
+     */
+    readonly restartPendingRenewals: (environmentId: EnvironmentId) => Effect.Effect<void>;
     /**
      * Renews a live socket's token before it expires, so the server moves the
      * socket to the new session instead of closing it. Runs until interrupted.
@@ -219,8 +225,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     string,
     {
       readonly id: object;
+      readonly environmentId: EnvironmentId;
       readonly identity: ClientCapabilities.CloudSessionIdentity;
       readonly thumbprint: string;
+      readonly restart: Queue.Queue<void>;
       readonly issued: Effect.Effect<IssuedDpopToken, ConnectionAttemptError>;
     }
   >();
@@ -546,7 +554,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
         const startVersion = tokenCacheVersions.get(input.expectedEnvironmentId) ?? 0;
         const id = {};
-        const fiber = yield* exchangeDpopToken(
+        const restart = yield* Queue.sliding<void>(1);
+        const renewal = exchangeDpopToken(
           input.expectedEnvironmentId,
           thumbprint,
           identity,
@@ -595,6 +604,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                 }),
               ),
           }),
+        );
+        const fiber = yield* Effect.gen(function* () {
+          for (;;) {
+            const issued = yield* Effect.raceFirst(
+              Effect.asSome(renewal),
+              Effect.as(Queue.take(restart), Option.none<IssuedDpopToken>()),
+            );
+            if (Option.isSome(issued)) return issued.value;
+          }
+        }).pipe(
           Effect.ensuring(
             tokenLock.withPermits(1)(
               Effect.sync(() => {
@@ -608,7 +627,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           Effect.forkIn(serviceScope),
         );
         const issued = Fiber.join(fiber);
-        pendingTokens.set(key, { id, identity, thumbprint, issued });
+        pendingTokens.set(key, {
+          id,
+          environmentId: input.expectedEnvironmentId,
+          identity,
+          thumbprint,
+          restart,
+          issued,
+        });
         return { issued, fromCache: false };
       }),
     );
@@ -879,6 +905,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         withRelayClientTracing,
       );
     }),
+    restartPendingRenewals: Effect.fn("environment.authorization.restartPendingRenewals")(
+      function* (environmentId) {
+        for (const pending of pendingTokens.values()) {
+          if (pending.environmentId === environmentId) {
+            yield* Queue.offer(pending.restart, undefined);
+          }
+        }
+      },
+    ),
     // Untraced: a span here would stay open for the socket's lifetime. Each renewal has its own.
     renewDpopBeforeExpiry: Effect.fnUntraced(function* (input) {
       const direct = input.directConnection;

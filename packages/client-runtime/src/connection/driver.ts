@@ -91,6 +91,8 @@ export interface ConnectionConnectOptions {
   readonly prioritizedRouteId?: string;
   /** Dials this route alone; the others stay in the entry for a credential it borrows. */
   readonly onlyRouteId?: string;
+  /** Replaces an attempt that may have stalled, so it must not wait on that attempt's requests. */
+  readonly restartPendingRenewals?: boolean;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -460,6 +462,9 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    if (options?.restartPendingRenewals === true) {
+      yield* remote.restartPendingRenewals(target.environmentId);
+    }
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
