@@ -15,7 +15,7 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, ChoiceRow, SettingsPage, ToggleRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -27,12 +27,12 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
     title: msg("Send message"),
     description:
       Platform.OS === "android"
-        ? msg`${{ returnKey: "Enter" }} sends the message. ${{ shiftReturn: "Shift-Enter" }} inserts a new line.`
-        : msg`${{ returnKey: "Return" }} sends the message. ${{ shiftReturn: "Shift-Return" }} inserts a new line.`,
+        ? msg`${{ shiftReturn: "Shift-Enter" }} adds a line.`
+        : msg`${{ shiftReturn: "Shift-Return" }} adds a line.`,
   },
   {
     behavior: "send-single-line",
-    title: msg("Send single-line messages"),
+    title: msg("Send if one line"),
     description:
       Platform.OS === "android"
         ? msg`After a line break, ${{ sendKeys: "Ctrl-Enter" }} sends.`
@@ -43,8 +43,8 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
     title: msg("Insert new line"),
     description:
       Platform.OS === "android"
-        ? msg`${{ returnKey: "Enter" }} inserts a new line. ${{ sendKeys: "Ctrl-Enter" }} sends the message.`
-        : msg`${{ returnKey: "Return" }} inserts a new line. ${{ sendKeys: "Command-Return" }} sends the message.`,
+        ? msg`${{ sendKeys: "Ctrl-Enter" }} sends.`
+        : msg`${{ sendKeys: "Command-Return" }} sends.`,
   },
 ];
 
@@ -54,18 +54,19 @@ export function KeyboardScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("Return key"))}>
-        {ENTER_BEHAVIOR_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.composerEnterBehavior === option.behavior}
-            onPress={() => void savePreferences({ composerEnterBehavior: option.behavior })}
-          />
-        ))}
+      <GroupedSection
+        footer={m(msg("Applies to the composer when a hardware keyboard is connected."))}
+      >
+        <ChoiceMenuRow
+          label={m(msg("Return key"))}
+          options={ENTER_BEHAVIOR_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.composerEnterBehavior}
+          onSelect={(composerEnterBehavior) => void savePreferences({ composerEnterBehavior })}
+        />
       </GroupedSection>
-      <Note>{m(msg("Applies to the composer when a hardware keyboard is connected."))}</Note>
       <GroupedSection title={m(msg("Shortcuts"))}>
         <ActionRow
           icon="command"
@@ -201,12 +202,12 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   {
     behavior: "queue",
     title: msg({ context: "verb, follow-up behavior" })`Queue`,
-    description: msg("Your message waits and runs after the current turn finishes."),
+    description: msg("Runs after the current turn."),
   },
   {
     behavior: "steer",
     title: msg({ context: "verb, follow-up behavior" })`Steer`,
-    description: msg("Your message reaches the agent right away, changing what it is working on."),
+    description: msg("Reaches the agent right away."),
   },
 ];
 
@@ -216,28 +217,27 @@ export function ChatScreen() {
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("While the agent is running"))}>
-        {FOLLOW_UP_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.followUpBehavior === option.behavior}
-            onPress={() => void savePreferences({ followUpBehavior: option.behavior })}
-          />
-        ))}
+      <GroupedSection
+        title={m(msg("While the agent is running"))}
+        footer={m(
+          msg`Long-press send to use the other option once, or hold ${{ modifier: Platform.OS === "android" ? "Ctrl" : "Command" }} on a keyboard.`,
+        )}
+      >
+        <ChoiceMenuRow
+          label={m(msg("Your messages"))}
+          options={FOLLOW_UP_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.followUpBehavior}
+          disabled={!preferencesLoaded}
+          onSelect={(followUpBehavior) => void savePreferences({ followUpBehavior })}
+        />
       </GroupedSection>
-      <Note>
-        {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
-      </Note>
       <GroupedSection title={m(msg("Opening threads"))}>
         <ToggleRow
-          title={m(msg("Open threads at your last message"))}
-          description={m(
-            msg(
-              "Show your last message at the top with the reply below it, instead of jumping to the end.",
-            ),
-          )}
+          title={m(msg("Open at your last message"))}
+          description={m(msg("Instead of the end of the thread."))}
           value={preferences.openThreadsAtLastUserMessage}
           disabled={!preferencesLoaded}
           onChange={(openThreadsAtLastUserMessage) =>
@@ -258,12 +258,8 @@ export function ChatScreen() {
       </GroupedSection>
       <GroupedSection title={m(msg("Attachments"))}>
         <ToggleRow
-          title={m(msg("Resize image attachments"))}
-          description={m(
-            msg(
-              "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
-            ),
-          )}
+          title={m(msg("Resize images to 2000px"))}
+          description={m(msg("Some providers reject large ones."))}
           value={preferences.resizeImageAttachments}
           disabled={!preferencesLoaded}
           onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
