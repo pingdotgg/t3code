@@ -20,8 +20,11 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  SECRET_REQUEST_UNSAVED_NOTE,
+  SECRET_REQUEST_WAITING_NOTE,
+} from "@t3tools/contracts/secretRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
@@ -40,9 +43,12 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import { AntigravityProviderCapabilities } from "../provider/acp/AntigravityConfig.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1576,6 +1582,150 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         ),
       );
     }),
+  );
+
+  // regression: #41797 Antigravity's MCP client abandons any tool call after 180 s
+  it.effect(
+    "requestSecret keeps its card open across calls the agent's MCP client cuts short",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("thread-mcp-secret-rejoin");
+        const scope = { ...makeScope(), thread: { ...makeScope().thread!, threadId } };
+        const run = {
+          ...makeRun({ id: RunId.make("run-mcp-secret-rejoin"), ordinal: 1, status: "running" }),
+          threadId,
+          rootNodeId: taskId,
+        };
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        yield* store.apply({
+          id: EventId.make("event-mcp-secret-rejoin-thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: idleThreadProjection(makeShell({ threadId, title: "Parent" })).thread,
+        });
+        yield* store.apply({
+          id: EventId.make("event-mcp-secret-rejoin-run"),
+          type: "run.created",
+          threadId,
+          occurredAt: now,
+          payload: run,
+        });
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const secrets = yield* SecretRequests.SecretRequests;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cards = yield* Queue.unbounded<SecretRequestRecord>();
+        const cardStatus = (turnItemId: TurnItemId) =>
+          threads
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["secret_request"],
+              messageRoles: [],
+            })
+            .pipe(
+              Effect.map((records) => {
+                const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+                return item?.type === "secret_request" ? item.secretStatus : undefined;
+              }),
+            );
+        const layer = layerService({
+          dispatch: (command) =>
+            threads
+              .dispatch(command)
+              .pipe(
+                Effect.tap(() =>
+                  command.type === "secret_request.record" && command.secretStatus === "pending"
+                    ? Queue.offer(cards, command)
+                    : Effect.void,
+                ),
+              ),
+        }).pipe(
+          Layer.provide(
+            ProviderAdapterRegistry.layerSingle({
+              instanceId: parentInstanceId,
+              driver: ProviderDriverKind.make("antigravity"),
+              getCapabilities: () => Effect.succeed(AntigravityProviderCapabilities),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: () => Effect.die("No provider process needed in this test."),
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const ask = (
+            clientRequestId: string,
+            options: { readonly delivery?: "file"; readonly timeoutMs?: number } = {},
+          ) =>
+            service
+              .requestSecret(scope, {
+                label: "Secret",
+                reason: "Test",
+                clientRequestId,
+                ...options,
+              })
+              .pipe(Effect.forkChild({ startImmediately: true }));
+          const askUntilCutShort = Effect.fn(function* (
+            clientRequestId: string,
+            options?: { readonly delivery?: "file"; readonly timeoutMs?: number },
+          ) {
+            const call = yield* ask(clientRequestId, options);
+            const card = yield* Queue.take(cards);
+            yield* TestClock.adjust("150 seconds");
+            expect(yield* Fiber.join(call)).toEqual({
+              status: "waiting",
+              clientRequestId,
+              note: SECRET_REQUEST_WAITING_NOTE,
+            });
+            expect(yield* cardStatus(card.turnItemId)).toBe("pending");
+            return card.turnItemId;
+          });
+
+          // Answered after 180 s: the joined call keeps the card's file delivery without repeating it.
+          const saved = yield* askUntilCutShort("saved", { delivery: "file" });
+          const rejoined = yield* ask("saved");
+          yield* TestClock.adjust("45 seconds");
+          yield* secrets.answer({
+            threadId,
+            turnItemId: saved,
+            answer: { type: "save", secret: "throwaway-value" },
+          });
+          yield* TestClock.adjust("500 millis");
+          const result = yield* Fiber.join(rejoined);
+          expect(result.status).toBe("saved");
+          expect(
+            "file" in result && result.file !== undefined
+              ? yield* fileSystem.readFileString(result.file)
+              : undefined,
+          ).toBe("throwaway-value");
+
+          // The first call's deadline holds, also when it passes between two calls.
+          const expired = yield* askUntilCutShort("expired", { timeoutMs: 152_000 });
+          yield* TestClock.adjust("2 seconds");
+          expect(yield* cardStatus(expired)).toBe("cancelled");
+          const late = yield* ask("expired", { timeoutMs: 600_000 });
+          yield* Queue.take(cards); // It records its pending card again, which changes nothing.
+          yield* TestClock.adjust("500 millis");
+          expect(yield* Fiber.join(late)).toMatchObject({ status: "timed_out" });
+
+          // An aborted call closes the card, even one another call opened.
+          const aborted = yield* askUntilCutShort("aborted");
+          yield* Fiber.interrupt(yield* ask("aborted"));
+          expect(yield* cardStatus(aborted)).toBe("cancelled");
+
+          // So does the run ending while no call waits.
+          const abandoned = yield* askUntilCutShort("abandoned");
+          yield* store.apply({
+            id: EventId.make("event-mcp-secret-rejoin-run-done"),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          });
+          yield* TestClock.adjust("500 millis");
+          expect(yield* cardStatus(abandoned)).toBe("cancelled");
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("provider-run subagents are read-only to sends; delegate_task children are not", () =>
