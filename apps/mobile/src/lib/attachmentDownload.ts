@@ -214,8 +214,11 @@ async function isHtmlFile(file: ExpoFile) {
   const handle = file.open(FileMode.ReadOnly);
   try {
     const head = String.fromCharCode(...(await handle.readBytes(512)));
-    // Like WHATWG MIME sniffing: skip a BOM and whitespace, then look for an HTML opening.
-    return /^(?:\xEF\xBB\xBF)?\s*<(?:!doctype html|!--|html|head)/i.test(head);
+    // Like WHATWG MIME sniffing: skip a BOM and whitespace, then look for a tag that can start an
+    // HTML document. Content tags such as <table> are left out: CSV and .xls exports start with them.
+    return /^(?:\xEF\xBB\xBF)?\s*<(?:!--|(?:!doctype html|html|head|body|title|meta|link|style|script)[\s>])/i.test(
+      head,
+    );
   } finally {
     handle.close();
   }
