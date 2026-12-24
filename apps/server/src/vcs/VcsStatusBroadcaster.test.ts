@@ -122,7 +122,7 @@ function makeTestWorkflowService(
     createRef: () => unimplemented("createRef"),
     switchRef: () => unimplemented("switchRef"),
     renameBranch: () => unimplemented("renameBranch"),
-    listChangedSubmodules: () => unimplemented("listChangedSubmodules"),
+    listUncommittedPaths: () => unimplemented("listUncommittedPaths"),
     ...overrides,
   });
 }

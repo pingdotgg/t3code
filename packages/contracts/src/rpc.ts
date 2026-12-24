@@ -181,7 +181,9 @@ import {
   VcsPullInput,
   GitPullRequestRefInput,
   VcsPullResult,
+  VcsListWorktreeChangesInput,
   VcsRemoveWorktreeInput,
+  VcsWorktreeChanges,
   GitResolvePullRequestResult,
   GitRunStackedActionInput,
   VcsStatusInput,
@@ -606,6 +608,7 @@ export const WS_METHODS = {
   vcsListRefs: "vcs.listRefs",
   vcsCreateWorktree: "vcs.createWorktree",
   vcsRemoveWorktree: "vcs.removeWorktree",
+  vcsListWorktreeChanges: "vcs.listWorktreeChanges",
   vcsCreateRef: "vcs.createRef",
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
@@ -2106,8 +2109,6 @@ const WsVcsRefreshStatusRpc = Rpc.make(WS_METHODS.vcsRefreshStatus, {
   payload: Schema.Struct({
     ...VcsStatusInput.fields,
     localOnly: Schema.optional(Schema.Boolean),
-    /** Also list populated submodules whose changes their `ignore` setting hides from status. */
-    includeIgnoredSubmodules: Schema.optional(Schema.Boolean),
     /** Omit the full status body when updates already arrive over `subscribeVcsStatus`. */
     omitResult: Schema.optional(Schema.Boolean),
   }),
@@ -2163,6 +2164,12 @@ const WsVcsCreateWorktreeRpc = Rpc.make(WS_METHODS.vcsCreateWorktree, {
 const WsVcsRemoveWorktreeRpc = Rpc.make(WS_METHODS.vcsRemoveWorktree, {
   payload: VcsRemoveWorktreeInput,
   error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsListWorktreeChangesRpc = Rpc.make(WS_METHODS.vcsListWorktreeChanges, {
+  payload: VcsListWorktreeChangesInput,
+  success: VcsWorktreeChanges,
+  error: Schema.Union([TaskFolderError, GitCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsVcsCreateRefRpc = Rpc.make(WS_METHODS.vcsCreateRef, {
@@ -3017,6 +3024,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsListRefsRpc,
   WsVcsCreateWorktreeRpc,
   WsVcsRemoveWorktreeRpc,
+  WsVcsListWorktreeChangesRpc,
   WsVcsCreateRefRpc,
   WsVcsSwitchRefRpc,
   WsVcsInitRpc,

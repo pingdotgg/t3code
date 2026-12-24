@@ -304,11 +304,7 @@ export class VcsStatusBroadcaster extends Context.Service<
     readonly refreshAfterCheckout: (cwd: string) => Effect.Effect<void>;
     readonly refreshStatus: (
       cwd: string,
-      options?: {
-        readonly localOnly?: boolean;
-        /** Also list submodules whose `ignore` setting hides their changes. Only this reply carries them. */
-        readonly includeIgnoredSubmodules?: boolean;
-      },
+      options?: { readonly localOnly?: boolean },
     ) => Effect.Effect<VcsRefreshStatusResult, GitManagerServiceError>;
     readonly refreshPullRequestStatus: (
       cwd: string,
@@ -318,32 +314,6 @@ export class VcsStatusBroadcaster extends Context.Service<
     ) => Stream.Stream<VcsStatusStreamEvent, GitManagerServiceError>;
   }
 >()("t3/vcs/VcsStatusBroadcaster") {}
-
-// A submodule's `ignore` setting hides its edits from status, but a forced removal deletes them.
-function withChangedSubmodules(
-  status: VcsRefreshStatusResult,
-  submodulePaths: ReadonlyArray<string>,
-): VcsRefreshStatusResult {
-  const listed = new Set(status.workingTree.files.map((file) => file.path));
-  const added = submodulePaths.filter((path) => !listed.has(path));
-  if (added.length === 0) return status;
-  // The digest no longer matches the file list, so drop it.
-  const { filesDigest: _filesDigest, ...workingTree } = status.workingTree;
-  return {
-    ...status,
-    hasWorkingTreeChanges: true,
-    workingTree: {
-      ...workingTree,
-      files: [
-        ...added.map((path) => ({ path, insertions: 0, deletions: 0 })),
-        ...workingTree.files,
-      ],
-      ...(workingTree.fileCount === undefined
-        ? {}
-        : { fileCount: workingTree.fileCount + added.length }),
-    },
-  };
-}
 
 function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
@@ -1322,16 +1292,6 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(shared);
   });
 
-  // Added after the shared refresh so subscribers and other callers never see the extra paths.
-  const refreshStatusForRequest: VcsStatusBroadcaster["Service"]["refreshStatus"] = Effect.fn(
-    "VcsStatusBroadcaster.refreshStatusForRequest",
-  )(function* (rawCwd, options) {
-    const status = yield* shareQueuedRefreshStatus(rawCwd, options);
-    if (options?.includeIgnoredSubmodules !== true || !status.isRepo) return status;
-    const paths = yield* workflow.listChangedSubmodules(rawCwd);
-    return withChangedSubmodules(status, paths);
-  });
-
   const readHeadBranch = Effect.fn("VcsStatusBroadcaster.readHeadBranch")(function* (cwd: string) {
     const observation = ++branchObservation;
     const refName = yield* workflow.currentBranch(cwd);
@@ -1787,7 +1747,7 @@ export const make = Effect.gen(function* () {
     getStatus,
     refreshLocalStatus,
     refreshAfterCheckout,
-    refreshStatus: refreshStatusForRequest,
+    refreshStatus: shareQueuedRefreshStatus,
     refreshPullRequestStatus,
     streamStatus,
   });

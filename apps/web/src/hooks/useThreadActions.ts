@@ -73,10 +73,7 @@ import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import {
-  summarizeWorktreeLocalChanges,
-  type WorktreeLocalChanges,
-} from "@t3tools/client-runtime/state/worktree-local-changes";
+import type { VcsWorktreeChanges } from "@t3tools/contracts/git";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -353,14 +350,16 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
-function describeWorktreeLocalChanges(changes: WorktreeLocalChanges, m: M): string[] {
-  if (changes.count === null) {
+/** `changes` is null when the read failed, which must never look like a clean worktree. */
+function describeWorktreeChanges(changes: VcsWorktreeChanges | null, m: M): string[] {
+  if (changes === null) {
     return [
       m(msg("Could not check it for uncommitted changes. Anything not committed will be lost.")),
     ];
   }
-  const count = changes.count;
-  const more = count - changes.listed.length;
+  const { count, paths } = changes;
+  if (count === 0) return [];
+  const more = count - paths.length;
   return [
     m(
       msg`${plural(
@@ -371,7 +370,7 @@ function describeWorktreeLocalChanges(changes: WorktreeLocalChanges, m: M): stri
         },
       )}`,
     ),
-    ...changes.listed.map((path) => `  ${path}`),
+    ...paths.map((path) => `  ${path}`),
     ...(more > 0 ? [m(msg`  and ${{ more }} more`)] : []),
   ];
 }
@@ -464,20 +463,9 @@ export function useThreadActions() {
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
-  // Outside the serial VCS queue, so the question never waits behind a remote refresh.
-  const readLocalVcsStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
+  const listWorktreeChanges = useAtomCommand(vcsEnvironment.listWorktreeChanges, {
     reportFailure: false,
   });
-  const readWorktreeLocalChanges = async (environmentId: EnvironmentId, worktreePath: string) => {
-    const result = await readLocalVcsStatus({
-      environmentId,
-      // A forced removal also deletes edits that a submodule's `ignore` setting hides.
-      input: { cwd: worktreePath, omitResult: false, includeIgnoredSubmodules: true },
-    });
-    // An omitted status carries no file list, so it is as unknown as a failed read.
-    const status = result._tag === "Success" && !("omitted" in result.value) ? result.value : null;
-    return summarizeWorktreeLocalChanges(status);
-  };
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const confirmThreadUnpin = useClientSettings((settings) => settings.confirmThreadUnpin);
@@ -790,18 +778,20 @@ export function useThreadActions() {
       : false;
     if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
       // Removal below is forced, so Git's own dirty check never runs. Name what would be lost.
-      const localChanges = await readWorktreeLocalChanges(
-        threadRef.environmentId,
-        orphanedWorktreePath!,
+      const changesResult = await listWorktreeChanges({
+        environmentId: threadRef.environmentId,
+        input: { path: orphanedWorktreePath! },
+      });
+      const changeLines = describeWorktreeChanges(
+        changesResult._tag === "Success" ? changesResult.value : null,
+        m,
       );
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
             m(msg("This thread is the only one linked to this worktree:")),
             displayWorktreePath ?? orphanedWorktreePath,
-            ...(localChanges === null
-              ? []
-              : ["", ...describeWorktreeLocalChanges(localChanges, m)]),
+            ...(changeLines.length === 0 ? [] : ["", ...changeLines]),
             "",
             m(msg("Delete the worktree too?")),
           ].join("\n"),

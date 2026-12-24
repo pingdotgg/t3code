@@ -4933,10 +4933,7 @@ const layerWsRpc = (
               .pipe(Effect.map((cancelled) => ({ cancelled }))),
           [WS_METHODS.vcsRefreshStatus]: (input) =>
             vcsStatusBroadcaster
-              .refreshStatus(input.cwd, {
-                localOnly: input.localOnly ?? false,
-                includeIgnoredSubmodules: input.includeIgnoredSubmodules ?? false,
-              })
+              .refreshStatus(input.cwd, { localOnly: input.localOnly ?? false })
               .pipe(
                 Effect.map((result) =>
                   input.omitResult === true
@@ -5035,6 +5032,8 @@ const layerWsRpc = (
               ),
               Effect.tap(() => refreshStatusForCwd(input.cwd)),
             ),
+          [WS_METHODS.vcsListWorktreeChanges]: (input) =>
+            taskFolders.listWorktreeChanges(input.path),
           [WS_METHODS.vcsRemoveWorktree]: (input) =>
             taskFolders
               .removeWorktree({

@@ -11244,26 +11244,53 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(Effect.ensuring(dropFetchedRef));
   });
 
-  const listChangedSubmodules: GitVcsDriver.GitVcsDriver["Service"]["listChangedSubmodules"] =
-    Effect.fn("listChangedSubmodules")(function* (cwd) {
-      if (!(yield* hasGitmodules(cwd))) return [];
-      // Each submodule reads its own status: the parent's --ignore-submodules flag does not
-      // reach nested submodules. A checkout whose HEAD left the commit its parent records also
-      // counts, even with a clean working tree. Any failed read fails the whole check.
-      const stdout = yield* runGitStdout("GitVcsDriver.listChangedSubmodules", cwd, [
+  const listChangedSubmodules = Effect.fn("listChangedSubmodules")(function* (cwd: string) {
+    if (!(yield* hasGitmodules(cwd))) return [];
+    // Each submodule reads its own status: the parent's --ignore-submodules flag does not
+    // reach nested submodules. A checkout whose HEAD left the commit its parent records also
+    // counts, even with a clean working tree. Any failed read fails the whole check.
+    const stdout = yield* runGitStdout("GitVcsDriver.listChangedSubmodules", cwd, [
+      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+      "submodule",
+      "foreach",
+      "--quiet",
+      "--recursive",
+      [
+        "changes=$(git -c core.fsmonitor=false status --porcelain --untracked-files=normal --ignore-submodules=dirty) || exit $?",
+        "head=$(git rev-parse HEAD) || exit $?",
+        'recorded=$(git -C "$toplevel" rev-parse -q --verify "HEAD:$sm_path") || recorded=',
+        'if [ -n "$changes" ] || [ "$head" != "$recorded" ]; then printf "%s\\0" "$displaypath"; fi',
+      ].join("; "),
+    ]);
+    return stdout.split("\0").filter(Boolean);
+  });
+
+  const listUncommittedPaths: GitVcsDriver.GitVcsDriver["Service"]["listUncommittedPaths"] =
+    Effect.fn("listUncommittedPaths")(function* ({ cwd, exclude = [] }) {
+      const status = runGitStdout("GitVcsDriver.listUncommittedPaths", cwd, [
         ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-        "submodule",
-        "foreach",
-        "--quiet",
-        "--recursive",
-        [
-          "changes=$(git -c core.fsmonitor=false status --porcelain --untracked-files=normal --ignore-submodules=dirty) || exit $?",
-          "head=$(git rev-parse HEAD) || exit $?",
-          'recorded=$(git -C "$toplevel" rev-parse -q --verify "HEAD:$sm_path") || recorded=',
-          'if [ -n "$changes" ] || [ "$head" != "$recorded" ]; then printf "%s\\0" "$displaypath"; fi',
-        ].join("; "),
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+        ...(exclude.length === 0
+          ? []
+          : ["--", ".", ...exclude.map((entry) => `:(exclude,top,literal)${entry}`)]),
       ]);
-      return stdout.split("\0").filter(Boolean);
+      const [stdout, submodules] = yield* Effect.all([status, listChangedSubmodules(cwd)], {
+        concurrency: "unbounded",
+      });
+      const records = stdout.split("\0").filter(Boolean);
+      const paths = new Set<string>();
+      for (let index = 0; index < records.length; index++) {
+        const record = records[index]!;
+        paths.add(record.slice(3));
+        // A rename or copy is followed by the path it came from.
+        if (/^(?:[RC]|.[RC])/.test(record)) index++;
+      }
+      for (const submodule of submodules) paths.add(submodule);
+      return [...paths];
     });
 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
@@ -12361,7 +12388,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     refreshCheckedOutBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, refreshCheckedOutBranch(input));
     }),
-    listChangedSubmodules,
+    listUncommittedPaths,
     ensureRemote: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, ensureRemote(input));
     }),

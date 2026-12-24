@@ -3,6 +3,7 @@ import {
   GitCommandError,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type VcsWorktreeChanges,
 } from "@t3tools/contracts/git";
 import {
   managedPolicyDeniedMessage,
@@ -73,6 +74,7 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
 // to leave Git's server-wide process slots to running threads.
 const REPOSITORY_CONCURRENCY = 4;
+const LISTED_CHANGES_MAX = 5;
 const LAYOUT_COMMAND_TIMEOUT_MS = 600_000;
 
 /** What a new task folder will hold, decided before anything is created. */
@@ -261,6 +263,13 @@ export class TaskFolders extends Context.Service<
       readonly force: boolean;
       readonly projectCommands: ProjectCommandsNow;
     }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
+    /**
+     * What a forced `removeWorktree` of `path` would discard: uncommitted changes in every
+     * checkout it removes, and files beside them in a task folder. Any failed read fails it.
+     */
+    readonly listWorktreeChanges: (
+      path: string,
+    ) => Effect.Effect<VcsWorktreeChanges, TaskFolderError | GitCommandError>;
     /**
      * Threads using the worktree at `worktreePath`, archived ones included: at it or in a folder
      * inside it, as written or once symbolic links are resolved.
@@ -1890,6 +1899,67 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** The task folder that removing `target` takes as a whole; null when only `target` goes. */
+  const removedAsWhole = (found: TaskFolder | null, target: string) =>
+    found !== null && (target === found.root || target === found.projectPath) ? found : null;
+
+  const listWorktreeChanges: TaskFolders["Service"]["listWorktreeChanges"] = Effect.fn(
+    "TaskFolders.listWorktreeChanges",
+  )(function* (worktreePath) {
+    const target = path.resolve(worktreePath);
+    const taskFolder = removedAsWhole(yield* store.findContaining(target), target);
+    const root = taskFolder?.root ?? target;
+    const checkouts =
+      taskFolder === null
+        ? [target]
+        : [
+            ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+            ...taskFolder.repositories.map((repository) => repository.worktreePath),
+          ];
+    const relative = (from: string, to: string) =>
+      path.relative(from, to).replaceAll(path.sep, "/");
+    const readFailed = fail("read", "Could not check the worktree for files");
+    const uncommitted = yield* Effect.forEach(
+      checkouts,
+      Effect.fnUntraced(function* (checkout) {
+        if (!(yield* fileSystem.exists(checkout).pipe(Effect.mapError(readFailed)))) return [];
+        const prefix = relative(root, checkout);
+        const paths = yield* git.listUncommittedPaths({
+          cwd: checkout,
+          // A checkout nested in this one is read on its own.
+          exclude: checkouts
+            .filter((other) => other !== checkout && isWithinRoot(path, other, checkout))
+            .map((other) => relative(checkout, other)),
+        });
+        return prefix === "" ? paths : paths.map((entry) => `${prefix}/${entry}`);
+      }),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    );
+    const holders = taskFolder === null ? [] : [taskFolder.projectPath, ...checkouts];
+    const looseFiles: (
+      folder: string,
+    ) => Effect.Effect<ReadonlyArray<string>, PlatformError.PlatformError> = Effect.fnUntraced(
+      function* (folder) {
+        if (!(yield* fileSystem.exists(folder))) return [];
+        const loose: string[] = [];
+        for (const { name } of yield* fileSystem.readDirectoryEntries(folder)) {
+          const entry = path.join(folder, name);
+          if (checkouts.includes(entry)) continue;
+          if (holders.some((holder) => isWithinRoot(path, holder, entry))) {
+            loose.push(...(yield* looseFiles(entry)));
+          } else if (!(yield* holdsOnlyLinks(entry))) {
+            loose.push(relative(root, entry));
+          }
+        }
+        return loose;
+      },
+    );
+    const beside =
+      taskFolder === null ? [] : yield* looseFiles(root).pipe(Effect.mapError(readFailed));
+    const changes = [...uncommitted.flat(), ...beside];
+    return { count: changes.length, paths: changes.slice(0, LISTED_CHANGES_MAX) };
+  });
+
   const removeWorktreeLocked = Effect.fnUntraced(function* (
     input: Parameters<TaskFolders["Service"]["removeWorktree"]>[0],
     target: string,
@@ -1897,8 +1967,7 @@ const make = Effect.gen(function* () {
   ) {
     // Read again under the lease: another add or remove may have changed the folder.
     const found = initialFound === null ? null : yield* store.findContaining(target);
-    const taskFolder =
-      found !== null && (target === found.root || target === found.projectPath) ? found : null;
+    const taskFolder = removedAsWhole(found, target);
     if (initialFound !== null && found === null && !(yield* exists(target))) return;
     // A project added through a symbolic link into the worktree only matches once resolved.
     const removedPaths = (yield* Effect.forEach(
@@ -2194,6 +2263,7 @@ const make = Effect.gen(function* () {
     find: store.findContaining,
     remove,
     removeWorktree,
+    listWorktreeChanges,
     worktreeThreadIds,
     renameBranch,
     restore,

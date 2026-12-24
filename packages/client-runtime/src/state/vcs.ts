@@ -439,16 +439,11 @@ export function createVcsEnvironmentAtoms<R, E>(
     refreshLocalStatusForPicker: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:refresh-local-status-for-picker",
       tag: WS_METHODS.vcsRefreshStatus,
-      execute: (input: {
-        readonly cwd: string;
-        readonly omitResult?: boolean;
-        readonly includeIgnoredSubmodules?: boolean;
-      }) =>
+      execute: (input: { readonly cwd: string; readonly omitResult?: boolean }) =>
         requestGuarded(WS_METHODS.vcsRefreshStatus, {
           cwd: input.cwd,
           localOnly: true,
           omitResult: input.omitResult ?? true,
-          ...(input.includeIgnoredSubmodules ? { includeIgnoredSubmodules: true } : {}),
         }),
       ...refreshStatusChangedRefs,
     }),
@@ -468,6 +463,11 @@ export function createVcsEnvironmentAtoms<R, E>(
     cancelWorktreeSetup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:cancel-worktree-setup",
       tag: WS_METHODS.worktreeSetupCancel,
+    }),
+    // Outside the serial queue: the delete question must not wait behind a remote refresh.
+    listWorktreeChanges: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:list-worktree-changes",
+      tag: WS_METHODS.vcsListWorktreeChanges,
     }),
     removeWorktree: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:remove-worktree",
