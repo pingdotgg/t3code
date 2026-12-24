@@ -3373,6 +3373,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Försökte länka ", ["count"], " ärende"], "other": ["Försökte länka ", ["count"], " ärenden"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": ["Tog bort länken till ", ["count"], " ärende"], "other": ["Tog bort länkarna till ", ["count"], " ärenden"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Försökte ta bort länken till ", ["count"], " ärende"], "other": ["Försökte ta bort länkarna till ", ["count"], " ärenden"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": ["Tog bort ", ["count"], " artefakt"], "other": ["Tog bort ", ["count"], " artefakter"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Försökte ta bort ", ["count"], " artefakt"], "other": ["Försökte ta bort ", ["count"], " artefakter"] }]],
   "6ce488aca787e6c3": "Kontrollerade länkade ärenden",
   "85bc02790a389d5b": "Försökte kontrollera länkade ärenden",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Kontrollerade länkade ärenden ", ["count"], " gång"], "other": ["Kontrollerade länkade ärenden ", ["count"], " gånger"] }]],
@@ -4509,6 +4511,7 @@
   "a7e53d815b06c809": [
     ["status", "select", { "completed": "Kontrollerade länkade ärenden", "declined": "Avböjde att kontrollera länkade ärenden", "failed": "Kunde inte kontrollera länkade ärenden", "inProgress": "Kontrollerar länkade ärenden", "other": "Kontrollerar länkade ärenden", "stopped": "Slutade kontrollera länkade ärenden" }]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "Tog bort en artefakt", "declined": "Avböjde att ta bort en artefakt", "failed": "Kunde inte ta bort en artefakt", "inProgress": "Tar bort en artefakt", "other": "Tar bort en artefakt", "stopped": "Slutade ta bort en artefakt" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5239,6 +5242,7 @@
   "565e362437d7ca22": "Länka ett ärende",
   "05c2fd21900a554a": "Ta bort länk till ett ärende",
   "659c3e2a86becef7": "Kontrollera länkade ärenden",
+  "2634d6358342007e": "Ta bort en artefakt",
   "355f11d151598dc4": "Hämta orkestreringsfunktioner",
   "11cedd35683a1ec6": "Delegera en underuppgift",
   "0c5899baa4bdea45": "Hämta status för delegerad uppgift",

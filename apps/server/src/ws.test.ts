@@ -153,6 +153,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as ThreadArtifactService from "./orchestration-v2/ThreadArtifactService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
@@ -530,6 +531,7 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
 
 const ReplayTestLayer = Layer.mergeAll(
   OrchestrationEventStore.layer,
+  ThreadArtifactService.layer,
   ThreadViewers.layer,
   CommandOutputHub.layer,
 ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-replay-" })));

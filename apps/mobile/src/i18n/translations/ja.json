@@ -3392,6 +3392,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "other": [["count"], " 件の Issue をリンクしようとしました"] }]],
   "7422c8df2867398d": [["count", "plural", { "other": [["count"], " 件の Issue のリンクを解除しました"] }]],
   "27a4488b496300ab": [["count", "plural", { "other": [["count"], " 件の Issue のリンクを解除しようとしました"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "other": [["count"], " 件の成果物を削除しました"] }]],
+  "be8462b0553534f2": [["count", "plural", { "other": [["count"], " 件の成果物を削除しようとしました"] }]],
   "6ce488aca787e6c3": "リンクされた Issue を確認しました",
   "85bc02790a389d5b": "リンクされた Issue を確認しようとしました",
   "c5e8abebeb78e918": [["count", "plural", { "other": ["リンクされた Issue を ", ["count"], " 回確認しました"] }]],
@@ -4523,6 +4525,7 @@
       }
     ]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "成果物を削除しました", "declined": "成果物の削除は拒否されました", "failed": "成果物を削除できませんでした", "inProgress": "成果物を削除しています", "other": "成果物を削除しています", "stopped": "成果物の削除を中止しました" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5523,6 +5526,7 @@
   "565e362437d7ca22": "Issue をリンク",
   "05c2fd21900a554a": "Issue のリンクを解除",
   "659c3e2a86becef7": "リンクされた Issue を確認",
+  "2634d6358342007e": "成果物を削除",
   "355f11d151598dc4": "オーケストレーションの機能を取得",
   "11cedd35683a1ec6": "子タスクを委任",
   "0c5899baa4bdea45": "委任したタスクの状態を取得",

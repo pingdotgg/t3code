@@ -3407,6 +3407,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Versucht, ", ["count"], " Issue zu verknüpfen"], "other": ["Versucht, ", ["count"], " Issues zu verknüpfen"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": ["Verknüpfung von ", ["count"], " Issue aufgehoben"], "other": ["Verknüpfung von ", ["count"], " Issues aufgehoben"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Versucht, die Verknüpfung von ", ["count"], " Issue aufzuheben"], "other": ["Versucht, die Verknüpfung von ", ["count"], " Issues aufzuheben"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": [["count"], " Artefakt entfernt"], "other": [["count"], " Artefakte entfernt"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Versucht, ", ["count"], " Artefakt zu entfernen"], "other": ["Versucht, ", ["count"], " Artefakte zu entfernen"] }]],
   "6ce488aca787e6c3": "Verknüpfte Issues geprüft",
   "85bc02790a389d5b": "Versucht, verknüpfte Issues zu prüfen",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Verknüpfte Issues ", ["count"], "-mal geprüft"], "other": ["Verknüpfte Issues ", ["count"], "-mal geprüft"] }]],
@@ -4607,6 +4609,9 @@
       { "completed": "Verknüpfte Issues geprüft", "declined": "Prüfen verknüpfter Issues abgelehnt", "failed": "Verknüpfte Issues konnten nicht geprüft werden", "inProgress": "Verknüpfte Issues werden geprüft", "other": "Verknüpfte Issues werden geprüft", "stopped": "Prüfen verknüpfter Issues abgebrochen" }
     ]
   ],
+  "e74fc25576da5389": [
+    ["status", "select", { "completed": "Ein Artefakt entfernt", "declined": "Entfernen eines Artefakts abgelehnt", "failed": "Ein Artefakt konnte nicht entfernt werden", "inProgress": "Ein Artefakt wird entfernt", "other": "Ein Artefakt wird entfernt", "stopped": "Entfernen eines Artefakts abgebrochen" }]
+  ],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5609,6 +5614,7 @@
   "565e362437d7ca22": "Ein Issue verknüpfen",
   "05c2fd21900a554a": "Verknüpfung eines Issues aufheben",
   "659c3e2a86becef7": "Verknüpfte Issues prüfen",
+  "2634d6358342007e": "Ein Artefakt entfernen",
   "355f11d151598dc4": "Orchestrierungsfunktionen abrufen",
   "11cedd35683a1ec6": "Unteraufgabe delegieren",
   "0c5899baa4bdea45": "Status einer delegierten Aufgabe abrufen",

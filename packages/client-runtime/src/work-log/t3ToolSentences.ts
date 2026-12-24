@@ -445,6 +445,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Remove\nRemoving\nRemoved\nan artifact",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Removing an artifact",
+            completed: "Removed an artifact",
+            failed: "Failed to remove an artifact",
+            declined: "Declined to remove an artifact",
+            stopped: "Stopped removing an artifact",
+            other: "Removing an artifact",
+          },
+        )}`,
+    },
+  ],
+  [
     "Get\nGetting\nGot\norchestration capabilities",
     {
       detail: ({ status }: { status: string }) =>

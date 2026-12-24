@@ -1061,6 +1061,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "remove-artifact": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Removed ${{ count }} artifact`,
+                other: part`Removed ${{ count }} artifacts`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to remove ${{ count }} artifact`,
+                other: part`Tried to remove ${{ count }} artifacts`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "list-thread-issues": {
       const count = selected.length;
       if (count === 1) {
