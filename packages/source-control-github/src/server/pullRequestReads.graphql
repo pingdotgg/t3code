@@ -1015,7 +1015,7 @@ query PullRequestActionState(
         baseRefName
       }
       baseRef {
-        compare(headRef: $headRef) {
+        compare(headRef: $headRef) @skip(if: $branchRules) {
           behindBy
         }
         rules(first: 100) @include(if: $branchRules) {
