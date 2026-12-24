@@ -3378,6 +3378,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const continuationClosed = yield* Ref.make(false);
         // Quarantine stopped-run events so they cannot wake or attach to later runs.
         const stoppedRunQuarantine = yield* Ref.make(false);
+        // Foreground tools terminated by a non-stop interrupt; their late cancel/end updates are not wakes.
+        const interruptedToolCallIds = yield* Ref.make<{
+          readonly sessionId: string;
+          readonly ids: ReadonlySet<string>;
+        } | null>(null);
         // Native subagents can outlive interrupts; carry lineage forward to finish their original turn items.
         const carryoverSubagents = yield* Ref.make<AcpCarryoverSubagents | null>(null);
         // Released outliving tool calls → the completed turn that owns their row. Ended calls stay,
@@ -3827,6 +3832,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
+              yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
               yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
@@ -7343,6 +7349,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return { projected: true, detachedAwaitedEnded } as const;
         });
 
+        const suppressInterruptedToolWake = Effect.fnUntraced(function* (
+          notification: EffectAcpSchema.SessionNotification,
+        ) {
+          const update = notification.update;
+          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+            return false;
+          }
+          const tracked = yield* Ref.get(interruptedToolCallIds);
+          if (
+            tracked === null ||
+            tracked.sessionId !== notification.sessionId ||
+            !tracked.ids.has(update.toolCallId)
+          ) {
+            return false;
+          }
+          if (update.sessionUpdate === "tool_call") {
+            const startsFreshTool = parseSessionUpdateEvent(notification).events.some((event) => {
+              if (event._tag !== "ToolCallUpdated") return false;
+              const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
+              return toolCall.status !== "completed" && toolCall.status !== "failed";
+            });
+            if (startsFreshTool) {
+              yield* Ref.update(interruptedToolCallIds, (current) => {
+                if (current === null || !current.ids.has(update.toolCallId)) return current;
+                const next = new Set(current.ids);
+                next.delete(update.toolCallId);
+                return next.size === 0 ? null : { sessionId: current.sessionId, ids: next };
+              });
+              return false;
+            }
+          }
+          return true;
+        });
+
         const bufferPostSettleWake = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -7784,6 +7824,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           if (context === null) {
             if (yield* Ref.get(stoppedRunQuarantine)) {
+              return;
+            }
+            if (yield* suppressInterruptedToolWake(notification)) {
               return;
             }
             const generationBefore = yield* Ref.get(continuationGeneration);
@@ -9681,6 +9724,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.gen(function* () {
                 yield* Ref.update(continuationGeneration, (value) => value + 1);
                 yield* Ref.set(stoppedRunQuarantine, false);
+                yield* Ref.set(interruptedToolCallIds, null);
                 yield* Ref.set(wakeBuffer, []);
                 yield* Ref.set(wakeReports, noWakeReports);
                 yield* Ref.set(continuationRequested, false);
@@ -10285,17 +10329,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly keepUnawaitedTools?: boolean;
           },
         ) {
+          const interruptedForegroundIds = new Set<string>();
           for (const tool of context.tools.values()) {
             if (options.keepUnawaitedTools && context.unawaitedToolCallIds.has(tool.toolCallId)) {
               continue;
             }
+            const isSubagent = extractSubagentUpdate(tool) !== undefined;
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") {
               yield* emitTool(context, tool, "interrupted");
+              if (!isSubagent) interruptedForegroundIds.add(tool.toolCallId);
+            } else if (!isSubagent && context.stoppedToolCallIds.has(tool.toolCallId)) {
+              interruptedForegroundIds.add(tool.toolCallId);
             }
           }
-          if (!options.terminalizeSubagents) return;
+          if (!options.terminalizeSubagents) return interruptedForegroundIds;
           yield* terminalizeOpenSubagents(context, "interrupted");
+          return interruptedForegroundIds;
         });
 
         const terminalizeOpenForegroundTools = Effect.fnUntraced(function* (
@@ -10349,6 +10399,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
+              yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
               yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
@@ -10473,12 +10524,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               subagent.wakeTranscript = undefined;
             }
             yield* terminalizeOpenForegroundTools(context);
+            yield* Ref.set(interruptedToolCallIds, null);
           } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {
             // Nothing owns a cancelled turn's open tools afterwards, not even the agent's exit.
-            yield* terminalizeOpenRunOwnedItems(context, {
+            const interruptedIds = yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
               keepUnawaitedTools: keepsHeldWork,
             });
+            const trackInterruptedTools =
+              context.interrupted &&
+              !directStopQuarantine &&
+              options?.keepsBackgroundWork !== true &&
+              postSettleContinuationEnabled &&
+              !followsAgentWorkState &&
+              interruptedIds.size > 0;
+            yield* Ref.set(
+              interruptedToolCallIds,
+              trackInterruptedTools
+                ? { sessionId: context.nativeThreadId, ids: interruptedIds }
+                : null,
+            );
+          } else {
+            yield* Ref.set(interruptedToolCallIds, null);
           }
           if (directStopQuarantine) {
             yield* Effect.forEach(context.subagents.values(), stopSubagentTranscriptFollower, {
@@ -12068,6 +12135,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
+            yield* Ref.set(interruptedToolCallIds, null);
             const runningTurn = providerTurnPayload(context, "running", null);
             yield* emitProviderEvent({
               type: "provider_turn.updated",
