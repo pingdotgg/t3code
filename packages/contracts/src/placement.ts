@@ -126,7 +126,7 @@ export const PlacementRule = Schema.Struct({
   minSessionPercent: Schema.optionalKey(PlacementMinimumPercent),
   /** Percent of the weekly window profiles leave unused. */
   minWeeklyPercent: Schema.optionalKey(PlacementMinimumPercent),
-  /** Redeem a banked reset once a window that limits a profile's model is spent, or before it expires. */
+  /** Redeem a banked reset once the weekly window of a profile's model is spent, or before it expires. */
   useBankedResets: Schema.optionalKey(Schema.Boolean),
   /** Start the next session (5-hour) window as soon as one ends, instead of at the next real work. */
   autoStartSession: Schema.optionalKey(Schema.Boolean),

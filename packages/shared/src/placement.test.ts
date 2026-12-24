@@ -567,25 +567,26 @@ describe("placementBankedReset", () => {
 
   it.each([
     { spent: windows(99, 99), banked: ["full"] as const, uses: null },
-    { spent: windows(100, 40), banked: ["full", "session"] as const, uses: "session" },
+    // A spent session ends by itself within hours, so nothing is used on it.
+    { spent: windows(100, 40), banked: ["full", "session"] as const, uses: null },
     { spent: windows(40, 100), banked: ["full", "weekly"] as const, uses: "weekly" },
     { spent: windows(100, 100), banked: ["session", "weekly", "full"] as const, uses: "full" },
-    // A 5-hour reset does nothing for a spent week, nor a weekly one for a spent session.
+    // A 5-hour reset does nothing for a spent week.
     { spent: windows(100, 100), banked: ["session"] as const, uses: null },
-    { spent: windows(100, 40), banked: ["weekly", "fable"] as const, uses: null },
     // Its reset has passed, so the account already has room.
-    { spent: windows(100, 40, 72, -1), banked: ["session"] as const, uses: null },
+    { spent: windows(40, 100, -1), banked: ["full"] as const, uses: null },
   ])("spends $uses of $banked", ({ spent, banked, uses }) => {
     expect(reset(spent, claudeCredits(...banked))).toBe(uses);
   });
 
   it("takes the next credit where one reset clears every window", () => {
-    expect(reset(windows(100, 40), { availableCount: 2, nextCreditId: "c-1" })).toBe("c-1");
-    expect(reset(windows(100, 40), { availableCount: 0 })).toBeNull();
+    expect(reset(windows(40, 100), { availableCount: 2, nextCreditId: "c-1" })).toBe("c-1");
+    expect(reset(windows(100, 40), { availableCount: 2, nextCreditId: "c-1" })).toBeNull();
+    expect(reset(windows(40, 100), { availableCount: 0 })).toBeNull();
   });
 
   it("uses none while a pool has an account whose usage is unknown", () => {
-    const spent = account("a", david.model, windows(100, 40));
+    const spent = account("a", david.model, windows(40, 100));
     const resetCredits = { availableCount: 1, nextCreditId: "c-1" };
     const pool = (...members: UsageLimitSourceAccount[]) =>
       placementBankedReset(

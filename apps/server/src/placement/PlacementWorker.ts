@@ -33,6 +33,7 @@ import {
   type PlacementExpiringReset,
   placementExpiringResets,
   placementMoveTarget,
+  placementOnlySessionSpent,
   placementProfileOfTags,
   placementReading,
   placementSelectionOutOfUsage,
@@ -859,7 +860,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     );
 
   /**
-   * Uses a banked reset on each account that ran out, where its rule says so. A credit cannot be
+   * Uses a banked reset on each account whose week ran out, where its rule says so. A credit cannot be
    * given back and every linked environment sees the same account run out, so one is used only on
    * a reading taken just now, and not while one used elsewhere has yet to show.
    */
@@ -934,6 +935,11 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         const readAt = yield* currentTime;
         if (settled(readAt) || pending.used) return;
         const due = placementBankedReset(selection, providers, book.sources, readAt);
+        const fresh = readingAt(readAt);
+        if (due === null && fresh !== null && placementOnlySessionSpent(fresh, readAt)) {
+          pendingResets.delete(account);
+          return;
+        }
         // A pool can name another of its accounts now, which this refresh may not have read.
         if (due === null || !sameResetAccount(pending.banked.input, due.input)) return;
         pending.used = creditUsed(pending.banked.credits, due.credits);

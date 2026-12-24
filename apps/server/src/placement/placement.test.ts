@@ -6,7 +6,10 @@ import {
   PLACEMENT_MINIMUM_FAILURE_CODE,
 } from "@t3tools/contracts/placement";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
@@ -1224,51 +1227,57 @@ describe("local placement worker", () => {
       }),
   );
 
-  /** One hub account per model, at these percents of its 5-hour window, with its banked resets. */
-  const hubAt = (
-    checkedAt: string,
-    used: ReadonlyArray<readonly [model: string, percent: number]>,
-    banked = 0,
-    expiresAt?: string,
-  ): ReadonlyArray<UsageLimitSourceSnapshot> => [
-    {
-      id: UsageLimitSourceId.make("hub"),
-      kind: "cliproxy",
-      label: "hub",
-      origin: "http://hub",
-      checkedAt,
-      accounts: used.map(([model, usedPercent]) => ({
-        id: model.slice(0, model.indexOf("/")),
-        driver: ProviderDriverKind.make("claudeAgent"),
-        models: [model],
-        usageLimits: {
-          checkedAt,
-          windows: [
-            {
-              id: "five_hour",
-              kind: "session",
-              label: "Session",
-              usedPercent,
-              resetsAt: "2026-11-21T22:00:00.000Z",
+  /** One hub account per model, at these percents of one window, with its banked full resets. */
+  const hubOf =
+    (window: Omit<ServerProviderUsageWindow, "usedPercent">) =>
+    (
+      checkedAt: string,
+      used: ReadonlyArray<readonly [model: string, percent: number]>,
+      banked = 0,
+      expiresAt?: string,
+    ): ReadonlyArray<UsageLimitSourceSnapshot> => [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        kind: "cliproxy",
+        label: "hub",
+        origin: "http://hub",
+        checkedAt,
+        accounts: used.map(([model, usedPercent]) => ({
+          id: model.slice(0, model.indexOf("/")),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          models: [model],
+          usageLimits: {
+            checkedAt,
+            windows: [{ ...window, usedPercent }],
+            resetCredits: {
+              availableCount: banked,
+              options: [
+                {
+                  creditId: "grant-full",
+                  label: "Full reset",
+                  description: "Refills your 5-hour and weekly limits.",
+                  refills: "full",
+                  availableCount: banked,
+                  ...(expiresAt === undefined ? {} : { expiresAt }),
+                },
+              ],
             },
-          ],
-          resetCredits: {
-            availableCount: banked,
-            options: [
-              {
-                creditId: "grant-session",
-                label: "5-hour reset",
-                description: "Refills your 5-hour limit.",
-                refills: "session",
-                availableCount: banked,
-                ...(expiresAt === undefined ? {} : { expiresAt }),
-              },
-            ],
           },
-        },
-      })),
-    },
-  ];
+        })),
+      },
+    ];
+  const hubAt = hubOf({
+    id: "five_hour",
+    kind: "session",
+    label: "Session",
+    resetsAt: "2026-11-21T22:00:00.000Z",
+  });
+  const weekAt = hubOf({
+    id: "seven_day",
+    kind: "weekly",
+    label: "Weekly",
+    resetsAt: "2026-11-26T22:00:00.000Z",
+  });
   const ruled = (rule: ServerSettings["placementRules"][string], oneEnabled = true) => ({
     ...DEFAULT_SERVER_SETTINGS,
     placementRules: { "claudeAgent/claude-david": rule },
@@ -1493,7 +1502,7 @@ describe("local placement worker", () => {
       {
         fresh: "still spent",
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
+          hub.sources = weekAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
         },
         resets: 1,
         resumes: 0,
@@ -1501,7 +1510,7 @@ describe("local placement worker", () => {
       {
         fresh: "refilled by another machine",
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 0]], 2);
+          hub.sources = weekAt("2026-11-21T18:00:00.000Z", [[david.model, 0]], 2);
         },
         resets: 0,
         resumes: 1,
@@ -1509,7 +1518,7 @@ describe("local placement worker", () => {
       {
         fresh: "of another account in the pool, read earlier",
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T17:58:00.000Z", [[david.model, 100]], 2).map(
+          hub.sources = weekAt("2026-11-21T17:58:00.000Z", [[david.model, 100]], 2).map(
             (source) => ({
               ...source,
               accounts: source.accounts.map((account) => ({ ...account, id: "other" })),
@@ -1522,7 +1531,7 @@ describe("local placement worker", () => {
       {
         fresh: "still spent, but with a credit used elsewhere since",
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 1);
+          hub.sources = weekAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 1);
         },
         resets: 0,
         resumes: 0,
@@ -1530,7 +1539,7 @@ describe("local placement worker", () => {
       {
         fresh: "spent, but the rule was switched off meanwhile",
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
+          hub.sources = weekAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 2);
           hub.settings = ruled({}, false);
         },
         resets: 0,
@@ -1544,11 +1553,11 @@ describe("local placement worker", () => {
         thread: outOfUsage(now - 1_000),
         settings: ruled({ useBankedResets: true }, false),
         nowMs: () => now,
-        sources: hubAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 2),
+        sources: weekAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 2),
         onRefresh: scenario.onRefresh,
         // The provider's usage lags behind the reset it just applied.
         onRedeem: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:01.000Z", [[david.model, 100]], 1);
+          hub.sources = weekAt("2026-11-21T18:00:01.000Z", [[david.model, 100]], 1);
         },
       });
       yield* worker.sweep();
@@ -1558,7 +1567,7 @@ describe("local placement worker", () => {
         Array.from({ length: scenario.resets }, () => ({
           sourceId: "hub",
           accountId: "claude-david",
-          creditId: "grant-session",
+          creditId: "grant-full",
         })),
       );
       expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual(
@@ -1613,7 +1622,7 @@ describe("local placement worker", () => {
           secondsLeft.map(() => ({
             sourceId: "hub",
             accountId: "claude-david",
-            creditId: "grant-session",
+            creditId: "grant-full",
           })),
         );
       }),
@@ -1898,12 +1907,12 @@ describe("local placement worker", () => {
         queued: [{ id: "run-waiting", userMessageId: "msg-waiting" }],
         settings: ruled({ useBankedResets: true }),
         nowMs: () => now,
-        sources: hubAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 1),
+        sources: weekAt("2026-11-21T17:56:00.000Z", [[david.model, 100]], 1),
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 1);
+          hub.sources = weekAt("2026-11-21T18:00:00.000Z", [[david.model, 100]], 1);
         },
         onRedeem: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:01.000Z", [[david.model, 0]]);
+          hub.sources = weekAt("2026-11-21T18:00:01.000Z", [[david.model, 0]]);
         },
       });
       yield* worker.sweep();
@@ -1927,7 +1936,7 @@ describe("local placement worker", () => {
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");
       const readings = (used: number) =>
-        hubAt(
+        weekAt(
           DateTime.formatIso(DateTime.makeUnsafe(now)),
           [
             [david.model, used],
@@ -1959,6 +1968,36 @@ describe("local placement worker", () => {
     }),
   );
 
+  it.effect.each([{ shown: 100 }, { shown: 98 }])(
+    "keeps the banked reset when only the 5-hour limit ran out, first shown at $shown%",
+    ({ shown }) =>
+      Effect.gen(function* () {
+        let now = Date.parse("2026-11-21T18:00:00.000Z");
+        const readings = (used: number) =>
+          hubAt(
+            DateTime.formatIso(DateTime.makeUnsafe(now)),
+            [
+              [david.model, used],
+              [one.model, 10],
+            ],
+            1,
+          );
+        const { worker, dispatched, redeemed } = yield* harness({
+          thread: outOfUsage(now - 1_000),
+          settings: ruled({ useBankedResets: true }),
+          nowMs: () => now,
+          sources: readings(shown),
+          onRefresh: (hub) => {
+            hub.sources = readings(100);
+          },
+        });
+        now += 1_000;
+        yield* worker.sweep();
+        expect(redeemed).toEqual([]);
+        expect(dispatched.map((cmd) => cmd.modelSelection)).toEqual([one]);
+      }),
+  );
+
   it.effect.each([
     { reset: "its own reset, which the usage shows late", refusedAt: 100, lateReading: 100 },
     { reset: "another machine's reset", refusedAt: 98, lateReading: 98 },
@@ -1966,7 +2005,7 @@ describe("local placement worker", () => {
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");
       const readings = (used: number, banked: number) =>
-        hubAt(
+        weekAt(
           DateTime.formatIso(DateTime.makeUnsafe(now)),
           [
             [david.model, used],
@@ -2006,7 +2045,7 @@ describe("local placement worker", () => {
       const start = Date.parse("2026-11-21T18:00:00.000Z");
       let now = start;
       const readings = (used: number, banked: number) =>
-        hubAt(
+        weekAt(
           DateTime.formatIso(DateTime.makeUnsafe(now)),
           [
             [david.model, used],
@@ -2042,7 +2081,7 @@ describe("local placement worker", () => {
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");
       const readings = (banked: number) =>
-        hubAt(
+        weekAt(
           DateTime.formatIso(DateTime.makeUnsafe(now)),
           [
             [david.model, 100],
@@ -2093,7 +2132,7 @@ describe("local placement worker", () => {
           settings: ruled({ useBankedResets: true }),
           nowMs: () => now,
           // Refilled a minute before the launch was refused for the old limit.
-          sources: hubAt("2026-11-21T17:59:00.000Z", [
+          sources: weekAt("2026-11-21T17:59:00.000Z", [
             [david.model, 3],
             [one.model, 10],
           ]),
@@ -2129,7 +2168,7 @@ describe("local placement worker", () => {
         },
         nowMs: () => now,
         onRefresh: (hub) => {
-          hub.sources = hubAt("2026-11-21T18:00:00.000Z", [
+          hub.sources = weekAt("2026-11-21T18:00:00.000Z", [
             [david.model, 3],
             [one.model, 10],
           ]);
@@ -2146,7 +2185,7 @@ describe("local placement worker", () => {
     Effect.gen(function* () {
       let now = Date.parse("2026-11-21T18:00:00.000Z");
       const readings = (used: number) =>
-        hubAt(
+        weekAt(
           DateTime.formatIso(DateTime.makeUnsafe(now)),
           [
             [david.model, used],
