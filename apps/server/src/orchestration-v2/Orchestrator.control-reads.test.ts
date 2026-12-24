@@ -154,7 +154,29 @@ it.effect("only a committed resume acknowledges existing denial holds", () =>
       threadId,
       commandId: CommandId.make("resume"),
     });
-    yield* resume;
+    const interrupted = yield* Effect.withFiber((fiber) =>
+      resume.pipe(
+        Effect.withTracer(
+          Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options);
+              const end = span.end.bind(span);
+              span.end = (time, exit) => {
+                end(time, exit);
+                if (
+                  span.name === "orchestrationV2.EventSink.commitCommand" &&
+                  Exit.isSuccess(exit)
+                ) {
+                  fiber.interruptUnsafe();
+                }
+              };
+              return span;
+            },
+          }),
+        ),
+      ),
+    ).pipe(Effect.forkChild);
+    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(interrupted)));
     assert.isFalse(yield* held);
     yield* deny;
     yield* resume;
