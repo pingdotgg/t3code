@@ -44,6 +44,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import { AcpTransportError } from "effect-acp/errors";
 
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
@@ -268,6 +269,7 @@ const claudeUnrelated: ReadonlyArray<EmitItem> = [
 ];
 
 interface OpenRegistryHarnessOptions {
+  readonly importedSessionId?: string;
   readonly settings?: string | Record<string, unknown>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly runtime?:
@@ -374,6 +376,9 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   };
 
   const harness = yield* AdapterHarness.open(adapter, {
+    ...(options.importedSessionId === undefined
+      ? {}
+      : { initialNativeThreadId: options.importedSessionId, requireExistingSession: true }),
     threadId,
     providerSessionId: ProviderSessionId.make("session-acp-registry-test"),
     modelSelection,
@@ -413,6 +418,26 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
 });
 
 describe("AcpRegistryAdapter", () => {
+  it.effect("fails an unavailable import without starting a replacement session", () =>
+    Effect.gen(function* () {
+      const starts: Array<string | undefined> = [];
+      const failure = yield* openRegistryHarness({
+        importedSessionId: "missing",
+        runtime: (_, input) => {
+          starts.push(input.resumeSessionId);
+          return {
+            onStart: () =>
+              Effect.fail(
+                acpRequestError({ method: "session/load", code: -32602, message: "missing" }),
+              ),
+          };
+        },
+      }).pipe(Effect.flip);
+      assert.equal(failure._tag, "ProviderAdapterOpenSessionError");
+      assert.deepEqual(starts, ["missing"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { commandPath: "/root/.local/bin/agy", offers: 1 },
     { commandPath: "/opt/bin/other-agent", offers: 0 },
@@ -2279,14 +2304,55 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  const lostSession = {
+    code: -32603,
+    message:
+      "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
+  };
+  it.effect("retries the same import after a restarted agent times out loading it", () =>
+    Effect.gen(function* () {
+      const starts: Array<string | undefined> = [];
+      const reg = yield* openRegistryHarness({
+        importedSessionId: "copilot-session",
+        settings: "github-copilot-cli",
+        continuationEnabled: false,
+        runtime: (index, input) => {
+          starts.push(input.resumeSessionId);
+          return {
+            sessionId: "copilot-session",
+            initializeResult: COPILOT_INIT,
+            onStart: () =>
+              index === 1
+                ? Effect.fail(
+                    new AcpTransportError({
+                      operation: "call-rpc",
+                      method: "session/load",
+                      detail: "timeout",
+                      cause: undefined,
+                    }),
+                  )
+                : Effect.succeed(startResult("copilot-session", COPILOT_INIT)),
+            onLoadSession: () => Effect.die("Session already loaded on startup"),
+            onPrompt: () =>
+              index === 0 ? Effect.fail(acpRequestError(lostSession)) : Effect.succeed(END_TURN),
+          };
+        },
+      });
+      assert.equal((yield* reg.thread.turn("first")).terminal.status, "failed");
+      const error = yield* reg.thread.startTurn("second").pipe(Effect.flip);
+      assert.include(error, {
+        _tag: "ProviderAdapterTurnStartError",
+        nativeSessionLoadFailure: "request",
+      });
+      assert.equal((yield* reg.thread.turn("retry")).terminal.status, "completed");
+      assert.deepEqual(starts, ["copilot-session", "copilot-session", "copilot-session"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       failure: "a lost session reported in the message",
-      error: {
-        code: -32603,
-        message:
-          "Request session.send failed with message: session event delivery failed: session not found: copilot-session",
-      },
+      error: lostSession,
       restarts: true,
     },
     {

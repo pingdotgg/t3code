@@ -48,7 +48,6 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
-import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -338,27 +337,6 @@ const OUTCOME_UNKNOWN_TAGS = ["CodexAppServerUnresponsiveError"] as const;
 const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
-
-// An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
-// any prompt. A failed reload is a failed resume that surfaced after the run began.
-const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
-  "session/load",
-  "session/resume",
-]);
-
-const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
-
-// A lost connection names no method; startTurn fails before the prompt, so the reload never finished.
-const ACP_CONNECTION_LOST_TAGS = [
-  "AcpTransportError",
-  "AcpProcessExitedError",
-  "AcpInputStreamEndedError",
-] as const;
-
-const nativeSessionLoadFailed = (error: unknown): boolean =>
-  (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
-  ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
-  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
 
 /**
  * Whether a non-truncating provider's native session lost the conversation kept before `run`.
@@ -1642,6 +1620,22 @@ export const layer: Layer.Layer<
               sourceOrdinalWithinScope,
             });
       const brokenNativeThread = providerThread.status === "error";
+      const initialNativeThreadId = brokenNativeThread
+        ? undefined
+        : providerThread.nativeThreadRef?.nativeId;
+      const importedId =
+        initialNativeThreadId == null
+          ? undefined
+          : idAllocator.derive.providerThread({
+              driver: providerThread.driver,
+              providerInstanceId: providerThread.providerInstanceId,
+              nativeThreadId: initialNativeThreadId,
+            });
+      const requireExistingSession =
+        importedId !== undefined &&
+        (providerThread.id === importedId ||
+          providerThread.id ===
+            IdAllocator.deriveReimportedProviderThread(importedId, projection.thread.id));
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1663,9 +1657,9 @@ export const layer: Layer.Layer<
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
-          ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
+          ...(initialNativeThreadId == null
             ? {}
-            : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+            : { initialNativeThreadId, requireExistingSession }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
             ? {}
             : {
@@ -2908,6 +2902,9 @@ export const layer: Layer.Layer<
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
+            (requireExistingSession &&
+              resumed.failure._tag === "ProviderAdapterResumeThreadError" &&
+              resumed.failure.nativeSessionLoadFailure === "request") ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -3486,7 +3483,9 @@ export const layer: Layer.Layer<
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
-              refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
+              refusedBeforePrompt(error) ||
+              (error._tag === "ProviderAdapterTurnStartError" &&
+                error.nativeSessionLoadFailure !== undefined)
                 ? Effect.all(
                     [
                       delivery.unsent,
@@ -3568,9 +3567,14 @@ export const layer: Layer.Layer<
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           error: ProviderAdapter.ProviderAdapterError,
         ) {
+          const failure =
+            error._tag === "ProviderAdapterTurnStartError"
+              ? error.nativeSessionLoadFailure
+              : undefined;
           if (
             resumeFellBack ||
-            !nativeSessionLoadFailed(error) ||
+            failure === undefined ||
+            (requireExistingSession && failure === "request") ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))

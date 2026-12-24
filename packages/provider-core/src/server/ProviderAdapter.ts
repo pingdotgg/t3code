@@ -364,12 +364,15 @@ export class ProviderAdapterCloseSessionError extends Schema.TaggedError<Provide
   }
 }
 
+const NativeSessionLoadFailure = Schema.optional(Schema.Literals(["request", "connection"]));
+
 export class ProviderAdapterResumeThreadError extends Schema.TaggedError<ProviderAdapterResumeThreadError>()(
   "ProviderAdapterResumeThreadError",
   {
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
+    nativeSessionLoadFailure: NativeSessionLoadFailure,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -480,6 +483,7 @@ export class ProviderAdapterTurnStartError extends Schema.TaggedError<ProviderAd
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
     runId: RunId,
+    nativeSessionLoadFailure: NativeSessionLoadFailure,
     cause: Schema.optional(Schema.Defect()),
     /** The agent received no part of the turn, so context staged for it is still unsent. */
     refusedBeforePrompt: Schema.optional(Schema.Boolean),
@@ -652,6 +656,7 @@ export interface ProviderAdapterOpenSessionInput {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
+  readonly requireExistingSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 

@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -296,6 +296,41 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect("retries the imported ACP session when the agent cannot resume it", () => {
+    const thread = Thread.ref("imported-session");
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const ref = { driver, nativeId: "original", strength: "strong" } as const;
+    const resume = [
+      Story.call(Provider.resumeThread, { threadId: thread, nativeThreadId: ref.nativeId }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("import"),
+            nativeSessionLoadFailure: "request",
+          }),
+      ),
+    ];
+    return Story.make({
+      name: "imported-session",
+      providers: { codex: { driver, scriptResumeThread: true } },
+    })(
+      Story.when(Thread.create(thread, { importedNativeThread: { ref } })),
+      Story.when(Thread.send(thread, "Continue here")),
+      resume,
+      ...retryDelays.map((delay) => [Story.advance(delay), ...resume]),
+      Story.runs(thread, ["failed"]),
+      Story.projection(thread, ({ providerThreads }) => {
+        assert.deepEqual(
+          providerThreads.map((item) => item.nativeThreadRef),
+          [ref],
+        );
+      }),
+    );
+  });
+
   it.effect(
     "[#59997] a failed native resume restores prompts before the latest completed run",
     () => {
