@@ -6,7 +6,7 @@ import {
   workflowResultLines,
   workflowRunChildren,
 } from "@t3tools/client-runtime/workflows";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
