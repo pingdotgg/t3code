@@ -13,6 +13,7 @@ import {
   type NativeReviewDiffData,
 } from "./nativeReviewDiffAdapter.ts";
 import { useNativeReviewDiffHighlighting } from "./useNativeReviewDiffHighlighting.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 interface NativeProps extends SharedViewProps {
@@ -122,6 +123,8 @@ export function ReviewDiffView(
     /** A source file rather than a diff: no change bar. */
     readonly source?: boolean;
     readonly wordWrap: boolean;
+    /** Extra clearance below the last row, e.g. for a floating selection bar. */
+    readonly extraBottomInset?: number;
     readonly refreshing?: boolean;
     readonly handle?: Ref<ReviewDiffHandle>;
   },
@@ -130,7 +133,8 @@ export function ReviewDiffView(
   const typography = useAppearanceTypography();
   const codeMetrics = resolveCodeSurfaceMetrics(typography.appearance.codeFontSize);
   const dark = theme.appearance === "dark";
-  const insets = useSafeArea("bottom", "top");
+  const insets = useSafeArea("top");
+  const bottomInset = useBottomInset();
   const [view, setView] = useState<T3ReviewDiffView | null>(null);
   const events = useRef<ReviewDiffEvents>(props);
   // Native events read the latest handlers.
@@ -138,23 +142,34 @@ export function ReviewDiffView(
     events.current = props;
   });
   const rowsJson = useMemo(() => JSON.stringify(props.data.rows), [props.data.rows]);
+  const lineNumberDigits = useMemo(
+    () =>
+      props.data.rows.reduce(
+        (widest, row) =>
+          Math.max(widest, String(row.newLineNumber ?? row.oldLineNumber ?? "").length),
+        0,
+      ),
+    [props.data.rows],
+  );
   const themeJson = useMemo(
     () => JSON.stringify(createNativeReviewDiffTheme(theme, dark)),
     [theme, dark],
   );
-  const styleJson = useMemo(
-    () =>
-      JSON.stringify({
-        ...createNativeReviewDiffStyle(props.wordWrap, {
-          codeFontSize: typography.appearance.codeFontSize,
-          codeFontFamily: typography.nativeMonoFont,
-          uiFontFamily: typography.nativeUiFonts.regular,
-          uiBoldFontFamily: typography.nativeUiFonts.bold,
-        }),
-        ...(props.source === true ? { changeBarWidth: 0 } : {}),
-      }),
-    [props.wordWrap, props.source, typography],
-  );
+  const styleJson = useMemo(() => {
+    const style = createNativeReviewDiffStyle(props.wordWrap, {
+      codeFontSize: typography.appearance.codeFontSize,
+      codeFontFamily: typography.nativeMonoFont,
+      uiFontFamily: typography.nativeUiFonts.regular,
+      uiBoldFontFamily: typography.nativeUiFonts.bold,
+    });
+    // Monospace digits run about 0.62em; widen the gutter so 5+ digit line numbers aren't clipped.
+    const digitsWidth = Math.ceil(lineNumberDigits * style.lineNumberFontSize * 0.62);
+    return JSON.stringify({
+      ...style,
+      gutterWidth: Math.max(style.gutterWidth, digitsWidth + style.codePadding + 2),
+      ...(props.source === true ? { changeBarWidth: 0 } : {}),
+    });
+  }, [props.wordWrap, props.source, typography, lineNumberDigits]);
   const refreshable = props.onPullToRefresh !== undefined;
   const scheme = dark ? "dark" : "light";
   const collapsedFileIdsKey = props.collapsedFileIds.join("\n");
@@ -240,7 +255,7 @@ export function ReviewDiffView(
     <NativeReviewDiff
       layout={{ flex: 1 }}
       contentInsetTop={insets.top}
-      contentInsetBottom={insets.bottom}
+      contentInsetBottom={bottomInset + (props.extraBottomInset ?? 0)}
       tokensResetKey={tokensResetKey}
       collapsedFileIdsJson={JSON.stringify(props.collapsedFileIds)}
       viewedFileIdsJson={JSON.stringify(props.viewedFileIds)}

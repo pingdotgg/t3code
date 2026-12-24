@@ -1,9 +1,12 @@
-import type { EnvironmentId, UnifiedSettings } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { usageSourceKindLabel } from "@t3tools/client-runtime/usage-sources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { textDirection } from "../../textDirection";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -18,8 +21,6 @@ import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const CLI_PROXY_NAME = "CLI Proxy";
-
 export function UsageProviderSettings({
   environmentId,
   environmentLabel,
@@ -32,6 +33,7 @@ export function UsageProviderSettings({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const searchableSetting = useSearchableSetting();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
@@ -43,7 +45,7 @@ export function UsageProviderSettings({
         {...searchableSetting("usage-providers")}
         headerAction={
           !readOnly ? (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button size="xs" variant="outline" onClick={() => setAdding("cliproxy")}>
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add hub</T>
@@ -60,12 +62,14 @@ export function UsageProviderSettings({
           <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME;
+            const kindLabel = usageSourceKindLabel(source.kind, m);
             const label = source.label?.trim() || source.url;
             return (
               <SettingsRow
                 key={id}
-                title={label}
+                title={
+                  <span dir={label === source.url ? undefined : textDirection(label)}>{label}</span>
+                }
                 description={
                   <span className="break-all">
                     {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}

@@ -1,9 +1,10 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { AnyRouter } from "@tanstack/react-router";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { MessageResolver } from "../i18n/messages";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { createLiveRegion } from "../hooks/useLiveRegion";
 import { liveShellEnvironmentIdsAtom } from "../state/shell";
@@ -34,6 +35,7 @@ function readOpenThreadKey(router: AnyRouter): string | null {
 export function startBackgroundThreadAnnouncements(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
+  m: MessageResolver,
 ): () => void {
   let memory: BackgroundThreadMemory = new Map();
   let openThreadKey = readOpenThreadKey(router);
@@ -57,7 +59,7 @@ export function startBackgroundThreadAnnouncements(
         snoozed: effectiveSnoozed(thread, { now }),
       });
     }
-    const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey);
+    const next = nextBackgroundThreadAnnouncement(memory, snapshots, openThreadKey, m);
     memory = next.memory;
     if (next.announcement !== null) backgroundThreadLiveRegion.announce(next.announcement);
   };

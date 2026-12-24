@@ -1,17 +1,15 @@
-import {
-  repositoryGroupingKeyOf,
-  type EnvironmentId,
-  type ModelSelection,
-  type PullRequestLinkedThreadsResult,
-  type RepositoryIdentity,
-  type ServerProvider,
-  type ThreadLinkedPullRequest,
-  type ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import type {
   NewThreadLink,
   PromptLinkPullRequest,
@@ -23,7 +21,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
@@ -121,7 +119,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 
 export function parseNewThreadLink(
   search: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
@@ -141,12 +139,16 @@ const repositoryKey = (key: string) =>
  * first and open the first, so the user lands where they last worked.
  */
 export function findPromptLinkProjects<
-  P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
+  P extends {
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+    readonly archivedAt?: string | null | undefined;
+  },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   return projects.filter(
     (project) =>
+      project.archivedAt == null &&
       project.repositoryIdentity != null &&
       keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );
@@ -200,7 +202,10 @@ export function pickPromptLinkPullRequestThread(
   return null;
 }
 
-const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };
+const PROVIDER_ALIASES: Record<string, string> = {
+  claude: "claudeagent",
+  copilot: "githubcopilot",
+};
 
 /**
  * Ready instances are searched before warning ones for the requested model. `exact` is

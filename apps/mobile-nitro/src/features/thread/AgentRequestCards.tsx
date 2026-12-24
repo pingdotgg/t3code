@@ -15,9 +15,10 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -27,6 +28,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -34,15 +36,14 @@ import {
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  type AgentFeedbackPreview,
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-} from "@t3tools/contracts";
+import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -51,10 +52,11 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecrets } from "../../ui/uikit.ts";
-import { Switch } from "../settings/controls.tsx";
+import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
 import {
@@ -91,11 +93,19 @@ export function AgentRequestCard(props: {
     ) : projectedItem.item.type === "link_request" ? (
       <LinkRequestCard environmentId={props.environmentId} projectedItem={projectedItem} />
     ) : null;
-  return <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>{content}</View>;
+  return (
+    // The timeline reuses its rows, and what one card was set to must not carry over to the next.
+    <View
+      key={projectedItem.item.id}
+      layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}
+    >
+      {content}
+    </View>
+  );
 }
 
 /** A selectable chip, like apps/mobile's small Chip. */
-function Chip(props: {
+export function Chip(props: {
   readonly label: string;
   readonly selected: boolean;
   readonly disabled: boolean;
@@ -104,9 +114,8 @@ function Chip(props: {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={props.disabled}
       layout={{
         height: 32,
         justifyContent: "center",
@@ -133,7 +142,23 @@ function Chip(props: {
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
+
+type FillSecret = (value: string, consume: () => void) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+/** apps/mobile's paste fill: the newest pending one-value request in the thread takes the key. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+  /** Takes the key out of the draft; called only once the user confirms. */
+  consume: () => void,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
+}
 
 function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -174,14 +199,23 @@ function PendingSecretRequest(props: {
   const { item } = props;
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
@@ -189,6 +223,7 @@ function PendingSecretRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
+  const privacyLabel = secretRequestPrivacyLabel(item, m);
   const privacyNote = secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
 
@@ -220,6 +255,33 @@ function PendingSecretRequest(props: {
       inFlight.current = false;
     }
   };
+  // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
+  const fill = useEffectEvent((value: string, consume: () => void) => {
+    const [input] = inputs;
+    if (inFlight.current || source !== null || multiple || input === undefined) return false;
+    void guarded(async () => {
+      const confirmed = await confirmAlert({
+        title: item.label,
+        message: privacyNote,
+        confirmTitle: mNow(msg("Save securely")),
+      });
+      if (!confirmed) return;
+      consume();
+      await send({ type: "save", values: { [input.key]: value } });
+    });
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  // Registers the mounted request as a paste target for this thread.
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take: FillSecret = (value, consume) => fill(value, consume);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
   const enterValues = () =>
     guarded(async () => {
       const typed = await promptSecrets({
@@ -255,7 +317,7 @@ function PendingSecretRequest(props: {
 
   return (
     <Card>
-      <RequestTitle title={item.label} detail={item.reason} />
+      <RequestTitle title={item.label} detail={item.reason} singleLine />
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
@@ -328,11 +390,19 @@ function PendingSecretRequest(props: {
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View
+          layout={{ flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
           <Icon name="checkmark.shield" size={13} color={theme.iconSubtle} />
-          <Text fontSize={12} color={theme.muted} layout={{ flex: 1 }}>
-            {privacyNote}
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+            {privacyLabel}
           </Text>
+          <MenuOverlay
+            items={[]}
+            onSelect={() => {}}
+            accessibilityTitle={privacyLabel}
+            onPress={() => alert(item.label, privacyNote)}
+          />
         </View>
         <Button
           label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}
@@ -449,6 +519,7 @@ function PendingFeedbackRequest(props: {
           <Switch
             value={includeConversation}
             disabled={disabled}
+            accessibilityTitle={m(msg("Include the conversation"))}
             onChange={setIncludeConversation}
           />
         </View>
