@@ -333,20 +333,22 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
-  // Another extension's session_start hook can start a run before a T3 turn owns the session.
-  // Pi reruns this factory for each session, so its first run waits here until T3 admits it.
-  // Pi may compact first, which is a model request too. T3 prompts only from a turn, so a run
-  // its prompt starts needs no question.
+  // Another extension's session_start hook can start a run in a restored session before a T3 turn
+  // owns it. Pi reruns this factory for each session, so its first run waits here until T3 admits
+  // it. T3 prompts only from a turn, so a run its prompt starts needs no question.
+  const admissionToken = env(piMcpConfig.RUN_ADMISSION_TOKEN_ENV);
   let admission: Promise<unknown> | undefined;
-  const awaitAdmission = async (_event: unknown, ctx: ExtensionContext) => {
-    admission ??= ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, "");
-    await admission;
-  };
   pi.on("input", (event) => {
     if (event.source === "rpc") admission ??= Promise.resolve();
   });
-  pi.on("session_before_compact", awaitAdmission);
-  pi.on("before_agent_start", awaitAdmission);
+  pi.on("before_agent_start", async (_event, ctx) => {
+    admission ??=
+      admissionToken !== undefined &&
+      ctx.sessionManager.getEntries().some((entry) => entry.type === "message")
+        ? ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, admissionToken)
+        : Promise.resolve();
+    await admission;
+  });
 
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,

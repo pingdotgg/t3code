@@ -15,6 +15,7 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_RUN_ADMISSION_TOKEN_ENV,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
 
@@ -60,12 +61,13 @@ async function loadHooks(
       }>;
     };
   },
+  environment: Readonly<Record<string, string>> = {},
 ) {
   const handlers = new Map<string, unknown>();
   const firstHandlers = new Map<string, unknown>();
   await mcpExtensionScript.runInNewContext({
     process: {
-      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : environment,
       argv,
       platform: NodePath.sep === "\\" ? "win32" : "posix",
       cwd: () => toolPolicy?.cwd,
@@ -89,21 +91,32 @@ async function loadHooks(
 
 describe("Pi run admission", () => {
   it.each([
-    { name: "asks T3 before a run an extension starts", source: "extension", asks: 1 },
-    { name: "starts a run T3 prompted without asking", source: "rpc", asks: 0 },
-  ])("$name", async ({ source, asks }) => {
-    const { first } = await loadHooks();
+    { name: "asks T3 before a run an extension starts", source: "extension", restored: true },
+    { name: "starts a run T3 prompted without asking", source: "rpc", restored: true },
+    { name: "starts a new session's run without asking", source: "extension", restored: false },
+  ])("$name", async ({ source, restored }) => {
+    const { first } = await loadHooks([], [], undefined, {
+      [T3_PI_RUN_ADMISSION_TOKEN_ENV]: "token",
+    });
     const hook = (name: string) =>
       first.get(name) as (event: unknown, ctx: unknown) => Promise<void> | undefined;
     const answers: Array<() => void> = [];
-    const confirm = (title: string) => {
-      assert.equal(title, PI_T3_RUN_ADMISSION_TITLE);
-      return new Promise<void>((resolve) => answers.push(resolve));
+    const ctx = {
+      sessionManager: { getEntries: () => (restored ? [{ type: "message" }] : []) },
+      ui: {
+        confirm: (title: string, message: string) => {
+          assert.deepEqual([title, message], [PI_T3_RUN_ADMISSION_TITLE, "token"]);
+          return new Promise<void>((resolve) => answers.push(resolve));
+        },
+      },
     };
+    const asks = source === "extension" && restored ? 1 : 0;
+    // Only a run is held: T3 could not tell when a held compaction ended without one.
+    await hook("session_before_compact")({}, ctx);
+    assert.lengthOf(answers, 0);
     let started = false;
     hook("input")({ text: "continue", source }, {});
-    const compacting = hook("session_before_compact")({}, { ui: { confirm } });
-    const starting = hook("before_agent_start")({}, { ui: { confirm } })!.then(() => {
+    const starting = hook("before_agent_start")({}, ctx)!.then(() => {
       started = true;
     });
     assert.lengthOf(answers, asks);
@@ -112,8 +125,8 @@ describe("Pi run admission", () => {
       assert.isFalse(started);
       answers[0]!();
     }
-    await Promise.all([compacting, starting]);
-    await hook("before_agent_start")({}, { ui: { confirm } });
+    await starting;
+    await hook("before_agent_start")({}, ctx);
     assert.lengthOf(answers, asks);
   });
 });

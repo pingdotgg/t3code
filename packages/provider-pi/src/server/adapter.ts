@@ -513,6 +513,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         (yield* sessionHeaderNamesCwd(input.initialNativeThreadId))
           ? input.initialNativeThreadId
           : undefined;
+      const runAdmissionToken = yield* idAllocator.allocate
+        .runtimeRequest({
+          driver: PI_PROVIDER,
+          nativeRequestId: "run-admission",
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterOpenSessionError({
+                driver: PI_PROVIDER,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+          ),
+        );
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
@@ -528,6 +543,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            runAdmissionToken,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -617,6 +633,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ProviderAdapter.ProviderAdapterError | Cause.Done
       >();
       const pendingPrompts = new Map<string, PendingPiPrompt>();
+      let dialogClosed = false;
       // Custom answers waiting for their ask_user_question follow-up input, keyed by title prefix.
       // FIFO per prefix: the extension asks each follow-up right after its own select is answered.
       const customAnswerFollowUps = new Map<string, string[]>();
@@ -1055,15 +1072,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return null;
       };
 
-      // Session hooks can wait on the user, so only time without an open dialog counts.
+      // Session hooks can wait on the user, so a window with an open or just closed dialog
+      // does not count.
       const sessionRequest = (record: PiRpcRecord) =>
         Effect.raceFirst(
           request(record, Infinity),
           Effect.gen(function* () {
-            for (let waitedMs = 0; waitedMs < PI_SESSION_TIMEOUT_MS;) {
-              yield* Effect.sleep(Duration.seconds(1));
-              waitedMs = pendingPrompts.size > 0 ? 0 : waitedMs + 1_000;
-            }
+            do {
+              dialogClosed = false;
+              yield* Effect.sleep(Duration.millis(PI_SESSION_TIMEOUT_MS));
+            } while (pendingPrompts.size > 0 || dialogClosed);
             return yield* new PiRpcTimeoutError({
               operation: String(record["type"]),
               timeoutMs: PI_SESSION_TIMEOUT_MS,
@@ -2056,7 +2074,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         if (nativeRequestId === undefined) return;
-        if (method === "confirm" && recordString(event, "title") === PI_T3_RUN_ADMISSION_TITLE) {
+        if (
+          method === "confirm" &&
+          recordString(event, "title") === PI_T3_RUN_ADMISSION_TITLE &&
+          recordString(event, "message") === runAdmissionToken
+        ) {
           if (awaitingFirstTurn && rollbackBarrier === null) heldRunRequestId = nativeRequestId;
           else yield* admitRun(nativeRequestId);
           return;
@@ -3110,6 +3132,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const pending = pendingPrompts.get(requestId);
             if (pending === undefined || pending !== event["pending"]) return;
             pendingPrompts.delete(requestId);
+            dialogClosed = true;
             yield* cancelPrompt(pending, yield* DateTime.now);
             return;
           }
@@ -4726,6 +4749,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 `No pending Pi extension request ${requestInput.requestId}`,
               );
             }
+            dialogClosed = true;
             const answeredAt = yield* DateTime.now;
             if (
               pending.expiresAt !== null &&

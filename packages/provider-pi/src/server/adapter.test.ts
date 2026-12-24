@@ -76,6 +76,7 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_RUN_ADMISSION_TOKEN_ENV,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
@@ -236,6 +237,13 @@ const finishTurn = Effect.fn("PiTest.finishTurn")(function* (
   yield* fake.emitTurnEnd();
   return yield* turn.awaitTerminal();
 });
+
+const admissionRequest = (fake: FakePi) =>
+  pi.confirm(
+    "goal-run",
+    PI_T3_RUN_ADMISSION_TITLE,
+    String(fake.lastSpawn().env[T3_PI_RUN_ADMISSION_TOKEN_ENV]),
+  );
 
 const awaitItem = Effect.fn("PiTest.awaitItem")(function* <
   T extends OrchestrationV2TurnItem["type"],
@@ -1005,7 +1013,7 @@ describe("PiAdapter", () => {
       });
       yield* fake.takeRequest("extension_ui_response");
       yield* TestClock.adjust(Duration.seconds(30));
-      yield* fake.emitAll(pi.confirm("goal-run", PI_T3_RUN_ADMISSION_TITLE), {
+      yield* fake.emitAll(admissionRequest(fake), {
         type: "response",
         id: switching["id"],
         command: "switch_session",
@@ -1031,6 +1039,40 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "leaves an extension's own question under the admission title to the user",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.confirm("same-title", PI_T3_RUN_ADMISSION_TITLE, "Resume this task?"));
+      const dialog = yield* harness.awaitRequest();
+      assert.isEmpty(fake.requestsOf("extension_ui_response"));
+      yield* harness.session.respondToRuntimeRequest({ requestId: dialog.id, decision: "decline" });
+      assert.include(yield* fake.takeRequest("extension_ui_response"), {
+        id: "same-title",
+        confirmed: false,
+      });
+    }),
+  );
+
+  piTest(
+    "sends the first prompt once after a compaction an extension started before the turn",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      // The dialog proves the pump observed compaction_start before the turn starts.
+      yield* fake.emitAll(pi.compactStart(), pi.confirm("compaction-dialog", "Continue?"));
+      yield* harness.awaitRequest();
+      const turn = yield* thread.startTurn("Hello pi");
+      assert.isEmpty(fake.requestsOf("prompt"));
+      yield* fake.emit(pi.compactEnd());
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit(pi.promptAck());
+      yield* fake.emitTurnEnd("Done");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(fake.requestsOf("prompt"), 1);
+    }),
+  );
+
+  piTest(
     "replaces Pi to leave a session whose restored work is still held",
     Effect.gen(function* () {
       const held = yield* makeFakePi();
@@ -1042,10 +1084,7 @@ describe("PiAdapter", () => {
       const { harness, thread } = yield* openPi({ fake: held, spawner });
       const fresh = afterEvents(harness);
       // The status proves the pump handled the admission request before it.
-      yield* held.emitAll(
-        pi.confirm("goal-run", PI_T3_RUN_ADMISSION_TITLE),
-        pi.status("goal", "Resuming"),
-      );
+      yield* held.emitAll(admissionRequest(held), pi.status("goal", "Resuming"));
       yield* awaitSession(harness, "ready", fresh);
 
       const next = yield* harness.ensureThread({

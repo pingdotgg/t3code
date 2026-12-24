@@ -16,6 +16,7 @@ export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
+export const T3_PI_RUN_ADMISSION_TOKEN_ENV = "T3_PI_RUN_ADMISSION_TOKEN";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
@@ -24,7 +25,8 @@ export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
 // Turns that status on; T3 sends it before each turn while background compaction is on.
 export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
-// A confirm with this title is T3's own: the adapter answers it and never shows it.
+// A confirm with this title and the session's token as its message is T3's own: the adapter
+// answers it and never shows it.
 export const PI_T3_RUN_ADMISSION_TITLE = "t3-code:admit-run";
 // Pi's built-in compaction.reserveTokens.
 const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
@@ -116,6 +118,7 @@ export const piMcpConfig = {
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,
   COMPACTION_POINT_COMMAND: PI_T3_COMPACTION_POINT_COMMAND,
   RUN_ADMISSION_TITLE: PI_T3_RUN_ADMISSION_TITLE,
+  RUN_ADMISSION_TOKEN_ENV: T3_PI_RUN_ADMISSION_TOKEN_ENV,
   DEFAULT_COMPACTION_RESERVE_TOKENS: PI_DEFAULT_COMPACTION_RESERVE_TOKENS,
   ANTHROPIC_FAST_MODE_MODELS: PI_ANTHROPIC_FAST_MODE_MODELS,
   SKILL_MENTION_PATTERN: String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`,
