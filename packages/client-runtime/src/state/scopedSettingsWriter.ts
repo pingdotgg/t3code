@@ -167,8 +167,18 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
         ? [key]
         : [];
     }
+    // An edit asks for `{ update }`, which is saved as the generator itself.
+    const written =
+      key === "textGenerators" && isPlainObject(value)
+        ? Object.fromEntries(
+            Object.entries(value).map(([id, entry]) => [
+              id,
+              isPlainObject(entry) && "update" in entry ? entry.update : entry,
+            ]),
+          )
+        : value;
     return writeWasDropped(
-      value,
+      written,
       write.previous[key as keyof ServerSettings],
       saved[key as keyof ServerSettings],
     )
