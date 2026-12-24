@@ -4,6 +4,10 @@ import {
   type ProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  parseCliVersionResult,
+  spawnAndCollect,
+} from "@t3tools/provider-core/server/snapshotProbe";
 import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
@@ -232,6 +236,8 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
     "session_missing",
     "request_failed",
   ]),
+  /** The version that ran, when `unsupported_version` could still read it. */
+  version: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -239,12 +245,19 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
   }
 }
 
-export function copilotFailureMessage({ reason, operation }: CopilotSdkError): string {
+/**
+ * The SDK starts the CLI with `--no-auto-update`, which runs the installed binary even when Copilot
+ * has downloaded a newer version beside it. A plain `copilot update` runs as that newer version,
+ * finds nothing to do and leaves the binary alone, so the update needs the flag too.
+ */
+export const COPILOT_UPDATE_ARGS = ["--no-auto-update", "update"] as const;
+
+export function copilotFailureMessage({ reason, operation, version }: CopilotSdkError): string {
   switch (reason) {
     case "not_installed":
       return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
     case "unsupported_version":
-      return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
+      return `${version === undefined ? "This GitHub Copilot CLI version" : `GitHub Copilot CLI ${version}`} is not compatible with T3 Code. Update it in Settings > Providers or run \`copilot ${COPILOT_UPDATE_ARGS.join(" ")}\`, then try again.`;
     case "not_signed_in":
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
@@ -557,6 +570,20 @@ const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Opti
   github: { ...options.github, fetchManagedSettings: true },
 });
 
+/** The version the SDK gets from `executable`; a plain `--version` can name a newer download. */
+const installedVersion = (executable: string, input: CopilotClientInput) =>
+  spawnAndCollect(
+    executable,
+    ChildProcess.make(executable, ["--no-auto-update", "--version"], {
+      cwd: input.cwd,
+      env: runtimeEnvironment(input.environment),
+    }),
+  ).pipe(
+    Effect.map((result) => parseCliVersionResult(result) ?? undefined),
+    Effect.timeout("5 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+
 const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientInput) {
   const executable = yield* resolveCopilotExecutable(input.binaryPath, input.environment);
   const sdk = yield* Effect.promise(() => import("@microsoft/copilot-sdk"));
@@ -610,7 +637,15 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         Effect.catchCause((cause) => Effect.logWarning("copilot.client-stop-failed", { cause })),
       ),
   );
-  yield* copilotCall("start", () => client.start());
+  yield* copilotCall("start", () => client.start()).pipe(
+    Effect.catchIf(
+      (error) => error.reason === "unsupported_version",
+      ({ operation, reason, cause }) =>
+        installedVersion(executable, input).pipe(
+          Effect.flatMap((version) => new CopilotSdkError({ operation, reason, version, cause })),
+        ),
+    ),
+  );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const endProcessTree: EndProcessTree | undefined =
