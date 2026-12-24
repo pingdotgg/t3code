@@ -105,6 +105,11 @@ private constructor(
     input.setText("")
   }
 
+  override fun setText(text: String) {
+    input.setText(text)
+    input.setSelection(input.length())
+  }
+
   override fun focusField() {
     input.requestFocus()
     val keyboard = input.context.getSystemService(InputMethodManager::class.java)

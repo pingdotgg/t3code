@@ -15,6 +15,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
@@ -175,82 +176,7 @@ export function ChoiceRow(props: {
   return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
 }
 
-/**
- * alpha.17 has no UISwitch host, so this draws one; it only draws, the caller handles taps. It is
- * apps/mobile's ThemedSwitch: iOS 26's wide capsule on the theme's switch track. `classic` keeps
- * the earlier round green switch for the model picker, whose look is its own.
- */
-export function SwitchGlyph(props: {
-  readonly on: boolean;
-  readonly disabled: boolean;
-  readonly classic?: boolean;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
-  const classic = props.classic === true || Platform.OS !== "ios";
-  const width = classic ? 51 : 63;
-  const height = classic ? 31 : 28;
-  const thumbWidth = classic ? 27 : 39;
-  const thumbHeight = classic ? 27 : 24;
-  return (
-    <View
-      layout={{
-        width,
-        height,
-        paddingLeft: 2,
-        paddingRight: 2,
-        justifyContent: "center",
-        alignItems: props.on ? "flex-end" : "flex-start",
-      }}
-      style={{
-        // UISwitch's off track is the system fill, not a border color.
-        background: props.on
-          ? props.classic === true
-            ? theme.online
-            : theme.switchActiveTrack
-          : theme.appearance === "light"
-            ? "rgba(120, 120, 128, 0.16)"
-            : "rgba(120, 120, 128, 0.32)",
-        cornerRadius: height / 2,
-        opacity: props.disabled ? 0.5 : 1,
-      }}
-    >
-      <View
-        layout={{ width: thumbWidth, height: thumbHeight }}
-        style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
-      />
-      {/* A Nitro View takes no accessibility value, so clear text over the switch says it. */}
-      <Text
-        fontSize={12}
-        numberOfLines={1}
-        iosRenderer="label"
-        color="#00000000"
-        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-      >
-        {props.on
-          ? m(msg({ context: "state on one environment" })`On`)
-          : m(msg({ context: "state on one environment" })`Off`)}
-      </Text>
-    </View>
-  );
-}
-
-/** A tappable drawn switch, for rows whose body does something else on tap. */
-export function Switch(props: {
-  readonly value: boolean;
-  readonly disabled?: boolean;
-  readonly onChange: (value: boolean) => void;
-}) {
-  const disabled = props.disabled === true;
-  const glyph = <SwitchGlyph on={props.value} disabled={disabled} />;
-  return disabled ? (
-    glyph
-  ) : (
-    <Pressable onPress={() => props.onChange(!props.value)}>{glyph}</Pressable>
-  );
-}
-
-/** A row with a drawn switch. `null` is unknown and cannot be changed. */
+/** A row with a switch. `null` is unknown and cannot be changed. */
 export function ToggleRow(props: {
   readonly icon?: string;
   readonly title: string;
@@ -270,10 +196,23 @@ export function ToggleRow(props: {
       {...(props.description === undefined ? {} : { description: props.description })}
       oneLine={props.oneLine === true}
       disabled={disabled}
-      trailing={<SwitchGlyph on={on} disabled={disabled} />}
+      trailing={
+        <Switch
+          inRow
+          value={on}
+          disabled={disabled}
+          accessibilityTitle={props.title}
+          onChange={props.onChange}
+        />
+      }
     />
   );
-  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+  // Always a Pressable: swapping it out would redraw the row, and the switch could not animate.
+  return (
+    <Pressable disabled={disabled} onPress={() => props.onChange(!on)}>
+      {body}
+    </Pressable>
+  );
 }
 
 /** One switch for every environment in scope. Off while they differ, with a line that says where. */
@@ -325,7 +264,14 @@ export function ScopedToggleRow(props: {
               <Icon name="info.circle" size={20} color={theme.iconMuted} />
             </Pressable>
           )}
-          <SwitchGlyph on={state.value} disabled={state.disabled} />
+          <Switch
+            inRow
+            value={state.value}
+            disabled={state.disabled}
+            saving={saving}
+            accessibilityTitle={title}
+            onChange={props.onChange}
+          />
         </View>
       }
     />
@@ -514,13 +460,13 @@ export function FieldRow(props: {
     props.stored === true ? m(msg("Saved. Type to replace it.")) : (props.placeholder ?? "");
   const input =
     props.secret === true ? (
-      <SecretInput
-        value={props.defaultValue}
+      <SecureTextField
+        defaultValue={props.defaultValue}
         placeholder={placeholder}
-        disabled={disabled}
-        onChange={props.onChange}
-        onMount={(next) => {
-          focus.current = next;
+        editable={!disabled}
+        onChangeText={props.onChange}
+        onMount={(view) => {
+          focus.current = view === null ? null : () => view.focusField();
         }}
       />
     ) : (
@@ -590,48 +536,6 @@ export function FieldRow(props: {
         </Text>
       </Pressable>
       <View layout={{ flex: 1 }}>{input}</View>
-    </View>
-  );
-}
-
-const HIDDEN_VALUE = "••••••••";
-
-/**
- * The native masked field starts empty, so a value typed before it was mounted (marked secret
- * afterwards, or its row was hidden) shows as dots in the placeholder. It stays until it's replaced,
- * or cleared with the button only such a value has.
- */
-function SecretInput(props: {
-  readonly value: string;
-  readonly placeholder: string;
-  readonly disabled: boolean;
-  readonly onChange: (text: string) => void;
-  readonly onMount: (focus: (() => void) | null) => void;
-}) {
-  const theme = useTheme();
-  const [typed, setTyped] = useState(false);
-  return (
-    <View layout={{ flexDirection: "row", alignItems: "center" }}>
-      <View layout={{ flex: 1 }}>
-        <SecureTextField
-          placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
-          editable={!props.disabled}
-          onMount={(view) => props.onMount(view === null ? null : () => view.focusField())}
-          onChangeText={(text) => {
-            setTyped(true);
-            props.onChange(text);
-          }}
-        />
-      </View>
-      {props.value === "" || typed ? null : (
-        <Pressable
-          disabled={props.disabled}
-          onPress={() => props.onChange("")}
-          layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
-        >
-          <Icon name="xmark" size={15} color={theme.muted} />
-        </Pressable>
-      )}
     </View>
   );
 }

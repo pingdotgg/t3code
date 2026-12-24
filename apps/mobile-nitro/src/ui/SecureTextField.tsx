@@ -53,6 +53,8 @@ const FIELD_HEIGHT = 44;
  */
 export function SecureTextField(props: {
   readonly placeholder: string;
+  /** Text typed before this field appeared. Only read as it mounts. */
+  readonly defaultValue?: string;
   readonly editable?: boolean;
   readonly onChangeText: (text: string) => void;
   readonly onSubmit?: (text: string) => void;
@@ -67,6 +69,7 @@ export function SecureTextField(props: {
   });
   const ref = useCallback((view: SecureTextFieldView | null) => {
     if (view === null) return;
+    if (latest.current.defaultValue) view.setText(latest.current.defaultValue);
     view.setOnChange((text) => latest.current.onChangeText(text));
     view.setOnSubmit((text) => latest.current.onSubmit?.(text));
     latest.current.onMount?.(view);
