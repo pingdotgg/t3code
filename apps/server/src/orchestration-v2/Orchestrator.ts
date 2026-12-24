@@ -20254,7 +20254,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         runs.at(-1)?.id !== expectedLatestRunId ||
         runs.some((run) => isActiveRun(run) || run.status === "queued") ||
-        // The ended run's reaction still has to requeue these.
+        // The ended run's reaction still has to requeue these. After Send now they sit on that run,
+        // while the latest run is the queued one it cancelled.
         turnItems.some(isUnreadSteer)
       )
         return true;
