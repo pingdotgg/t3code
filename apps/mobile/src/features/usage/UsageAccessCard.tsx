@@ -1,8 +1,10 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   saveUsageAccess,
+  type UsageAccessAgent,
   usageAccessAgents,
   type UsageAccessPrompt,
+  usageAccessPromptKey,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
 import { useAtomValue } from "@effect/atom-react";
@@ -32,12 +34,24 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     reportDefect: false,
   });
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  // By instance, so an agent stays declined when it is renamed meanwhile.
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);
-  const allowed = agents.filter(({ key }) => !declined.has(key));
+  const isDeclined = (agent: UsageAccessAgent) =>
+    agent.prompts.some((prompt) => declined.has(usageAccessPromptKey(prompt)));
+  const allowed = agents.filter((agent) => !isDeclined(agent));
 
+  const setAllowed = (agent: UsageAccessAgent, allow: boolean) =>
+    setDeclined((current) => {
+      const next = new Set(current);
+      for (const key of agent.prompts.map(usageAccessPromptKey)) {
+        if (allow) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
   const answer = async (allowSelected: boolean) => {
     setSaving(true);
     setError(null);
@@ -66,28 +80,21 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       />
       <View className="gap-5">
         <SettingsSection separated footer={gt`You can change this in Settings → Providers.`}>
-          {agents.map(({ key, driver, name, iconUrl }) => (
+          {agents.map((agent) => (
             <ListRowLayout
-              key={key}
-              leading={<ProviderIcon provider={driver} iconUrl={iconUrl} size={20} />}
-              label={name}
-              description={usageAccessReadsLabel(driver, messages)}
+              key={agent.key}
+              leading={<ProviderIcon provider={agent.driver} iconUrl={agent.iconUrl} size={20} />}
+              label={agent.name}
+              description={usageAccessReadsLabel(agent.driver, messages)}
               oneLine
               disabled={saving}
               accessory={
                 <ThemedSwitch
-                  accessibilityLabel={name}
+                  accessibilityLabel={agent.name}
                   disabled={saving}
                   style={{ alignSelf: "center" }}
-                  value={!declined.has(key)}
-                  onValueChange={(value) =>
-                    setDeclined((current) => {
-                      const next = new Set(current);
-                      if (value) next.delete(key);
-                      else next.add(key);
-                      return next;
-                    })
-                  }
+                  value={!isDeclined(agent)}
+                  onValueChange={(allow) => setAllowed(agent, allow)}
                 />
               }
             />
