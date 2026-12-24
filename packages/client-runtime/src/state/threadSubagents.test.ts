@@ -738,25 +738,14 @@ describe("deriveThreadSubagentsOverview", () => {
       activityRunStatus: null,
     } as unknown as OrchestrationV2ThreadShell;
     const deepShells = [parentReusedShell, settledNestedForFork, foreignGreatGrandchild];
-    const collapsedDeep = deriveThreadSubagentsOverview({
+    const deep = deriveThreadSubagentsOverview({
       currentThreadId: forkId,
       projection: { runs: [], subagents: [forkTaskSettled] },
       shells: deepShells,
       childShellsComplete: true,
-      focusedSettledLimit: 0,
-      includeEarlier: false,
     });
-    const expandedDeep = deriveThreadSubagentsOverview({
-      currentThreadId: forkId,
-      projection: { runs: [], subagents: [forkTaskSettled] },
-      shells: deepShells,
-      childShellsComplete: true,
-      focusedSettledLimit: 0,
-      includeEarlier: true,
-    });
-    expect(collapsedDeep.totalCount).toBe(2);
-    expect(expandedDeep.totalCount).toBe(2);
-    expect(collapsedDeep.earlierCount).toBe(expandedDeep.earlierCount);
+    expect(deep.totalCount).toBe(2);
+    expect(deep.rows.map((row) => row.childThreadId)).not.toContain(foreignGreatGrandchild.id);
 
     // An unused fork in the same family must not claim ancestor subagent shells.
     expect(

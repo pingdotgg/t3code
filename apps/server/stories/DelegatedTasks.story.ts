@@ -1,6 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
-import { MessageId, NodeId, type ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
