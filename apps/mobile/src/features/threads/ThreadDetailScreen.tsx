@@ -1704,15 +1704,26 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
-  const canCiteAssistantText =
+  // Android keeps the menu items a blockquote was drawn with, so Cite stays in the menu while the
+  // composer is hidden or locked, and the press handles that state.
+  const offersCite =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
-    !composerSlotHidden &&
-    !props.isSavingQueuedEdit &&
-    !props.draftMode?.interactionLocked &&
-    pendingSendOwnerKey !== props.composerDraftKey;
+    props.selectedThread.handoff?.state !== "departed";
+  const composerLocked =
+    props.isSavingQueuedEdit ||
+    props.draftMode?.interactionLocked ||
+    threadHandoffClosesComposer(props.selectedThread.handoff) ||
+    pendingSendOwnerKey === props.composerDraftKey;
   const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
-    if (!canCiteAssistantText || props.composerDraftKey === null) return;
+    if (props.composerDraftKey === null) return;
+    if (composerLocked) {
+      Dialog.alert(
+        gt`The composer is not ready`,
+        gt`Try citing the selection after the connection or pending input is resolved.`,
+      );
+      return;
+    }
     const target = captureComposerDraftInsertion(props.composerDraftKey);
     const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
     const value = `${prefix}${serializeAssistantCitation(citation)} `;
@@ -1725,6 +1736,7 @@ function ThreadDetailBody(
       return;
     }
     insertComposerDraftText(props.composerDraftKey, value, target);
+    if (composerSlotHidden) return "hidden";
     composerEditorRef.current?.focus();
   });
 
@@ -1880,7 +1892,7 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
-    onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
+    onCiteAssistantText: offersCite ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&

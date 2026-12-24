@@ -138,6 +138,8 @@ import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSe
 export interface TimelineActions {
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
+  /** The thread has a composer; stays true while that is locked, so Cite does not come and go. */
+  readonly canCite: boolean;
   readonly canQuote: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
   readonly copyWorkRow: (
@@ -164,10 +166,10 @@ function useActions(): TimelineActions {
  * memoized markdown below re-renders and rebinds its native listeners when it changes.
  */
 function useCiteSelection(messageId: MessageId) {
-  const { threadRef, canQuote, onQuote } = useActions();
+  const { threadRef, canCite, onQuote } = useActions();
   return useMemo(
-    () => (canQuote ? citeSelection({ ...threadRef, messageId }, onQuote) : undefined),
-    [canQuote, threadRef, messageId, onQuote],
+    () => (canCite ? citeSelection({ ...threadRef, messageId }, onQuote) : undefined),
+    [canCite, threadRef, messageId, onQuote],
   );
 }
 

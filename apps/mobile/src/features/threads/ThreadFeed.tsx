@@ -551,7 +551,8 @@ export interface ThreadFeedProps {
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  /** Returns "hidden" when the quote went into a composer that is not on screen. */
+  readonly onCiteAssistantText?: (citation: AssistantCitation) => "hidden" | undefined;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
@@ -2340,7 +2341,6 @@ function renderFeedEntry(
     | "environmentId"
     | "onOpenAgents"
     | "onUseArtifactTemplate"
-    | "onCiteAssistantText"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -2348,6 +2348,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
+    readonly onCiteAssistantText: ((citation: AssistantCitation) => void) | undefined;
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
     readonly setupDetailsOpen: boolean;
@@ -3842,6 +3843,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const showToast = useStableCallback((message: string) =>
     setToast({ message, until: Date.now() + 2_000 }),
   );
+  const citeAssistantText = useStableCallback((citation: AssistantCitation) => {
+    if (props.onCiteAssistantText?.(citation) === "hidden") showToast(gt`Added to the composer`);
+  });
+  const onCiteAssistantText = props.onCiteAssistantText ? citeAssistantText : undefined;
   const copyThought = async (text: string) => {
     if (await tryCopyTextWithHaptic(text)) showToast(gt`Copied`);
     else Dialog.alert(gt`Could not copy`, gt`Try again.`);
@@ -4535,7 +4540,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       {...(options?.sourceId
         ? {
             citationSource: { threadId: props.threadId, messageId: options.sourceId },
-            onCiteAssistantText: props.onCiteAssistantText,
+            onCiteAssistantText,
           }
         : {})}
       markdownStyles={markdownStyles.assistant}
@@ -4563,7 +4568,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     syncing: props.syncing,
     setupDetailsOpen,
     disclosureLayout,
-    onCiteAssistantText: props.onCiteAssistantText,
+    onCiteAssistantText,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -5450,7 +5455,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onEditPendingMessage: props.onEditPendingMessage,
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onCiteAssistantText: props.onCiteAssistantText,
+            onCiteAssistantText,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,
