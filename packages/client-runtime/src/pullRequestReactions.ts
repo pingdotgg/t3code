@@ -6,16 +6,15 @@ import type {
   PullRequestDetail,
   PullRequestReaction,
   PullRequestReactionContent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 export function canReactPullRequestComment(
   detail: Pick<PullRequestDetail, "provider" | "capabilities">,
   comment: Pick<PullRequestComment, "kind">,
 ): boolean {
-  return (
-    detail.capabilities.reactions === true &&
-    !(detail.provider === "gitcafe" && comment.kind === "review")
-  );
+  if (detail.capabilities.reactions !== true) return false;
+  if (comment.kind !== "review") return true;
+  return detail.provider !== "gitcafe" && detail.provider !== "gitlab";
 }
 
 export const PULL_REQUEST_REACTION_ORDER: ReadonlyArray<PullRequestReactionContent> = [
@@ -134,8 +133,6 @@ export function pullRequestReactionTooltip(
 interface PendingPullRequestReaction {
   readonly reacted: boolean;
   readonly saved?: boolean;
-  /** A rapid undo can already match the snapshot from before it was sent. */
-  readonly before?: ReadonlyArray<PullRequestReaction>;
 }
 
 type PendingReactions = ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
@@ -145,11 +142,10 @@ export const EMPTY_PENDING_REACTIONS: PendingReactions = new Map();
 export async function togglePullRequestReaction(
   content: PullRequestReactionContent,
   reacted: boolean,
-  reactions: ReadonlyArray<PullRequestReaction>,
   onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>,
   setPending: (update: (current: PendingReactions) => PendingReactions) => void,
 ) {
-  const entry = { reacted, before: reactions };
+  const entry = { reacted };
   setPending((current) => new Map(current).set(content, entry));
   const saved = await onReact(content, reacted);
   setPending((current) => {
@@ -173,8 +169,7 @@ export function retainPendingPullRequestReactions(
   );
   return new Map(
     [...pending].filter(
-      ([content, entry]) =>
-        !entry.saved || entry.before === reactions || reacted.has(content) !== entry.reacted,
+      ([content, entry]) => !entry.saved || reacted.has(content) !== entry.reacted,
     ),
   );
 }

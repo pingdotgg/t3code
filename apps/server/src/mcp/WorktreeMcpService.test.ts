@@ -6,14 +6,13 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  WorktreeMcpHandoffInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WorktreeMcpHandoffInput } from "@t3tools/contracts/worktreeMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -400,6 +399,29 @@ const runHandoff = (
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
 describe("t3_worktree_handoff", () => {
+  it.effect("skips a handoff prompt when Stop reached the calling run before binding", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      const caller = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:worktree"),
+        threadId,
+      });
+      const result = yield* service.handoff(
+        harness.scope,
+        { branch: "feature/stopped", continuationPrompt: "Keep going." },
+        caller.id,
+      );
+      expect(result.continuation).toEqual({ status: "skipped" });
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      expect(after.thread.worktreePath).toBe(result.worktreePath);
+      expect(after.runs.map((run) => run.id)).toEqual([caller.id]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("rolls back a late handoff when another run has taken over the thread", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

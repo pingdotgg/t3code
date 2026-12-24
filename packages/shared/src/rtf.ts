@@ -58,6 +58,18 @@ export function symbolGlyph(code: number) {
 export const symbolText = (value: string) =>
   value.replace(/[\uf020-\uf0ff]/g, (char) => symbolGlyph(char.charCodeAt(0)) ?? char);
 
+// Word saves Insert > Symbol as `SYMBOL 97 \\f "Symbol"` with a result that holds only its font.
+// Any other control word there may write or hide the character, so such a field is left alone.
+const RTF_SYMBOL_FIELD = /^ *SYMBOL +(\d+) +\\\\f *"Symbol"[^{}]*\}\{\\fldrslt ?(?:\\fs?\d+ ?)*\}/i;
+
+// Given the offset after a \fldinst word, the character its field shows when the result has none.
+export function rtfSymbolField(source: string, instruction: number) {
+  // Word wraps long lines inside the field code.
+  const field = source.slice(instruction, instruction + 256).replaceAll(/[\r\n]/g, "");
+  const code = RTF_SYMBOL_FIELD.exec(field)?.[1];
+  return code === undefined ? undefined : symbolGlyph(0xf000 + Number(code));
+}
+
 const MAC_CYRILLIC = "x-mac-cyrillic";
 
 const FONT_CODE_PAGES = new Map([

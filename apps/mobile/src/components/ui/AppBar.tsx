@@ -324,7 +324,7 @@ export function AppBar(props: AppBarProps) {
             </Toolbar.Custom>
           ) : props.confirm ? (
             <Toolbar.Button
-              icon="checkmark"
+              icon={props.confirm.forward ? "arrow.right" : "checkmark"}
               variant="prominent"
               visibilityPriority="high"
               tintColor={colors["--color-prominent-action"]}
