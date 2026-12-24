@@ -3387,6 +3387,7 @@
   "567c0fed6ab8efc1": "This connection cannot search host files.",
   "5189720b9436f98c": "Search is limited to {count} characters.",
   "35681365bcdfbd79": "The environment request failed.",
+  "7635bef1a86f132a": "Untitled session",
   "a8b3689b7848d529": "The settings could not be saved.",
   "99e2e4ddf94f60ca": "{count, plural, one {Not saved on {count} environment} other {Not saved on {count} environments}}",
   "58582c52de449c6d": "Saved on: {environments}",

@@ -3387,6 +3387,7 @@
   "567c0fed6ab8efc1": "Esta conexión no puede buscar archivos del host.",
   "5189720b9436f98c": "La búsqueda está limitada a {count} caracteres.",
   "35681365bcdfbd79": "Falló la solicitud al entorno.",
+  "7635bef1a86f132a": "Sesión sin título",
   "a8b3689b7848d529": "No se pudieron guardar los ajustes.",
   "99e2e4ddf94f60ca": "{count, plural, one {No se guardó en {count} entorno} other {No se guardó en {count} entornos}}",
   "58582c52de449c6d": "Guardado en: {environments}",

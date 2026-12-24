@@ -3388,6 +3388,7 @@
   "567c0fed6ab8efc1": "Diese Verbindung kann keine Host-Dateien durchsuchen.",
   "5189720b9436f98c": "Die Suche ist auf {count} Zeichen begrenzt.",
   "35681365bcdfbd79": "Die Anfrage an die Umgebung ist fehlgeschlagen.",
+  "7635bef1a86f132a": "Unbenannte Sitzung",
   "a8b3689b7848d529": "Die Einstellungen konnten nicht gespeichert werden.",
   "99e2e4ddf94f60ca": "{count, plural, one {Auf {count} Umgebung nicht gespeichert} other {Auf {count} Umgebungen nicht gespeichert}}",
   "58582c52de449c6d": "Gespeichert auf: {environments}",

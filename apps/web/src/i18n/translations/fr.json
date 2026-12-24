@@ -3387,6 +3387,7 @@
   "567c0fed6ab8efc1": "Cette connexion ne peut pas rechercher dans les fichiers de l’hôte.",
   "5189720b9436f98c": "La recherche est limitée à {count} caractères.",
   "35681365bcdfbd79": "La requête à l’environnement a échoué.",
+  "7635bef1a86f132a": "Session sans titre",
   "a8b3689b7848d529": "Les paramètres n’ont pas pu être enregistrés.",
   "99e2e4ddf94f60ca": "{count, plural, one {Non enregistré sur {count} environnement} other {Non enregistré sur {count} environnements}}",
   "58582c52de449c6d": "Enregistré sur : {environments}",

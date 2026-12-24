@@ -3387,6 +3387,7 @@
   "567c0fed6ab8efc1": "Esta conexão não pode pesquisar arquivos do host.",
   "5189720b9436f98c": "A pesquisa é limitada a {count} caracteres.",
   "35681365bcdfbd79": "A solicitação ao ambiente falhou.",
+  "7635bef1a86f132a": "Sessão sem título",
   "a8b3689b7848d529": "Não foi possível salvar as configurações.",
   "99e2e4ddf94f60ca": "{count, plural, one {Não foi salvo em {count} ambiente} other {Não foi salvo em {count} ambientes}}",
   "58582c52de449c6d": "Salvo em: {environments}",

@@ -938,6 +938,10 @@
     "./provider-models": {
       "types": "./src/providerModels.ts",
       "default": "./src/providerModels.ts"
+    },
+    "./acp-sessions": {
+      "types": "./src/acpSessions.ts",
+      "default": "./src/acpSessions.ts"
     }
   },
   "scripts": {
