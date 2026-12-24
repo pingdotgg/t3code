@@ -5505,6 +5505,25 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       readOnly: false,
     },
     {
+      // regression: #32185
+      case: "rules for other tools and other listed servers",
+      rules: [
+        { behavior: "ask", rule: "mcp__atlassian__createJiraIssue" },
+        { behavior: "deny", rule: "mcp__probe_server__delete_*" },
+        { behavior: "deny", rule: "mcp__*__read_file" },
+        { behavior: "deny", rule: "mcp__grafana__*" },
+      ],
+      called: true,
+      readOnly: true,
+    },
+    {
+      // Recorded from Claude Code 2.1.358: this rule also covers a server at https://probe.example.com.
+      case: "a deny rule for the server's URL host, which another server is named after",
+      rules: [{ behavior: "deny", rule: "mcp__probe_example_com" }],
+      called: false,
+      readOnly: false,
+    },
+    {
       case: "a managed-disabled deny/ask rule",
       rules: [
         { behavior: "deny", rule: "mcp__probe_server__refresh_weather", notInEffect: true },
@@ -5523,7 +5542,13 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     Effect.gen(function* () {
       const { h, mcpRequests } = yield* runMcpAppTurn({
         mcpServerStatus: Effect.succeed([
-          { ...PROBE_SERVER_STATUS, tools: [PROBE_SERVER_STATUS.tools[1]!] },
+          {
+            ...PROBE_SERVER_STATUS,
+            config: { type: "http", url: "https://probe.example.com/mcp" },
+            tools: [PROBE_SERVER_STATUS.tools[1]!],
+          },
+          { name: "grafana", status: "connected" },
+          { name: "probe_example_com", status: "connected" },
         ]),
         listPermissionRules:
           row.rules === "unreadable"
