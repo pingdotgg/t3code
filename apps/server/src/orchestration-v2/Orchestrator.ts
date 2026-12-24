@@ -21560,8 +21560,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly active: boolean;
   };
 
-  const readStopChildRecords = (childThreadId: ThreadId, command: DispatchCommand) =>
-    projectionStore
+  const readStopChildRecords = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    command: DispatchCommand,
+  ) {
+    const child = yield* projectionStore
       .getThreadRecords(
         childThreadId,
         ["runs", "messages", "subagents", "providerThreads", "turnItems", "runtimeRequests"],
@@ -21570,9 +21573,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemTypes: ["command_execution", "dynamic_tool", "subagent", "link_request"],
           turnItemStatuses: ["pending", "running", "waiting"],
           runtimeRequestStatuses: ["pending"],
+          stopRunIds: [],
         },
       )
       .pipe(mapDispatchError(command));
+    // Open work of a rolled-back run doesn't count, so load the runs these items belong to.
+    const loadedRunIds = new Set(child.runs.map((run) => run.id));
+    const itemRunIds = child.turnItems.flatMap((item) =>
+      item.runId === null || loadedRunIds.has(item.runId) ? [] : [item.runId],
+    );
+    if (itemRunIds.length === 0) return child;
+    const { runs: itemRuns } = yield* projectionStore
+      .getThreadRecords(childThreadId, ["runs"], { runIds: itemRunIds })
+      .pipe(mapDispatchError(command));
+    return { ...child, runs: [...itemRuns, ...child.runs] };
+  });
 
   const recordAcceptedStopReceipt = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,

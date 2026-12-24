@@ -186,7 +186,10 @@ const make = Effect.gen(function* () {
         const child = yield* projections.getThreadRecords(
           task.childThreadId,
           ["runs", "messages", "nodes"],
-          { messageRoles: ["user"] },
+          {
+            messageRoles: ["user"],
+            nodeIds: questions.map((request) => request.nodeId),
+          },
         );
         const { nodes } = child;
         const followUpRunIds = new Set(delegatedTaskRuns(child, task.id).map((run) => run.id));
