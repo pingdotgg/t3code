@@ -950,6 +950,14 @@
     "./text-generators": {
       "types": "./src/textGenerators.ts",
       "default": "./src/textGenerators.ts"
+    },
+    "./scoped-choice": {
+      "types": "./src/scopedChoice.ts",
+      "default": "./src/scopedChoice.ts"
+    },
+    "./provider-advanced": {
+      "types": "./src/providerAdvanced.ts",
+      "default": "./src/providerAdvanced.ts"
     }
   },
   "scripts": {
