@@ -103,7 +103,6 @@
   "8cfcc2b2943aae3e": "Passkey auswählen",
   "1cf3eda3c00343a1": "Falls du ein AppImage entpackt hast, ändere das Ziel deiner Verknüpfung auf die ursprüngliche AppImage-Datei oder installiere unter Ubuntu oder Debian das .deb-Paket. Bei einer Installation über einen Paketmanager nutze diesen für Updates.",
   "77eef6e4ab294d63": "Niemand hat die Passwortabfrage des Computers rechtzeitig beantwortet, daher wurde nichts installiert.",
-  "b5cf5a138711a2ad": "Der Computer verlangt für die Installation von Updates ein Passwort, das nur dort eingegeben werden kann. Installiere das Update in T3 Code auf diesem Computer.",
   "0c14eb47953a6b5a": "Das Update wurde bei der Passwortabfrage des Computers nicht bestätigt, daher wurde nichts installiert.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",

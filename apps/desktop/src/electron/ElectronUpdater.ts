@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -131,34 +132,54 @@ interface ApprovedDebInstall {
 
 let approvedDebInstall: ApprovedDebInstall | undefined;
 
-// The elevated shell says it was approved, then installs only once it reads a line. Closing its
-// stdin is the one way to call it off that still works after it runs as root, where it can no
-// longer be signalled. Dependency repair shares the shell so it cannot prompt a second time.
+// The approved shell installs only once a line arrives on a FIFO this process holds open, which
+// works through every helper: gksudo, kdesudo and beesu promise nothing about stdin. Removing the
+// directory calls off an unapproved shell. One already waiting may be root and cannot be signalled,
+// so it gives up by itself. Dependency repair shares the shell so it cannot prompt a second time.
+const RELEASE_WAIT_SECONDS = 120;
+
 const startDebInstallAwaitingApproval = (
   updater: DebUpdaterInternals,
-): ApprovedDebInstall | "no-prompt" | "cannot-wait" => {
+): ApprovedDebInstall | undefined => {
   const install = debInstallCommand(updater).join(" ");
   const command = install.startsWith("dpkg ") ? `${install} || apt-get install -f -y` : install;
+  // Upstream wraps the script in quotes of either kind, so its paths must need none.
+  const gate = NodeFS.mkdtempSync("/tmp/t3-code-update-");
   const { cmd, args } = resolveSudoCommand(updater, [
-    `echo approved && read -r _ && { ${command}; }`,
+    `echo approved > ${gate}/approved && exec 3<> ${gate}/release && read -r -t ${RELEASE_WAIT_SECONDS} _ <&3 && { ${command}; }`,
   ]);
+  const removeGate = () => NodeFS.rmSync(gate, { recursive: true, force: true });
   // As root there is no helper and nothing to approve.
-  if (args.length === 0) return "no-prompt";
-  // gksudo, kdesudo and beesu take the command as one quoted string and promise nothing about
-  // stdin, so they cannot be held.
-  if (cmd !== "pkexec" && cmd !== "sudo") return "cannot-wait";
+  if (args.length === 0) {
+    removeGate();
+    return undefined;
+  }
+  let release: number;
+  let watcher: NodeFS.FSWatcher;
+  const approved = Promise.withResolvers<void>();
+  approved.promise.catch(() => undefined);
+  try {
+    NodeChildProcess.execFileSync("mkfifo", [`${gate}/release`]);
+    // Read-write, so neither this open nor the shell's waits for the other end.
+    release = NodeFS.openSync(`${gate}/release`, NodeFS.constants.O_RDWR);
+    watcher = NodeFS.watch(gate, (_event, name) => {
+      if (name === "approved") approved.resolve();
+    });
+  } catch (error) {
+    removeGate();
+    throw error;
+  }
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  // No shell in between: it would outlive a kill and leave the prompt open. Upstream quotes the
-  // script for one, so the quotes come off.
-  const child = NodeChildProcess.spawn(cmd, [...args.slice(0, -1), args.at(-1)!.slice(1, -1)], {
+  // exec, so that a kill reaches the helper and closes its prompt instead of only the shell.
+  const child = NodeChildProcess.spawn(`exec ${cmd}`, args, {
     env: sudoEnv(updater),
-    stdio: ["pipe", "pipe", "pipe"],
+    shell: true,
+    stdio: ["ignore", "ignore", "pipe"],
   });
   let stderr = "";
   child.stderr.on("data", (chunk) => {
     stderr += String(chunk);
   });
-  child.stdin.on("error", () => undefined);
   const closed = new Promise<number | null>((resolve) => {
     // Also covers a kill refused because the helper already runs as root.
     child.on("error", (error) => {
@@ -167,30 +188,27 @@ const startDebInstallAwaitingApproval = (
     });
     child.once("close", resolve);
   });
-  const approved = new Promise<void>((resolve, reject) => {
-    let stdout = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-      if (stdout.includes("approved")) resolve();
-    });
-    void closed.then((status) => {
-      updater._logger.warn(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status} before it was approved`));
-    });
+  void closed.then((status) => {
+    updater._logger.warn(stderr);
+    approved.reject(new Error(`Command ${cmd} exited with code ${status} before it was approved`));
   });
-  approved.catch(() => undefined);
+  let abandoned = false;
   const held: ApprovedDebInstall = {
-    approved,
+    approved: approved.promise,
     install: async () => {
-      child.stdin.end("\n");
+      NodeFS.writeSync(release, "\n");
       const status = await closed;
       if (status === 0) return;
       updater._logger.error(stderr);
       throw new Error(`Command ${cmd} exited with code ${status}`);
     },
     abandon: () => {
+      if (abandoned) return;
+      abandoned = true;
       if (approvedDebInstall === held) approvedDebInstall = undefined;
-      child.stdin.end();
+      watcher.close();
+      NodeFS.closeSync(release);
+      removeGate();
       if (child.exitCode === null && child.signalCode === null) child.kill();
     },
   };
@@ -278,7 +296,7 @@ export class ElectronUpdaterQuitAndInstallError extends Schema.TaggedError<Elect
 export class ElectronUpdaterInstallNotApprovedError extends Schema.TaggedError<ElectronUpdaterInstallNotApprovedError>()(
   "ElectronUpdaterInstallNotApprovedError",
   {
-    reason: Schema.Literals(["refused", "timedOut", "needsLocalInstall"]),
+    reason: Schema.Literals(["refused", "timedOut"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -493,19 +511,9 @@ export const make = ElectronUpdater.of({
             cause,
           }),
       }),
-      (started) => Effect.sync(() => (typeof started === "string" ? undefined : started.abandon())),
+      (started) => Effect.sync(() => started?.abandon()),
     );
-    if (started === "no-prompt") return;
-    if (started === "cannot-wait") {
-      // Local installs keep prompting from quitAndInstall, with someone there to answer.
-      if (!remote) return;
-      return yield* new ElectronUpdaterInstallNotApprovedError({
-        reason: "needsLocalInstall",
-        cause: new Error(
-          "The password prompt on this system cannot be asked ahead of the install.",
-        ),
-      });
-    }
+    if (started === undefined) return;
     const approval = Effect.tryPromise({
       try: () => started.approved,
       catch: (cause) => new ElectronUpdaterInstallNotApprovedError({ reason: "refused", cause }),

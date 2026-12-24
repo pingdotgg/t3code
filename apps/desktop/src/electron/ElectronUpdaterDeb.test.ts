@@ -193,29 +193,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       }).pipe(Effect.scoped, Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
 
-    it.live("keeps a helper that cannot wait for local installs and refuses remote ones", () =>
+    it.live("asks through the helper electron-updater prefers, whatever it does with stdin", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const { dir, quit, installed, installArgs } = yield* setUp((dir) => ({
           // electron-updater prefers kdesudo to pkexec, which may have no agent to answer it.
-          kdesudo: `touch '${dir}/kdesudo-ran'\neval "$4"`,
+          kdesudo: `echo prompt >> '${dir}/prompts'\neval "$4" < /dev/null`,
           pkexec: `touch '${dir}/pkexec-ran'\n${PKEXEC}`,
           dpkg: recordInstall(dir),
           "apt-get": "exit 1",
         }));
 
         const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-        const refused = yield* electronUpdater
-          .approveInstall({ remote: true })
-          .pipe(Effect.scoped, Effect.flip);
-        assert.propertyVal(refused, "reason", "needsLocalInstall");
-
-        yield* electronUpdater.approveInstall({ remote: false });
-        assert.isFalse(yield* fileSystem.exists(`${dir}/kdesudo-ran`));
+        yield* electronUpdater.approveInstall({ remote: true });
+        assert.isFalse(yield* fileSystem.exists(`${dir}/installed`));
 
         yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
         yield* Deferred.await(quit);
         assert.strictEqual(yield* installed, installArgs);
+        assert.strictEqual(yield* fileSystem.readFileString(`${dir}/prompts`), "prompt\n");
         assert.isFalse(yield* fileSystem.exists(`${dir}/pkexec-ran`));
       }).pipe(Effect.scoped, Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );

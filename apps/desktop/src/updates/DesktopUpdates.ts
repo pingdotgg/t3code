@@ -419,12 +419,6 @@ const installNotApprovedMessage = (
       return m(
         msg("Nobody answered the computer's password prompt in time, so nothing was installed."),
       );
-    case "needsLocalInstall":
-      return m(
-        msg(
-          "The computer asks for a password to install updates, and it can only be entered there. Install the update from T3 Code on that computer.",
-        ),
-      );
     case "refused":
       return m(
         msg(
