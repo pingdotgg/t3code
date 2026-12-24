@@ -529,7 +529,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         activeThread?.delegatedFrom,
         detail?.thread.launchedFrom,
         ...(detail?.messages.map((message) => message.linkedSender) ?? []),
-      ].some((from) => from?.environmentId === threadEnvironmentId);
+      ].some((from) => from?.environmentId === threadEnvironmentId && from.threadId === threadId);
       if (open === "linked" || (open === "unavailable" && !cameFromThere)) {
         void navigate({
           to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
