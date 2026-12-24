@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import { SecretProviderConfig, ServerSettings } from "@t3tools/contracts/settings";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { type ServerConfig } from "@t3tools/contracts/server";
@@ -137,7 +138,7 @@ export type AgentsEnvironment = typeof AgentsEnvironment.Type;
 
 export const AgentsAuthState = Schema.Struct({
   instanceId: ProviderInstanceId,
-  phase: Schema.String,
+  phase: ProviderAuthState.fields.phase,
   flowId: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   userCode: Schema.NullOr(Schema.String),
