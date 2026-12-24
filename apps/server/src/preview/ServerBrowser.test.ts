@@ -3509,6 +3509,100 @@ it.effect("a stalled desktop viewer still gets its size, control and reconnect",
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("an agent still finds and uses its tab after the desktop unloads the page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: "http://localhost:5173/cart" },
+      });
+      // The user's own tab stays loaded in the same thread.
+      desktopRendersNext = true;
+      const userTab = yield* manager.open({
+        threadId: scope.thread.threadId,
+        url: "http://localhost:5173/user",
+        runtime: "server",
+      });
+      const userTabId = PreviewTabId.make(userTab.tabId);
+      yield* broker.invoke({
+        scope: asSession("agent-b"),
+        tabId: userTabId,
+        operation: "status",
+        input: {},
+      });
+      // Closing its latest tab leaves the agent without a current one, so the server picks.
+      const latest = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      yield* broker.invoke({
+        scope,
+        tabId: PreviewTabId.make(latest.tabId!),
+        operation: "close",
+        input: {},
+      });
+      const connections = desktopConnections.length;
+      desktopDetaches.emit("detach", { threadId: scope.thread.threadId, tabId });
+      yield* Effect.promise(() => desktopReleased.promise);
+
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(status).toMatchObject({
+        tabId,
+        visible: false,
+        control: { owner: "agent", ownedByCaller: true },
+        tabs: [
+          { tabId: userTabId, ownedByCaller: false },
+          { tabId, ownedByCaller: true, visible: false },
+        ],
+      });
+      // Reading the status leaves the page unloaded; using the tab loads it.
+      expect(desktopConnections).toHaveLength(connections);
+      yield* broker.invoke({
+        scope,
+        operation: "navigate",
+        input: { url: "http://localhost:5173/checkout" },
+      });
+      expect(desktopConnections).toHaveLength(connections + 1);
+
+      // Closing an unloaded tab checks its owner, and never loads the page first.
+      const userTabReleased = new Promise<void>((resolve) => {
+        desktopDetaches.on("release", (released) => {
+          if (released === userTabId) resolve();
+        });
+      });
+      for (const unloaded of [tabId, userTabId])
+        desktopDetaches.emit("detach", { threadId: scope.thread.threadId, tabId: unloaded });
+      yield* Effect.promise(() => userTabReleased);
+      const refused = yield* broker
+        .invoke<void>({ scope, tabId: userTabId, operation: "close", input: {} })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("no agent owner");
+      yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
+      // Without a tab of its own, the agent sees the user's but does not load it by accident.
+      const without = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(without).toMatchObject({ tabId: null, tabs: [{ tabId: userTabId }] });
+      yield* broker.invoke<void>({ scope, operation: "snapshot", input: {} }).pipe(Effect.flip);
+      expect(desktopConnections).toHaveLength(connections + 1);
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toEqual([userTabId]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("the tab the desktop shows is visible and picked for agents without a tab", () =>
   Effect.scoped(
     Effect.gen(function* () {

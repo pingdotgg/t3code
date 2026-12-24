@@ -21,3 +21,11 @@ export const PASSKEY_BRIDGE_ARGUMENT = "--t3code-preview-passkey-bridge";
 export const ANNOTATION_VOICE_EVENT_CHANNEL = "preview:annotation-voice-event";
 export const ANNOTATION_VOICE_STATE_CHANNEL = "preview:annotation-voice-state";
 export const PRIMARY_PASTE_DISABLED_ARGUMENT = "--t3code-preview-primary-paste-disabled";
+// Search fields are retyped in a moment, and most sites leave the last query in one.
+const NON_TEXT_INPUT_TYPES =
+  "hidden checkbox radio range color submit button reset image search".split(" ");
+export const TEXT_FIELD_SELECTOR = `textarea, input:not(${NON_TEXT_INPUT_TYPES.map(
+  (type) => `[type="${type}"]`,
+).join(", ")}, [role="searchbox"], [role="combobox"])`;
+// The main process calls this in the preload's isolated world, which page script cannot reach.
+export const KEEPS_PAGE_LOADED_GLOBAL = "__t3KeepsPageLoaded";

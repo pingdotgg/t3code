@@ -189,6 +189,8 @@ interface AttachedTab {
   focusReleasing: boolean;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
+  /** Attached viewers and recordings, paused ones included; the agent's own sessions never stream. */
+  readonly streamingOwners: Set<string>;
   readonly onMessage: (
     event: Electron.Event,
     method: string,
@@ -223,6 +225,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
+    /** Whether an agent, a streamed viewer, a capture or a download still needs the tab's page. */
+    readonly isBusy: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
@@ -279,6 +283,8 @@ export const make = Effect.gen(function* () {
   const recordingTabs = new Set<string>();
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
+  /** By guest, since opening DevTools drops the attachment while a download runs on. */
+  const activeDownloads = new WeakMap<Electron.WebContents, Set<Electron.DownloadItem>>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
   const announcement = (key: DesktopBrowserTabKey): ReadonlyArray<DesktopBrowserEventType> => {
@@ -558,6 +564,7 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
+    tab.streamingOwners.clear();
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
@@ -686,8 +693,6 @@ export const make = Effect.gen(function* () {
       return result;
     };
     const detachedOwners = new Set<string>();
-    /** Viewers and recordings stream; the agent's own sessions never do. */
-    const streamingOwners = new Set<string>();
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
@@ -699,9 +704,11 @@ export const make = Effect.gen(function* () {
           if (stream) {
             stream.pending += 1;
             tab.screencasts.set(owner, stream);
-            if (owner !== undefined) streamingOwners.add(owner);
+            if (owner !== undefined) tab.streamingOwners.add(owner);
             syncPainting(tab);
           } else if (sessionId === undefined && method === "Page.stopScreencast") {
+            // A viewer that attaches paused stops before it ever starts.
+            if (owner !== undefined) tab.streamingOwners.add(owner);
             tab.screencasts.delete(owner);
             syncPainting(tab);
             if (tab.screencasts.size > 0) return Promise.resolve({});
@@ -709,9 +716,10 @@ export const make = Effect.gen(function* () {
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
-            if (owner === undefined || !streamingOwners.has(owner)) {
+            if (owner === undefined || !tab.streamingOwners.has(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
+              releaseFocusWhenIdle(tab);
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
             }
@@ -776,6 +784,7 @@ export const make = Effect.gen(function* () {
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
+          tab.streamingOwners.delete(owner);
           dropSessionHolds(tab, owner);
         },
         receivesScreencast: (owner) => tab.screencasts.has(owner),
@@ -835,6 +844,9 @@ export const make = Effect.gen(function* () {
     if (!tab?.downloadDirectory || !guid) return false;
     item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
     tab.pendingDownloadGuid = null;
+    const downloads = activeDownloads.get(source) ?? new Set();
+    activeDownloads.set(source, downloads.add(item));
+    item.once("done", () => downloads.delete(item));
     if (copy) {
       tab.downloadCompletions.set(guid, null);
       const release = () => {
@@ -913,6 +925,7 @@ export const make = Effect.gen(function* () {
       agentUsed: false,
       focusReleasing: false,
       screencasts: new Map(),
+      streamingOwners: new Set(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
@@ -1023,6 +1036,23 @@ export const make = Effect.gen(function* () {
     webContents.on("dom-ready", ready);
     webContents.on("did-stop-loading", ready);
     webContents.on("did-fail-load", onFailLoad);
+  };
+
+  const isBusy = (key: DesktopBrowserTabKey) => {
+    const tab = tabs.get(keyOf(key));
+    return (
+      tab !== undefined &&
+      (tab.agentUsed ||
+        tab.leave?.state === "blocked" ||
+        tab.focusPending.size > 0 ||
+        tab.screencasts.size > 0 ||
+        tab.streamingOwners.size > 0 ||
+        tab.capturing.size > 0 ||
+        tab.waitingScreenshots.length > 0 ||
+        // Closing a guest during a copy can crash the app; see `takeScreenshot`.
+        (nativeCaptures.get(tab.debuggee.webContents) ?? 0) > 0 ||
+        (activeDownloads.get(tab.debuggee.webContents)?.size ?? 0) > 0)
+    );
   };
 
   const setShown = (key: DesktopBrowserTabKey, shown: boolean | undefined) => {
@@ -1137,6 +1167,7 @@ export const make = Effect.gen(function* () {
     detach,
     loadFailed,
     isShown,
+    isBusy,
     setShown,
     setRecording,
     setCaptureDrawn,

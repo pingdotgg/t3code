@@ -35,6 +35,7 @@ import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
+import { trackInactiveBrowserTab } from "./inactiveBrowserTabs";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
 import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
 import { useBrowserViewportResize } from "./useBrowserViewportResize";
@@ -64,6 +65,10 @@ export function HostedBrowserWebview(props: {
   readonly tabId: string;
   readonly runtimeTabId: string;
   readonly initialUrl: string | null;
+  /** When the server last changed or asked for the tab. */
+  readonly updatedAt: string;
+  /** The tab's page loaded before this window knew the tab, so it loads again only once it is used. */
+  readonly alreadyLoaded: boolean;
   readonly viewport: PreviewViewportSetting;
   readonly pictureInPicture: boolean;
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
@@ -80,6 +85,8 @@ export function HostedBrowserWebview(props: {
     tabId,
     runtimeTabId,
     initialUrl,
+    updatedAt,
+    alreadyLoaded,
     viewport,
     pictureInPicture,
     zoomFactor,
@@ -93,6 +100,8 @@ export function HostedBrowserWebview(props: {
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
+  /** Its guest is being destroyed on purpose, which must not look like a lost page. */
+  const unloadingWebviewRef = useRef<ElectronWebview | null>(null);
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   /** Page of a destroyed guest, until another one registers. */
   const lostUrlRef = useRef<string | null>(null);
@@ -107,6 +116,7 @@ export function HostedBrowserWebview(props: {
         cornerRadius: current?.cornerRadius ?? 0,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
+        placed: current?.owner != null,
         rect: resolveBrowserSurfacePanelRect(state.byTabId, runtimeTabId),
         visible: current?.visible ?? false,
         zIndex: current?.zIndex ?? 30,
@@ -153,6 +163,13 @@ export function HostedBrowserWebview(props: {
 
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
+  const [unloadedAt, setUnloadedAt] = useState(alreadyLoaded ? updatedAt : null);
+  // The panel waits for a page before it shows one, so a placed tab counts as used.
+  const inUse = presentation.placed || backgroundActivity || pictureInPicture || recordingActive;
+  // The server announces a tab again when an agent or another device needs its page.
+  const requested = serverDriven && updatedAt !== unloadedAt;
+  const unloaded = unloadedAt !== null && !inUse && !requested;
+  if (unloadedAt !== null && !unloaded) setUnloadedAt(null);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
@@ -160,6 +177,29 @@ export function HostedBrowserWebview(props: {
     setRecoverySrc(lostUrlRef.current ?? initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
   });
+
+  const currentPageUrl = useEffectEvent(() => initialUrl ?? initialSrc);
+  const unloadPage = useEffectEvent(async () => {
+    unloadingWebviewRef.current = webviewRef.current;
+    const restoreSrc = await (
+      previewBridge?.unloadTab?.(runtimeTabId) ?? Promise.resolve(null)
+    ).catch(() => null);
+    if (restoreSrc === null) {
+      unloadingWebviewRef.current = null;
+      return;
+    }
+    setRecoverySrc(restoreSrc);
+    setWebviewGeneration((generation) => generation + 1);
+    setUnloadedAt(updatedAt);
+  });
+  // A blank tab has no surface even while it is on screen, and typing a URL into it needs its page.
+  const inactive =
+    clientSettingsHydrated && config !== null && initialUrl !== null && !unloaded && !inUse;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times how long the page goes unused, to free its renderer process
+  useEffect(() => {
+    if (!inactive) return;
+    return trackInactiveBrowserTab(runtimeTabId, () => unloadPage());
+  }, [inactive, runtimeTabId]);
 
   const setWebviewRef = (node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
@@ -191,7 +231,7 @@ export function HostedBrowserWebview(props: {
       })();
     };
     const recoverGuest = () => {
-      if (disposed || recoveryTimeout !== null) return;
+      if (disposed || unloadingWebviewRef.current === webview || recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
       if (!recovery) return;
       crashRecoveryRef.current = recovery.state;
@@ -216,8 +256,12 @@ export function HostedBrowserWebview(props: {
     };
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
-      if (registeredWebviewRef.current === webview) return;
-      lostUrlRef.current = lostUrlRef.current ?? webview.src;
+      if (registeredWebviewRef.current === webview || unloadingWebviewRef.current === webview)
+        return;
+      // A blank source can be one that restores an unloaded page, which works only once.
+      lostUrlRef.current =
+        lostUrlRef.current ??
+        (webview.src.startsWith("about:blank") ? currentPageUrl() : webview.src);
       recoverGuest();
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
@@ -232,6 +276,7 @@ export function HostedBrowserWebview(props: {
       }
       if (registeredWebviewRef.current !== webview) return;
       registeredWebviewRef.current = null;
+      if (unloadingWebviewRef.current === webview) return;
       lostUrlRef.current = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
       recoverGuest();
     });
@@ -264,8 +309,9 @@ export function HostedBrowserWebview(props: {
     clientSettingsHydrated,
     config,
     runtimeTabId,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery or an unload replaces the webview, so the listeners attach to the new element.
     webviewGeneration,
+    unloaded,
   ]);
 
   const lastRect = presentation.rect;
@@ -380,6 +426,7 @@ export function HostedBrowserWebview(props: {
     config,
     active,
     webviewGeneration,
+    unloaded,
   ]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
@@ -399,7 +446,7 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, fullDetail, runtimeTabId, serverDriven]);
 
-  if (!clientSettingsHydrated || !config) return null;
+  if (!clientSettingsHydrated || !config || unloaded) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
   const navigateThumb = (direction: "back" | "forward") => {
