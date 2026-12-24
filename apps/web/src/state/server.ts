@@ -305,6 +305,7 @@ const environmentUncheckedProvidersAtom = Atom.family((environmentId: Environmen
       .filter(
         (provider) =>
           provider.enabled &&
+          provider.versionAdvisory?.canUpdate === true &&
           providerUpdateCheckFailed(provider.versionAdvisory, provider.compatibilityAdvisory),
       )
       .map((provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver);
@@ -312,7 +313,7 @@ const environmentUncheckedProvidersAtom = Atom.family((environmentId: Environmen
   }).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
 );
 
-/** Names of the providers each environment could not look up a latest version for. */
+/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
 export const uncheckedProvidersByEnvironmentAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, string>();
   for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
