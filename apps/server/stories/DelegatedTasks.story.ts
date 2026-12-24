@@ -323,6 +323,65 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect("[#32279] a restart that cuts an answered delivery does not send it again", () => {
+    const parent = Thread.ref("answered-delivery-parent");
+    const child = Thread.ref("answered-delivery-child");
+    return autoContinueStory(
+      Story.runningTurn(parent, "delegate a check"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+
+      // The parent answers the result, then a restart cuts the rest of its turn.
+      Story.turnStarts(parent, /CHECKS_PASSED/),
+      Story.emit(Provider.assistantMessage(parent, "Read it: the checks passed")),
+      Story.reconcile("startup"),
+      Story.turnStarts(parent, /Continue where you left off/),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        assert.deepEqual(
+          p.runs.map((run) => run.status),
+          ["completed", "cancelled", "running"],
+        );
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
+  it.effect("[#32279] a self-started follow-up repeating the last result does not wake", () => {
+    const parent = Thread.ref("repeat-result-parent");
+    const child = Thread.ref("repeat-result-child");
+    return autoContinueStory(
+      Story.runningTurn(parent, "delegate a check"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /CHECKS_PASSED/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // The child's own background command wakes it, and it repeats its answer.
+      Story.when(
+        Thread.queue(child, "Background command finished", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "completed",
+            summary: "Background command finished",
+          },
+        }),
+      ),
+      Story.turnStarts(child, /Background command finished/),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(parent, ["completed", "completed"]),
+    );
+  });
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");
