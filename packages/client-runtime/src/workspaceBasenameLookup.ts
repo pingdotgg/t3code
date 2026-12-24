@@ -462,9 +462,9 @@ export async function findAgentReplyFile(
 
 /**
  * `findAgentReplyFile` for a client that has not searched the reply's workspace: the folders in
- * `groups`, then in a Windows workspace the one file the path shortens, then the `gitDirectories`,
- * then that workspace's file once case is ignored. The workspace's own file wins over a folder Git
- * only ran in.
+ * `groups`, then in a Windows workspace the one file the path shortens, with case ignored if need
+ * be, then the `gitDirectories`. The workspace's own file wins over a folder Git only ran in: a
+ * Windows host finds a file there under any case, so a hit says nothing about the link's spelling.
  */
 export async function findReplyFileBeyondWorkspacePath(
   relativePath: string,
@@ -483,8 +483,9 @@ export async function findReplyFileBeyondWorkspacePath(
       ? await searchRoot(workspaceRoot)
       : null;
   const match =
-    (own && pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries)) ??
-    (await findAgentReplyFile(relativePath, [gitDirectories], literalFile, searchRoot)) ??
-    (own && pickCaseInsensitiveLinkMatch(relativePath, own, []));
+    (own &&
+      (pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries) ??
+        pickCaseInsensitiveLinkMatch(relativePath, own, []))) ??
+    (await findAgentReplyFile(relativePath, [gitDirectories], literalFile, searchRoot));
   return match === null ? null : resolveWorkspaceFilePath(match, workspaceRoot);
 }

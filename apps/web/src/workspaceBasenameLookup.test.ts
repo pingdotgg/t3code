@@ -210,7 +210,9 @@ describe("findReplyFileBeyondWorkspacePath", () => {
 
   it("opens the workspace's own file before one in a folder git -C named", async () => {
     expect(await find(["packages/app/src/utils.ts"])).toBe("C:/chat\\packages\\app\\src\\utils.ts");
-    expect(await find(["packages/app/SRC/utils.ts"])).toBe("C:/other/src/utils.ts");
+    // The stub answers for C:/other as Windows does for SRC/utils.ts: a hit under any case.
+    expect(await find(["packages/app/SRC/utils.ts"])).toBe("C:/chat\\packages\\app\\SRC\\utils.ts");
+    expect(await find([])).toBe("C:/other/src/utils.ts");
   });
 });
 
