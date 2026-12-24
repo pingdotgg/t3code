@@ -89,6 +89,16 @@ function readModelTargets(
   return { models, targets };
 }
 
+const lockReason = (
+  targets: ReturnType<typeof readModelTargets>["targets"],
+  writers: Atom.Type<typeof settingsWritersAtom>,
+  m: ReturnType<typeof useMessages>,
+): string | null =>
+  managedSettingReason(targets, ["defaultModelSelection"], m) ??
+  (targets.some((target) => !writers.has(target.environment.environmentId))
+    ? m(msg("Your session on this environment cannot change its settings."))
+    : null);
+
 /** The model new threads of a project start with, and how to change or reset it. */
 export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
   const m = useMessages();
@@ -106,6 +116,11 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
       members,
       appAtomRegistry.get(environmentServerConfigsAtom),
     );
+    const lock = lockReason(targets, appAtomRegistry.get(settingsWritersAtom), mNow);
+    if (lock !== null) {
+      alert(mNow(msg("Model not saved")), lock);
+      return;
+    }
     const missing = environmentWithoutModel(models, selection);
     if (missing !== null) {
       alert(
@@ -123,11 +138,7 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
   return {
     ...state,
     /** Why the model can't be changed here, or null. */
-    lock:
-      managedSettingReason(targets, ["defaultModelSelection"], m) ??
-      (targets.some((target) => !writers.has(target.environment.environmentId))
-        ? m(msg("Your session on this environment cannot change its settings."))
-        : null),
+    lock: lockReason(targets, writers, m),
     available:
       first !== undefined &&
       buildModelOptions(configs.get(first.environment.environmentId) ?? null, null, first.projectId)
