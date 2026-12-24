@@ -1112,7 +1112,7 @@ export const layer: Layer.Layer<
         handoff.delivery === undefined ||
         (handoff.delivery.status === "pending" &&
           handoff.delivery.nativeThreadId !== currentNativeId);
-      let staleHandoff: OrchestrationV2ContextHandoff | undefined;
+      const staleHandoffs: OrchestrationV2ContextHandoff[] = [];
       let firstHandoff =
         switchHandoff !== undefined &&
         (switchHandoff.delivery === undefined || switchHandoff.delivery.status === "pending") &&
@@ -1155,20 +1155,8 @@ export const layer: Layer.Layer<
             )
           )
             continue;
-          // With no covered run left, only a fork's own history remains, and its handoff is sent again.
-          if (
-            target.status === "rolled_back" &&
-            !projection.runs.some(
-              (source) =>
-                source.ordinal >= handoff.coveredRunOrdinals.from &&
-                source.ordinal <= handoff.coveredRunOrdinals.to &&
-                ContextHandoffService.isHandoffSourceRun(source),
-            )
-          )
-            continue;
-          staleHandoff = handoff;
-          if (target.status === "rolled_back") firstHandoff = handoff;
-          break;
+          if (target.status === "rolled_back" && staleHandoffs.length === 0) firstHandoff = handoff;
+          staleHandoffs.push(handoff);
         }
       }
       const keptAcceptedAfterFirstHandoff =
@@ -2455,10 +2443,10 @@ export const layer: Layer.Layer<
           return { handoff, transferId, createdAt };
         },
       );
-      // The summary can hold turns rewound since, or a held prompt saved by an older version.
-      const staleIndex = staleHandoff === undefined ? -1 : handoffs.indexOf(staleHandoff);
-      if (staleIndex >= 0) {
-        const prior = handoffs[staleIndex]!;
+      // A summary can hold turns rewound since, or a held prompt saved by an older version.
+      for (const prior of staleHandoffs) {
+        const staleIndex = handoffs.indexOf(prior);
+        if (staleIndex < 0) continue;
         const rebuilt = yield* prepareRecoveryHandoff(
           Math.min(run.ordinal, prior.coveredRunOrdinals.to + 1),
         );
@@ -3232,7 +3220,11 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
-        ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
+        // A summary with nothing left to send was dropped above.
+        ...(rewoundHandoff !== undefined &&
+        effectiveHandoffs.some((handoff) => handoff.id === rewoundHandoff.id)
+          ? { contextHandoffId: rewoundHandoff.id }
+          : {}),
         status: "running",
         startedAt: run.startedAt ?? now,
       };
@@ -3491,7 +3483,7 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff or a rebuilt summary; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
-          if (staleHandoff !== undefined) unstoredHandoffIds.add(staleHandoff.id);
+          for (const handoff of staleHandoffs) unstoredHandoffIds.add(handoff.id);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
