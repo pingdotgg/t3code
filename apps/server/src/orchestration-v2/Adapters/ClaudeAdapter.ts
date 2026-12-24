@@ -5029,10 +5029,16 @@ function claudeFileChangeApprovalPrompt(
   if (normalizedName !== "edit" && normalizedName !== "write") return undefined;
   const value = input.type === "record" ? input.value : undefined;
   if (value === undefined) return undefined;
-  const bound = (text: string) =>
-    text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH
-      ? text
-      : `${withoutTrailingHighSurrogate(text.slice(0, MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH))}\n… ${(text.length - MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH).toLocaleString("en-US")} more characters are not shown`;
+  const notice = (omitted: number) =>
+    `\n… ${omitted.toLocaleString("en-US")} more characters are not shown`;
+  const bound = (text: string) => {
+    if (text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH) return text;
+    // The notice counts toward the cap: reserve room for it at the largest count it can show.
+    const kept = withoutTrailingHighSurrogate(
+      text.slice(0, MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH - notice(text.length).length),
+    );
+    return `${kept}${notice(text.length - kept.length)}`;
+  };
   if (normalizedName === "write") {
     const decoded = decodeClaudeFileWriteApprovalInput(value);
     // Write can replace an existing file: its new body is the preview, not a diff from an empty file.
