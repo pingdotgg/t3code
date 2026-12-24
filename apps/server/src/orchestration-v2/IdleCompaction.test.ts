@@ -237,7 +237,81 @@ function seedEventsFromRecords(
       occurredAt,
       payload: turn,
     })),
+    ...data.turnItems.map((item, index): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`${prefix}:item:${index}`),
+      type: "turn-item.updated",
+      threadId: data.thread.id,
+      occurredAt,
+      payload: item,
+    })),
   ];
+}
+
+/** A conversation on another provider, then a fresh-session schedule run on Claude. */
+function scheduledFreshRunAfterConversation(
+  usage: Parameters<typeof records>[0],
+): IdleCompactionRecords {
+  const data = records(usage);
+  const conversationId = ProviderThreadId.make("conversation-provider-thread");
+  const codex = ProviderInstanceId.make("codex");
+  const messageId = MessageId.make("message-2");
+  const scheduledTaskId = ScheduledTaskId.make("task-1");
+  const conversation = data.runs[0]!;
+  const session = data.providerThreads[0]!;
+  const scheduledRun = {
+    ...conversation,
+    id: RunId.make("run-2"),
+    ordinal: 2,
+    userMessageId: messageId,
+    freshContext: true,
+  };
+  return {
+    ...data,
+    runs: [
+      { ...conversation, providerInstanceId: codex, providerThreadId: conversationId },
+      scheduledRun,
+    ],
+    messages: [
+      ...data.messages,
+      { ...data.messages[0]!, id: messageId, runId: scheduledRun.id, scheduledTaskId },
+    ],
+    providerThreads: [
+      {
+        ...session,
+        id: conversationId,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: codex,
+        ownerNodeId: null,
+      },
+      { ...session, ownerNodeId: null, firstRunOrdinal: 2, lastRunOrdinal: 2 },
+    ],
+    turnItems: [
+      {
+        id: TurnItemId.make("item-1"),
+        type: "user_message",
+        threadId,
+        runId: scheduledRun.id,
+        nodeId: scheduledRun.rootNodeId,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: at(-MINUTE_MS),
+        completedAt: at(-MINUTE_MS),
+        updatedAt: at(-MINUTE_MS),
+        createdBy: "agent",
+        creationSource: "server",
+        messageId,
+        scheduledTaskId,
+        inputIntent: "turn_start",
+        text: "Check the build",
+        attachments: [],
+      },
+    ],
+  };
 }
 
 function makeIdleCompactionRuntime(input: {
@@ -298,14 +372,13 @@ function makeIdleCompactionRuntime(input: {
   );
 }
 
-/** `records` with its run failed on a full context window. */
-function contextFullRecords() {
-  const base = records();
-  const run = { ...base.runs[0]!, status: "failed" as const };
+/** The latest run failed on a full context window. */
+function contextFullRecords(base: IdleCompactionRecords = records()) {
+  const run = { ...base.runs.at(-1)!, status: "failed" as const };
   const failure: OrchestrationV2TurnItem = {
     id: TurnItemId.make("failure"),
     threadId,
-    runId,
+    runId: run.id,
     nodeId: run.rootNodeId,
     providerThreadId,
     providerTurnId: null,
@@ -325,7 +398,11 @@ function contextFullRecords() {
       retryable: null,
     },
   };
-  return { ...base, runs: [run], turnItems: [failure] };
+  return {
+    ...base,
+    runs: [...base.runs.slice(0, -1), run],
+    turnItems: [...base.turnItems, failure],
+  };
 }
 
 describe("needsContextFullCompaction", () => {
@@ -832,29 +909,39 @@ describe("IdleCompactionService", () => {
     }),
   );
 
-  // The service checks eligibility from a snapshot, then dispatches; a Snooze or Settle that
-  // commits in between must not be undone by the stale /compact.
+  // A Snooze or Settle that commits after the service's snapshot must not be undone by the stale
+  // /compact. After a fresh-session schedule run, the /compact would hand the other provider's
+  // conversation to an empty session, where it fails and marks the thread failed.
   it.effect.each([
     {
-      label: "snoozed",
+      label: "the user snoozed",
+      seed: records,
       command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
     },
-    { label: "settled", command: { type: "thread.settle" } },
-  ] as const)("neither an idle nor a recovery compaction undoes a thread the user $label", (test) =>
+    { label: "the user settled", seed: records, command: { type: "thread.settle" } },
+    {
+      label: "whose conversation is on another provider than its last scheduled run",
+      seed: scheduledFreshRunAfterConversation,
+      command: undefined,
+    },
+  ] as const)("no compaction undoes or misdirects a thread $label", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const settings = { idleCompaction: "beforeCacheExpires" } as const;
-      const adapter = {
-        instanceId,
-        driver: ProviderDriverKind.make("claudeAgent"),
+      const adapterFor = (driver: string) => ({
+        instanceId: ProviderInstanceId.make(driver),
+        driver: ProviderDriverKind.make(driver),
         getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
         planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
         openSession: () => Effect.die("no provider session expected"),
-      } as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0][number];
+      });
+      const adapters = [adapterFor("claudeAgent"), adapterFor("codex")] as unknown as Parameters<
+        typeof ProviderAdapterRegistry.layerFromAdapters
+      >[0];
       const runtimeLayer = Layer.mergeAll(
         ProviderReplayHarness.layerWithRegistry(
           { name: "idle-compaction-stale" },
-          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          ProviderAdapterRegistry.layerFromAdapters(adapters),
           { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
         ),
         ServerSettings.layerTest(settings),
@@ -863,18 +950,20 @@ describe("IdleCompactionService", () => {
         const sink = yield* EventSink.EventSinkV2;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
-        yield* sink.write({
-          events: seedEventsFromRecords(records({ cacheExpiresInMs: 2 * MINUTE_MS }), "stale"),
-        });
-        yield* orchestrator.dispatch({
-          ...test.command,
-          threadId,
-          commandId: CommandId.make("user-action"),
-        });
+        const data = test.seed({ cacheExpiresInMs: 2 * MINUTE_MS });
+        const latestRunId = data.runs.at(-1)!.id;
+        yield* sink.write({ events: seedEventsFromRecords(data, "stale") });
+        if (test.command !== undefined) {
+          yield* orchestrator.dispatch({
+            ...test.command,
+            threadId,
+            commandId: CommandId.make("user-action"),
+          });
+        }
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
-          messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
+          commandId: CommandId.make(`server:idle-compact:${threadId}:${latestRunId}`),
+          messageId: MessageId.make(`idle-compact:${threadId}:${latestRunId}`),
           threadId,
           text: IDLE_COMPACTION_TEXT,
           attachments: [],
@@ -884,15 +973,15 @@ describe("IdleCompactionService", () => {
           dispatchMode: { type: "start_immediately" },
         });
         const kept = ({ thread }: OrchestrationV2ThreadProjection) =>
-          test.label === "snoozed"
+          test.command?.type === "thread.snooze"
             ? thread.snoozedUntil !== null
-            : thread.settledOverride === "settled";
+            : test.command === undefined || thread.settledOverride === "settled";
         const after = yield* projections.getThreadProjection(threadId);
-        expect(after.runs.map((run) => run.id)).toEqual([runId]);
+        expect(after.runs.map((run) => run.id)).toEqual(data.runs.map((run) => run.id));
         expect(kept(after)).toBe(true);
 
         // A full context window stops the thread's next wake, so that one does run.
-        const full = contextFullRecords();
+        const full = contextFullRecords(data);
         const occurredAt = at();
         yield* sink.write({
           events: [
@@ -900,24 +989,24 @@ describe("IdleCompactionService", () => {
               id: EventId.make("full-item"),
               type: "turn-item.updated",
               threadId,
-              runId,
+              runId: latestRunId,
               occurredAt,
-              payload: full.turnItems[0]!,
+              payload: full.turnItems.at(-1)!,
             },
             {
               id: EventId.make("full-run"),
               type: "run.updated",
               threadId,
-              runId,
+              runId: latestRunId,
               occurredAt,
-              payload: full.runs[0]!,
+              payload: full.runs.at(-1)!,
             },
           ],
         });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make(`server:context-full-compact:${threadId}:${runId}`),
-          messageId: contextFullCompactionMessageId(threadId, runId),
+          commandId: CommandId.make(`server:context-full-compact:${threadId}:${latestRunId}`),
+          messageId: contextFullCompactionMessageId(threadId, latestRunId),
           threadId,
           text: IDLE_COMPACTION_TEXT,
           attachments: [],
@@ -927,7 +1016,10 @@ describe("IdleCompactionService", () => {
           dispatchMode: { type: "start_immediately" },
         });
         const recovering = yield* projections.getThreadProjection(threadId);
-        expect(recovering.runs.map((run) => run.status)).toEqual(["failed", "starting"]);
+        // The full session is the scheduled run's own; the thread's conversation still has room.
+        expect(recovering.runs.map((run) => run.status)).toEqual(
+          test.command === undefined ? ["completed", "failed"] : ["failed", "starting"],
+        );
         expect(kept(recovering)).toBe(true);
       }).pipe(Effect.provide(runtimeLayer));
     }),

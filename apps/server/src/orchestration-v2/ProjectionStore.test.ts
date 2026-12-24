@@ -11546,6 +11546,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const idleOldId = ThreadId.make("thread:awareness-catchup:idle-old");
         const exactCutoffId = ThreadId.make("thread:awareness-catchup:exact-cutoff");
         const recentCompletedId = ThreadId.make("thread:awareness-catchup:recent-completed");
+        const recentSideChatId = ThreadId.make("thread:awareness-catchup:recent-side-chat");
         const runningParentId = ThreadId.make("thread:awareness-catchup:running-parent");
         const liveChildId = ThreadId.make("thread:awareness-catchup:live-child");
         const idleChildId = ThreadId.make("thread:awareness-catchup:idle-child");
@@ -11558,8 +11559,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           at: DateTime.Utc,
           lineage: {
             readonly parentThreadId: ThreadId | null;
-            readonly relationshipToParent: "subagent" | null;
+            readonly relationshipToParent: "fork" | "subagent" | null;
             readonly rootThreadId: ThreadId;
+            readonly sideChat?: boolean;
           },
         ) =>
           store.apply(
@@ -11617,6 +11619,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rootThreadId: runningParentId,
         });
         yield* createRun(runningParentId, "running", null);
+
+        yield* createThread(recentSideChatId, afterCutoff, {
+          parentThreadId: runningParentId,
+          relationshipToParent: "fork",
+          rootThreadId: runningParentId,
+          sideChat: true,
+        });
+        yield* createRun(recentSideChatId, "completed", afterCutoff);
 
         yield* createThread(liveChildId, beforeCutoff, {
           parentThreadId: runningParentId,
@@ -11786,6 +11796,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ThreadId.make("thread:awareness-catchup:pr-watched-first"),
             ThreadId.make("thread:awareness-catchup:pr-watched-second"),
             recentCompletedId,
+            recentSideChatId,
             runningParentId,
             liveChildId,
           ],
