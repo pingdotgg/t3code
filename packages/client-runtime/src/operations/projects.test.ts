@@ -140,27 +140,30 @@ describe("add project shared logic", () => {
   });
 
   it("clones the repository from any page of an Azure DevOps repository", () => {
-    for (const repositoryUrl of [
-      "https://dev.azure.com/org/My%20Project/_git/repo",
-      "https://tfs.example.test:8443/tfs/Collection/Project/_git/repo",
-    ]) {
-      for (const page of ["?path=/README.md&version=GBmain", "/commits", "/pullrequest/12"]) {
-        const cloneUrl = normalizePastedCloneUrl(`${repositoryUrl}${page}`);
-        expect.soft(cloneUrl, page).toBe(repositoryUrl);
-        expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
-      }
+    for (const [repositoryUrl, page] of [
+      ["https://dev.azure.com/org/My%20Project/_git/repo", "?path=/README.md&version=GBmain"],
+      ["https://dev.azure.com/org/My%20Project/_git/repo", "/commits"],
+      ["https://tfs.example.test:8443/tfs/Collection/Project/_git/repo", "?path=/README.md"],
+      ["https://tfs.example.test:8443/tfs/Collection/Project/_git/repo", "/pullrequest/12"],
+    ] as const) {
+      const cloneUrl = normalizePastedCloneUrl(`${repositoryUrl}${page}`);
+      expect.soft(cloneUrl, page).toBe(repositoryUrl);
+      expect.soft(getCloneDirectoryName(cloneUrl), page).toBe("repo");
     }
     for (const cloneUrl of [
       "https://dev.azure.com/org/project/_git/_full/repo",
       "https://dev.azure.com/org/project/_git/_optimized/repo",
-      // On an unrecognized host `_git` can be a plain folder.
-      "https://code.example.test/team/_git/subgroup/repo",
+      // On an unrecognized host `_git` can be a plain folder, and so can a page's name.
+      "https://code.example.test/team/_git/subgroup/branches",
+      "https://code.example.test/team/_git/subgroup/branches/app",
     ]) {
       expect.soft(normalizePastedCloneUrl(cloneUrl)).toBe(cloneUrl);
     }
     expect(
-      normalizePastedCloneUrl("https://code.example.test/team/_git/subgroup/repo/-/tree/main"),
-    ).toBe("https://code.example.test/team/_git/subgroup/repo");
+      normalizePastedCloneUrl(
+        "https://code.example.test/team/_git/subgroup/branches/app/-/tree/main",
+      ),
+    ).toBe("https://code.example.test/team/_git/subgroup/branches/app");
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {

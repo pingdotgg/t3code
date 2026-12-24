@@ -17,9 +17,9 @@ import { icon } from "./icon.ts";
 const CHANGE_REQUEST_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/pullrequest\/(\d+)(?:\/|$)/u;
 // `_git/_full/{repo}` and `_git/_optimized/{repo}` are clone URLs, so they stay as written.
 const REPOSITORY_PAGE_PATH = /^\/((?:[^/]+\/)*_git\/(?!_(?:full|optimized)(?:\/|$))[^/]+)/u;
-// Off Azure's own hosts, `_git` may be a folder above a nested clone path, so only these count as pages.
-const SERVER_PAGE_PATH =
-  /\/_git\/[^/]+(?:\/?$|\/(?:branchcompare|branches|commits?|pullrequest(?:s|create)?|pushes|tags)(?:\/|$))/iu;
+// Off Azure's own hosts, `_git/{name}/branches` may itself be a nested clone path, so only pages that
+// cannot be one count.
+const SERVER_PAGE_PATH = /\/_git\/[^/]+(?:\/pullrequest\/\d+|\/commit\/[0-9a-f]{40})?\/?$/iu;
 const COMMIT_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 // Work items belong to the project: /{organization}/{project}/_workitems/edit/{id}.
 const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
