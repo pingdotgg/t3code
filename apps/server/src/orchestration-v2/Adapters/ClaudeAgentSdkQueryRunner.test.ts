@@ -226,6 +226,7 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
 it.effect("does not resume at a message hidden behind a later compaction", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const configDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-claude-compacted-head-",
     });
@@ -233,7 +234,7 @@ it.effect("does not resume at a message hidden behind a later compaction", () =>
     const head = "aaaaaaaa-0000-4000-8000-000000000002";
     const boundary = "aaaaaaaa-0000-4000-8000-000000000003";
     const summary = "aaaaaaaa-0000-4000-8000-000000000004";
-    yield* writeClaudeSession(configDir, [
+    const projectDir = yield* writeClaudeSession(configDir, [
       sessionEntry(prompt, null, { role: "user", content: "hello" }),
       sessionEntry(head, prompt, {
         role: "assistant",
@@ -279,6 +280,75 @@ it.effect("does not resume at a message hidden behind a later compaction", () =>
     const opened = queryCalls[0]?.options;
     // Claude Code loads only what follows the newest boundary, so this pair always fails.
     assert.isFalse(opened?.resume === FORK_SESSION_ID && opened.resumeSessionAt === head);
+    // It resumes a copy that ends at the head, so later turns and the summary stay out.
+    assert.isUndefined(opened?.resumeSessionAt);
+    const resumed = yield* fileSystem.readFileString(
+      path.join(projectDir, `${opened?.resume}.jsonl`),
+    );
+    assert.include(resumed, '"text":"hi"');
+    assert.notInclude(resumed, "compact_boundary");
+    assert.notInclude(resumed, "Summary of the session");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("resumes in place at a message the later compaction kept", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-kept-head-" });
+    const prompt = "aaaaaaaa-0000-4000-8000-000000000001";
+    const head = "aaaaaaaa-0000-4000-8000-000000000002";
+    const boundary = "aaaaaaaa-0000-4000-8000-000000000003";
+    const summary = "aaaaaaaa-0000-4000-8000-000000000004";
+    const kept = [prompt, head];
+    yield* writeClaudeSession(configDir, [
+      sessionEntry(prompt, null, { role: "user", content: "hello" }),
+      sessionEntry(head, prompt, {
+        role: "assistant",
+        content: [{ type: "text", text: "hi" }],
+      }),
+      {
+        ...sessionEntry(boundary, null, undefined),
+        type: "system",
+        subtype: "compact_boundary",
+        content: "Conversation compacted",
+        logicalParentUuid: head,
+        compactMetadata: {
+          trigger: "manual",
+          preTokens: 100,
+          preservedSegment: { headUuid: prompt, anchorUuid: summary, tailUuid: head },
+          preservedMessages: { anchorUuid: summary, uuids: kept, allUuids: kept },
+        },
+      },
+      {
+        ...sessionEntry(summary, boundary, { role: "user", content: "Summary of the session" }),
+        type: "user",
+        isCompactSummary: true,
+      },
+    ]);
+    const queryCalls: Array<Parameters<typeof ClaudeSdk.query>[0]> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: (input) => {
+            queryCalls.push(input);
+            return { close: () => {} } as unknown as ClaudeSdk.Query;
+          },
+        }),
+      ),
+    );
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    const session = yield* runner.open({
+      ...resumedMcpQueryInput,
+      options: {
+        ...options,
+        resumeSessionAt: head,
+        cwd: "/repo",
+        env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+      },
+    });
+    yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+    assert.equal(queryCalls[0]?.options?.resume, FORK_SESSION_ID);
+    assert.equal(queryCalls[0]?.options?.resumeSessionAt, head);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

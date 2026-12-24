@@ -1573,6 +1573,55 @@ const sharesServerClaudeHome = Effect.fnUntraced(function* (
   );
 });
 
+const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
+  projectsDir: string,
+  nativeThreadId: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let newest: { readonly path: string; readonly mtime: number } | undefined;
+  for (const project of directoryCandidateNames(
+    yield* fileSystem.readDirectoryEntries(projectsDir),
+  )) {
+    const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
+    const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") continue;
+    const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
+    if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
+  }
+  return newest?.path;
+});
+
+const CLAUDE_COMPACT_BOUNDARY = Buffer.from('"subtype":"compact_boundary"');
+const CLAUDE_BOUNDARY_SCAN_BYTES = 1024 * 1024;
+// Longer than either marker, so one split between two reads is whole in the second.
+const CLAUDE_BOUNDARY_SCAN_OVERLAP_BYTES = 64;
+
+/** Whether the transcript holds a compaction after this message. Reads back from the end only as
+ * far as the first of the two, because a long session's transcript reaches hundreds of MB. */
+const claudeTranscriptCompactedAfter = Effect.fn("claudeTranscriptCompactedAfter")(function* (
+  transcriptPath: string,
+  messageId: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const file = yield* fileSystem.open(transcriptPath, { flag: "r" });
+  const message = Buffer.from(`"uuid":"${messageId}"`);
+  let end = Number((yield* file.stat).size);
+  while (end > 0) {
+    const start = Math.max(0, end - CLAUDE_BOUNDARY_SCAN_BYTES);
+    const read = yield* file.readAlloc(end - start + CLAUDE_BOUNDARY_SCAN_OVERLAP_BYTES, {
+      position: BigInt(start),
+    });
+    if (Option.isNone(read)) return false;
+    const bytes = Buffer.from(read.value.buffer, read.value.byteOffset, read.value.byteLength);
+    const boundaryAt = bytes.lastIndexOf(CLAUDE_COMPACT_BOUNDARY);
+    const messageAt = bytes.lastIndexOf(message);
+    if (boundaryAt !== messageAt) return boundaryAt > messageAt;
+    end = start;
+  }
+  return false;
+}, Effect.scoped);
+
 const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
   readonly method: "forkSession" | "getSessionMessages" | "getSubagentMessages";
   readonly sessionId: string;
@@ -1807,6 +1856,57 @@ export const makeClaudeQueryRunner = (
       closing.set(sessionId, exit);
       void exit.then(() => closing.get(sessionId) === exit && closing.delete(sessionId));
     };
+
+    // Claude Code loads only what follows the newest compaction, so it cannot resume at a message
+    // from before it. A fork cut at that message can; the adapter adopts its id from init.
+    const withReachableHead = Effect.fn("ClaudeAgentSdkQueryRunner.withReachableHead")(
+      function* (input: ClaudeAgentSdkQueryOpenInput) {
+        const { resumeSessionAt, ...options } = input.options;
+        const sessionId = options.resume;
+        if (sessionId === undefined || resumeSessionAt === undefined) return input;
+        const environment = options.env ?? hostEnvironment;
+        const transcriptPath = yield* locateClaudeTranscriptIn(
+          path.join(
+            claudeConfigDirOf(path, environment, yield* HostProcess.HomeDirectory),
+            "projects",
+          ),
+          sessionId,
+        );
+        if (
+          transcriptPath === undefined ||
+          !(yield* claudeTranscriptCompactedAfter(transcriptPath, resumeSessionAt))
+        ) {
+          return input;
+        }
+        // A compaction can keep its latest messages, and those stay reachable.
+        const messages = yield* runClaudeWorker({
+          method: "getSessionMessages",
+          sessionId,
+          environment,
+        }).pipe(Effect.flatMap(decodeClaudeHistoryMessages));
+        if (messages.some((message) => message.uuid === resumeSessionAt)) return input;
+        const forked = yield* forkClaudeSessionInWorker({
+          sessionId,
+          options: { upToMessageId: resumeSessionAt },
+          environment,
+          threadId: input.threadId,
+          providerSessionId: input.providerSessionId,
+        });
+        return { ...input, options: { ...options, resume: forked.sessionId } };
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration-v2.claude-compacted-head-recovery-failed", {
+              threadId: input.threadId,
+              cause,
+            }).pipe(Effect.as(input)),
+          ),
+        ),
+    );
 
     // The open span below is the tracing boundary for both attempts.
     const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
@@ -2582,8 +2682,9 @@ export const makeClaudeQueryRunner = (
     return ClaudeAgentSdkQueryRunner.of({
       allocateSessionId: random.uuidV4(),
       open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (
-        input: ClaudeAgentSdkQueryOpenInput,
+        requested: ClaudeAgentSdkQueryOpenInput,
       ) {
+        const input = yield* withReachableHead(requested);
         // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
         // the adapter adopts it from the init message, as it does after /clear.
         const reopen = Effect.fnUntraced(function* (retry: ClaudeAgentSdkQueryOpenInput) {
@@ -16041,18 +16142,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
 
         const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
-          const projectsDir = yield* claudeProjectsDir;
-          let newest: { readonly path: string; readonly mtime: number } | undefined;
-          for (const project of directoryCandidateNames(
-            yield* fileSystem.readDirectoryEntries(projectsDir),
-          )) {
-            const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
-            if (Option.isNone(info) || info.value.type !== "File") continue;
-            const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
-            if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
-          }
-          return newest?.path;
+          return yield* locateClaudeTranscriptIn(yield* claudeProjectsDir, nativeThreadId).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
         });
 
         // Auto-memory lives outside the workspace and is read by every later session, so the
