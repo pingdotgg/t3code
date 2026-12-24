@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -9755,6 +9756,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
           assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
         }),
+    );
+
+    it.effect("keeps what a process wrote while a failed removal was moving files", () =>
+      Effect.gen(function* () {
+        const root = yield* makeTmpDir();
+        const worktreePath = NodePath.join(root, "busy");
+        const log = NodePath.join(worktreePath, "logs", "dev.log");
+        const cache = NodePath.join(worktreePath, "cache");
+        yield* writeTextFile(root, "outside/data", "outside\n");
+        yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+        yield* writeTextFile(worktreePath, "README.md", "readme\n");
+        yield* writeTextFile(worktreePath, "logs/dev.log", "old\n");
+        yield* writeTextFile(worktreePath, "cache/data", "old\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const rename = fs.renameSync;
+        // `.git` moves last, so by then everything else has, and writing again fails the removal.
+        const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+          rename(from, to);
+          if (from !== NodePath.join(worktreePath, ".git")) return;
+          fs.mkdirSync(NodePath.dirname(log));
+          fs.writeFileSync(log, "new\n");
+          fs.symlinkSync(NodePath.join(root, "outside"), cache, "junction");
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
+        assert.throws(() => removeWorktreeContents(worktreePath), /older copies are in/);
+
+        const read = (...parts: ReadonlyArray<string>) =>
+          NodeFS.readFileSync(NodePath.join(root, ...parts), "utf8");
+        const aside = NodeFS.readdirSync(root).find((name) => name.startsWith("busy.removing-"))!;
+        assert.equal(read("busy", "logs", "dev.log"), "new\n");
+        assert.equal(read("outside", "data"), "outside\n");
+        assert.equal(read(aside, "logs", "dev.log"), "old\n");
+        assert.equal(read(aside, "cache", "data"), "old\n");
+        assert.equal(read("busy", "README.md"), "readme\n");
+        assert.deepEqual(NodeFS.readdirSync(NodePath.join(root, aside)).toSorted(), [
+          "cache",
+          "logs",
+        ]);
+      }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>
