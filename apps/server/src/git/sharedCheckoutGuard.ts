@@ -161,9 +161,10 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
       const workspaceRoots = [workspaceRoot, resolvedPaths[0] ?? workspaceRoot];
       if (rootPaths.some((rootPath) => workspaceRoots.some((w) => isStrictlyInside(rootPath, w)))) {
         // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
-        const liveFolders = (yield* projectFolders({ workspaceRoot, trackedFolders })).map(
-          ({ path }) => path,
-        );
+        const liveFolders = (yield* projectFolders(
+          { workspaceRoot, trackedFolders },
+          Number.POSITIVE_INFINITY,
+        )).map(({ path }) => path);
         if (liveFolders.some(matchesCheckout)) return [id];
         if ((yield* realPaths(liveFolders)).some(matchesCheckout)) return [id];
       }

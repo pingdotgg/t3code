@@ -427,7 +427,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
           <Button
             label={gt`Select all`}
             size="compact"
-            disabled={selected.size === choices.length}
+            disabled={!selection.canSelectAll}
             onPress={() =>
               flow.setWorktreeRepositories(choices.map((choice) => choice.repositoryPath))
             }
@@ -476,6 +476,7 @@ export function NewTaskRepositoriesPickerRouteScreen() {
                 role="checkbox"
                 isFirst={index === 0}
                 isLast={index === choices.length - 1}
+                disabled={!selection.canSelectMore && !selected.has(item.repositoryPath)}
                 onPress={() => toggle(item.repositoryPath)}
                 selected={selected.has(item.repositoryPath)}
                 subtitle={

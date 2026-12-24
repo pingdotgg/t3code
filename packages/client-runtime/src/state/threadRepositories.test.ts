@@ -11,6 +11,7 @@ import type {
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
 } from "@t3tools/contracts/orchestrationV2";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -340,8 +341,30 @@ describe("worktree repository selection", () => {
       selected: ["/work/wrapper/web", "/work/wrapper/services/api", "/work/shared"],
       label: "All repositories",
       needsChoice: false,
+      canSelectMore: true,
+      canSelectAll: false,
       strategyRepositories: undefined,
     });
+  });
+
+  it("caps a selection at the repositories one launch takes", () => {
+    const many = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX + 1 }, (_, index) => ({
+      repositoryPath: `/work/repo-${index}`,
+      name: `repo-${index}`,
+    }));
+    expect(
+      resolveWorktreeRepositorySelection({ choices: many.slice(1), chosen: [] }),
+    ).toMatchObject({ canSelectMore: true, canSelectAll: true });
+    expect(resolveWorktreeRepositorySelection({ choices: many, chosen: [] })).toMatchObject({
+      canSelectMore: true,
+      canSelectAll: false,
+    });
+    expect(
+      resolveWorktreeRepositorySelection({
+        choices: many,
+        chosen: many.slice(1).map((choice) => choice.repositoryPath),
+      }),
+    ).toMatchObject({ canSelectMore: false });
   });
 
   it("sends the chosen repositories the project still tracks, and an empty choice as none", () => {

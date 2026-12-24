@@ -53,7 +53,7 @@ function RepositoriesChecklist(props: { readonly draft: NewChatDraft }) {
             <Button
               label={m(msg("Select all"))}
               compact
-              disabled={selected.size === choices.length}
+              disabled={!selection.canSelectAll}
               onPress={() =>
                 updateNewChat({ repositories: choices.map((choice) => choice.repositoryPath) })
               }
@@ -81,6 +81,7 @@ function RepositoriesChecklist(props: { readonly draft: NewChatDraft }) {
                     color={selected.has(choice.repositoryPath) ? theme.icon : theme.iconMuted}
                   />
                 }
+                disabled={!selection.canSelectMore && !selected.has(choice.repositoryPath)}
                 onPress={() => toggle(choice.repositoryPath)}
               />
             ))}
