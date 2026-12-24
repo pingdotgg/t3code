@@ -23,6 +23,7 @@ import {
   addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -237,6 +238,22 @@ it("keeps attachments in the order they were added, whichever is ready first", a
   copies.get("photo.png")!();
   await photo;
   expect(names()).toEqual(["photo.png", "shot.png", "pasted", "recording"]);
+});
+
+it("lands a paste still being written in the draft its queued edit moved to", async () => {
+  const { environmentId } = environment("paste-moved", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const paste = addPastedTextAttachment({ key: "moved-edit", environmentId, text: "a long paste" });
+
+  moveDraftAttachments("moved-edit", "moved-thread", environmentId);
+  expect(draftImportsPending("moved-edit")).toBe(false);
+  expect(draftImportsPending("moved-thread")).toBe(true);
+  await paste;
+
+  expect(readDraftAttachments("moved-edit")).toEqual([]);
+  expect(readDraftAttachments("moved-thread")).toHaveLength(1);
+  expect(draftImportsPending("moved-thread")).toBe(false);
 });
 
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {
