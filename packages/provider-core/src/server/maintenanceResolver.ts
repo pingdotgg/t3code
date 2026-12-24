@@ -17,6 +17,7 @@ import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -29,6 +30,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -1583,6 +1585,7 @@ export function createProviderVersionAdvisory(input: {
   readonly driver: ProviderDriverKind;
   readonly currentVersion: string | null;
   readonly latestVersion?: string | null;
+  readonly checkFailed?: boolean;
   readonly checkedAt?: string | null;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
 }): ServerProviderVersionAdvisory {
@@ -1605,24 +1608,42 @@ export function createProviderVersionAdvisory(input: {
       null,
     canUpdate: capabilities.update !== null || capabilities.managedUpdate !== undefined,
     canInstallVersion: makeTargetedProviderUpdateAction(capabilities, "0.0.0") !== null,
+    ...(input.checkFailed ? { checkFailed: true } : {}),
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
   };
 }
+
+/**
+ * Asks a vendor for its latest version, or null without an answer. A dropped or stalled request
+ * gets one immediate second try; a refusal such as a 403 does not, since it would repeat.
+ */
+export const lookUpLatestVersion = <E, R>(
+  request: Effect.Effect<string | null, E, R>,
+): Effect.Effect<string | null, never, R> =>
+  request.pipe(
+    // The deadline covers the body too: headers can arrive before it stalls.
+    Effect.timeout(LATEST_VERSION_TIMEOUT_MS),
+    Effect.retry({
+      times: 1,
+      while: (error) =>
+        Cause.isTimeoutError(error) ||
+        (HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError"),
+    }),
+    Effect.orElseSucceed(() => null),
+  );
 
 const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (packageName: string) {
   const client = yield* HttpClient.HttpClient;
   const request = HttpClientRequest.get(
     `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
   ).pipe(HttpClientRequest.setHeader("accept", "application/json"));
-  // The deadline covers the body too: headers can arrive before the JSON stalls.
-  const payload = yield* client.execute(request).pipe(
+  return yield* client.execute(request).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(NpmLatestVersionResponse)),
-    Effect.timeoutOption(LATEST_VERSION_TIMEOUT_MS),
-    Effect.orElseSucceed(() => Option.none()),
+    Effect.map((payload) => nonEmptyString(payload.version)),
+    lookUpLatestVersion,
   );
-  return Option.isSome(payload) ? nonEmptyString(payload.value.version) : null;
 });
 
 /**
@@ -1730,15 +1751,22 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     };
   }
 
-  const latestVersion = yield* resolveLatestProviderVersion(capabilities, {
-    fallbackToStale: options?.fallbackToStale !== false,
-  });
+  const liveVersion = yield* resolveLatestProviderVersion(capabilities);
+  const latestVersion =
+    liveVersion === null && options?.fallbackToStale !== false
+      ? yield* resolveLatestProviderVersion(capabilities, { fallbackToStale: true })
+      : liveVersion;
+  // An install T3 Code has no source to ask about was never checked, which is not a failure.
+  const canCheck =
+    capabilities.lookupLatestVersion !== undefined ||
+    (capabilities.latestVersion === undefined && capabilities.packageName !== null);
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({
       driver: snapshot.driver,
       currentVersion,
       latestVersion,
+      checkFailed: canCheck && liveVersion === null,
       checkedAt: DateTime.formatIso(yield* DateTime.now),
       maintenanceCapabilities: capabilities,
     }),

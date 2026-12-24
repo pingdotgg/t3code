@@ -1,4 +1,7 @@
-import { providerVersionState } from "@t3tools/client-runtime/provider-update";
+import {
+  providerUpdateCheckFailed,
+  providerVersionState,
+} from "@t3tools/client-runtime/provider-update";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER,
@@ -727,7 +730,11 @@ export function ProviderInstanceCard({
     compatibility.status !== "supported" &&
     compatibility.status !== "unknown";
   const VersionAdvisoryIcon =
-    hasCompatibilityWarning || isReinstall ? AlertTriangleIcon : ArrowUpCircleIcon;
+    hasCompatibilityWarning ||
+    isReinstall ||
+    providerUpdateCheckFailed(liveProvider?.versionAdvisory)
+      ? AlertTriangleIcon
+      : ArrowUpCircleIcon;
   const onRunVersionAction =
     readOnly || versionAction === null || onRunUpdate === undefined
       ? undefined

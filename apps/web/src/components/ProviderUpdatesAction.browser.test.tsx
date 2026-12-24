@@ -30,6 +30,7 @@ vi.mock(import("~/state/environments"), async () => {
     await import("./ProviderUpdateLaunchNotification.logic");
   return {
     useEnvironments: (() => ({ environments: state.environments })) as never,
+    useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
     useProviderUpdateCandidates: () =>
       new Map(
         [...state.providers].map(([environmentId, providers]) => [

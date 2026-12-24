@@ -3,6 +3,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -11,7 +12,11 @@ import {
 import { useRef, useState } from "react";
 import { useMessages, T, useGT } from "gt-react";
 
-import { useEnvironments, useProviderUpdateCandidates } from "~/state/environments";
+import {
+  useEnvironmentProvidersIgnoringCheckedAt,
+  useEnvironments,
+  useProviderUpdateCandidates,
+} from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -87,16 +92,26 @@ export function useProviderUpdates() {
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
   const candidatesByEnvironment = useProviderUpdateCandidates();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });
-  const machines = environments.flatMap((environment) => {
-    if (
-      environment.connection.phase !== "connected" ||
-      !manageableIds.has(environment.environmentId)
-    ) {
-      return [];
-    }
+  const reachable = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && manageableIds.has(environment.environmentId),
+  );
+  /** Machines whose version lookup failed, so they may be missing from `machines`. */
+  const unchecked = reachable.flatMap(({ environmentId, label }) => {
+    const drivers = new Set(
+      (providersByEnvironment.get(environmentId) ?? [])
+        .filter(
+          (provider) => provider.enabled && providerUpdateCheckFailed(provider.versionAdvisory),
+        )
+        .map((provider) => PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver),
+    );
+    return drivers.size > 0 ? [{ label, providers: Array.from(drivers) }] : [];
+  });
+  const machines = reachable.flatMap((environment) => {
     const candidates = candidatesByEnvironment.get(environment.environmentId) ?? [];
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
@@ -144,7 +159,7 @@ export function useProviderUpdates() {
     return runs;
   };
 
-  return { machines, updateAll };
+  return { machines, unchecked, updateAll };
 }
 
 export function ProviderUpdatesAction() {
