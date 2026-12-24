@@ -173,6 +173,8 @@ export interface IssueCommentConnection extends Schema.Struct.Type<typeof IssueC
 
 /** A review object for a given pull request. */
 export const ReviewsNodesPullRequestReview = Schema.Struct({
+  /** Identifies when the Pull Request Review was submitted */
+  submittedAt: Schema.NullOr(Shared.DateTime),
   /** The moment the editor made the last edit */
   lastEditedAt: Schema.NullOr(Shared.DateTime)
 })
@@ -627,7 +629,7 @@ export const PullRequestWatchFingerprint = GraphQL.query("PullRequestWatchFinger
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...WatchFields mergeQueueRemovals:timelineItems(itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){filteredCount}}}"] }
     ],
     fragments: [
-      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts{checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
+      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{submittedAt lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts{checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
     ]
   },
   variables: {
@@ -665,7 +667,7 @@ export const PullRequestWatchFingerprintLegacy = GraphQL.query("PullRequestWatch
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...WatchFields}}"] }
     ],
     fragments: [
-      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts{checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
+      { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{submittedAt lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts{checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] }
     ]
   },
   variables: {

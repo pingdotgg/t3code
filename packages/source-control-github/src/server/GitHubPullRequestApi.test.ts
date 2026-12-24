@@ -382,7 +382,9 @@ function threadComments(
       id,
       author,
       body: id,
+      state: "SUBMITTED",
       createdAt: "2026-07-01T00:00:00Z",
+      publishedAt: "2026-07-01T00:00:00Z",
       lastEditedAt: null,
       url: `https://github.com/acme/web/pull/7#discussion_${id}`,
       isMinimized: false,
@@ -3755,6 +3757,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
     Effect.gen(function* () {
       const [issue, hidden] = threadComments(["issue", "hidden"], null).nodes;
       const next = (endCursor: string) => ({ hasNextPage: true, endCursor });
+      const [submitted, draft] = threadComments(["second", "draft"], null).nodes;
       const page = (date: string, pullRequest: Record<string, unknown>) =>
         Effect.succeed(
           output(encodeJson({ data: { repository: { pullRequest } } }), false, false, { date }),
@@ -3782,7 +3785,23 @@ layer("GitHubPullRequestApi.layer", (it) => {
             pageInfo: lastPage,
           },
           reviewThreads: {
-            nodes: [{ ...thread("t2"), comments: threadComments(["second"], "replies", 2) }],
+            nodes: [
+              {
+                ...thread("t2"),
+                comments: {
+                  totalCount: 3,
+                  pageInfo: next("replies"),
+                  nodes: [
+                    {
+                      ...submitted,
+                      lastEditedAt: "2026-07-01T01:00:00Z",
+                      publishedAt: "2026-07-01T02:00:00Z",
+                    },
+                    { ...draft, state: "PENDING", publishedAt: null },
+                  ],
+                },
+              },
+            ],
             pageInfo: lastPage,
           },
         }),
@@ -3801,7 +3820,20 @@ layer("GitHubPullRequestApi.layer", (it) => {
         "issue",
         "approval",
         "first",
+        "draft",
         "second",
+      ]);
+      // A drafted comment dates from its review's submission, not from writing or editing it.
+      expect(conversation.comments[4]).toMatchObject({
+        createdAt: "2026-07-01T02:00:00Z",
+        editedAt: null,
+      });
+      expect(conversation.comments.map((comment) => comment.pending === true)).toEqual([
+        false,
+        false,
+        false,
+        true,
+        false,
       ]);
       expect(conversation.reviewThreads[1]?.nextCommentsCursor).toBe("replies");
       assert.isTrue(conversation.commentsTruncated);

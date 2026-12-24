@@ -55,12 +55,12 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
-  freshAccountRemarks,
   isRemarkPostedBy,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
   remarkPostWindow,
+  reportedAccountRemarks,
 } from "./pullRequestWatch.ts";
 
 /**
@@ -466,7 +466,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       now: number,
       rereadMs: number,
     ) {
-      const remarks = [...comments];
+      // Only its author sees a draft; it becomes news once its review is submitted.
+      const remarks = comments.filter((comment) => comment.pending !== true);
       const visibleThrough = remarks.reduce(
         (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
         0,
@@ -521,7 +522,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           tail = { count, comments: [...comments.values()] };
         }
         tails.set(thread.id, tail);
-        remarks.push(...tail.comments);
+        remarks.push(...tail.comments.filter((comment) => comment.pending !== true));
       }
       threadTails.set(key, {
         fetchedAt: reuse ? cached.fetchedAt : now,
@@ -709,16 +710,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
 
   // Other agents and people can post as the same account, so the thread's own remarks are told
-  // apart by its tool calls. Those are read only when the account has a new remark.
+  // apart by its tool calls. Those are read only when a report would name that account.
   const ownRemarkIds = Effect.fn("PullRequestWatchReactor.ownRemarkIds")(function* (
-    { thread, watch }: WatchTarget,
-    detail: PullRequestDetail,
-    remarks: ReadonlyArray<PullRequestComment> | null,
+    threadId: ThreadId,
+    candidates: ReadonlyArray<PullRequestComment>,
   ) {
-    const candidates = freshAccountRemarks(watch, detail, remarks);
-    if (candidates.length === 0) return new Set<string>();
-    const calls = yield* projections.getToolCallsDuring(
-      thread.id,
+    const calls = yield* projections.getRecentToolCallsDuring(
+      threadId,
       candidates.map(remarkPostWindow),
     );
     return new Set(
@@ -920,8 +918,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       remarks: fingerprint?.remarks ?? null,
     });
     const evaluateTarget = Effect.fnUntraced(function* (target: WatchTarget) {
-      const own = yield* ownRemarkIds(target, detail, remarks);
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now, own);
+      let report = evaluatePullRequestWatch(target.watch, detail, remarks, now, new Set());
+      const candidates = reportedAccountRemarks(report, detail);
+      if (candidates.length > 0) {
+        const own = yield* ownRemarkIds(target.thread.id, candidates);
+        if (own.size > 0) {
+          report = evaluatePullRequestWatch(target.watch, detail, remarks, now, own);
+        }
+      }
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

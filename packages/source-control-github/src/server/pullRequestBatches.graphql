@@ -183,6 +183,8 @@ fragment WatchFields on PullRequest {
   reviews(last: 100) {
     totalCount
     nodes {
+      # Submitting a drafted review changes no count.
+      submittedAt
       lastEditedAt
     }
   }

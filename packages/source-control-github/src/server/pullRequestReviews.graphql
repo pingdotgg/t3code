@@ -324,11 +324,14 @@ query ReviewDismissals($owner: String!, $name: String!, $number: Int!, $after: S
 
 fragment ConversationComment on PullRequestReviewComment {
   id
+  # GitHub returns the reader's own drafts, which it calls PENDING.
+  state
   author {
     login
   }
   body
   createdAt
+  publishedAt
   lastEditedAt
   url
   isMinimized

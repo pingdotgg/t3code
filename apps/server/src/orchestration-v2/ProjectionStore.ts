@@ -1195,8 +1195,11 @@ export interface ProjectionStoreV2Shape {
       readonly before?: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
     },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
-  /** Commands and dynamic tool calls that may have been running in any of the windows. */
-  readonly getToolCallsDuring: (
+  /**
+   * The thread's latest commands and dynamic tool calls that may have been running in any of the
+   * windows, without their output.
+   */
+  readonly getRecentToolCallsDuring: (
     threadId: ThreadId,
     windows: ReadonlyArray<{ readonly from: number; readonly to: number }>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
@@ -1974,6 +1977,8 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+/** Far more calls than a thread makes between two reads of a watched pull request. */
+const RECENT_TOOL_CALLS = 500;
 const encodeTimeSpans = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ from: Schema.String, to: Schema.String }))),
 );
@@ -8769,8 +8774,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
-    const getToolCallsDuring: ProjectionStoreV2Shape["getToolCallsDuring"] = Effect.fn(
-      "ProjectionStore.getToolCallsDuring",
+    const getRecentToolCallsDuring: ProjectionStoreV2Shape["getRecentToolCallsDuring"] = Effect.fn(
+      "ProjectionStore.getRecentToolCallsDuring",
     )(
       function* (threadId, windows) {
         const spans = encodeTimeSpans(
@@ -8779,21 +8784,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             to: DateTime.formatIso(DateTime.makeUnsafe(to)),
           })),
         );
-        // A running call's last update can predate the window, and a finished one's cannot.
+        // The window index is walked backwards and stops at the limit, so the read does not grow
+        // with the thread. A running call's last update can predate the window; a finished one's
+        // cannot. Output can be large, and callers match on input.
         const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items AS item
-            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-          WHERE thread_id = ${threadId}
-            AND type IN ('command_execution', 'dynamic_tool')
-            AND EXISTS (
-              SELECT 1 FROM json_each(${spans}) AS span
-              WHERE (
-                  item.status IN ('pending', 'running', 'waiting')
-                  OR item.updated_at >= json_extract(span.value, '$.from')
-                )
-                AND COALESCE(json_extract(item.payload_json, '$.startedAt'), '')
-                  <= json_extract(span.value, '$.to')
-            )
+          SELECT json_remove(item.payload_json, '$.output') AS payload_json
+          FROM (
+            SELECT rowid AS item_rowid FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+            WHERE thread_id = ${threadId}
+              AND inline_work_output >= 0
+              AND type IN ('command_execution', 'dynamic_tool')
+            ORDER BY ordinal DESC, turn_item_id DESC
+            LIMIT ${RECENT_TOOL_CALLS}
+          ) AS recent
+          CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.rowid = recent.item_rowid
+          WHERE EXISTS (
+            SELECT 1 FROM json_each(${spans}) AS span
+            WHERE (
+                item.status IN ('pending', 'running', 'waiting')
+                OR item.updated_at >= json_extract(span.value, '$.from')
+              )
+              AND COALESCE(json_extract(item.payload_json, '$.startedAt'), '')
+                <= json_extract(span.value, '$.to')
+          )
         `;
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       },
@@ -15042,7 +15056,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getNodeErrorItems: readOnReader(getNodeErrorItems),
       getProviderSwitchHistory: readOnReader(getProviderSwitchHistory),
       getTurnItemTail: readOnReader(getTurnItemTail),
-      getToolCallsDuring: readOnReader(getToolCallsDuring),
+      getRecentToolCallsDuring: readOnReader(getRecentToolCallsDuring),
       getInheritedBackgroundTurnItems: readOnReader(getInheritedBackgroundTurnItems),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),

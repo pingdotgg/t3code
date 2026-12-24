@@ -1390,11 +1390,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const at = (seconds: number) =>
         DateTime.makeUnsafe(Date.parse(watch.remarksThrough) + seconds * 1_000);
       const calls = [
+        { seconds: 30, body: "👍" },
+        {
+          seconds: 40,
+          input: `echo '{"body":"Done"}' | gh api --input - repos/o/r/issues/7/comments`,
+        },
         { seconds: 60, input: "gh pr review 7 --comment --body-file review.md" },
         { seconds: 120, input: `./post.sh "Fixed the \\"rename\\" in the latest push."` },
         { seconds: 180, input: "vp test run && gh api repos/o/r/pulls/7/comments" },
       ];
-      for (const [index, { seconds, input }] of calls.entries()) {
+      for (const [index, { seconds, ...call }] of calls.entries()) {
         yield* projections.apply({
           id: EventId.make(`shared-account-call-${index}`),
           type: "turn-item.updated",
@@ -1402,7 +1407,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           occurredAt: at(seconds),
           payload: {
             id: TurnItemId.make(`shared-account-call-${index}`),
-            type: "command_execution",
+            ...(call.input === undefined
+              ? {
+                  type: "dynamic_tool" as const,
+                  toolName: "mcp__t3-code__pull_request_respond",
+                  input: { number: 7, body: call.body },
+                }
+              : { type: "command_execution" as const, input: call.input }),
             threadId,
             runId: null,
             nodeId: null,
@@ -1413,7 +1424,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             ordinal: index + 1,
             status: "completed",
             title: null,
-            input,
             startedAt: at(seconds),
             completedAt: at(seconds + 2),
             updatedAt: at(seconds + 2),
@@ -1430,12 +1440,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         path: null,
         reviewState: null,
       });
-      const comments = [
-        remark("own-review", 61, "Body from a file."),
-        remark("own-script", 121, 'Fixed the "rename" in the latest push.'),
-        remark("short", 181, "test"),
-        remark("reviewer", 240, "Please also rename the other one."),
-      ];
+      let comments = [remark("own-reaction", 31, "👍"), remark("own-short-cli", 41, "Done")];
+      const wakesOf = Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.filter((message) => message.notification !== undefined),
+      );
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -1464,9 +1473,21 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ),
       );
       yield* reactor.sweep;
+      assert.deepEqual(yield* wakesOf, []);
+
+      const draft = { ...remark("draft", 230, "Not submitted yet."), pending: true as const };
+      comments = [
+        ...comments,
+        draft,
+        remark("own-review", 61, "Body from a file."),
+        remark("own-script", 121, 'Fixed the "rename" in the latest push.'),
+        remark("short", 181, "test"),
+        remark("reviewer", 240, "Please also rename the other one."),
+      ];
+      yield* TestClock.adjust("11 minutes");
       yield* reactor.sweep;
-      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-      const wakes = messages.filter((message) => message.notification !== undefined);
+      yield* reactor.sweep;
+      const wakes = yield* wakesOf;
       assert.equal(wakes.length, 1);
       const text = wakes[0]?.text ?? "";
       assert.include(text, "2 new comments");

@@ -1190,6 +1190,7 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.comments),
       pr.reviews?.totalCount ?? 0,
       newestEdit(pr.reviews),
+      (pr.reviews?.nodes ?? []).filter((review) => review?.submittedAt === null).length,
       pr.reviewThreads.totalCount,
     ].join(" "),
   };
@@ -1564,6 +1565,7 @@ export function reviewThreadConversation(
       url: comment.url,
       path: thread.path,
       reviewState: null,
+      ...(comment.pending === true ? { pending: true } : {}),
       reactions: comment.reactions ?? [],
     })),
   );
@@ -1599,14 +1601,23 @@ function toThreadComment(
   viewer: string | null,
 ): PullRequestThreadComment {
   const reviewUrl = "pullRequestReview" in comment ? trimmed(comment.pullRequestReview?.url) : null;
+  // A drafted comment is new to its readers when its review is submitted, whenever it was written
+  // or edited before that.
+  const publishedAt = "publishedAt" in comment ? comment.publishedAt : null;
+  const createdAt = publishedAt ?? comment.createdAt;
+  const editedAt = comment.lastEditedAt;
   return {
     id: comment.id,
     author: toActor(comment.author),
     body: comment.body,
-    createdAt: comment.createdAt,
-    editedAt: comment.lastEditedAt,
+    createdAt,
+    editedAt:
+      editedAt !== null && publishedAt !== null && Date.parse(editedAt) <= Date.parse(publishedAt)
+        ? null
+        : editedAt,
     url: trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
+    ...("state" in comment && comment.state === "PENDING" ? { pending: true } : {}),
     ...("reactionGroups" in comment
       ? { reactions: toReactions(comment.reactionGroups, viewer) }
       : {}),
@@ -1617,16 +1628,20 @@ type ReviewThreadsPullRequest = NonNullable<
   NonNullable<ReviewThreads.Result["repository"]>["pullRequest"]
 >;
 
+type ThreadNode = NonNullable<
+  NonNullable<(ReviewThreadPage | ConversationThreads)["nodes"]>[number]
+>;
+
 /** A page of threads and the people commenting on them, whichever query carried it. */
 function toReviewThreadEntries(
   threads: ReviewThreadPage | ConversationThreads,
   viewer: string | null,
 ) {
-  const threadNodes = nodesOf(threads);
+  const threadNodes = nodesOf<ThreadNode>(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path || null;
     const id = trimmed(thread.id);
-    const loaded = nodesOf(thread.comments);
+    const loaded = nodesOf<ThreadComment | ConversationComment>(thread.comments);
     // Hidden comments are left out, as in `toComments`; a thread with none left is dropped.
     const comments = loaded.filter((comment) => !comment.isMinimized);
     if (path === null || id === null || comments.length === 0) return [];
@@ -1651,7 +1666,9 @@ function toReviewThreadEntries(
     entries,
     nextCursor: nextCursorOf(threads.pageInfo),
     authors: threadNodes.flatMap((thread) =>
-      nodesOf(thread.comments).map((comment) => comment.author),
+      nodesOf<ThreadComment | ConversationComment>(thread.comments).map(
+        (comment) => comment.author,
+      ),
     ),
   };
 }
@@ -1773,7 +1790,7 @@ export function toReviewThreadCommentsPage(
   const viewer = "viewer" in result ? trimmed(result.viewer.login) : null;
   const thread = result.node?.__typename === "PullRequestReviewThread" ? result.node : null;
   const pullRequestId = result.repository?.pullRequest?.id;
-  const loaded = nodesOf(thread?.comments);
+  const loaded = nodesOf<ThreadComment | ConversationComment>(thread?.comments);
   const comments = loaded.filter((comment) => !comment.isMinimized);
   return {
     belongsToPullRequest: pullRequestId !== undefined && pullRequestId === thread?.pullRequest.id,

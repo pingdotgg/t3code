@@ -137,7 +137,7 @@ export const definition = defineSourceControl({
   changeRequestCloseCommand: /\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b/u,
   // `gh api` also reads comments, so it counts only when it sends fields or a write method.
   changeRequestRemarkCommand:
-    /\bgh\s+(?:pr\s+(?:comment|review)\b|api\s+graphql\b[\s\S]*\b(?:addComment|addPullRequestReview\w*|submitPullRequestReview)\b|api\s(?!\s*graphql\b)(?![^;&|]*\sGET\b)(?=[^;&|]*\/(?:comments|replies|reviews)\b)[^;&|]*\s(?:-[fF]|--(?:raw-)?field|--input|(?:-X|--method)[\s=]*(?:POST|PATCH|PUT))\b)/u,
+    /\bgh\s+(?:pr\s+(?:comment|review)\b|api\s+graphql\b[\s\S]*\b(?:addComment|addPullRequestReview\w*|submitPullRequestReview)\b|api\s(?!\s*graphql\b)(?![^;&|]*(?:-X|--method)[\s=]*GET\b)(?=[^;&|]*\/(?:comments|replies|reviews)\b)[^;&|]*(?<=\s)(?:-[fF]|(?:--(?:raw-)?field|--input|(?:-X|--method)[\s=]*(?:POST|PATCH|PUT))\b))/u,
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,
   // Bot accounts have no profile page; GraphQL reports their logins without the `[bot]` suffix.

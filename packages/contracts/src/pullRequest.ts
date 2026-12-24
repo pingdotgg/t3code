@@ -165,6 +165,8 @@ export const PullRequestComment = Schema.Struct({
   reviewState: Schema.NullOr(Schema.String),
   /** Whether this approval is confirmed as current. Unconfirmed notes are history only. */
   approvalConfirmed: Schema.optional(Schema.Boolean),
+  /** Set on a draft in a review its author has not submitted, which nobody else can see. */
+  pending: Schema.optional(Schema.Literal(true)),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
   canEdit: Schema.optional(Schema.Boolean),
 });
@@ -185,6 +187,8 @@ export const PullRequestThreadComment = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   /** The review that posted the comment, so a link to a review with no text finds its comments. */
   reviewUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Set on a draft in a review its author has not submitted, which nobody else can see. */
+  pending: Schema.optional(Schema.Literal(true)),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
   canEdit: Schema.optional(Schema.Boolean),
 });

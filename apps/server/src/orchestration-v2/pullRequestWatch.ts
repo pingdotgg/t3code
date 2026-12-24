@@ -21,6 +21,7 @@ import {
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
@@ -139,22 +140,16 @@ function isReviewAcknowledgement(
 
 const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
 
-// Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-function isFreshRemark(watch: ThreadPullRequestWatch, remark: PullRequestComment): boolean {
-  const at = Date.parse(activeAt(remark));
-  const through = Date.parse(watch.remarksThrough);
-  return at > through || (at === through && !watch.remarkIds.includes(remark.id));
-}
-
-/** New remarks by the account the thread posts as, which other agents and people can share. */
-export function freshAccountRemarks(
-  watch: ThreadPullRequestWatch,
+/** Reported remarks by the account the thread posts as, which other agents and people can share. */
+export function reportedAccountRemarks(
+  report: PullRequestWatchReport,
   detail: Pick<PullRequestDetail, "viewer" | "author">,
-  remarks: ReadonlyArray<PullRequestComment> | null,
 ): ReadonlyArray<PullRequestComment> {
   const account = (detail.viewer ?? detail.author?.login)?.toLowerCase();
-  return (remarks ?? []).filter(
-    (remark) => remark.author?.login.toLowerCase() === account && isFreshRemark(watch, remark),
+  return report.changes.flatMap((change) =>
+    change.kind === "remarks"
+      ? change.remarks.filter((remark) => remark.author?.login.toLowerCase() === account)
+      : [],
   );
 }
 
@@ -172,6 +167,18 @@ export const remarkPostWindow = (remark: PullRequestComment) => {
 // Shells and JSON escape a body differently, so only its letters and digits are compared.
 const lettersOf = (text: string) =>
   text.replaceAll(/\\+(?:u[0-9a-fA-F]{4}|[nrt])?|[^\p{L}\p{N}\\]+/gu, "");
+
+/** The text a `pull_request_respond` call posts. Some providers nest the arguments under `args`. */
+const respondBody = (input: unknown) => {
+  const fields = Predicate.isObject(input)
+    ? Predicate.isObject(input.args)
+      ? input.args
+      : input
+    : undefined;
+  return typeof fields?.body === "string" ? fields.body : null;
+};
+
+const plainBody = (body: string) => body.replaceAll("\r\n", "\n").trim();
 
 /**
  * Whether one of the thread's tool calls posted the remark. Output is no evidence: a call that
@@ -198,9 +205,11 @@ export function isRemarkPostedBy(
     ) {
       return true;
     }
-    if (body === "" || (body.length < DISTINCT_BODY_LENGTH && tool !== "pull_request_respond")) {
-      return false;
+    if (tool === "pull_request_respond") {
+      const posted = respondBody(call.input);
+      if (posted !== null && plainBody(posted) === plainBody(remark.body)) return true;
     }
+    if (body.length < DISTINCT_BODY_LENGTH) return false;
     const input = typeof call.input === "string" ? call.input : JSON.stringify(call.input);
     return lettersOf(input ?? "").includes(body);
   });
@@ -404,7 +413,11 @@ export function evaluatePullRequestWatch(
   }
 
   const through = Date.parse(watch.remarksThrough);
-  const fresh = (remarks ?? []).filter((remark) => isFreshRemark(watch, remark));
+  // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  const fresh = (remarks ?? []).filter((remark) => {
+    const at = Date.parse(activeAt(remark));
+    return at > through || (at === through && !watch.remarkIds.includes(remark.id));
+  });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
   const actionable = fresh.filter(
     (remark) =>

@@ -1248,6 +1248,7 @@ describe("pull request watch fingerprints", () => {
       readonly failed: number;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
+      readonly submittedAt?: string;
       readonly removals: number;
       readonly timelineItems: number;
     }) => ({
@@ -1255,7 +1256,10 @@ describe("pull request watch fingerprints", () => {
       mergeable: "MERGEABLE",
       headRefOid: "abc123",
       comments: { totalCount: 1, nodes: [{ lastEditedAt: input.commentEditedAt }] },
-      reviews: { totalCount: input.reviews, nodes: [] },
+      reviews: {
+        totalCount: input.reviews,
+        nodes: [{ lastEditedAt: null, submittedAt: input.submittedAt ?? null }],
+      },
       reviewThreads: { totalCount: 0 },
       mergeQueueRemovals: { totalCount: input.timelineItems, filteredCount: input.removals },
       commits: {
@@ -1297,6 +1301,8 @@ describe("pull request watch fingerprints", () => {
     expect(summaryEdited.remarks).not.toBe(before.remarks);
     expect(summaryEdited.status).toBe(before.status);
     expect(replied.remarks).not.toBe(before.remarks);
+    const submitted = fingerprint({ ...base, submittedAt: "2026-10-05T23:47:43Z" });
+    expect(submitted.remarks).not.toBe(before.remarks);
     // Queued and dropped between two passes leaves the head and its checks as they were.
     const dropped = fingerprint({ ...base, removals: 1, timelineItems: 5 });
     expect(dropped.status).not.toBe(before.status);
