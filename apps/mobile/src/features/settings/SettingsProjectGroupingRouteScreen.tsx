@@ -98,6 +98,7 @@ export function SettingsProjectGroupingRouteScreen() {
         <LanguageSettingsSection />
         <SettingsSection>
           <SettingsSelectRow
+            icon="clock"
             label={gt`Time format`}
             value={m(TIMESTAMP_FORMAT_LABELS[timestampFormat])}
             actions={
@@ -131,6 +132,7 @@ export function SettingsProjectGroupingRouteScreen() {
         </SettingsSection>
         <SettingsSection>
           <SettingsSelectRow
+            icon="list.number"
             label={gt`Project order`}
             value={m(HOME_PROJECT_SORT_ORDER_LABELS[projectSortOrder])}
             actions={

@@ -1303,10 +1303,12 @@ export async function pinThreads(inputThreads: ReadonlyArray<Thread>): Promise<n
 }
 
 export async function unpinThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
-  const threads = deduplicateLiveThreads(inputThreads);
+  let threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
   if (readPreferences().confirmThreadUnpin && !(await confirm(unpinConfirmation(threads, m))))
     return 0;
+  // Another client may have changed them while the question was open.
+  threads = deduplicateLiveThreads(threads);
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
@@ -1504,10 +1506,12 @@ export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Pr
 }
 
 export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
-  const threads = deduplicateLiveThreads(inputThreads);
+  let threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
   if (readPreferences().confirmThreadArchive && !(await confirm(archiveConfirmation(threads, m))))
     return 0;
+  // Another client may have changed them while the question was open.
+  threads = deduplicateLiveThreads(threads);
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {

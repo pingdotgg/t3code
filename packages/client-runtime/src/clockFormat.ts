@@ -29,7 +29,23 @@ export function clockOptions(
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
 const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 
+// A formatter keeps the zone it was built in, and reading the zone builds one, so look once a second.
+const ZONE_RECHECK_MS = 1_000;
+let formattersZone = "";
+let zoneCheckedAt = 0;
+
+function dropFormattersOfAnotherZone(): void {
+  const now = Date.now();
+  if (Math.abs(now - zoneCheckedAt) < ZONE_RECHECK_MS) return;
+  zoneCheckedAt = now;
+  const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  if (timeZone === formattersZone) return;
+  formattersZone = timeZone;
+  dateTimeFormatters.clear();
+}
+
 function formatWithClock(iso: string, year: "numeric" | undefined): string {
+  dropFormattersOfAnotherZone();
   const key = `${clockFormat}:${year ?? ""}`;
   let formatter = dateTimeFormatters.get(key);
   if (formatter === undefined) {
