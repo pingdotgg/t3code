@@ -630,6 +630,8 @@ export function threadPullRequestLinkToSummary(
     url: link.url,
     // Undated links supply fallback fields and can still establish a final merged state.
     updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
+    // Azure DevOps never moves an open pull request's date, so only the read time orders those.
+    observedAt: Date.parse(link.snapshot.syncedAt),
   };
 }
 

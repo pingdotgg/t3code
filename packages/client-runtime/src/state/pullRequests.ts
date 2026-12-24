@@ -514,7 +514,7 @@ export function newestPullRequestSummary(
 
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
-  "state" | "isDraft" | "title" | "updatedAt"
+  "state" | "isDraft" | "title" | "updatedAt" | "observedAt"
 >;
 
 /**
@@ -534,6 +534,8 @@ export function reconcileThreadPullRequestSnapshots(
     const saved = {
       state: snapshot.state,
       updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+      // Azure DevOps never moves an open pull request's date, so only the read time orders those.
+      observedAt: Date.parse(snapshot.syncedAt),
     };
     if (comparePullRequestSummaries(saved, answer) < 0) return link;
     const isDraft = answer.isDraft ?? snapshot.isDraft;

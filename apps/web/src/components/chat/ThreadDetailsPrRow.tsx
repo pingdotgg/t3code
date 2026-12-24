@@ -27,7 +27,11 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
-import { pullRequestEnvironment } from "~/state/pullRequests";
+import {
+  newestPullRequestSummary,
+  pullRequestEnvironment,
+  useSharedPullRequestSummary,
+} from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
@@ -149,7 +153,15 @@ export function ThreadDetailsPrRow({
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
-  const detail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const shared = useSharedPullRequestSummary(environmentId, reference);
+  // A detail restored from storage can predate the thread's saved link while its re-read runs.
+  const detail =
+    readDetail !== null &&
+    shared !== null &&
+    newestPullRequestSummary(readDetail, shared) === shared
+      ? { ...readDetail, state: shared.state, isDraft: shared.isDraft ?? readDetail.isDraft }
+      : readDetail;
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;
