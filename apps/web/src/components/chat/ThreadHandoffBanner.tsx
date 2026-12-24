@@ -260,6 +260,11 @@ function OpenOnDestination({ surface }: { readonly surface: LinkedThreadSurface 
       void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(surface) });
       return;
     }
+    // Before connecting: an attempt opens the thread only while the user is on the page it began on.
+    void navigate({
+      to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+      params: linkedThreadRouteParams(surface),
+    });
     // The linked page shares this attempt. Back and reload must not start another one.
     const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     if (
@@ -274,10 +279,6 @@ function OpenOnDestination({ surface }: { readonly surface: LinkedThreadSurface 
       });
       void connection.connect({ unasked: true, signal: attempt.signal }).finally(stop);
     }
-    void navigate({
-      to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-      params: linkedThreadRouteParams(surface),
-    });
   };
   return (
     <Button size="xs" variant="ghost" onClick={open}>

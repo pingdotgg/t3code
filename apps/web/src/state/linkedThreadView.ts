@@ -255,7 +255,8 @@ export function useConnectLinkedEnvironment(
     readonly signal?: AbortSignal;
   }) => {
     const call = { signal: options?.signal };
-    setState({ phase: "connecting" });
+    const connecting: LinkedEnvironmentConnectState = { phase: "connecting" };
+    setState(connecting);
     const startedOn = router.state.location.href;
     let tabClosed = false;
     // A tab can close and reopen with the same ID while pairing is in flight.
@@ -304,7 +305,8 @@ export function useConnectLinkedEnvironment(
       },
     }).finally(stopWatchingTab);
     if (options?.signal?.aborted) {
-      setState({ phase: "idle" });
+      // A newer attempt may have started while this one was stopping.
+      setState((current) => (current === connecting ? { phase: "idle" } : current));
       return outcome;
     }
     if (outcome.type === "unreachable") {
