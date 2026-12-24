@@ -220,11 +220,16 @@ const rolledUpRequest = (
     ? "user_only_input"
     : request;
 
-/** A child's request by an id that holds while it waits: its card's, or its newest wait's mark. */
+/** A child's request by ids that hold while it waits: its card's, and each wait's with its mark. */
 const ask = (thread: OrchestrationV2ThreadShell, kind: RolledUpRequest["kind"] | null) => {
+  if (kind === null) return null;
+  const ids: Record<string, true> = {};
   const card = requestOf(thread) && thread.pendingRuntimeRequest;
-  const marks = thread.pendingBackgroundTasks?.map((task) => task.needsUserActionAt ?? "").sort();
-  return kind && { kind, ids: { [card?.id ?? `${thread.id}:${marks?.at(-1)}`]: true as const } };
+  if (card) ids[card.id] = true;
+  for (const task of thread.pendingBackgroundTasks ?? []) {
+    if (task.needsUserAction) ids[`${thread.id}:${task.taskId}:${task.needsUserActionAt}`] = true;
+  }
+  return { kind, ids };
 };
 
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */

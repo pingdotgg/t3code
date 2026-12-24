@@ -456,6 +456,19 @@ describe("v2 thread shell lists", () => {
       ],
     });
     expect(show(child("b", "command"))).toEqual(flagged("b-asks", "remote-asks"));
+
+    // Every open wait has its id from the start, so when one ends the other is not a new request.
+    const wait = (taskId: string, needsUserActionAt: string) => ({
+      taskId,
+      kind: "command" as const,
+      needsUserAction: true as const,
+      needsUserActionAt,
+    });
+    const older = wait("older", "2026-12-07T10:00:00.000Z");
+    const idsOf = (...pendingBackgroundTasks: ReadonlyArray<typeof older>) =>
+      Object.keys(show({ ...child("a"), pendingBackgroundTasks }).get(root.id)?.ids ?? {});
+    const both = idsOf(older, wait("newer", "2026-12-07T11:00:00.000Z"));
+    expect(both).toEqual(expect.arrayContaining(idsOf(older)));
     dispose();
     registry.dispose();
   });
