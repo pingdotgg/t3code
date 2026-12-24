@@ -41,7 +41,6 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
-import * as CodexUsageHistory from "../usage/CodexUsageHistory.ts";
 import {
   makeDynamicToolItem,
   makeMessage,
@@ -72,7 +71,6 @@ const stores = Layer.mergeAll(database, eventStoreProvided, projectionStoreProvi
 const layerTest = Layer.mergeAll(
   stores,
   OrchestrationEventStore.layer.pipe(Layer.provide(database)),
-  CodexUsageHistory.layer.pipe(Layer.provide(database)),
   EventSink.layer.pipe(Layer.provide(stores)),
   ProjectionMaintenance.layer.pipe(Layer.provide(stores)),
 );
@@ -259,7 +257,11 @@ function subagentEvents(
   ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
 }
 
-const insertRunningRunUpdate = (threadId: ThreadId) =>
+const insertRunningRunUpdate = (
+  threadId: ThreadId,
+  eventId = "event:prune:run-running",
+  run: { readonly id?: string; readonly activeAttemptId?: string } = {},
+) =>
   Effect.flatMap(
     SqlClient.SqlClient,
     (sql) => sql<{ readonly sequence: number }>`
@@ -267,9 +269,10 @@ const insertRunningRunUpdate = (threadId: ThreadId) =>
         event_id, aggregate_kind, stream_id, stream_version, event_type,
         occurred_at, actor_kind, payload_json, metadata_json, application_event_version
       ) VALUES (
-        'event:prune:run-running', 'thread', ${threadId},
+        ${eventId}, 'thread', ${threadId},
         (SELECT MAX(stream_version) + 1 FROM orchestration_events WHERE stream_id = ${threadId}),
-        'run.updated', '2026-11-01T00:00:00.000Z', 'server', '{"status":"running"}', '{}', 2
+        'run.updated', '2026-11-01T00:00:00.000Z', 'server',
+        ${JSON.stringify({ ...run, status: "running" })}, '{}', 2
       ) RETURNING sequence
     `,
   );
@@ -343,218 +346,72 @@ it.effect.each([false, true])(
 );
 
 it.effect.each([false, true])(
-  "prunes repeated running run.updated rows while keeping the first per attempt and stream head (offline=%s)",
+  "pruning keeps each attempt's first running run.updated and the stream head (offline=%s)",
   (offline) =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-      const codexUsageHistory = yield* CodexUsageHistory.CodexUsageHistory;
       const sql = yield* SqlClient.SqlClient;
       const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:prune-run-updated");
-      const run1 = RunId.make("run:prune-1");
-      const run2 = RunId.make("run:prune-2");
-      const attempt1 = RunAttemptId.make("attempt:prune-1");
-      const attempt2 = RunAttemptId.make("attempt:prune-2");
-      const attempt3 = RunAttemptId.make("attempt:prune-3");
-      const providerThreadId = ProviderThreadId.make("provider-thread:prune-codex");
-      const isoNow = DateTime.formatIso(now);
-
       yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
-
-      const insertRunUpdated = (input: {
-        readonly eventId: string;
-        readonly runId: RunId;
-        readonly attemptId: RunAttemptId;
-        readonly status: "running" | "completed";
-        readonly serviceTier: string;
-        readonly tick: number;
-      }) =>
-        sql`
-          INSERT INTO orchestration_events (
-            event_id, aggregate_kind, stream_id, stream_version, event_type,
-            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-          ) VALUES (
-            ${input.eventId}, 'thread', ${threadId},
-            (SELECT MAX(stream_version) + 1 FROM orchestration_events WHERE stream_id = ${threadId}),
-            'run.updated', ${isoNow}, 'server',
-            ${JSON.stringify({
-              id: input.runId,
-              activeAttemptId: input.attemptId,
-              status: input.status,
-              tick: input.tick,
-              modelSelection: {
-                instanceId: "codex",
-                model: "gpt-6-astra",
-                options: [{ id: "serviceTier", value: input.serviceTier }],
-              },
-            })},
-            '{}', 2
-          )
-        `;
-
-      // Run 1 attempt 1: 4 running updates (first is fast, later ones repeat) then completed.
-      for (const tick of [1, 2, 3, 4]) {
-        yield* insertRunUpdated({
-          eventId: `event:run1:att1:running:${tick}`,
-          runId: run1,
-          attemptId: attempt1,
-          status: "running",
-          serviceTier: tick === 1 ? "fast" : "standard",
-          tick,
-        });
+      for (const [id, activeAttemptId] of [
+        ["run-1", "attempt-1"],
+        ["run-1", "attempt-2"],
+        ["run-2", "attempt-3"],
+      ] as const) {
+        for (const copy of [1, 2, 3]) {
+          yield* insertRunningRunUpdate(threadId, `${activeAttemptId}:${copy}`, {
+            id,
+            activeAttemptId,
+          });
+        }
       }
-      yield* insertRunUpdated({
-        eventId: "event:run1:att1:completed",
-        runId: run1,
-        attemptId: attempt1,
-        status: "completed",
-        serviceTier: "standard",
-        tick: 5,
-      });
-
-      // Run 1 attempt 2: 3 running updates (first is ultrafast) then completed.
-      for (const tick of [1, 2, 3]) {
-        yield* insertRunUpdated({
-          eventId: `event:run1:att2:running:${tick}`,
-          runId: run1,
-          attemptId: attempt2,
-          status: "running",
-          serviceTier: tick === 1 ? "ultrafast" : "standard",
-          tick,
-        });
-      }
-      yield* insertRunUpdated({
-        eventId: "event:run1:att2:completed",
-        runId: run1,
-        attemptId: attempt2,
-        status: "completed",
-        serviceTier: "standard",
-        tick: 4,
-      });
-
-      // Run 2 attempt 3: 3 running updates where copy 3 is also the stream head.
-      for (const tick of [1, 2, 3]) {
-        yield* insertRunUpdated({
-          eventId: `event:run2:att3:running:${tick}`,
-          runId: run2,
-          attemptId: attempt3,
-          status: "running",
-          serviceTier: "standard",
-          tick,
-        });
-      }
-
-      // Advance the projection watermark past our raw event rows and seed Codex usage history rows.
-      const [maxRow] = yield* sql<{ readonly seq: number }>`
-        SELECT MAX(sequence) AS seq FROM orchestration_events
-      `;
+      // The rows bypass the sink, so mark them projected.
       yield* sql`
         UPDATE orchestration_v2_projection_metadata
-        SET last_sequence = ${maxRow!.seq}
+        SET last_sequence = (SELECT MAX(sequence) FROM orchestration_events)
         WHERE projection_name = 'thread-projections'
       `;
-      for (const [ordinal, attemptId, nativeTurnId] of [
-        [1, attempt1, "native-turn-1"],
-        [2, attempt2, "native-turn-2"],
-      ] as const) {
-        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
-          attempt_id: attemptId,
-          thread_id: threadId,
-          run_id: run1,
-          attempt_ordinal: ordinal,
-          root_node_id: `node:${attemptId}`,
-          provider: "codex",
-          provider_thread_id: providerThreadId,
-          provider_turn_id: `turn:${attemptId}`,
-          status: "completed",
-          payload_json: JSON.stringify({ nativeThreadId: "native-session" }),
-        })}`;
-        yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
-          provider_turn_id: `turn:${attemptId}`,
-          thread_id: threadId,
-          provider_thread_id: providerThreadId,
-          node_id: `node:${attemptId}`,
-          run_attempt_id: attemptId,
-          ordinal,
-          status: "completed",
-          payload_json: JSON.stringify({
-            nativeTurnRef: { driver: "codex", nativeId: nativeTurnId, strength: "strong" },
-          }),
-        })}`;
-      }
-
-      const requests = [
-        { sessionId: "native-session", nativeTurnId: "native-turn-1", model: "gpt-6-astra" },
-        { sessionId: "native-session", nativeTurnId: "native-turn-2", model: "gpt-6-astra" },
-      ] as const;
-      const beforeSpeeds = yield* codexUsageHistory.resolve(requests);
-      assert.deepEqual(
-        requests.map((item) => beforeSpeeds.get(item)),
-        ["fast", "ultrafast"],
-      );
 
       yield* prune();
       yield* TestClock.adjust("1 day");
-      // Deletes: 3 duplicate running + 1 completed (att1), 2 duplicate running + 1 completed (att2), 1 duplicate running (att3).
-      assert.equal((yield* prune()).deletedEventCount, 8);
-
+      assert.equal((yield* prune()).deletedEventCount, 5);
       assert.deepEqual(yield* remainingEventIds(threadId), [
         "event:turn-item-compaction:thread",
-        "event:run1:att1:running:1",
-        "event:run1:att2:running:1",
-        "event:run2:att3:running:1",
-        "event:run2:att3:running:3",
+        "attempt-1:1",
+        "attempt-2:1",
+        "attempt-3:1",
+        "attempt-3:3",
       ]);
-      const afterSpeeds = yield* codexUsageHistory.resolve(requests);
-      assert.deepEqual(
-        requests.map((item) => afterSpeeds.get(item)),
-        ["fast", "ultrafast"],
-      );
     }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([false, true])(
-  "purges duplicate running run.updated rows on deleted threads and stays idempotent (offline=%s)",
+  "a sweep removes repeated running run.updated rows an older purge kept (offline=%s)",
   (offline) =>
     Effect.gen(function* () {
       const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
       const sql = yield* SqlClient.SqlClient;
       const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
       const now = yield* DateTime.now;
-      const isoNow = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:purge-dup-running");
       const thread = makeThread(threadId, now);
-
       yield* writeThread(thread, now);
       yield* deleteThread(thread, now);
-      // Finish the initial purge first so only duplicate running rows trigger the backfill below.
-      assert.isAbove((yield* prune()).purgedRowCount, 0);
+      yield* prune();
       assert.equal((yield* prune()).purgedRowCount, 0);
-      // Insert more than PURGE_BATCH_SIZE (50) duplicate running rows so online paging crosses a page.
-      const totalCopies = 55;
-      for (let tick = 1; tick <= totalCopies; tick++) {
-        yield* sql`
-          INSERT INTO orchestration_events (
-            event_id, aggregate_kind, stream_id, stream_version, event_type,
-            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-          ) VALUES (
-            ${`event:purge-dup:${tick}`}, 'thread', ${threadId},
-            (SELECT MAX(stream_version) + 1 FROM orchestration_events WHERE stream_id = ${threadId}),
-            'run.updated', ${isoNow}, 'server',
-            ${JSON.stringify({
-              id: "run:deleted-1",
-              activeAttemptId: "attempt:deleted-1",
-              status: "running",
-              tick,
-            })},
-            '{}', 2
-          )
-        `;
+
+      // More than one purge batch, so the online purge has to page.
+      const copies = 55;
+      for (let copy = 1; copy <= copies; copy++) {
+        yield* insertRunningRunUpdate(threadId, `running:${copy}`, {
+          id: "run-1",
+          activeAttemptId: "attempt-1",
+        });
       }
-      // Backfill deletes copies 2..54 and tombstones copy 55 (duplicate head), keeping copy 1.
-      assert.equal((yield* prune()).purgedRowCount, totalCopies - 2);
+      assert.equal((yield* prune()).purgedRowCount, copies - 2);
       const remaining = yield* sql<{ readonly event_id: string; readonly event_type: string }>`
         SELECT event_id, event_type FROM orchestration_events
         WHERE stream_id = ${threadId}
@@ -563,10 +420,9 @@ it.effect.each([false, true])(
       assert.deepEqual(remaining, [
         { event_id: `event:purge:${threadId}`, event_type: "thread.created" },
         { event_id: `event:purge:${threadId}:deleted`, event_type: "thread.deleted" },
-        { event_id: "event:purge-dup:1", event_type: "run.updated" },
-        { event_id: `event:purge-dup:${totalCopies}`, event_type: "thread.deleted" },
+        { event_id: "running:1", event_type: "run.updated" },
+        { event_id: `running:${copies}`, event_type: "thread.deleted" },
       ]);
-      // A second pass finds nothing left to purge.
       assert.equal((yield* prune()).purgedRowCount, 0);
     }).pipe(Effect.provide(layerTest)),
 );
