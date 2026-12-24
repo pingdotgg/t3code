@@ -1,3 +1,5 @@
+import { resolveEpubLocation } from "@t3tools/client-runtime/preview/epub-location";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
@@ -312,6 +314,16 @@ const plainMath = (node: XmlNode): boolean =>
 
 const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
 
+// MathML drops XML whitespace around each token; an authored no-break space still parts digits.
+const plainMathText = (node: XmlNode): string => {
+  if (node.name === "#text")
+    return node.text
+      .split(/[ \t\r\n]+/)
+      .filter(Boolean)
+      .join(" ");
+  return isAriaHidden(node) ? "" : node.children.map(plainMathText).join("");
+};
+
 function navLabelText(node: XmlNode): string {
   return isAriaHidden(node) ? "" : labelText(node);
 }
@@ -352,7 +364,7 @@ function labelText(node: XmlNode): string {
     const numbers = scripts.map((script, index) => {
       const kind = kinds[index];
       return kind && plainMath(script)
-        ? scriptNumber(kind, navLabelText(script).trim())
+        ? scriptNumber(kind, plainMathText(script).trim())
         : undefined;
     });
     if (base && scripts.length === kinds.length && numbers.every(Boolean))
@@ -363,13 +375,31 @@ function labelText(node: XmlNode): string {
   // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
   if (tag === "mroot") {
     const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
-    const value = index && !extra && plainMath(index) ? navLabelText(index).trim() : "";
+    const value = index && !extra && plainMath(index) ? plainMathText(index).trim() : "";
     const number = value ? scriptNumber("sup", value) : undefined;
     if (base && number) return `${number}√${mathGroup([base])}`;
   }
-  if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
+  if (tag === "mfrac") {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
-    if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
+    if (top && bottom && !extra) {
+      // Without a bar it is no division: Pandoc's $\binom{6}{3}$ reads (6 3).
+      if (parseFloat(node.attrs.linethickness ?? "1") === 0)
+        return `${navLabelText(top)} ${navLabelText(bottom)}`.trim();
+      return `${mathGroup([top])}/${mathGroup([bottom])}`;
+    }
+  }
+  // Pandoc's $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ reads (1 23; 4 5), not (12345).
+  if (tag === "mtable" || tag === "mtr") {
+    let text = "";
+    for (const child of node.children) {
+      const part = navLabelText(child).trim();
+      if (!part) continue;
+      // Aligned equations split a=b into two cells that the page draws without a gap.
+      const flush = /padding-left:\s*0(?![.\d])/.test(child.attrs.style ?? "");
+      if (text) text += tag === "mtable" ? "; " : flush ? "" : " ";
+      text += part;
+    }
+    return text;
   }
   if (node.name === "#text") return node.text;
   const parts = node.children.map(navLabelText);
@@ -395,6 +425,13 @@ function labelText(node: XmlNode): string {
   return parts.join("");
 }
 
+// A hidden element that names a link is read whole, so the hidden parts inside it count too.
+const withoutAriaHidden = (node: XmlNode): XmlNode => ({
+  ...node,
+  attrs: { ...node.attrs, "aria-hidden": "false" },
+  children: node.children.map(withoutAriaHidden),
+});
+
 // Resolve references once per navigation document, including labels after the table of contents.
 function navLinkTitles(root: XmlNode, links: XmlNode[]) {
   const requested = new Set(
@@ -402,18 +439,20 @@ function navLinkTitles(root: XmlNode, links: XmlNode[]) {
   );
   requested.delete("");
   const titles = new Map<string, string>();
-  function visit(node: XmlNode) {
+  function visit(node: XmlNode, insideHidden: boolean) {
     if (omitted.has(tagName(node))) return;
+    const hidden = insideHidden || isAriaHidden(node) || node.attrs.hidden !== undefined;
     const id = node.attrs.id;
     if (id && requested.delete(id)) {
       // A referenced element names itself by its own aria-label before its contents.
       const title =
-        normalizeTitleSpace(node.attrs["aria-label"] ?? "") || normalizeTitleSpace(labelText(node));
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
+        normalizeTitleSpace(labelText(hidden ? withoutAriaHidden(node) : node));
       if (title) titles.set(id, title.slice(0, 122));
     }
-    if (requested.size) for (const child of node.children) visit(child);
+    if (requested.size) for (const child of node.children) visit(child, hidden);
   }
-  if (requested.size) visit(root);
+  if (requested.size) visit(root, false);
   return (link: XmlNode) => {
     const refs = link.attrs["aria-labelledby"]?.split(/\s+/) ?? [];
     return shortTitle(
@@ -523,7 +562,12 @@ function archiveEntryPath(archive: JSZip, base: string, href: string) {
 }
 
 function localPath(archive: JSZip, base: string, href: string) {
-  return archiveEntryPath(archive, base, href.trim());
+  // Nonbreaking spaces can belong to a filename. Only fall back to the
+  // more permissive trim when the literal name is missing.
+  return (
+    archiveEntryPath(archive, base, trimAsciiWhitespace(href)) ??
+    archiveEntryPath(archive, base, href.trim())
+  );
 }
 
 function dimensions(width: number, height: number) {
@@ -593,7 +637,10 @@ export async function openEpub(archive: JSZip) {
   const refs = spine ? find(spine, "itemref") : [];
   if (!refs.length || refs.length > 4096) throw new PreviewError({ code: "epub-chapter-count" });
 
-  const manifest = new Map(find(packageRoot, "item").map((item) => [item.attrs.id, item.attrs]));
+  // The XML parser keeps the whitespace around IDs and references, so both sides are trimmed.
+  const manifest = new Map(
+    find(packageRoot, "item").map((item) => [item.attrs.id?.trim(), item.attrs]),
+  );
   const media = new Map<string, string>();
   const spineSources = new Map<
     string,
@@ -608,7 +655,9 @@ export async function openEpub(archive: JSZip) {
         id &&
         (xhtmlTypes.has(mime) || mime === "image/svg+xml" || Object.values(images).includes(mime))
       ) {
-        const overlay = item["media-overlay"] ? manifest.get(item["media-overlay"]) : undefined;
+        const overlay = item["media-overlay"]
+          ? manifest.get(item["media-overlay"].trim())
+          : undefined;
         const narrationPath =
           overlay?.["media-type"] === "application/smil+xml"
             ? localPath(archive, rootfile, overlay.href ?? "")
@@ -627,7 +676,7 @@ export async function openEpub(archive: JSZip) {
         break;
       }
       visited.add(id);
-      id = manifest.get(id)?.fallback;
+      id = manifest.get(id)?.fallback?.trim();
     }
     for (const id of visited) spineSources.set(id, source);
     return source;
@@ -637,10 +686,11 @@ export async function openEpub(archive: JSZip) {
   );
   const fixed = layout ? text(layout).trim() === "pre-paginated" : false;
   const chapters = refs.flatMap(({ attrs }) => {
-    const source = resolveSpineSource(attrs.idref);
+    const idref = attrs.idref?.trim();
+    const source = resolveSpineSource(idref);
     if (!source) return [];
     const properties = attrs.properties?.split(/\s+/) ?? [];
-    const href = manifest.get(attrs.idref ?? "")?.href;
+    const href = manifest.get(idref ?? "")?.href;
     return [
       {
         ...source,
@@ -666,21 +716,9 @@ export async function openEpub(archive: JSZip) {
       if (path && !chapterIndex.has(path)) chapterIndex.set(path, index);
     }
   function resolve(base: string, href: string, current?: number): EpubLocation | undefined {
-    const [path, fragment] = href.trim().split(/#(.*)/s);
-    const samePage = !path || path.startsWith("?");
-    const target = samePage ? base : localPath(archive, base, path);
-    const index =
-      samePage && current !== undefined ? current : target ? chapterIndex.get(target) : undefined;
-    if (index === undefined) return;
-    let anchor = fragment;
-    if (anchor) {
-      try {
-        anchor = decodeURIComponent(anchor);
-      } catch {
-        // Some books use unescaped percent signs in IDs.
-      }
-    }
-    return { index, ...(anchor ? { anchor } : {}) };
+    return resolveEpubLocation(base, href, current, chapterIndex, (path) =>
+      archiveEntryPath(archive, base, path),
+    );
   }
 
   const chapterTitles: (string | undefined)[] = Array.from({ length: chapters.length });
@@ -706,7 +744,7 @@ export async function openEpub(archive: JSZip) {
     chapterTitles[location.index] ??= title;
   }
   const nav = [...manifest.values()].find((item) => item.properties?.split(/\s+/).includes("nav"));
-  const ncx = spine?.attrs.toc ? manifest.get(spine.attrs.toc) : undefined;
+  const ncx = spine?.attrs.toc ? manifest.get(spine.attrs.toc.trim()) : undefined;
   for (const item of [nav, ncx]) {
     const path = item && localPath(archive, rootfile, item.href ?? "");
     if (!path) continue;
@@ -952,14 +990,14 @@ export async function openEpub(archive: JSZip) {
       for (const par of find(overlay, "smil:par").slice(0, 4096)) {
         const audio = par.children.find((child) => child.name === "smil:audio");
         const target = par.children.find((child) => child.name === "smil:text")?.attrs.src;
-        const textPath = target?.split("#", 1)[0];
-        if (!textPath || localPath(archive, narrationPath, textPath) !== path || !audio) continue;
+        const location = target && resolve(narrationPath, target);
+        if (!location || chapters[location.index]?.path !== path || !audio) continue;
         const begin = mediaTime(audio.attrs.clipBegin) ?? 0;
         const end = mediaTime(audio.attrs.clipEnd);
         if (end !== undefined && end <= begin) continue;
         const src = await resource(localPath(archive, narrationPath, audio.attrs.src ?? ""));
         if (!src) continue;
-        const anchor = target && resolve(narrationPath, target)?.anchor;
+        const { anchor } = location;
         cues.push({
           src,
           begin,
@@ -1127,7 +1165,7 @@ export async function openEpub(archive: JSZip) {
       if (tag === "object" && namespace === undefined) {
         const data = (node.attrs.data ?? "").trim();
         const embedded = /^data:/i.test(data);
-        const target = embedded ? null : localPath(archive, base, data);
+        const target = embedded ? null : localPath(archive, base, node.attrs.data ?? "");
         const type = normalizeImageMime(node.attrs.type?.trim().toLowerCase());
         const ext = target ? extension(target) : "";
         const imageType = !type || imageTypes.has(type);
@@ -1184,11 +1222,12 @@ export async function openEpub(archive: JSZip) {
       const imageControl = formTag && tag === "input" && node.attrs.type?.toLowerCase() === "image";
       const svgImage = namespace === "svg" && tag === "image";
       if (tag === "img" || imageControl || svgImage) {
-        const source = (node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "").trim();
+        const authored = node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "";
+        const source = authored.trim();
         const embedded = /^data:/i.test(source);
         const src = embedded
           ? embeddedAsset(source, "raster")
-          : await resource(localPath(archive, base, source));
+          : await resource(localPath(archive, base, authored));
         if (!src && !imageControl)
           return tag === "img" ? bounded(escape(node.attrs.alt ?? "")) : "";
         const fragment = embedded ? "" : urlFragment(source);
@@ -1206,7 +1245,7 @@ export async function openEpub(archive: JSZip) {
         const embedded = /^data:/i.test(href);
         const src = embedded
           ? embeddedAsset(href, "media")
-          : await resource(localPath(archive, base, href));
+          : await resource(localPath(archive, base, node.attrs.src ?? ""));
         if (tag === "source" && !src) return "";
         if (src) props += attr("src", src + mediaFragment(href));
         if (tag !== "source") props += " controls" + attr("preload", node.attrs.preload);
@@ -1218,7 +1257,7 @@ export async function openEpub(archive: JSZip) {
           const posterEmbedded = /^data:/i.test(posterHref);
           const poster = posterEmbedded
             ? embeddedAsset(posterHref, "raster")
-            : await resource(localPath(archive, base, posterHref));
+            : await resource(localPath(archive, base, node.attrs.poster ?? ""));
           if (poster)
             props += attr("poster", poster + (posterEmbedded ? "" : urlFragment(posterHref)));
         }

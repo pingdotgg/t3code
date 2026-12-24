@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { hostPressureWarningKinds } from "@t3tools/contracts";
+import { hostPressureWarningKinds } from "@t3tools/contracts/resourceTelemetry";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Config from "../config.ts";
@@ -794,22 +794,61 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
-  it.effect("distinguishes reclaimable file cache from agents close to their memory limit", () =>
+  it.effect("reports low memory for stalled agents only when they are close to a limit", () =>
     Effect.gen(function* () {
       expect((yield* readPressure).memory).toBe("none");
-      expect((yield* readPressure).memory).toBe("elevated");
+      expect((yield* readPressure).memory).toBe("severe");
+      // Room in the agents slice, but not under its parent's tighter cap.
+      expect((yield* readPressure).memory).toBe("severe");
     }).pipe(
       Effect.provide(
         pressured({
           "/proc/meminfo": ["MemTotal: 120000000 kB\nMemAvailable: 88000000 kB\n"],
-          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=6.20\n"],
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=24.76\n"],
           "/sys/fs/cgroup/agents/memory.high": [`${100 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.max": [`${110 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.current": [`${99 * GiB}\n`],
           "/sys/fs/cgroup/agents/memory.stat": [
             `inactive_file ${75 * GiB}\n`,
             `inactive_file ${GiB}\n`,
+            `inactive_file ${75 * GiB}\n`,
           ],
+          "/sys/fs/cgroup/memory.high": ["max\n", "max\n", `${36 * GiB}\n`],
+          "/sys/fs/cgroup/memory.current": [`${35 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("leaves reclaimable file cache and slab out of an agent's memory", () =>
+    Effect.gen(function* () {
+      const pressure = yield* readPressure;
+      expect(pressure.memory).toBe("severe");
+      expect(pressure.heaviestAgents).toHaveLength(1);
+      expect(pressure.heaviestAgents[0]?.memoryBytes).toBeLessThan(GiB);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=60.00\n"],
+          [`/sys/fs/cgroup${scope}/memory.current`]: [`${4500 * MiB}\n`],
+          [`/sys/fs/cgroup${scope}/memory.stat`]: [
+            `anon ${180 * MiB}\ninactive_file ${3900 * MiB}\nslab_reclaimable ${370 * MiB}\n`,
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("keeps an agent's own memory when its cache shrinks between the two reads", () =>
+    Effect.gen(function* () {
+      const pressure = yield* readPressure;
+      expect(pressure.heaviestAgents).toMatchObject([{ memoryBytes: 640 * MiB }]);
+    }).pipe(
+      Effect.provide(
+        pressured({
+          "/sys/fs/cgroup/agents/memory.pressure": ["full avg10=60.00\n"],
+          [`/sys/fs/cgroup${scope}/memory.current`]: [`${700 * MiB}\n`],
+          [`/sys/fs/cgroup${scope}/memory.stat`]: [`anon ${640 * MiB}\nactive_file ${2 * GiB}\n`],
         }),
       ),
     ),
