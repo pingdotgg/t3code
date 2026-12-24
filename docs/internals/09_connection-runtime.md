@@ -22,9 +22,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
 - A reconnect still running when a tab or desktop window returns to view may have stalled while
-  hidden. Once it goes a few seconds without progress it is restarted, together with any T3 Connect
-  credential renewal it waits on. A first connection keeps running, and so does one preparing an SSH
-  route, which may be waiting for a password.
+  hidden. If its HTTP requests then go unanswered for a few seconds it is restarted, together with
+  any T3 Connect credential renewal it waits on. Only that stage can tell slow from stalled, so an
+  opening or synchronizing socket is never dropped for it, nor an SSH route, which may be waiting
+  for a password. A first connection keeps running too.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.

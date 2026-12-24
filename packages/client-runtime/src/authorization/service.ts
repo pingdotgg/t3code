@@ -32,6 +32,7 @@ import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { HttpResponseObserver, observeHttpResponses } from "../rpc/http.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
@@ -210,7 +211,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const tokenStore = yield* TokenStore.RemoteDpopAccessTokenStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = observeHttpResponses(yield* HttpClient.HttpClient);
   const tokenLock = yield* Semaphore.make(1);
   const startedAt = yield* Clock.monotonicTimeNanos;
   const directTokenLocks = yield* KeyedLock.make<string>();
@@ -229,6 +230,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly identity: ClientCapabilities.CloudSessionIdentity;
       readonly thumbprint: string;
       readonly restart: Queue.Queue<void>;
+      readonly observers: Set<Effect.Effect<void>>;
       readonly issued: Effect.Effect<IssuedDpopToken, ConnectionAttemptError>;
     }
   >();
@@ -549,12 +551,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
         const pending = pendingTokens.get(key);
         if (pending?.identity === identity && pending.thumbprint === thumbprint) {
+          pending.observers.add(yield* HttpResponseObserver);
           return { issued: pending.issued, fromCache: false };
         }
 
         const startVersion = tokenCacheVersions.get(input.expectedEnvironmentId) ?? 0;
         const id = {};
         const restart = yield* Queue.sliding<void>(1);
+        const observers = new Set([yield* HttpResponseObserver]);
         const renewal = exchangeDpopToken(
           input.expectedEnvironmentId,
           thumbprint,
@@ -623,6 +627,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               }),
             ),
           ),
+          Effect.provideService(
+            HttpResponseObserver,
+            Effect.suspend(() =>
+              Effect.forEach(observers, (observe) => observe, { discard: true }),
+            ),
+          ),
           // One caller's timeout must not cancel renewal for other HTTP requests.
           Effect.forkIn(serviceScope),
         );
@@ -633,6 +643,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           identity,
           thumbprint,
           restart,
+          observers,
           issued,
         });
         return { issued, fromCache: false };

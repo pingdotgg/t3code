@@ -12,6 +12,7 @@ import {
   type EnvironmentResourceNotFoundError,
 } from "@t3tools/contracts/environmentHttp";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -228,6 +229,14 @@ const failRemoteRequest = (
     }),
   );
 };
+
+/** Runs for each answer a connection attempt's HTTP requests get. A slow attempt is not a stalled one. */
+export const HttpResponseObserver = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/client-runtime/rpc/http/HttpResponseObserver",
+  { defaultValue: () => Effect.void },
+);
+
+export const observeHttpResponses = HttpClient.tap(() => Effect.flatten(HttpResponseObserver));
 
 const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);
 

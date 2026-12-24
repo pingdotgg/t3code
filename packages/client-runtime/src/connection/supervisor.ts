@@ -33,6 +33,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "./model.ts";
+import { HttpResponseObserver } from "../rpc/http.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -67,7 +68,7 @@ const synchronizationTimeout = Duration.fromInputUnsafe("75 seconds");
 const CONNECTION_PROBE_TIMEOUT = "15 seconds";
 const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
 // Longer than the head start a silent LAN route gets, during which nothing is reported.
-const STALLED_ATTEMPT_AFTER_NANOS = Duration.toNanosUnsafe("3 seconds");
+const STALLED_PREPARATION_AFTER_NANOS = Duration.toNanosUnsafe("3 seconds");
 // After a long suspension pooled connections are often dead too, so the host
 // check can hang with the socket. A replacement is cheaper than the wait.
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
@@ -840,17 +841,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
-  let lastProgress = { at: 0n, preparingSsh: false };
+  // Only a preparation shows whether it stalled: each of its requests is answered or not. A
+  // socket may be opening or receiving data, and an SSH route may be waiting for a password.
+  let lastProgress = { at: 0n, canStall: false };
+  // Doubles with each restart in a row, so a slow attempt gets through however often the tab returns.
+  let stalledAfter = STALLED_PREPARATION_AFTER_NANOS;
   // Set when an interrupted attempt had stalled, so the next one does not wait on its requests.
   let replacesStalledAttempt = false;
+  const noteResponse = Effect.map(Clock.monotonicTimeNanos, (at) => {
+    lastProgress = { ...lastProgress, at };
+  });
   const noteProgress = (progress: ConnectionDriver.ConnectionDriverProgress) =>
     Effect.map(Clock.monotonicTimeNanos, (at) => {
       lastProgress = {
         at,
-        preparingSsh:
+        canStall:
           progress.stage === "preparing" &&
-          progress.route !== undefined &&
-          connectionRouteKind(progress.route) === "ssh",
+          (progress.route === undefined || connectionRouteKind(progress.route) !== "ssh"),
       };
     });
 
@@ -887,19 +894,21 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     replacesStalledAttempt = false;
     // Only the first attempt after a session leads with its route; retries use the saved order.
     const plan = yield* planFrom(yield* Ref.getAndSet(lastRouteId, Option.none()));
-    return yield* driver.connect(
-      plan.entry,
-      (progress) =>
-        (progress.stage === "synchronizing"
-          ? Ref.update(synchronizedRoutes, (count) => count + 1)
-          : Effect.void
-        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      {
-        ...plan.options,
-        silentRouteOffset: Math.max(0, attempt - 1),
-        restartPendingRenewals,
-      },
-    );
+    return yield* driver
+      .connect(
+        plan.entry,
+        (progress) =>
+          (progress.stage === "synchronizing"
+            ? Ref.update(synchronizedRoutes, (count) => count + 1)
+            : Effect.void
+          ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+        {
+          ...plan.options,
+          silentRouteOffset: Math.max(0, attempt - 1),
+          restartPendingRenewals,
+        },
+      )
+      .pipe(Effect.provideService(HttpResponseObserver, noteResponse));
   });
 
   // Low-cardinality dimensions for time-to-connected dashboards; the error
@@ -1058,7 +1067,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
         : Effect.void
       ).pipe(Effect.andThen(noteProgress(progress))),
-    );
+    ).pipe(Effect.provideService(HttpResponseObserver, noteResponse));
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
   // scope would leave a connected session that nothing owns.
@@ -1135,7 +1144,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const untilStalled = (progress: typeof lastProgress) =>
     Clock.monotonicTimeNanos.pipe(
       Effect.flatMap((now) => {
-        const left = progress.at + STALLED_ATTEMPT_AFTER_NANOS - now;
+        const left = progress.at + stalledAfter - now;
         return left > 0n ? Effect.sleep(Duration.nanos(left)) : Effect.void;
       }),
       Effect.as(undefined),
@@ -1156,8 +1165,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ? Queue.take(signals)
         : Effect.raceFirst(Queue.take(signals), untilStalled(progressOnReturn));
       if (next === undefined) {
-        // A restarted SSH preparation could ask for the password again.
-        if (lastProgress === progressOnReturn && !lastProgress.preparingSsh) return true;
+        if (lastProgress === progressOnReturn) return true;
         progressOnReturn = undefined;
         continue;
       }
@@ -1191,7 +1199,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             return true;
           }
           // A reconnect may have stalled while the tab was hidden. A healthy one keeps going.
-          if (next.reason === "application-active" && reconnecting) {
+          if (next.reason === "application-active" && reconnecting && lastProgress.canStall) {
             progressOnReturn = lastProgress;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
@@ -1645,7 +1653,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     if (establishment._tag === "Interrupted") {
       replacesStalledAttempt =
-        (yield* Clock.monotonicTimeNanos) - lastProgress.at >= STALLED_ATTEMPT_AFTER_NANOS;
+        lastProgress.canStall &&
+        (yield* Clock.monotonicTimeNanos) - lastProgress.at >= stalledAfter;
+      if (replacesStalledAttempt) stalledAfter *= 2n;
       return {
         _tag: "Interrupted",
         established: false,
@@ -1653,6 +1663,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         resetRetry: establishment.resetRetry,
       } satisfies AttemptOutcome;
     }
+    stalledAfter = STALLED_PREPARATION_AFTER_NANOS;
     if (establishment._tag === "TimedOut") {
       return {
         _tag: "Failure",

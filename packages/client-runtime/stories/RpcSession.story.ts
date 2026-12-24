@@ -136,6 +136,17 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Rpc.expectSession(wireHost, "preserves multi-byte emoji cwd", ({ initialConfig }) => {
           expect(initialConfig.cwd).toContain("🚀");
         }),
+
+        // Switching back to the tab during the download must not start it over.
+        Story.Host.dropSockets(wireHost),
+        Story.advance("1 second"),
+        Story.settle(40),
+        ...Array.from({ length: 5 }, () => [
+          Story.Network.wakeup("application-active"),
+          Story.advance("4 seconds"),
+          Story.settle(20),
+        ]).flat(),
+        Story.Client.expectConnected(wireHost, { generation: 2 }),
       );
     },
   );
