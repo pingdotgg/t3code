@@ -12993,5 +12993,7 @@
   "a2e678c91d964003": [["count", "plural", { "one": [["count"], " serveur mis à jour."], "other": [["count"], " serveurs mis à jour."] }]],
   "7801e3c6a59955a4": "Les serveurs connectés sont à jour.",
   "31f40adcb3ad78b5": [["environment"], " n’a pas été mis à jour"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serveur n’a pas été mis à jour"], "other": [["count"], " serveurs n’ont pas été mis à jour"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serveur n’a pas été mis à jour"], "other": [["count"], " serveurs n’ont pas été mis à jour"] }]],
+  "0252bf89fc49c890": "Éteint",
+  "5c67b776845f6d36": "Connexion impossible · nouvel essai"
 }

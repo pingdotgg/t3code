@@ -7807,5 +7807,7 @@
   "4ec517549c447b1e": "Uppdaterar servrar…",
   "090e7070ddac5217": "Söker efter uppdateringar…",
   "59bf174b36eec04c": [["count", "plural", { "one": ["Uppdatera ", ["count"], " server?"], "other": ["Uppdatera ", ["count"], " servrar?"] }]],
-  "f57510fd6d886047": ["Detta startar om ", ["product"], " på ", ["names"], ". Pågående trådar kan avbrytas."]
+  "f57510fd6d886047": ["Detta startar om ", ["product"], " på ", ["names"], ". Pågående trådar kan avbrytas."],
+  "5c67b776845f6d36": "Kan inte ansluta · försöker igen",
+  "49fbb69dc6e9af91": "Kan inte ansluta"
 }

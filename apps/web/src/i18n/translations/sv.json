@@ -12674,5 +12674,7 @@
   "a2e678c91d964003": [["count", "plural", { "one": [["count"], " server uppdaterad."], "other": [["count"], " servrar uppdaterade."] }]],
   "7801e3c6a59955a4": "Anslutna servrar är uppdaterade.",
   "31f40adcb3ad78b5": [["environment"], " uppdaterades inte"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server uppdaterades inte"], "other": [["count"], " servrar uppdaterades inte"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server uppdaterades inte"], "other": [["count"], " servrar uppdaterades inte"] }]],
+  "0252bf89fc49c890": "Av",
+  "5c67b776845f6d36": "Kan inte ansluta · försöker igen"
 }

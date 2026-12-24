@@ -8067,5 +8067,7 @@
   "4ec517549c447b1e": "Mise à jour des serveurs…",
   "090e7070ddac5217": "Recherche de mises à jour…",
   "59bf174b36eec04c": [["count", "plural", { "one": ["Mettre à jour ", ["count"], " serveur ?"], "other": ["Mettre à jour ", ["count"], " serveurs ?"] }]],
-  "f57510fd6d886047": ["Cela redémarre ", ["product"], " sur ", ["names"], ". Les fils en cours peuvent être interrompus."]
+  "f57510fd6d886047": ["Cela redémarre ", ["product"], " sur ", ["names"], ". Les fils en cours peuvent être interrompus."],
+  "5c67b776845f6d36": "Connexion impossible · nouvel essai",
+  "49fbb69dc6e9af91": "Connexion impossible"
 }

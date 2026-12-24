@@ -3,7 +3,11 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import {
+  connectionListStatus,
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+} from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -145,47 +149,74 @@ export function ConnectionEnvironmentRow(props: {
               {props.environment.environmentLabel}
             </Text>
           </View>
-          {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.environment.displayUrl}
-            </Text>
-          ) : null}
-          {diagnosis ? (
-            <>
-              <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
-              {diagnosis.retryAttempt !== null ? (
-                <Text className="text-xs text-foreground-muted">
-                  {gt`Retrying · attempt ${{ attempt: diagnosis.retryAttempt }}`}
-                </Text>
-              ) : null}
-            </>
-          ) : statusLabel ? (
+          {props.opensDetails ? (
             <Text
               className={cn(
                 "text-xs",
-                hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
+                freeze
+                  ? "text-warning-foreground"
+                  : hasConnectionFailure
+                    ? "text-danger-foreground"
+                    : "text-foreground-muted",
               )}
-              numberOfLines={props.expanded ? undefined : 1}
-              selectable={props.expanded}
+              numberOfLines={1}
             >
-              {statusLabel}
-              {statusTraceId ? (
-                <ConnectionTraceId
-                  traceId={statusTraceId}
-                  tone={hasConnectionFailure ? "danger" : "muted"}
-                  activation="longPress"
-                />
+              {freeze?.title ??
+                connectionListStatus(
+                  {
+                    phase: props.environment.connectionState,
+                    error: props.environment.connectionError,
+                    awaitingApproval: presentation?.connection.awaitingApproval,
+                  },
+                  props.environment.isEnabled,
+                  m,
+                )}
+            </Text>
+          ) : (
+            <>
+              {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
+                <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                  {props.environment.displayUrl}
+                </Text>
               ) : null}
-            </Text>
-          ) : null}
-          {freeze ? (
-            <Text
-              className="text-xs text-warning-foreground"
-              numberOfLines={props.expanded ? undefined : 1}
-            >
-              {`${freeze.title}. ${freeze.description}`}
-            </Text>
-          ) : null}
+              {diagnosis ? (
+                <>
+                  <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
+                  {diagnosis.retryAttempt !== null ? (
+                    <Text className="text-xs text-foreground-muted">
+                      {gt`Retrying · attempt ${{ attempt: diagnosis.retryAttempt }}`}
+                    </Text>
+                  ) : null}
+                </>
+              ) : statusLabel ? (
+                <Text
+                  className={cn(
+                    "text-xs",
+                    hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
+                  )}
+                  numberOfLines={props.expanded ? undefined : 1}
+                  selectable={props.expanded}
+                >
+                  {statusLabel}
+                  {statusTraceId ? (
+                    <ConnectionTraceId
+                      traceId={statusTraceId}
+                      tone={hasConnectionFailure ? "danger" : "muted"}
+                      activation="longPress"
+                    />
+                  ) : null}
+                </Text>
+              ) : null}
+              {freeze ? (
+                <Text
+                  className="text-xs text-warning-foreground"
+                  numberOfLines={props.expanded ? undefined : 1}
+                >
+                  {`${freeze.title}. ${freeze.description}`}
+                </Text>
+              ) : null}
+            </>
+          )}
         </Pressable>
 
         {props.onSetPinned ? (

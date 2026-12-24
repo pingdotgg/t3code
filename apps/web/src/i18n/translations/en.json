@@ -12400,5 +12400,7 @@
   "a2e678c91d964003": [["count", "plural", { "one": ["Updated ", ["count"], " server."], "other": ["Updated ", ["count"], " servers."] }]],
   "7801e3c6a59955a4": "Connected servers are up to date.",
   "31f40adcb3ad78b5": [["environment"], " was not updated"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server was not updated"], "other": [["count"], " servers were not updated"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " server was not updated"], "other": [["count"], " servers were not updated"] }]],
+  "0252bf89fc49c890": "Off",
+  "5c67b776845f6d36": "Can't connect · retrying"
 }

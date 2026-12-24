@@ -12894,5 +12894,7 @@
   "a2e678c91d964003": [["count", "plural", { "one": [["count"], " servidor atualizado."], "other": [["count"], " servidores atualizados."] }]],
   "7801e3c6a59955a4": "Os servidores conectados estão atualizados.",
   "31f40adcb3ad78b5": [["environment"], " não foi atualizado"],
-  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " servidor não foi atualizado"], "other": [["count"], " servidores não foram atualizados"] }]]
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " servidor não foi atualizado"], "other": [["count"], " servidores não foram atualizados"] }]],
+  "0252bf89fc49c890": "Desligado",
+  "5c67b776845f6d36": "Sem conexão · tentando de novo"
 }
