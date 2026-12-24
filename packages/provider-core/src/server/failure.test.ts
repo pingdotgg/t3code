@@ -170,6 +170,13 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   assert.isUndefined(
     knownProviderFailureMessage(sessionOpenFailure(-32603, details, "session/prompt")),
   );
+  // Recorded from MiniMax Code 0.9.2 installed by npm 12.
+  const missingModule =
+    "current_local_runtime_v2_migration_failed:sqlite:runtime-state:open:Could not locate the bindings file. Tried:\n → /home/private-user/node_modules/better-sqlite3/build/better_sqlite3.node";
+  assert.equal(
+    knownProviderFailureMessage(sessionOpenFailure(-32603, missingModule)),
+    "The agent's install is incomplete: its native module better_sqlite3.node is missing. npm 12 and newer can cause this by skipping install scripts. Reinstall the agent with its install scripts allowed, then try again.",
+  );
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

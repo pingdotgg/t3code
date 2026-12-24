@@ -22,6 +22,11 @@ if [ "$1" = "prefix" ] && [ "$2" = "--global" ]; then
   printf '%s\n' "$prefix"
   exit 0
 fi
+if [ "$1" = "config" ] && [ "$2" = "list" ]; then
+  # npm reads its global npmrc from the prefix, so a redirected prefix hides the real one.
+  [ -z "${npm_config_prefix:-}" ] && printf '%s\n' "${FAKE_NPM_CONFIG_LIST:-}"
+  exit 0
+fi
 if [ "$1" = "install" ] && [ "$2" = "--global" ]; then
   if [ -n "$FAKE_NPM_INSTALL_FAILURE_LINES" ]; then
     yes 'npm notice resolving example dependency' | head -n "$FAKE_NPM_INSTALL_FAILURE_LINES" >&2

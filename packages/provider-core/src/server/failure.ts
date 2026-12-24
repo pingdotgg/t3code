@@ -77,11 +77,35 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
 // macOS privacy protection (TCC) refuses a CLI the project folder with EPERM.
 const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
 
+// What the `bindings` package throws before listing the paths of the addon file it tried.
+const BINDINGS_FILE_MISSING = "Could not locate the bindings file";
+const NATIVE_MODULE_FILE = /[\\/]([\w-]{1,64}\.node)\b/u;
+
+function missingNativeModuleGuidance(output: unknown): string | undefined {
+  if (typeof output !== "string") return undefined;
+  const start = output.indexOf(BINDINGS_FILE_MISSING);
+  if (start === -1) return undefined;
+  const file = NATIVE_MODULE_FILE.exec(output.slice(start))?.[1];
+  return `The agent's install is incomplete: ${file === undefined ? "a native module" : `its native module ${file}`} is missing. npm 12 and newer can cause this by skipping install scripts. Reinstall the agent with its install scripts allowed, then try again.`;
+}
+
+/**
+ * Names the native module an ACP agent reports missing, in an error response or as it exits.
+ * The agent's own text, which holds local paths, stays out of the message.
+ */
+export function missingNativeModuleMessage(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const { data, stderr } = error as Record<string, unknown>;
+  return missingNativeModuleGuidance(stringField(data, "details") ?? stderr);
+}
+
 /**
  * What to do after a provider CLI exits on its own. Only recognises the
  * output; the output itself stays out of the message.
  */
 export function providerProcessExitGuidance(output: unknown): string {
+  const missingNativeModule = missingNativeModuleGuidance(output);
+  if (missingNativeModule !== undefined) return missingNativeModule;
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow T3 Code under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : "Check the server logs for the provider's output, then retry the turn.";
@@ -248,6 +272,10 @@ function curatedCauseMessages(cause: unknown): {
                   "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
                 category: categoryMessage(),
               };
+            }
+            const missingNativeModule = missingNativeModuleMessage(cause);
+            if (missingNativeModule !== undefined) {
+              return { known: missingNativeModule, category: categoryMessage() };
             }
           }
           if (request.code !== -32000) break;

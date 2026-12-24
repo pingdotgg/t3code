@@ -1,3 +1,4 @@
+import { missingNativeModuleMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
@@ -374,7 +375,7 @@ export function acpRegistryProbeFailure(
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
       ? "The ACP agent could not complete authentication."
-      : "The ACP agent could not create a test session.",
+      : (missingNativeModuleMessage(error) ?? "The ACP agent could not create a test session."),
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),

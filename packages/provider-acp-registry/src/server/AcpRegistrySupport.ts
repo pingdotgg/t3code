@@ -291,6 +291,10 @@ function parseUvxPackageSpec(packageSpec: string): ExactPackageSpec {
   };
 }
 
+// A line of `npm config list` for a script setting that some source defines, blank values included.
+const NPM_INSTALL_SCRIPT_SETTING =
+  /^(?:allow-scripts|strict-allow-scripts|dangerously-allow-all-scripts) = /mu;
+
 function packageManagerFor(distribution: AcpRegistryDistributionKind): "npm" | "uv" | undefined {
   return distribution === "npx" ? "npm" : distribution === "uvx" ? "uv" : undefined;
 }
@@ -1626,6 +1630,23 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     ),
   );
 
+  // npm skips a blank allowlist and uses the next source's, so any defined setting counts as a
+  // policy, and so does a failed query.
+  const npmHasInstallScriptPolicy = Effect.fn("AcpRegistryCatalog.npmHasInstallScriptPolicy")(
+    function* (managerPath: string, environment: NodeJS.ProcessEnv) {
+      // An inherited `json` or `long` setting would change the listing.
+      const listArgs = ["config", "list", "--global", "--no-long", "--no-json"];
+      return yield* runCommand(managerPath, listArgs, {
+        env: environment,
+        timeout: PACKAGE_QUERY_TIMEOUT,
+        truncatedOutputReason: "install_failed",
+      }).pipe(
+        Effect.map((output) => NPM_INSTALL_SCRIPT_SETTING.test(output)),
+        Effect.orElseSucceed(() => true),
+      );
+    },
+  );
+
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
     agent: AcpRegistryAgent,
     distribution: "npx" | "uvx",
@@ -1692,9 +1713,22 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     const managerDirectory = yield* managerBinDirectory(managerPath);
     const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
     if (distribution === "npx") {
+      // npm 12 skips dependency install scripts by default and still exits 0, which leaves native
+      // modules unbuilt. The managed prefix would hide the user's global npmrc from this query.
+      const hasScriptPolicy = yield* npmHasInstallScriptPolicy(
+        managerPath,
+        withPreferredPath(environment, managerDirectory, platform),
+      );
       yield* runCommand(
         managerPath,
-        ["install", "--global", packageSpec, "--prefix", packageRoot],
+        [
+          "install",
+          "--global",
+          packageSpec,
+          "--prefix",
+          packageRoot,
+          ...(hasScriptPolicy ? [] : ["--dangerously-allow-all-scripts"]),
+        ],
         {
           env: installEnvironment,
           timeout: PACKAGE_INSTALL_TIMEOUT,

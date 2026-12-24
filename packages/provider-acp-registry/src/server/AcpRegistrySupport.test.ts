@@ -474,11 +474,14 @@ describe("AcpRegistrySupport", () => {
       const userEnvironment = {
         ...toolchain.environment,
         PATH: `${userBin}:${toolchain.environment.PATH}`,
+        // A blank setting can hide a restriction in another npmrc, so it counts as a script policy.
+        FAKE_NPM_CONFIG_LIST: 'allow-scripts = [""]',
       };
       const repaired = yield* resolver.resolve(settings(), "/workspace", userEnvironment);
       expect(repaired.spawn.command).toBe(toolchain.executablePath);
       const repairCommands = yield* fileSystem.readFileString(toolchain.logPath);
       expect(repairCommands.match(/^install --global /gmu)).toHaveLength(2);
+      expect(repairCommands.match(/--dangerously-allow-all-scripts/gu)).toHaveLength(1);
 
       yield* fileSystem.remove(toolchain.executablePath);
       const failedRepair = yield* resolver
