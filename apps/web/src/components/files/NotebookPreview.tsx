@@ -1,5 +1,5 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
-import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
+import { EXTENSION_TO_FILE_FORMAT, getFiletypeFromFileName } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -23,9 +23,15 @@ const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div
 // Saved notebooks must not load URLs or turn authored links into app actions.
 const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
 
+// Our extension overrides send some listed extensions to another language, so prefer one that keeps its own.
+const keepsFormat = (extension: string, format: string) =>
+  getFiletypeFromFileName(`cell.${extension}`) === format;
 const FORMAT_TO_EXTENSION = new Map<string, string>();
 for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {
-  if (format && !FORMAT_TO_EXTENSION.has(format)) FORMAT_TO_EXTENSION.set(format, extension);
+  if (!format) continue;
+  const current = FORMAT_TO_EXTENSION.get(format);
+  if (current === undefined || (!keepsFormat(current, format) && keepsFormat(extension, format)))
+    FORMAT_TO_EXTENSION.set(format, extension);
 }
 
 function notebookCellFileName(kind: "code" | "raw", language: string) {
