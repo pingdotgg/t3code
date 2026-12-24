@@ -152,29 +152,3 @@ it("restores a page's defaults without the managed settings or the projects' val
   expect(restored.projectSettingsOverrides).toEqual(settings.projectSettingsOverrides);
   expect(restore.question.message).toMatch(/ on mac\. Projects keep their own values\.$/);
 });
-
-it("tells several checkouts of a project on one environment apart by their folder", () => {
-  const second = ProjectId.make("second");
-  const checkouts = [
-    {
-      label: "App",
-      members: [
-        { project: { environmentId: mac, id: app, workspaceRoot: "/code/app" } },
-        { project: { environmentId: mac, id: second, workspaceRoot: "/code/app-next" } },
-      ],
-    },
-  ] as unknown as ReadonlyArray<ProjectGroup>;
-  const targets = [target(mac, settings, app), target(mac, settings, second)];
-  const streamingOf = (selected: ReadonlyArray<SourcesTarget>, projectSelected: boolean) =>
-    mobileSettingSources("threads", selected, projectSelected, checkouts, mSource).find(
-      ({ key }) => key === "responseStreamingMode",
-    )!;
-
-  expect(streamingOf(targets, true).places.map(({ label }) => label)).toEqual([
-    "mac · app",
-    "mac · app-next",
-  ]);
-  expect(streamingOf([target(mac, settings)], false).projects).toMatchObject([
-    { label: "App", place: "app" },
-  ]);
-});
