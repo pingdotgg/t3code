@@ -200,6 +200,7 @@ function TranscribeOnRow(props: {
         : Platform.OS === "android"
           ? m(msg("Needs Android 12 and Google speech services"))
           : m(msg("Needs iOS 26 and a supported language")),
+      deviceChecking: false,
       selected: props.selected,
       environments,
     },
