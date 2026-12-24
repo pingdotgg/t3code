@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { restoreFailedReply } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestConversationThreads,
@@ -45,19 +44,19 @@ function ReplyComposer(props: {
 }) {
   const m = useMessages();
   const store = usePullRequestReviewDraft(props.params, props.params.discussionId);
-  const setReply = (comment: string) => store.update((draft) => ({ ...draft, comment }));
   return (
     <CommentComposer
       placeholder={m(msg("Reply…"))}
       bottomInset={props.bottomInset}
       savedDraft={store.draft.comment}
       draftError={store.error}
-      onDraftChange={setReply}
+      onDraftChange={(comment) => store.update((draft) => ({ ...draft, comment }))}
       onSend={async (body) => {
-        setReply("");
         const failure = await props.onSend(body);
-        if (failure !== null) store.update((draft) => restoreFailedReply(draft, body));
-        else store.update((draft) => (draft.comment === body ? { ...draft, comment: "" } : draft));
+        if (failure === null) {
+          store.update((draft) => (draft.comment === body ? { ...draft, comment: "" } : draft));
+          void store.flush();
+        }
         return failure;
       }}
     />

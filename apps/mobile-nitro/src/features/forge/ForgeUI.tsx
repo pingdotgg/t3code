@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
@@ -150,14 +150,21 @@ export function CommentComposer(props: {
   const error = sendError ?? props.draftError ?? null;
   const canSend = draft.trim() !== "" && !sending;
 
-  // The native input owns its text, so a draft the caller loads, clears or restores is pushed in.
-  useLayoutEffect(() => {
-    if (props.savedDraft === undefined || props.savedDraft === draftRef.current) return;
-    draftRef.current = props.savedDraft;
-    setDraft(props.savedDraft);
+  const replaceText = (text: string) => {
+    draftRef.current = text;
+    setDraft(text);
     replacing.current = input.current?.markedTextRange !== undefined;
-    input.current?.setText(props.savedDraft);
+    input.current?.setText(text);
     if (replacing.current) input.current?.blur();
+  };
+
+  const showSavedDraft = useEffectEvent((text: string) => {
+    if (text !== draftRef.current) replaceText(text);
+  });
+
+  // The native input owns its text, so a draft the caller loads or clears is pushed in.
+  useLayoutEffect(() => {
+    if (props.savedDraft !== undefined) showSavedDraft(props.savedDraft);
   }, [props.savedDraft]);
 
   const send = () => {
@@ -171,11 +178,9 @@ export function CommentComposer(props: {
         setError(failure);
         return;
       }
+      // Already empty when the caller cleared its saved draft first.
       if (draftRef.current !== body && draftRef.current !== "") return;
-      draftRef.current = "";
-      setDraft("");
-      replacing.current = input.current?.markedTextRange !== undefined;
-      input.current?.setText("");
+      replaceText("");
       input.current?.blur();
     });
   };

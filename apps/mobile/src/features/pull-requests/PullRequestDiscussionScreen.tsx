@@ -36,10 +36,7 @@ import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
-import {
-  pullRequestReviewKey,
-  restoreFailedReply,
-} from "@t3tools/client-runtime/pull-request-review-drafts";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
@@ -126,15 +123,13 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     operation(async () => {
       if (!permissions.canReply || !body.trim() || !thread) return undefined;
       const submitted = body;
-      setBody("");
       const response = await reply({
         ...target,
         input: { ...target.input, threadId: thread.id, body: submitted },
       });
-      if (AsyncResult.isFailure(response)) {
-        store.update((draft) => restoreFailedReply(draft, submitted));
-        return response;
-      }
+      if (AsyncResult.isFailure(response)) return response;
+      store.update((draft) => (draft.comment === submitted ? { ...draft, comment: "" } : draft));
+      void store.flush();
       setNotice(gt`Reply posted.`);
       refresh();
       return response;
@@ -333,10 +328,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 placeholder={gt`Reply…`}
                 placeholderTextColorClassName="accent-foreground-muted"
                 value={body}
-                onChangeText={(text) => {
-                  // Clearing a composing word reports it once more; the box is locked by then.
-                  if (!pending.current) setBody(text);
-                }}
+                onChangeText={setBody}
                 editable={!busy}
                 className="max-h-36 min-h-12 min-w-0 flex-1 rounded-[24px] border-0 bg-transparent px-4 py-3 text-base text-foreground"
               />

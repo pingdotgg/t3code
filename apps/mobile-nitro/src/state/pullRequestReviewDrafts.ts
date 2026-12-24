@@ -90,7 +90,6 @@ export function usePullRequestReviewDraft(
   // Retry the file read on reopen, never on the render that reports a failed read.
   useEffect(() => {
     void load();
-    return () => void flush();
   }, []);
   const key = pullRequestReviewKey(params, discussionId);
   // Typing in one draft must not redraw the screens that show another.

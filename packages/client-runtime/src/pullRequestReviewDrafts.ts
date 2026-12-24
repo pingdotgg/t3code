@@ -67,10 +67,6 @@ const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraf
 export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<string, ReviewDraft>> {
   return raw === undefined ? {} : decodeDocument(raw).drafts;
 }
-/** A reply leaves the saved drafts when it is sent. One that failed goes back, above newer text. */
-export function restoreFailedReply(current: ReviewDraft, reply: string): ReviewDraft {
-  return { ...current, comment: current.comment ? `${reply}\n\n${current.comment}` : reply };
-}
 export function clearSubmittedReview(current: ReviewDraft, submitted: ReviewDraft): ReviewDraft {
   return {
     ...current,

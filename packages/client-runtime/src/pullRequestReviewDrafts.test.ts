@@ -3,7 +3,6 @@ import {
   clearSubmittedReview,
   decodeReviewDrafts,
   pullRequestReviewKey,
-  restoreFailedReply,
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts.ts";
@@ -48,28 +47,12 @@ describe("mobile review draft recovery", () => {
   });
 });
 
-it("keeps an unsent reply with its own discussion and restores one that failed to post", () => {
+it("keys an unsent reply by its discussion, apart from the review and other discussions", () => {
   const params = { environmentId: "mac", projectId: "app", repository: "acme/app", number: 7 };
-  const reply: ReviewDraft = { summary: "", comment: "Half a reply", comments: [] };
-  const drafts = decodeReviewDrafts(
-    JSON.stringify({
-      version: 1,
-      drafts: {
-        [pullRequestReviewKey(params)]: draft,
-        [pullRequestReviewKey(params, "one")]: reply,
-      },
-    }),
-  );
-  expect(drafts[pullRequestReviewKey(params)]).toEqual(draft);
-  expect(drafts[pullRequestReviewKey(params, "one")]).toEqual(reply);
-  expect(drafts[pullRequestReviewKey(params, "two")]).toBeUndefined();
-  expect(drafts[pullRequestReviewKey({ ...params, number: 8 }, "one")]).toBeUndefined();
-  expect(drafts[pullRequestReviewKey({ ...params, environmentId: "pi" }, "one")]).toBeUndefined();
-  const sent = { ...reply, comment: "" };
-  expect(restoreFailedReply(sent, "Half a reply")).toEqual(reply);
-  expect(restoreFailedReply({ ...sent, comment: "Newer" }, "Half a reply").comment).toBe(
-    "Half a reply\n\nNewer",
-  );
+  // Drafts already saved on a device use this key.
+  expect(pullRequestReviewKey(params)).toBe('["mac","app","","acme/app",7]');
+  expect(pullRequestReviewKey(params, "one")).not.toBe(pullRequestReviewKey(params));
+  expect(pullRequestReviewKey(params, "one")).not.toBe(pullRequestReviewKey(params, "two"));
 });
 
 describe("decodeReviewDrafts", () => {
