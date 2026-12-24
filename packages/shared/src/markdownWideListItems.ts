@@ -7,11 +7,14 @@ const parser = unified().use(remarkParse).use(remarkGfm);
 // Five spaces after a list marker leave no extra indentation in the code text, so only 6+ spaces recover.
 const WIDE_LIST_ITEM =
   /(?:^|[\r\n])[\t >]*(?:(?:[-+*]|\d{1,9}[.)])[ \t][\t >]*)*(?:[-+*]|\d{1,9}[.)]) {6}/;
-// Text that would open a heading, quote, list, fence, rule or definition once dedented.
+// Text that would open a heading, quote, list, fence or rule once dedented.
 const STARTS_BLOCK =
-  /^(?:[\t>]|(?:#{1,6}|[-+*]|\d{1,9}[.)])(?:\s|$)|`{3}|~{3}|([-*_])(?:[ \t]*\1){2,}[ \t]*(?:[\r\n]|$)|\[(?:\\.|[^\]\\])*\]:)/;
-// A new task would shift the native renderer's task indexes, which count the original's tasks.
-const HAS_TASK = /^[ \t>*+\-\d.)]*\[[ xX]\]/m;
+  /^(?:[\t>]|(?:#{1,6}|[-+*]|\d{1,9}[.)])(?:\s|$)|`{3}|~{3}|([-*_])(?:[ \t]*\1){2,}[ \t]*(?:[\r\n]|$))/;
+// A new task shifts the native renderer's task indexes, which count the original's tasks, and a new
+// definition can win over the document's own.
+const HAS_TASK_OR_DEFINITION = /^[ \t>*+\-\d.)]*\[(?:[ xX]\]|(?:\\.|[^[\]\\])+\]:)/m;
+// Either can stay open past the text and take in the item's other children.
+const HAS_HTML_OR_FENCE = /^[ \t>*+\-\d.)]*(?:<|`{3}|~{3})/m;
 const LINE_END = /\r\n?|\n|$/g;
 
 type Edit = readonly [start: number, end: number];
@@ -58,7 +61,8 @@ export function markdownWithWideListItems(markdown: string): string {
       let recovers =
         indent > 0 &&
         !STARTS_BLOCK.test(text) &&
-        !HAS_TASK.test(text) &&
+        !HAS_TASK_OR_DEFINITION.test(text) &&
+        !(node.children.length > 1 && HAS_HTML_OR_FENCE.test(text)) &&
         !(lines.length > 1 && text.startsWith("<"));
       for (const line of lines) {
         const { index: end, 0: ending } = lineEnd(offset);

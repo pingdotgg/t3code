@@ -135,7 +135,14 @@ describe("markdownWithWideListItems", () => {
   it.each([
     ["only five spaces", "-     five"],
     ["a first line that would start a block", "-         # heading"],
-    ["a definition", "-         [guide]: /local"],
+    [
+      "a definition, which would win over the document's own",
+      "-         see\n\n          [guide]: /local\n\n[guide]: /document",
+    ],
+    [
+      "an open fence that would take in its nested list",
+      "-         first\n          ```\n  - [ ] Same\n\n- [ ] Same",
+    ],
     ["a tab in its indentation", "-      \t# head"],
     [
       "a task, which would shift the task indexes",

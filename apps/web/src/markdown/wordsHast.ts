@@ -888,8 +888,9 @@ function recoverIndentedCode(
   blocks.forEach(stripPositions);
   let at = item.children.indexOf(code);
   let remove = 1;
-  // Shown bare, one paragraph would run into the next.
-  const severalParagraphs = blocks.filter((child) => isElement(child, "p")).length > 1;
+  // Shown bare, one paragraph would run into the next, or into HTML shown as text.
+  const severalParagraphs =
+    blocks.filter((child) => isElement(child, "p") || !isBlockElement(child)).length > 1;
   if (!severalParagraphs && !loose()) {
     // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
     blocks = blocks.flatMap((block, index) => [
@@ -904,6 +905,7 @@ function recoverIndentedCode(
     }
   }
   item.children.splice(at, remove, ...blocks);
+  breakLines(item, walk.options.breaks);
   return true;
 }
 

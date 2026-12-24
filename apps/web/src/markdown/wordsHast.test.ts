@@ -721,6 +721,14 @@ describe("wordsHast", () => {
         extensions: { userMessage: true, leadingWhitespace: true },
       }),
     ).toContain('<span data-leading-whitespace="">  </span>second');
+    // HTML that a user message shows as text keeps its own lines.
+    expect(
+      wordsHtml("-         a\n\n          <div>b</div>\n\n          <div>c</div>", {
+        breaks: true,
+        escapeHtml: true,
+        extensions: { userMessage: true },
+      }),
+    ).toContain("<p>a</p>\n&#x3C;div>b&#x3C;/div><br>\n&#x3C;div>c&#x3C;/div>");
   });
 
   it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(

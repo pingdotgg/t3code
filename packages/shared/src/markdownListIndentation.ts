@@ -222,8 +222,10 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
             this,
             definitionsFor(value),
           );
-          // In a tight item, one paragraph would run into the next.
-          if (recovered.blocks.filter((block) => block.type === "paragraph").length > 1) {
+          // In a tight item, one paragraph would run into the next, or into HTML.
+          if (
+            recovered.blocks.filter((b) => b.type === "paragraph" || b.type === "html").length > 1
+          ) {
             node.spread = true;
           }
           if (recovered.blocks[0]?.type === "paragraph" || recovered.blocks[0]?.type === "heading")
