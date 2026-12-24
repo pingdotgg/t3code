@@ -444,40 +444,57 @@ const wideItems = clampTurn.visibleTurnItems.map((row) =>
     : row,
 );
 
-it.live("a wide-indented list item renders as a list, not code, as apps/web", () =>
-  Effect.gen(function* () {
-    const layer = makeBrowserApp({
-      url: "/local/thread-1",
-      primary: {
-        shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Wide" })] },
-        threads: {
-          timelines: {
-            "thread-1": {
-              projection: {
-                ...clampTurn,
-                runs: [Turns.run("run-1", 1, "completed", "msg-user")],
-                visibleTurnItems: wideItems,
-                turnItems: wideItems.map((row) => row.item),
+it.live(
+  "a wide-indented list item renders as a list, so find reads its formula as the server does, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const layer = makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Wide" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                  visibleTurnItems: wideItems,
+                  turnItems: wideItems.map((row) => row.item),
+                },
               },
             },
           },
         },
-      },
-    }).pipe(Layer.merge(appHostLayer));
-    yield* Effect.gen(function* () {
-      const container = yield* Effect.acquireRelease(
-        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
-        (element) => Effect.sync(() => element.remove()),
-      );
-      yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
-      const formula = () => container.querySelector("li [data-markdown-math]");
-      yield* Effect.promise(() => expectBrowser.poll(formula, { timeout: 20_000 }).not.toBe(null));
-      const scope = formula()!.closest("[data-thread-find-text]")!;
-      expect(scope.querySelector("pre")).toBe(null);
-      expect([...scope.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
-        expect.stringContaining("Area is"),
-        "then done",
-      ]);
-    }).pipe(Effect.provide(layer));
-  }),
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        const formula = () => container.querySelector("li [data-markdown-math]");
+        yield* Effect.promise(() =>
+          expectBrowser.poll(formula, { timeout: 20_000 }).not.toBe(null),
+        );
+        const scope = formula()!.closest("[data-thread-find-text]")!;
+        expect(scope.querySelector("pre")).toBe(null);
+        expect([...scope.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+          expect.stringContaining("Area is"),
+          "then done",
+        ]);
+        resolveFindMath(scope);
+        const server = searchableMessageSegments({
+          role: "assistant",
+          text: WIDE_ITEM_REPLY,
+          streaming: false,
+        })!;
+        for (const query of ["a b c", "a *b*", "Area is", "then done"]) {
+          const counted = server.reduce(
+            (sum, text) => sum + countThreadSearchOccurrences(text, query),
+            0,
+          );
+          expect([query, findRangesIn(scope, query, true).length]).toEqual([query, counted]);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
 );

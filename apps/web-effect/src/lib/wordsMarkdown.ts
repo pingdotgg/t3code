@@ -487,13 +487,11 @@ export function wordsRenderOptions(
 
 /** Words' HTML for Markdown with math off, which the server's thread search reads it as. */
 const mathOffHtml = (math: MathSyntax) => (markdown: string) =>
-  decoder.decode(
-    wordsRenderToHtml(markdown, {
-      ...wordsRenderOptions(false, false, math),
-      math: false,
-      texDelimiters: false,
-    }),
-  );
+  wordsHtml(markdown, {
+    ...wordsRenderOptions(false, false, math),
+    math: false,
+    texDelimiters: false,
+  });
 
 const RAW_HEADING = /<h[12][\s/>]/i;
 
