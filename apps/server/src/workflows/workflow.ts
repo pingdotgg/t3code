@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -193,6 +194,10 @@ const untypedResult = (value: unknown): Effect.Effect<Schema.Json> => {
   );
 };
 
+// A script runs inside the server, so an error it throws in a late callback ends the server, and
+// running its step again at each start would keep it down.
+const CRASHES_ALLOWED = 1;
+
 /**
  * One journaled action of the step `name`: it happens once, and a replay returns what it stored.
  * A failure marks the step failed and pauses the run here; resuming the run executes it again.
@@ -215,6 +220,11 @@ export const journaled = <A, I, E>(
       ? Effect.fail(new StepFailed({ step: name, reason: "The run is paused." }))
       : Effect.void,
   );
+  const pausing = (error: StepFailed, hold: boolean) =>
+    Effect.andThen(
+      run.store.stepEnded(run.runId, name, "failed", error.reason),
+      Effect.andThen(run.store.runPaused(run.runId, error.message, hold), run.placesFreed),
+    );
   return Activity.make({
     name: action,
     success: returns,
@@ -230,12 +240,35 @@ export const journaled = <A, I, E>(
           ? Effect.failCause(cause as Cause.Cause<never>)
           : Effect.fail(new StepFailed({ step: name, reason: text(Cause.squash(cause)) })),
       ),
-      Effect.tapError((error) =>
-        Effect.andThen(
-          run.store.stepEnded(run.runId, name, "failed", error.reason),
-          Effect.andThen(run.store.runPaused(run.runId, error.message, held), run.placesFreed),
+      Effect.tapError((error) => pausing(error, held)),
+      (attempt) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.flatMap(run.store.actionBegun(run.runId, action), (crashes) => {
+            const crashed = new StepFailed({
+              step: name,
+              reason:
+                "The server stopped unexpectedly more than once while this step was running, so it was not run again.",
+            });
+            return (
+              crashes > CRASHES_ALLOWED
+                ? // Held: resuming by itself would take the server down again.
+                  Effect.andThen(pausing(crashed, true), Effect.fail(crashed))
+                : restore(attempt)
+            ).pipe(
+              Effect.onExit((exit) =>
+                run.store.actionEnded(
+                  run.runId,
+                  action,
+                  Exit.isSuccess(exit)
+                    ? "done"
+                    : Cause.hasInterruptsOnly(exit.cause)
+                      ? "interrupted"
+                      : "failed",
+                ),
+              ),
+            );
+          }),
         ),
-      ),
       (attempt) => Effect.andThen(unlessPaused, attempt),
     ),
   });

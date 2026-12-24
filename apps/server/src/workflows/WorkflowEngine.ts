@@ -1544,6 +1544,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   if (registered.length > 0) yield* repeatSweep(sweep, SWEEP_EVERY);
   yield* repeatSweep(recoverCancels, STOP_RETRY_EVERY);
 
+  // Added last, so it runs first: the engine then waits for running steps for longer than an
+  // update or a desktop quit lets the server live.
+  yield* Effect.addFinalizer(() => store.actionsStopped);
+
   // Steps were registered before this engine existed; now they can reach it.
   link.current = {
     // A retried step sends its numbered signals again; to its code they were delivered.

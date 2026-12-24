@@ -74,6 +74,8 @@ export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
 }
 const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
+/** Starts the mark that counts how often an action has begun without ending. */
+const GOING = "engine/going/";
 
 interface RunningThread {
   readonly name: string;
@@ -387,6 +389,19 @@ export class WorkflowStore extends Context.Service<
     readonly signalSeen: (signalId: string) => Effect.Effect<boolean>;
     /** Counts one more arrival at `name` in this run and returns the count. */
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
+    /**
+     * Notes that `action` of the run is going and returns how many of its earlier goes the server
+     * ended in the middle of without being asked to stop.
+     */
+    readonly actionBegun: (runId: string, action: string) => Effect.Effect<number>;
+    /** A failure forgets the earlier goes, so a resume starts counting anew. */
+    readonly actionEnded: (
+      runId: string,
+      action: string,
+      how: "done" | "failed" | "interrupted",
+    ) => Effect.Effect<void>;
+    /** The engine is stopping as asked: whatever is still going was not cut off by a crash. */
+    readonly actionsStopped: Effect.Effect<void>;
     /** The runs this one directly invoked. */
     readonly children: (
       runId: string,
@@ -593,6 +608,13 @@ export const make = Effect.gen(function* () {
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
+  // The actions going in this engine, by their mark, and whether the engine is stopping as asked.
+  const going = new Map<string, { readonly runId: string; readonly name: string }>();
+  let stopping = false;
+  const takeBack = (runId: string, name: string) =>
+    sql`
+      UPDATE workflow_marks SET count = count - 1 WHERE run_id = ${runId} AND name = ${name}
+    `.pipe(Effect.orDie, Effect.asVoid);
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
@@ -1066,6 +1088,9 @@ export const make = Effect.gen(function* () {
                 `;
               }
               yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
+              yield* sql`
+                DELETE FROM workflow_marks WHERE run_id = ${runId} AND name LIKE ${`${GOING}%`}
+              `;
             }
             return { ended: rows.length > 0, closed };
           }),
@@ -1408,6 +1433,37 @@ export const make = Effect.gen(function* () {
         RETURNING count
       `.pipe(Effect.orDie);
       return Number(rows[0]?.count ?? 1);
+    }),
+    actionBegun: Effect.fn("WorkflowStore.actionBegun")(function* (runId, action) {
+      // Not counted, as the server can be killed before this could be taken back.
+      if (stopping) return 0;
+      const name = `${GOING}${action}`;
+      const rows = yield* sql<{ count: number | bigint }>`
+        INSERT INTO workflow_marks (run_id, name, count) VALUES (${runId}, ${name}, 1)
+        ON CONFLICT (run_id, name) DO UPDATE SET count = count + 1
+        RETURNING count
+      `.pipe(Effect.orDie);
+      // `actionsStopped` ran meanwhile, and did not know of this one.
+      if (stopping) yield* takeBack(runId, name);
+      else going.set(`${runId}/${name}`, { runId, name });
+      return Number(rows[0]?.count ?? 1) - 1;
+    }),
+    // One that worked keeps its row until the run ends: a crash before the engine has journaled the
+    // result runs it again, which must still count.
+    actionEnded: Effect.fn("WorkflowStore.actionEnded")(function* (runId, action, how) {
+      const name = `${GOING}${action}`;
+      const counted = going.delete(`${runId}/${name}`);
+      if (how === "interrupted" && counted) yield* takeBack(runId, name);
+      if (how !== "failed") return;
+      yield* sql`
+        DELETE FROM workflow_marks WHERE run_id = ${runId} AND name = ${name}
+      `.pipe(Effect.orDie);
+    }),
+    actionsStopped: Effect.suspend(() => {
+      stopping = true;
+      const cut = [...going.values()];
+      going.clear();
+      return Effect.forEach(cut, ({ runId, name }) => takeBack(runId, name), { discard: true });
     }),
     children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;

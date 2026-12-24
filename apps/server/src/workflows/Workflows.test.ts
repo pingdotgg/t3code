@@ -13,6 +13,7 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -2020,6 +2021,55 @@ it.effect(
           yield* Deferred.await(latch.cleaned);
           assert.equal((yield* Ref.get(counts))["end:busy:after work"], 1);
         }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a step the server crashed in twice pauses its run, and planned restarts do not count",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Queue.unbounded<void>();
+      const release = yield* Deferred.make<void>();
+      const long = workflow("long", { version: 1, payload: Schema.Struct({}) }, () =>
+        Effect.asVoid(
+          step(
+            "hold",
+            { returns: Schema.Void },
+            Effect.andThen(Queue.offer(started, undefined), Deferred.await(release)),
+          ),
+        ),
+      );
+      const { boot, database } = yield* harness();
+      // A planned stop takes back the count its running step holds; a crash leaves it.
+      const crashed = Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql`UPDATE workflow_marks SET count = count + 1 WHERE name LIKE 'engine/going/%'`,
+      ).pipe(Effect.provide(database));
+      const start = Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("long", {}, { idempotencyKey: "long" });
+        yield* Queue.take(started);
+        return runId;
+      });
+      for (let restart = 0; restart < 3; restart++) yield* boot(start, [long]);
+      yield* crashed;
+      const runId = yield* boot(start, [long]);
+      yield* crashed;
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const paused = yield* workflows.waitFor(runId, status("paused"));
+          assert.include(paused.detail ?? "", "stopped unexpectedly more than once");
+          // Resuming by itself would crash the server again: a person decides that.
+          assert.isNull(paused.resumesAt);
+          assert.equal(yield* Queue.size(started), 0);
+          yield* workflows.resume(runId);
+          yield* Queue.take(started);
+          yield* Deferred.succeed(release, undefined);
+          yield* workflows.waitFor(runId, status("completed"));
+        }),
+        [long],
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
