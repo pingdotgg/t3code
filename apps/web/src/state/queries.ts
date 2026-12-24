@@ -247,28 +247,22 @@ function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
 }
 
 /** Share the picker's first unfiltered page, including a request already in flight. */
-function readInitialBranchPage(environmentId: EnvironmentId, cwd: string) {
-  const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
-  return AtomRegistry.getResult(appAtomRegistry, page).pipe(Effect.timeout("5 seconds"));
-}
-
 export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string) {
+  const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
   return Effect.runPromise(
-    readInitialBranchPage(environmentId, cwd).pipe(
+    AtomRegistry.getResult(appAtomRegistry, page).pipe(
       Effect.map((result) => result.refs),
+      Effect.timeout("5 seconds"),
       Effect.orElseSucceed(() => []),
     ),
   );
 }
 
-/** False when the refs could not be read. */
-export function readRepositoryHasNoRefs(environmentId: EnvironmentId, cwd: string) {
-  return Effect.runPromise(
-    readInitialBranchPage(environmentId, cwd).pipe(
-      Effect.map(repositoryHasNoRefs),
-      Effect.orElseSucceed(() => false),
-    ),
-  );
+/** What the picker's first page already says, without waiting; null while it is unread. */
+export function readKnownRepositoryHasNoRefs(environmentId: EnvironmentId, cwd: string) {
+  const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
+  const list = AsyncResult.getOrElse(appAtomRegistry.get(page), () => null);
+  return list === null ? null : repositoryHasNoRefs(list);
 }
 
 const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<

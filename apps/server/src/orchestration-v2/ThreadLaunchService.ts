@@ -671,11 +671,16 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    // An unborn HEAD still names a branch, which cannot be checked out.
-    if (!(yield* git.hasCommit({ cwd, refName: "HEAD" }))) return null;
-    const startRef = (yield* git.currentBranch(cwd)) ?? "HEAD";
-    return { startRef, baseRefName: startRef };
+    const startRef = yield* git.checkedOutRef(cwd);
+    return startRef === null ? null : { startRef, baseRefName: startRef };
   });
+
+  /** Nothing can be checked out, as before a repository's first commit. */
+  const repositoryHasNoRefs = (cwd: string) =>
+    git.listRefs({ cwd, limit: 1, refresh: true }).pipe(
+      Effect.map((list) => list.isRepo && list.totalCount === 0),
+      Effect.orElseSucceed(() => false),
+    );
 
   const worktreeIsShared = Effect.fn("ThreadLaunchService.worktreeIsShared")(function* (
     root: string,
@@ -922,12 +927,7 @@ const make = Effect.gen(function* () {
               ...snapshot,
               baseRef: fallback.baseRefName,
             }));
-          } else if (
-            yield* git.listRefs({ cwd: project.workspaceRoot, limit: 1, refresh: true }).pipe(
-              Effect.map((list) => list.isRepo && list.totalCount === 0),
-              Effect.orElseSucceed(() => false),
-            )
-          ) {
+          } else if (yield* repositoryHasNoRefs(project.workspaceRoot)) {
             // With no commit to check out, the project launches as a plain folder would.
             if (taskPlan !== null && (taskPlan.repositories.length > 0 || taskPlan.laysOutFolder)) {
               taskPlan = { ...taskPlan, projectIsRepository: false };
@@ -2107,6 +2107,17 @@ const make = Effect.gen(function* () {
         ) {
           return { ...worktree, baseRef: plainProjectBaseRef ?? "HEAD" };
         }
+      }
+      const project = yield* projects
+        .getById(input.projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(project)) {
+        const cwd = project.value.workspaceRoot;
+        const hasCommit = yield* git
+          .hasCommit({ cwd, refName: "HEAD" })
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!hasCommit && (yield* repositoryHasNoRefs(cwd)))
+          return { ...worktree, baseRef: "HEAD" };
       }
       return yield* new ThreadLaunchBaseRefRequiredError();
     });

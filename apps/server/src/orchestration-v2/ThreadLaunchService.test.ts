@@ -315,9 +315,9 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 );
 
 it.live(
-  "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
+  "a client without a base can launch in a plain folder or empty repository but must choose a branch in one with commits",
   () =>
-    withGitRepo("launch-check-project-", ({ tmp, repo }) =>
+    withGitRepo("launch-check-project-", ({ tmp, repo, git }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const plain = (yield* Path.Path).join(tmp, "plain");
@@ -329,6 +329,11 @@ it.live(
         assert.deepEqual(
           yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: plain }).layer)),
           { type: "root" },
+        );
+        yield* git.execute({ operation: "launch-test", cwd: plain, args: ["init", "-b", "main"] });
+        assert.deepEqual(
+          yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: plain }).layer)),
+          { type: "worktree", baseRef: "HEAD" },
         );
         const error = yield* resolve.pipe(
           Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer),

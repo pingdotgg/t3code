@@ -110,7 +110,7 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
-import { readRepositoryHasNoRefs } from "../../state/queries";
+import { readKnownRepositoryHasNoRefs } from "../../state/queries";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
@@ -1094,11 +1094,13 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
+    const launchesWithoutBaseRef =
+      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
+        .worktreeLaunchWithoutBaseRef === true;
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
-      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-        .worktreeLaunchWithoutBaseRef !== true &&
+      !launchesWithoutBaseRef &&
       sendEnvMode === "worktree" &&
       !activeThreadBranch &&
       !activeThread.worktreePath &&
@@ -1156,40 +1158,26 @@ export function useComposerSend(input: ComposerSendInput) {
       dispatchMode,
       freshContext: freshArm !== undefined,
     });
-    if (missingWorktreeBaseBranch) {
-      const draftBeforeRefs = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      sendInFlightRef.current = true;
-      const hasNoRefs = await readRepositoryHasNoRefs(
-        environmentId,
-        activeProject.workspaceRoot,
-      ).finally(() => {
-        sendInFlightRef.current = false;
-      });
-      if (!hasNoRefs) {
-        setThreadError(
-          threadIdForSend,
-          m(msg("Select a base branch before sending in New worktree mode.")),
-        );
-        return;
-      }
-      if (
-        composerDraftContentChanged(
-          draftBeforeRefs,
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-        )
-      ) {
-        setThreadError(
-          threadIdForSend,
-          m(msg("Draft changed while preparing this message. Review it and send again.")),
-        );
-        return;
-      }
+    const hasNoRefs = missingWorktreeBaseBranch
+      ? readKnownRepositoryHasNoRefs(environmentId, activeProject.workspaceRoot)
+      : null;
+    if (
+      missingWorktreeBaseBranch &&
+      (hasNoRefs === false || (hasNoRefs === null && !launchesWithoutBaseRef))
+    ) {
+      setThreadError(
+        threadIdForSend,
+        m(msg("Select a base branch before sending in New worktree mode.")),
+      );
+      return;
     }
-    // Past the check above there is no branch to pick yet, and the server starts the thread in the
-    // project folder.
-    const baseBranchForWorktree = missingWorktreeBaseBranch ? "HEAD" : plannedBaseBranch;
+    // A repository with no refs has no branch to pick. While its refs are unread the launch omits
+    // the base, and the server refuses it only if there is one to pick.
+    const baseBranchForWorktree = !missingWorktreeBaseBranch
+      ? plannedBaseBranch
+      : hasNoRefs === true
+        ? "HEAD"
+        : undefined;
     const prepareWorktree = baseBranchForWorktree !== null;
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared

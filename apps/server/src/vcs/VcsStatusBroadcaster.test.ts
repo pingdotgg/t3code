@@ -85,6 +85,7 @@ function makeTestWorkflowService(
     repositoryRoot: () => Effect.succeed("/repo"),
     hasCommit: () => unimplemented("hasCommit"),
     hasRefNamed: () => unimplemented("hasRefNamed"),
+    checkedOutRef: () => unimplemented("checkedOutRef"),
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
     currentBranch: () => Effect.succeed(null),

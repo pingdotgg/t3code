@@ -60,6 +60,8 @@ export class GitWorkflowService extends Context.Service<
       options?: GitManager.GitLocalStatusOptions,
     ) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
     readonly currentBranch: (cwd: string) => Effect.Effect<string | null, GitManagerServiceError>;
+    /** The checked-out branch, `HEAD` when detached, or null when HEAD has no commit. */
+    readonly checkedOutRef: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly upstreamDivergence: (cwd: string) => Effect.Effect<
       {
         readonly refName: string;
@@ -403,6 +405,18 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             : Effect.succeed(nonRepositoryLocalStatus()),
         ),
       );
+    }),
+    checkedOutRef: Effect.fn("GitWorkflowService.checkedOutRef")(function* (cwd) {
+      const result = yield* git.execute({
+        operation: "GitWorkflowService.checkedOutRef",
+        cwd,
+        args: ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD"],
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      });
+      return result.exitCode === 0
+        ? trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null
+        : null;
     }),
     currentBranch: Effect.fn("GitWorkflowService.currentBranch")(function* (cwd) {
       if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
