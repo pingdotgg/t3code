@@ -36,6 +36,7 @@ import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
 import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { LinkEnvironmentScreen } from "./LinkEnvironmentScreen.tsx";
+import { ThemeEditorScreen } from "./ThemeEditorScreen.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -435,6 +436,11 @@ export function SettingsTab() {
         name="McpServer"
         component={McpServerScreen}
         options={{ title: m(msg("MCP servers")) }}
+      />
+      <SettingsStack.Screen
+        name="ThemeEditor"
+        component={ThemeEditorScreen}
+        options={{ title: m(msg("Edit theme")) }}
       />
       <SettingsStack.Screen
         name="McpServerVariable"

@@ -12814,5 +12814,9 @@
   "c0c0088eed04bdaa": "Behåll versionshanteringsbegäranden i den här miljön.",
   "ee277fa06d5b661e": "Dela PR-data med andra aktiverade miljöer.",
   "50b9cb99643f1b8c": "Åtgärder kan använda bredare behörigheter för versionshantering än den ursprungliga miljön.",
-  "b647f53a6b1b9128": "Icon"
+  "b647f53a6b1b9128": "Icon",
+  "090873a9148d7a14": "Använd högst 48 tecken.",
+  "e16b34af251301d1": "Ett annat tema har redan det namnet.",
+  "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
+  "563cc9b14501eed8": "Filen är för stor för att vara ett tema."
 }

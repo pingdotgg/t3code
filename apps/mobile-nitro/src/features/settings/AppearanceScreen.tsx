@@ -6,14 +6,19 @@ import {
   type ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import {
+  customMobileThemeId,
+  findCustomMobileTheme,
   getMobileThemePreviewColors,
   MOBILE_THEME_OPTIONS,
   THEME_CONTRAST_STEP,
   type MobileThemeAppearance,
+  mobileThemeAppearances,
+  resolveMobileThemeIds,
 } from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { msg, type Msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -50,8 +55,10 @@ import {
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
+import { themeFor, useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, ToggleRow, useSettingsJump } from "./controls.tsx";
+import { AddThemeCard, CustomThemeMenu } from "./CustomThemes.tsx";
+import { ThemePreviewPane } from "./ThemePreviewPane.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
   { id: "auto", label: msg({ context: "appearance follows the system" })`System` },
@@ -157,51 +164,6 @@ function SectionLabel(props: { readonly children: string }) {
   );
 }
 
-/** A bar `fraction` of its row wide, from the leading or trailing edge. */
-function Bar(props: {
-  readonly fraction: number;
-  readonly height: number;
-  readonly color: string;
-  readonly trailing?: boolean;
-}) {
-  return (
-    <View
-      layout={{
-        width: `${props.fraction * 100}%`,
-        height: props.height,
-        alignSelf: props.trailing ? "flex-end" : "flex-start",
-      }}
-      style={{ background: props.color, cornerRadius: props.height / 2 }}
-    />
-  );
-}
-
-/** A tiny screen drawn in a theme's own tokens: header, two lines, a user bubble. */
-function PreviewPane(props: { readonly tokens: Theme }) {
-  const t = props.tokens;
-  return (
-    <View layout={{ flex: 1 }} style={{ background: t.screen }}>
-      <View
-        layout={{ height: 18, flexDirection: "row", alignItems: "center", gap: 3, padding: 4 }}
-        style={{ background: t.card }}
-      >
-        <View layout={{ width: 5, height: 5 }} style={{ background: t.primary, cornerRadius: 3 }} />
-        <View layout={{ flex: 1, height: 3 }} style={{ background: t.muted, cornerRadius: 2 }} />
-      </View>
-      <View layout={{ flex: 1, justifyContent: "space-between", padding: 4 }}>
-        <View layout={{ gap: 3 }}>
-          <Bar fraction={0.72} height={5} color={t.subtleStrong} />
-          <Bar fraction={0.46} height={5} color={t.subtleStrong} />
-        </View>
-        <View layout={{ gap: 3, paddingBottom: 6 }}>
-          <Bar fraction={0.78} height={10} color={t.userBubble} trailing />
-          <Bar fraction={0.38} height={3} color={t.muted} trailing />
-        </View>
-      </View>
-    </View>
-  );
-}
-
 function ModeCard(props: {
   readonly mode: ThemePreference;
   readonly label: string;
@@ -209,6 +171,7 @@ function ModeCard(props: {
   readonly themeIds: { readonly light: ThemeId; readonly dark: ThemeId };
 }) {
   const theme = useTheme();
+  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
   return (
@@ -230,9 +193,9 @@ function ModeCard(props: {
           style={{ cornerRadius: 11 }}
         >
           {panes.map((appearance) => (
-            <PreviewPane
+            <ThemePreviewPane
               key={appearance}
-              tokens={themeFor(props.themeIds[appearance], appearance)}
+              tokens={themeFor(props.themeIds[appearance], appearance, customThemes)}
             />
           ))}
         </View>
@@ -256,7 +219,13 @@ function orbGradient(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
   systemPalettes: MaterialYouPalettes | null,
+  customThemes: ReadonlyArray<ThemeDefinition>,
 ) {
+  const custom = findCustomMobileTheme(themeId, customThemes);
+  if (custom !== undefined) {
+    const colors = getMobileThemePreviewColors(themeId, appearance, customThemes);
+    return [colors.accent, mixThemePreviewBase(colors, appearance), colors.messageAction] as const;
+  }
   const system =
     themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
   const key =
@@ -284,7 +253,8 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes);
+  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes, customThemes);
   return (
     <Pressable
       onPress={props.onPress}
@@ -344,11 +314,22 @@ function ThemeCard(props: {
   readonly systemPalettes: MaterialYouPalettes | null;
   readonly lightSelected: boolean;
   readonly darkSelected: boolean;
+  /** The palettes the theme has. */
+  readonly appearances?: ReadonlyArray<MobileThemeAppearance>;
+  /** Edits and removes a theme the user added. */
+  readonly menu?: ReactNode;
 }) {
   const theme = useTheme();
+  const light = props.appearances?.includes("light") !== false;
+  const dark = props.appearances?.includes("dark") !== false;
   return (
     <Pressable
-      onPress={() => void savePreferences({ lightThemeId: props.id, darkThemeId: props.id })}
+      onPress={() =>
+        void savePreferences({
+          ...(light ? { lightThemeId: props.id } : {}),
+          ...(dark ? { darkThemeId: props.id } : {}),
+        })
+      }
       layout={{
         flex: 1,
         gap: 12,
@@ -361,24 +342,41 @@ function ThemeCard(props: {
       style={{ background: theme.groupedCard, borderColor: theme.border, cornerRadius: 24 }}
     >
       <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-        <Orb
-          themeId={props.id}
-          appearance="light"
-          systemPalettes={props.systemPalettes}
-          selected={props.lightSelected}
-          onPress={() => void savePreferences({ lightThemeId: props.id })}
-        />
-        <Orb
-          themeId={props.id}
-          appearance="dark"
-          systemPalettes={props.systemPalettes}
-          selected={props.darkSelected}
-          onPress={() => void savePreferences({ darkThemeId: props.id })}
-        />
+        {light ? (
+          <Orb
+            themeId={props.id}
+            appearance="light"
+            systemPalettes={props.systemPalettes}
+            selected={props.lightSelected}
+            onPress={() => void savePreferences({ lightThemeId: props.id })}
+          />
+        ) : null}
+        {dark ? (
+          <Orb
+            themeId={props.id}
+            appearance="dark"
+            systemPalettes={props.systemPalettes}
+            selected={props.darkSelected}
+            onPress={() => void savePreferences({ darkThemeId: props.id })}
+          />
+        ) : null}
       </View>
-      <Text fontSize={18} fontWeight="medium" color={theme.foreground} textAlign="center">
-        {props.label}
-      </Text>
+      <View layout={{ height: 24, justifyContent: "center" }}>
+        <Text
+          fontSize={18}
+          fontWeight="medium"
+          color={theme.foreground}
+          textAlign="center"
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={props.menu === undefined ? {} : { marginLeft: 32, marginRight: 32 }}
+        >
+          {props.label}
+        </Text>
+        {props.menu === undefined ? null : (
+          <View layout={{ position: "absolute", right: -4, top: -10 }}>{props.menu}</View>
+        )}
+      </View>
     </Pressable>
   );
 }
@@ -607,10 +605,42 @@ export function AppearanceScreen() {
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
     (option) => option.id !== "material-you" || systemColorsAvailable,
   );
-  const themeRows = Array.from({ length: Math.ceil(availableThemes.length / 2) }, (_, row) =>
-    availableThemes.slice(row * 2, row * 2 + 2),
+  const themeIds = resolveMobileThemeIds(preferences);
+  const themeTiles = [
+    ...availableThemes.map((option) => ({
+      key: option.id as string,
+      tile: (
+        <ThemeCard
+          id={option.id}
+          label={themeName(option, m)}
+          systemPalettes={systemPalettes}
+          lightSelected={themeIds.light === option.id}
+          darkSelected={themeIds.dark === option.id}
+        />
+      ),
+    })),
+    ...preferences.customThemes.map((custom) => {
+      const id = customMobileThemeId(custom);
+      return {
+        key: id as string,
+        tile: (
+          <ThemeCard
+            id={id}
+            label={custom.label}
+            systemPalettes={null}
+            lightSelected={themeIds.light === id}
+            darkSelected={themeIds.dark === id}
+            appearances={mobileThemeAppearances(custom)}
+            menu={<CustomThemeMenu theme={custom} />}
+          />
+        ),
+      };
+    }),
+    { key: "add", tile: <AddThemeCard /> },
+  ];
+  const themeRows = Array.from({ length: Math.ceil(themeTiles.length / 2) }, (_, row) =>
+    themeTiles.slice(row * 2, row * 2 + 2),
   );
-  const themeIds = { light: preferences.lightThemeId, dark: preferences.darkThemeId };
   const [belowFoldReady, setBelowFoldReady] = useState(false);
   useEffect(() => {
     const id = requestAnimationFrame(() => setBelowFoldReady(true));
@@ -646,16 +676,9 @@ export function AppearanceScreen() {
       <View key="themes" layout={{ gap: 12 }}>
         <SectionLabel>{m(msg("Themes"))}</SectionLabel>
         {themeRows.map((row) => (
-          <View key={row[0]?.id} layout={{ flexDirection: "row", gap: 12 }}>
-            {row.map((option) => (
-              <ThemeCard
-                key={option.id}
-                id={option.id}
-                label={themeName(option, m)}
-                systemPalettes={systemPalettes}
-                lightSelected={themeIds.light === option.id}
-                darkSelected={themeIds.dark === option.id}
-              />
+          <View key={row[0]?.key} layout={{ flexDirection: "row", gap: 12 }}>
+            {row.map(({ key, tile }) => (
+              <Fragment key={key}>{tile}</Fragment>
             ))}
           </View>
         ))}

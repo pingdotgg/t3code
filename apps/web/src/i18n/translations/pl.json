@@ -13867,5 +13867,9 @@
   "c0c0088eed04bdaa": "Zachowuj żądania kontroli wersji na tym środowisku.",
   "ee277fa06d5b661e": "Udostępniaj dane PR innym włączonym środowiskom.",
   "50b9cb99643f1b8c": "Akcje mogą używać szerszych uprawnień kontroli wersji niż środowisko źródłowe.",
-  "b647f53a6b1b9128": "Icon"
+  "b647f53a6b1b9128": "Icon",
+  "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
+  "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
+  "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
+  "563cc9b14501eed8": "Ten plik jest za duży na motyw."
 }

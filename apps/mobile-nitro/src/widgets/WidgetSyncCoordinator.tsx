@@ -121,8 +121,8 @@ function installSubscriptionUsageRefresh(): () => void {
 }
 
 function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer A> ? A : never) {
-  const light = themeFor(preferences.lightThemeId, "light").variables;
-  const dark = themeFor(preferences.darkThemeId, "dark").variables;
+  const light = themeFor(preferences.lightThemeId, "light", preferences.customThemes).variables;
+  const dark = themeFor(preferences.darkThemeId, "dark", preferences.customThemes).variables;
   return createWidgetTheme(preferences.theme, { light, dark });
 }
 

@@ -13034,5 +13034,9 @@
   "c0c0088eed04bdaa": "Mantém as requisições de controle de versão neste ambiente.",
   "ee277fa06d5b661e": "Compartilha dados de PRs com outros ambientes ativados.",
   "50b9cb99643f1b8c": "As ações podem usar permissões de controle de versão mais amplas que as do ambiente original.",
-  "b647f53a6b1b9128": "Icon"
+  "b647f53a6b1b9128": "Icon",
+  "090873a9148d7a14": "Use no máximo 48 caracteres.",
+  "e16b34af251301d1": "Outro tema já tem este nome.",
+  "b1735c6043d3add0": ["Insira uma cor, como ", ["example"], "."],
+  "563cc9b14501eed8": "Este arquivo é grande demais para ser um tema."
 }

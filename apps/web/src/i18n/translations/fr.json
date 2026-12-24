@@ -13133,5 +13133,9 @@
   "c0c0088eed04bdaa": "Garder les requêtes de gestion de versions dans cet environnement.",
   "ee277fa06d5b661e": "Partage les données des PR avec les autres environnements activés.",
   "50b9cb99643f1b8c": "Les actions peuvent utiliser des autorisations de gestion de versions plus larges que celles de l’environnement d’origine.",
-  "b647f53a6b1b9128": "Icon"
+  "b647f53a6b1b9128": "Icon",
+  "090873a9148d7a14": "Utilisez 48 caractères au maximum.",
+  "e16b34af251301d1": "Un autre thème porte déjà ce nom.",
+  "b1735c6043d3add0": ["Saisissez une couleur, par exemple ", ["example"], "."],
+  "563cc9b14501eed8": "Ce fichier est trop volumineux pour être un thème."
 }

@@ -318,7 +318,8 @@
     "./link-form": "./src/linkForm.ts",
     "./pull-request-routing-options": "./src/pullRequestRoutingOptions.ts",
     "./project-model-settings": "./src/projectModelSettings.ts",
-    "./project-icon-settings": "./src/projectIconSettings.ts"
+    "./project-icon-settings": "./src/projectIconSettings.ts",
+    "./theme-editor": "./src/themeEditor.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

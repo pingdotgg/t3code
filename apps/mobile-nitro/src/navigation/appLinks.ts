@@ -144,6 +144,7 @@ export type SettingsLinkScreen =
         | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"
+        | "ThemeEditor"
         | "Project"
         | "ProjectIcon"
         | "ProjectIconFile"
