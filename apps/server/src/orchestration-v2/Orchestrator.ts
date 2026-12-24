@@ -4675,11 +4675,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedTask,
     });
+
+    const cohort = parentRun?.delegatedCompletion;
+    const delivery = cohort?.delivery;
+    if (
+      parentRun === undefined ||
+      cohort === undefined ||
+      delivery === null ||
+      delivery === undefined
+    ) {
+      return;
+    }
+    if (!delivery.taskIds.includes(task.id)) {
+      return;
+    }
     const handoff = projection.thread.handoff;
     if (
       command.type === "delegated_task.completion-delivery.dispose" &&
-      handoff?.state === "departed" &&
-      parentRun !== undefined
+      handoff?.state === "departed"
     ) {
       yield* emitEvent({
         type: "turn-item.updated",
@@ -4699,30 +4712,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: 0,
+          ordinal: yield* nextTurnItemOrdinal(projection),
           type: "system_notice",
           status: "completed",
-          title: `Result not sent to ${handoff.label}`,
-          message: `The result of "${task.title ?? "a delegated task"}" could not be sent to ${handoff.label}. It is only in this copy.`,
+          title: `Result may not have reached ${handoff.label}`,
+          message: `The result of "${task.title ?? "a delegated task"}" may not have reached ${handoff.label}. It is kept in this copy.`,
           startedAt: now,
           completedAt: now,
           updatedAt: now,
         },
       });
-    }
-
-    const cohort = parentRun?.delegatedCompletion;
-    const delivery = cohort?.delivery;
-    if (
-      parentRun === undefined ||
-      cohort === undefined ||
-      delivery === null ||
-      delivery === undefined
-    ) {
-      return;
-    }
-    if (!delivery.taskIds.includes(task.id)) {
-      return;
     }
 
     const { messages } = yield* loadProjectionForCommand(command, ["messages"], {

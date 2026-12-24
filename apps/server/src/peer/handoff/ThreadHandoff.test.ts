@@ -24,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -818,6 +819,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
               ...owed,
               status: "completed",
               result: "LATE_RESULT",
+              completedAt: yield* DateTime.now,
               completionDelivery: { state: "claimed", observedByRunId: null },
             },
           },
