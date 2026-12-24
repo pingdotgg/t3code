@@ -1020,6 +1020,57 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    {
+      name: "localized reset time with GMT offset",
+      message:
+        "You've hit your weekly limit · resets Dec 14, 9pm (Europe/Paris) Resets at 12/14/2026, 9:00:00 PM GMT+1.",
+      resetAt: "2026-12-14T20:00:00.000Z",
+    },
+    {
+      name: "localized reset time on a UTC host",
+      message: "You've hit your weekly limit · Resets at 12/14/2026, 8:00:00 PM UTC.",
+      resetAt: "2026-12-14T20:00:00.000Z",
+    },
+    {
+      name: "localized midnight reset crossing the UTC date boundary",
+      message:
+        "You've hit your 5-hour limit · resets 12:20am (Europe/Paris) Resets at 12/10/2026, 12:20:00 AM GMT+1.",
+      resetAt: "2026-12-09T23:20:00.000Z",
+    },
+    {
+      name: "localized noon reset with a fractional GMT offset",
+      message: "You've hit your weekly limit · Resets at 12/14/2026, 12:00:00 PM GMT-3:30.",
+      resetAt: "2026-12-14T15:30:00.000Z",
+    },
+    {
+      name: "only a human-readable reset hint",
+      message: "You've hit your weekly limit · resets Dec 14, 9pm (Europe/Paris)",
+      resetAt: null,
+    },
+    {
+      name: "an impossible calendar date",
+      message: "You've hit your weekly limit · Resets at 2/30/2026, 9:00:00 PM GMT+1.",
+      resetAt: null,
+    },
+  ])("classifies a Claude limit with $name", ({ message, resetAt }) =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...promptSeq(),
+        execFail({ type: "provider.unknown", message }),
+      ]);
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        code: "provider.unknown",
+        message,
+        retryable: null,
+        ...(resetAt === null ? {} : { resetAt }),
+      });
+    }),
+  );
+
   it.effect("stops running turns on an external server when the session closes", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([...promptSeq(), ...interruptSeq()], {
