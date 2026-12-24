@@ -209,6 +209,7 @@ describe("limitRecoveryCommand arming", () => {
   it.effect.each([
     { cancel: "after its limit", cancelStatus: "failed", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
+    { cancel: "by settling its parent", cancelStatus: null, resumed: false },
     { cancel: "never", cancelStatus: null, resumed: true },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
@@ -405,6 +406,39 @@ describe("limitRecoveryCommand arming", () => {
           yield* worker.drain();
           yield* sweep;
           if (cancel === "after its limit") cancelled = yield* cancelTask;
+          if (cancel === "by settling its parent") {
+            const parent = turns.find((entry) => entry.turn.threadId === parentThreadId)!;
+            const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
+              .providerTurns[0]!;
+            const parentCompleted = yield* watch(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === parentRun.id &&
+                event.payload.status === "completed",
+            );
+            yield* Queue.offer(parent.events, {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: parentTurn.providerThreadId,
+              providerTurnId: parentTurn.id,
+              runOrdinal: parent.turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+            yield* Fiber.join(parentCompleted);
+            yield* worker.drain();
+            yield* orchestrator.dispatch({
+              type: "thread.settle",
+              commandId: CommandId.make("settle-parent"),
+              threadId: parentThreadId,
+            });
+            yield* worker.drain();
+            assert.equal(
+              (yield* orchestrator.getThreadProjection(parentThreadId)).thread.settledOverride,
+              "settled",
+            );
+          }
           if (cancel === "never") {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
             yield* orchestrator.dispatch(sibling);
