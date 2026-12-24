@@ -29,10 +29,9 @@ import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { parseUrl } from "@t3tools/shared/url";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as DateTime from "effect/DateTime";
-import { mSource, msg, part as gtPart, plural, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part as gtPart, plural, type M } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   addressLabelText,
@@ -42,7 +41,6 @@ import {
   routeHttpBaseUrl,
   T3_CONNECT_NAME,
 } from "./connection/routes.ts";
-import { formatExpiresInLabel } from "./relativeTime.ts";
 
 // Sessions T3 Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
@@ -68,6 +66,8 @@ export interface AccessClientSession {
   readonly lastConnectedAt: string | null;
   readonly connected: boolean;
   readonly current: boolean;
+  /** See `AuthClientSession`. */
+  readonly proofKeyThumbprint?: string;
 }
 
 /** Newest first. */
@@ -155,88 +155,6 @@ export function createdPairingLinkEnded(
   );
 }
 
-export interface ListedPairingLink {
-  readonly link: AccessPairingLink;
-  /** "gone": the server dropped it before it expired, so it was used or revoked. */
-  readonly ended: "expired" | "gone" | null;
-}
-
-/**
- * The links to list: those that still work, and those in `expanded` even once they ended, so
- * nothing below an open row moves under the user's finger.
- */
-export function listedPairingLinks(
-  links: ReadonlyArray<AccessPairingLink>,
-  expanded: ReadonlyMap<string, AccessPairingLink>,
-  nowMs: number,
-): ReadonlyArray<ListedPairingLink> {
-  const current = new Set(links.map((link) => link.id));
-  const gone = [...expanded.values()].filter((link) => !current.has(link.id));
-  return sortPairingLinks([...links, ...gone]).flatMap((link): ReadonlyArray<ListedPairingLink> => {
-    if (Date.parse(link.expiresAt) <= nowMs) {
-      return expanded.has(link.id) ? [{ link, ended: "expired" }] : [];
-    }
-    return [{ link, ended: current.has(link.id) ? null : "gone" }];
-  });
-}
-
-export function pairingLinkStateLabel(
-  { link, ended }: ListedPairingLink,
-  nowMs: number,
-  resolve: M = mSource,
-): string {
-  return ended === "gone"
-    ? resolve(msg("Used or revoked"))
-    : formatExpiresInLabel(link.expiresAt, nowMs, resolve);
-}
-
-/** `expanded` after the user opened or closed `link`'s row. */
-export function togglePairingLinkExpanded(
-  expanded: ReadonlyMap<string, AccessPairingLink>,
-  link: AccessPairingLink,
-  open: boolean,
-): ReadonlyMap<string, AccessPairingLink> {
-  const next = new Map(expanded);
-  if (open) next.set(link.id, link);
-  else next.delete(link.id);
-  return next;
-}
-
-export function summarizeAuthorizedClients(
-  access: {
-    readonly sessions: ReadonlyArray<AccessClientSession>;
-    readonly links: ReadonlyArray<AccessPairingLink>;
-  } | null,
-  isLoading: boolean,
-  resolve: M = mSource,
-): string | null {
-  if (access === null) return isLoading ? resolve(msg("Loading…")) : null;
-  const { sessions, links } = access;
-  const parts = [
-    resolve(
-      msg`${plural(
-        { count: sessions.length },
-        {
-          one: gtPart`${{ count: sessions.length }} client`,
-          other: gtPart`${{ count: sessions.length }} clients`,
-        },
-      )}`,
-    ),
-    links.length > 0
-      ? resolve(
-          msg`${plural(
-            { count: links.length },
-            {
-              one: gtPart`${{ count: links.length }} pairing link`,
-              other: gtPart`${{ count: links.length }} pairing links`,
-            },
-          )}`,
-        )
-      : null,
-  ];
-  return parts.filter((part): part is string => part !== null).join(" · ");
-}
-
 export function accessScopeCountLabel(
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   resolve: M = mSource,
@@ -252,16 +170,6 @@ export function accessScopeCountLabel(
   );
 }
 
-const DEVICE_TYPE_LABELS: Record<
-  Exclude<AuthClientMetadata["deviceType"], "unknown">,
-  string | Msg
-> = {
-  desktop: msg({ context: "kind of device a signed-in client runs on" })`Desktop`,
-  mobile: msg({ context: "kind of device a signed-in client runs on" })`Mobile`,
-  tablet: msg({ context: "kind of device a signed-in client runs on" })`Tablet`,
-  bot: msg({ context: "kind of device a signed-in client runs on" })`Bot`,
-};
-
 export function clientSessionName({
   client,
   subject,
@@ -269,36 +177,9 @@ export function clientSessionName({
   return client.label ?? ([client.os, client.browser].filter(Boolean).join(" · ") || subject);
 }
 
-export const clientSessionDeviceType = ({ client }: Pick<AccessClientSession, "client">) =>
-  client.deviceType;
-
-/** What the client says it runs on and where it connects from. */
-export function clientSessionDetails(
-  { client }: Pick<AccessClientSession, "client">,
-  resolve: M = mSource,
-): ReadonlyArray<string> {
-  return [
-    client.deviceType === "unknown" ? null : resolve(DEVICE_TYPE_LABELS[client.deviceType]),
-    client.os,
-    client.browser,
-    client.ipAddress,
-  ].filter((value): value is string => typeof value === "string");
-}
-
 export const isClientSessionLive = (
   session: Pick<AccessClientSession, "current" | "connected">,
 ): boolean => session.current || session.connected;
-
-export function clientSessionStatus(
-  session: Pick<AccessClientSession, "current" | "connected" | "lastConnectedAt">,
-  formatTimestamp: (iso: string) => string,
-  resolve: M = mSource,
-): string {
-  if (isClientSessionLive(session)) return resolve(msg("Connected"));
-  return session.lastConnectedAt
-    ? resolve(msg`Last connected at ${{ time: formatTimestamp(session.lastConnectedAt) }}`)
-    : resolve(msg("Not connected yet."));
-}
 
 /**
  * Whether "revoke all others" has anything to revoke: another session, or an approved T3 Connect
@@ -332,45 +213,37 @@ export function revokesConnectDevices(
   );
 }
 
-/** Shown before a revoke. `approvalRequired` is the host's setting, undefined on older servers. */
+/**
+ * Shown before a revoke, which ends every session of the client's device key when it has one.
+ * `deviceKey` is this device's own, null while unknown. `approvalRequired` is the host's setting,
+ * undefined on older servers.
+ */
 export function revokeClientConsequence(
-  session: Pick<AccessClientSession, "subject">,
+  session: Pick<AccessClientSession, "subject" | "method" | "proofKeyThumbprint">,
+  deviceKey: string | null,
   approvalRequired: boolean | undefined,
   resolve: M = mSource,
 ): string {
-  if (!isConnectClientSession(session)) {
-    return resolve(msg("It disconnects now and needs a new pairing link to connect again."));
+  const { proofKeyThumbprint } = session;
+  // The host never ends the asking session. It keeps this device's others too, but only when the
+  // asking one is signed with the same key.
+  if (proofKeyThumbprint !== undefined && proofKeyThumbprint === deviceKey) {
+    return resolve(msg("The session you're using now stays."));
   }
-  // The host keeps this device's own approval when it revokes another of its sessions, and the
-  // list does not say which sessions share a device.
-  return approvalRequired === true
-    ? resolve(
-        msg(
-          "It disconnects now. If it is another device, it has to be approved here before it can connect again.",
-        ),
-      )
-    : connectDeviceReturnsWarning(resolve);
+  const scope =
+    proofKeyThumbprint !== undefined && deviceKey !== null
+      ? [resolve(msg("Its other sessions here end too."))]
+      : session.method === "dpop-access-token"
+        ? // An older host doesn't say which sessions share a device.
+          [resolve(msg("Its other sessions here can end too."))]
+        : [];
+  const returns = !isConnectClientSession(session)
+    ? msg("It needs a new pairing link to connect again.")
+    : approvalRequired === true
+      ? msg("It needs approval to connect again.")
+      : msg("It can sign back in through T3 Connect, because approval is off.");
+  return [...scope, resolve(returns)].join(" ");
 }
-
-export function revokeOtherClientsConsequence(
-  lists: Pick<EnvironmentAccessLists, "clientSessions" | "connectDevices"> | null,
-  approvalRequired: boolean | undefined,
-  resolve: M = mSource,
-): string {
-  const consequence = resolve(
-    msg("Other paired clients will need a new pairing link before reconnecting."),
-  );
-  return revokesConnectDevices(lists) && approvalRequired !== true
-    ? `${consequence}\n\n${connectDeviceReturnsWarning(resolve)}`
-    : consequence;
-}
-
-const connectDeviceReturnsWarning = (resolve: M) =>
-  resolve(
-    msg(
-      "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
-    ),
-  );
 
 /** Why an environment's access cannot be shown or changed from here, or null when it can. */
 export function accessUnavailableMessage(
@@ -500,6 +373,19 @@ export function togglePairingScopeSelection(
 }
 
 /** What handing out `scope` means beyond its description, for the scopes where that matters. */
+/** `pairingScopeWarning` in one line, for a row on a phone. */
+export function pairingScopeHint(scope: AuthGrantScope, resolve: M = mSource): string | undefined {
+  switch (scope) {
+    case AuthTerminalOperateScope:
+      return resolve(msg("Can read and change files"));
+    case AuthRelayConfigureScope:
+    case AuthAccessWriteScope:
+      return resolve(msg("Can let other devices in"));
+    default:
+      return undefined;
+  }
+}
+
 export function pairingScopeWarning(scope: AuthGrantScope, resolve: M = mSource): string | null {
   switch (scope) {
     case AuthTerminalOperateScope:
@@ -769,31 +655,6 @@ export function connectedPairingEndpoints(
   return [...endpoints.values()];
 }
 
-export interface AccessEnvironmentChoice {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly connected: boolean;
-}
-
-/** The environments whose access a client can show, connected ones first and otherwise as listed. */
-export function accessEnvironmentChoices(
-  presentations: ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "entry" | "connection">>,
-): ReadonlyArray<AccessEnvironmentChoice> {
-  return [...presentations]
-    .flatMap(([environmentId, { entry, connection }]) =>
-      entry.enabled
-        ? [
-            {
-              environmentId,
-              label: entry.target.label,
-              connected: connection.phase === "connected",
-            },
-          ]
-        : [],
-    )
-    .sort((left, right) => Number(right.connected) - Number(left.connected));
-}
-
 /** An explicit choice while it is listed, else the primary, else a connected environment. */
 export function resolveAccessEnvironmentId(input: {
   readonly primaryEnvironmentId: EnvironmentId | null;
@@ -811,12 +672,4 @@ export function resolveAccessEnvironmentId(input: {
     (input.environments.find((environment) => environment.connected) ?? input.environments[0])
       ?.environmentId ?? null
   );
-}
-
-/** A short name for a T3 Connect device: its label, or what it runs on. */
-export function connectDeviceName(
-  { client }: { readonly client?: AuthClientMetadata | undefined },
-  resolve: M = mSource,
-): string {
-  return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
 }
