@@ -30,7 +30,7 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
-import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET, CLOUD_CLI_LINK_REQUESTED_SECRET } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
   RelayEnvironmentLinkProofPayload,
@@ -1015,31 +1015,75 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  // Startup links again only on "not_linked".
   it.effect.each([
-    { name: "stays removed from the account", ok: false, status: "revoked", wanted: false },
+    { name: "stays removed", mode: "direct", marked: true, ok: false, status: "revoked" },
+    { name: "stays removed when it was off then", mode: "managed", ok: false, status: "revoked" },
     {
-      name: "comes back when it was marked by mistake",
+      name: "is linked by a new link command",
+      mode: "managed",
+      requested: true,
+      ok: false,
+      status: "not_linked",
+    },
+    {
+      name: "comes back after a mistaken mark",
+      mode: "direct",
+      marked: true,
       ok: true,
       status: "tunnel_off",
-      wanted: true,
     },
-  ])("a machine without a tunnel $name after a restart", ({ ok, status, wanted }) => {
+    { name: "asks for its tunnel again", mode: "managed", ok: true, status: "not_linked" },
+    {
+      name: "needs no answer from an older relay",
+      mode: "managed",
+      ok: null,
+      status: "not_linked",
+    },
+  ])("a removed or restarted machine without a tunnel: $name", (test) => {
     const { run } = makeReleaseHarness(
       [
         ...linkSecrets,
         [CLOUD_DIRECT_ACCESS, "true"],
-        [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"],
-        [CLOUD_LINK_REVOKED, "true"],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, test.mode],
+        ...(test.marked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
+        ...(test.requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
       ],
-      { respond: () => Response.json({ ok }) },
+      {
+        respond: () =>
+          test.ok === null
+            ? new Response("Not found", { status: 404 })
+            : Response.json({ ok: test.ok }),
+      },
     );
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      expect(yield* link.resumeDirectAccess()).toBe(false);
-      // Startup links again only on "not_linked".
+      expect(yield* link.resumeDirectAccess()).toBe(test.marked !== true);
       const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
-      expect(registration.status).toBe(status);
-      expect(yield* link.resumeDirectAccess()).toBe(wanted);
+      expect(registration.status).toBe(test.status);
+      expect(yield* link.resumeDirectAccess()).toBe(test.status !== "revoked");
+    }).pipe(run);
+  });
+
+  it.effect("does not start a tunnel that was turned off while the server was stopped", () => {
+    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
+      [
+        ...linkSecrets,
+        tunnelSecret,
+        confirmedOriginSecret,
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"],
+      ],
+      { respond: () => Response.json({ endpoint: manualEndpoint, endpointRuntime: null }) },
+    );
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.startManagedTunnelIfOriginConfirmed("http://127.0.0.1:3773")).toBe(false);
+      expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773")).toEqual({
+        status: "tunnel_off",
+      });
+      expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual([false]);
+      expect(applyConfigCalls).toEqual([null]);
+      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
     }).pipe(run);
   });
 

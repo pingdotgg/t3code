@@ -20,6 +20,9 @@ import {
 
 export const CLOUD_CLI_DESIRED_LINK_SECRET = "cloud-cli-desired-link";
 
+/** Set by an explicit link command until the server has linked, so it replaces a removed link too. */
+export const CLOUD_CLI_LINK_REQUESTED_SECRET = "cloud-cli-link-requested";
+
 /**
  * What the user asked for: remote access with a tunnel when one is free ("managed"), remote access
  * without one ("direct"), or only publishing agent activity.
@@ -50,6 +53,7 @@ export const setCliDesiredCloudLink = Effect.fn("cloud.cli_state.set_desired")(f
     yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode(mode));
   } else {
     yield* secrets.remove(CLOUD_CLI_DESIRED_LINK_SECRET);
+    yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
   }
 });
 

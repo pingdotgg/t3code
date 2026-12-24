@@ -79,6 +79,7 @@ import {
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
   setCliDesiredCloudLink,
+  CLOUD_CLI_LINK_REQUESTED_SECRET,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import * as CloudMintKeys from "./CloudMintKeys.ts";
@@ -824,7 +825,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
           secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
         ]);
-        if (Option.isNone(runtimeBytes)) return false;
+        if (Option.isNone(runtimeBytes) || (yield* readDesiredMode) === "direct") return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
         if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
         // The tunnel's ingress targets the origin the relay confirmed, and another process can
@@ -1070,6 +1071,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       });
       yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
       yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });
+      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (link.tunnelLimitReached !== undefined) {
         yield* Effect.logWarning(
           "Linked to T3 Connect without a tunnel because the account has none left. Devices can connect over LAN or Tailscale.",
@@ -1264,30 +1266,49 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     return status !== null;
   });
 
+  /** The mode a CLI link asked for, or null when the CLI asked for no link. */
+  const readDesiredMode = Effect.gen(function* () {
+    return (yield* readCliDesiredCloudLink) ? yield* readCliDesiredLinkMode : null;
+  }).pipe(withSecrets);
+
   /**
    * Startup links a machine again when the CLI asked for a link and none is there. This says when
    * one is there without a tunnel, or was removed from the account, which a restart must not undo.
    */
   const checkLinkWithoutTunnel = Effect.gen(function* () {
-    if (Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))) {
-      const connection = yield* readRelayConnection.pipe(withSecrets);
-      if (connection === null) return { status: "not_linked" as const };
-      // The mark can be wrong. A tunnel's registration clears it; this is the same question.
-      const accepted = yield* sendRoutes(connection, []).pipe(
+    const notLinked = { status: "not_linked" as const };
+    const connection = yield* readRelayConnection.pipe(withSecrets);
+    const linkRequested = yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET);
+    if (connection === null || Option.isSome(linkRequested)) return notLinked;
+    const marked = Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
+    const mode = yield* readDesiredMode;
+    // Otherwise the next address report finds out, and nothing links again before it.
+    if (marked || mode === "managed") {
+      const answer = yield* sendRoutes(connection, []).pipe(
         Effect.map(({ ok }) => ok),
         Effect.catchTags({ RelayAuthInvalidError: () => Effect.succeed(false) }),
         Effect.mapError(relayRequestError),
+        // Without a mark, no answer (as from an older relay) must not keep a machine unlinked.
+        Effect.catch((error) => (marked ? Effect.fail(error) : Effect.succeed(true))),
       );
-      if (!accepted) return { status: "revoked" as const };
-      yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* resumeDirectAccess();
+      if (!answer) {
+        yield* markLinkRevoked(
+          connection.environmentCredential,
+          new RelayRequestError({
+            rejection: "unauthorized",
+            description: "This environment was removed from its T3 Connect account.",
+          }),
+        );
+        return { status: "revoked" as const };
+      }
+      if (marked) {
+        yield* secrets.remove(CLOUD_LINK_REVOKED);
+        yield* resumeDirectAccess();
+      }
     }
-    const wantsTunnel =
-      (yield* readCliDesiredCloudLink.pipe(withSecrets)) &&
-      (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "managed";
-    return Option.isSome(yield* secrets.get(CLOUD_DIRECT_ACCESS)) && !wantsTunnel
+    return Option.isSome(yield* secrets.get(CLOUD_DIRECT_ACCESS)) && mode !== "managed"
       ? { status: "tunnel_off" as const }
-      : { status: "not_linked" as const };
+      : notLinked;
   });
 
   const registerManagedTunnelRecovery = Effect.fn(
@@ -1307,6 +1328,19 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return { status: "not_linked" as const };
     }
     if (Option.isNone(runtimeConfig)) return yield* checkLinkWithoutTunnel;
+
+    // Turned off with the CLI while the server was stopped, which left its tunnel configured.
+    if ((yield* readDesiredMode) === "direct") {
+      if (Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))) {
+        return { status: "revoked" as const };
+      }
+      return yield* setTunnel({ enabled: false }).pipe(
+        Effect.as({ status: "tunnel_off" as const }),
+        Effect.catchTags({
+          CloudLinkNotLinkedError: () => Effect.succeed({ status: "not_linked" as const }),
+        }),
+      );
+    }
 
     const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));
     if (config?.providerKind !== "cloudflare_tunnel") {
