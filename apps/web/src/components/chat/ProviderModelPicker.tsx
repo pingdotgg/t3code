@@ -68,6 +68,19 @@ function positionPreparedPicker(trigger: HTMLElement, popup: HTMLElement, align:
   return positioner;
 }
 
+function revealPreparedPicker(popup: HTMLElement, positioner: HTMLElement, pressedAt: number) {
+  // Start the prepared fade at press time, before the composer reconciles its open state.
+  positioner.inert = false;
+  positioner.style.removeProperty("opacity");
+  for (const animation of popup.getAnimations()) {
+    if (
+      "transitionProperty" in animation &&
+      (animation.transitionProperty === "opacity" || animation.transitionProperty === "scale")
+    )
+      animation.startTime = pressedAt;
+  }
+}
+
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
   if (!popup) return;
@@ -193,7 +206,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   }, [isMenuOpen]);
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
-
   const openedOnPress = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -445,17 +457,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             setIsMenuOpen(true);
             return;
           }
-          // Start the prepared fade at press time, before the composer reconciles its open state.
-          positioner.inert = false;
-          positioner.style.removeProperty("opacity");
-          for (const animation of popup.getAnimations()) {
-            if (
-              "transitionProperty" in animation &&
-              (animation.transitionProperty === "opacity" ||
-                animation.transitionProperty === "scale")
-            )
-              animation.startTime = event.timeStamp;
-          }
+          revealPreparedPicker(popup, positioner, event.timeStamp);
           if (!isCoarsePointer && searchInputRef.current) {
             event.preventDefault();
             searchInputRef.current.focus({ preventScroll: true });
