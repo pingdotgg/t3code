@@ -14,11 +14,14 @@ import {
   COMMENT_ANNOTATION_ATTRIBUTE,
   DIFF_SURFACE_CSS,
   diffThemesFor,
+  drawPierreFile,
   loadDiffs,
   onThemeSyntaxChange,
+  PierreFileArgs,
   PREFERRED_HIGHLIGHTER,
   toLineRange,
 } from "../../lib/pierreDiff.ts";
+import { SourceSelection } from "../../lib/sourceSelection.ts";
 import { countLineBreaks } from "./lineBreaks.ts";
 import { markLongLineNotes } from "../../lib/longLineNotes.ts";
 
@@ -544,6 +547,104 @@ export const RenderEditableFile = Mount.makeStream(
           instance.setOptions(optionsOf(current));
           renderInstance(true);
         });
+      }),
+    ),
+);
+
+export type ReadOnlyFileOutput = Extract<
+  EditableFileOutput,
+  { readonly _tag: "SelectedText" } | { readonly _tag: "ClearedText" }
+>;
+
+/**
+ * apps/web's ReadOnlySourcePreview with its Quote toolbar: a file no one may edit, in Pierre's
+ * CodeView with its own find, reporting the lines a text selection covers. `node` is the scroll
+ * container.
+ */
+export const RenderReadOnlyFile = Mount.makeStream(
+  "RenderReadOnlyFile",
+  {
+    args: {
+      ...PierreFileArgs.fields,
+      /** Bumped to clear the text selection after its toolbar quoted it. */
+      clearTextSelection: Schema.optionalKey(Schema.Number),
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
+    Stream.callback<ReadOnlyFileOutput>((queue) =>
+      Effect.gen(function* () {
+        if (typeof window === "undefined" || !("attachShadow" in node)) return;
+        const selection = new SourceSelection();
+        let contents = initial.contents;
+        let reported = "";
+        const report = (output: ReadOnlyFileOutput) => {
+          const key = JSON.stringify(output);
+          if (key === reported) return;
+          reported = key;
+          Queue.offerUnsafe(queue, output);
+        };
+        const clearText = () => report({ _tag: "ClearedText" });
+        // apps/web's resolveQuoteSelection: the selection's own boxes, else its mounted lines.
+        const reportText = () => {
+          const root = node.querySelector("diffs-container")?.shadowRoot ?? null;
+          const range = root === null ? null : selection.selectedLineRange(root, contents);
+          if (root === null || range === null) return clearText();
+          const bounds = node.getBoundingClientRect();
+          let rects: Array<DOMRect> = [];
+          try {
+            const composed = node.ownerDocument
+              .getSelection()
+              ?.getComposedRanges({ shadowRoots: [root] })[0];
+            if (
+              composed &&
+              root.contains(composed.startContainer) &&
+              root.contains(composed.endContainer)
+            ) {
+              const domRange = node.ownerDocument.createRange();
+              domRange.setStart(composed.startContainer, composed.startOffset);
+              domRange.setEnd(composed.endContainer, composed.endOffset);
+              rects = [...domRange.getClientRects()];
+            }
+          } catch {
+            rects = [];
+          }
+          const lineRects = [...root.querySelectorAll<HTMLElement>("[data-line]")]
+            .filter((row) => {
+              const line = Number(row.dataset["line"]);
+              return line >= range.start && line <= range.end;
+            })
+            .map((row) => row.getBoundingClientRect());
+          const placement = visiblePlacement(bounds, rects) ?? visiblePlacement(bounds, lineRects);
+          if (placement === null) return clearText();
+          report({ _tag: "SelectedText", ...range, placement });
+        };
+        const selectionActions = observeSelectionActions({
+          element: node,
+          getActionElement: () =>
+            node.ownerDocument.querySelector<HTMLElement>(`[${FILE_SELECTION_TOOLBAR_ATTRIBUTE}]`),
+          restoreAfterScroll: true,
+          immediateMultiClick: true,
+          onSelection: reportText,
+          onDismiss: clearText,
+        });
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            document.addEventListener("selectionchange", selectionActions.selectionChanged),
+          ),
+          () =>
+            Effect.sync(() => {
+              document.removeEventListener("selectionchange", selectionActions.selectionChanged);
+              selectionActions.dispose();
+            }),
+        );
+        yield* drawPierreFile(node, initial, changes, selection, (previous, next) => {
+          contents = next.contents;
+          if ((previous.clearTextSelection ?? 0) !== (next.clearTextSelection ?? 0)) {
+            selection.clear();
+            node.ownerDocument.getSelection()?.removeAllRanges();
+            clearText();
+          }
+        }).pipe(Effect.forkScoped);
       }),
     ),
 );

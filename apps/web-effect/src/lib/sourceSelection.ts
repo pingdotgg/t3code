@@ -295,6 +295,32 @@ export class SourceSelection {
     this.#draw(root, mounted);
   }
 
+  /** The 1-based inclusive lines the current non-collapsed selection covers, or `null`. */
+  selectedLineRange(
+    root: ShadowRoot,
+    text: string,
+  ): { readonly start: number; readonly end: number } | null {
+    this.#use(text);
+    this.#read(root, false);
+    if (!this.#ends) return null;
+    const start = Math.min(this.#ends.anchor, this.#ends.focus);
+    const end = Math.max(this.#ends.anchor, this.#ends.focus);
+    if (start === end) return null;
+    const startLine = this.#lineAt(start);
+    let endLine = this.#lineAt(end);
+    // Ending right at column 0 of a later line covers up through the previous line's break.
+    if (endLine > startLine && end === this.#starts[endLine]) endLine -= 1;
+    return { start: startLine + 1, end: Math.max(startLine, endLine) + 1 };
+  }
+
+  /** Forgets the selection, as after its toolbar quoted it. */
+  clear() {
+    this.#ends = undefined;
+    this.#parked = undefined;
+    this.#pressed = false;
+    this.#clicking = false;
+  }
+
   /** The text to copy when the browser's own copy would miss part of it, else `undefined`. */
   copy(root: ShadowRoot, text: string) {
     this.#use(text);

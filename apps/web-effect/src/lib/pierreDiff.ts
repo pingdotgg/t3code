@@ -1265,111 +1265,133 @@ function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text
   };
 }
 
+export const PierreFileArgs = Schema.Struct({
+  fileName: Schema.String,
+  contents: Schema.String,
+  theme: Schema.Literals(["dark", "light"]),
+  wrap: Schema.Boolean,
+  /** Files with more lines than this render without highlighting; omitted keeps Pierre's. */
+  tokenizeMaxLength: Schema.optionalKey(Schema.Number),
+  /** Shrinks the view to its rendered file, up to this height, as apps/web's notebook cells. */
+  maxHeight: Schema.optionalKey(Schema.Number),
+  /** A 1-based line to scroll to the middle of the view, as a chat file link's. */
+  revealLine: Schema.optionalKey(Schema.Number),
+});
+type PierreFileArgs = typeof PierreFileArgs.Type;
+
 /**
  * apps/web's ReadOnlySourcePreview: a whole file in Pierre's virtualised CodeView, so only the
- * lines in view are in the DOM. `node` is the scroll container. New contents update the one item
- * in place, so a file that grows as it downloads keeps its view and scroll position.
+ * lines in view are in the DOM, with CodeView's own find. `node` is the scroll container. New
+ * contents update the one item in place, so a file that grows as it downloads keeps its view and
+ * scroll position. Runs until `changes` ends; `onChange` sees each change after it is drawn.
  */
+export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends PierreFileArgs>(
+  node: HTMLElement,
+  initial: A,
+  changes: Stream.Stream<A>,
+  selection: SourceSelection,
+  onChange: (previous: A, next: A) => void = () => undefined,
+) {
+  const diffs = yield* loadDiffs;
+  let current = initial;
+  let drawnTheme = "";
+  let version = 0;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => keepSourceSelection(node, selection, () => current.contents)),
+    (release) => Effect.sync(release),
+  );
+
+  const optionsOf = (args: A): CodeViewOptions<undefined, undefined> => {
+    const { name, themes } = diffThemesFor(diffs, args.theme);
+    drawnTheme = name;
+    return {
+      theme: themes,
+      themeType: args.theme,
+      disableFileHeader: true,
+      overflow: args.wrap ? "wrap" : "scroll",
+      preferredHighlighter: PREFERRED_HIGHLIGHTER,
+      ...(args.tokenizeMaxLength === undefined
+        ? {}
+        : { tokenizeMaxLength: args.tokenizeMaxLength }),
+      unsafeCSS: READ_ONLY_SOURCE_CSS,
+      // apps/web's StyledDiffCodeView metrics: no gap above the file, Pierre's 8px below.
+      itemMetrics: { spacing: 0, paddingTop: 0, paddingBottom: 8 },
+      layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
+      onPostRender: (fileNode: HTMLElement, _instance, phase) => {
+        if (phase !== "unmount" && fileNode.shadowRoot) {
+          selection.render(fileNode.shadowRoot, current.contents);
+          markLongLineNotes(fileNode);
+        }
+        const max = current.maxHeight;
+        if (max === undefined) return;
+        node.style.height = `${Math.min(max, Math.ceil(fileNode.getBoundingClientRect().height))}px`;
+      },
+    };
+  };
+  const itemOf = (args: A): CodeViewItem<undefined> => ({
+    id: "source",
+    type: "file",
+    version,
+    file: { name: args.fileName, contents: args.contents },
+  });
+
+  if (initial.maxHeight !== undefined) {
+    const lines = initial.contents.split("\n").length;
+    node.style.height = `${Math.min(initial.maxHeight, lines * 20 + 16)}px`;
+  }
+  const view = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const instance = new diffs.CodeView<undefined, undefined>(optionsOf(initial));
+      instance.setup(node);
+      instance.setItems([itemOf(initial)]);
+      instance.render(true);
+      return instance;
+    }),
+    (instance) => Effect.sync(() => instance.cleanUp()),
+  );
+  const reveal = (line: number | undefined) => {
+    if (line !== undefined && line > 0) {
+      view.scrollTo({ type: "line", id: "source", lineNumber: line, align: "center" });
+    }
+  };
+  reveal(initial.revealLine);
+  const redraw = () => {
+    view.setOptions(optionsOf(current));
+    view.render(true);
+  };
+  yield* onThemeSyntaxChange(() => {
+    if (diffThemesFor(diffs, current.theme).name !== drawnTheme) redraw();
+  });
+  yield* Stream.runForEach(changes, (next) =>
+    Effect.sync(() => {
+      const previous = current;
+      current = next;
+      if (
+        next.theme !== previous.theme ||
+        next.wrap !== previous.wrap ||
+        next.tokenizeMaxLength !== previous.tokenizeMaxLength
+      ) {
+        redraw();
+      }
+      if (next.contents !== previous.contents || next.fileName !== previous.fileName) {
+        version += 1;
+        view.updateItem(itemOf(next));
+      }
+      if (next.revealLine !== previous.revealLine) reveal(next.revealLine);
+      onChange(previous, next);
+    }),
+  );
+});
+
+/** `drawPierreFile` as a mount on its scroll container. */
 export const RenderPierreFile = Mount.make(
   "RenderPierreFile",
-  {
-    args: {
-      fileName: Schema.String,
-      contents: Schema.String,
-      theme: Schema.Literals(["dark", "light"]),
-      wrap: Schema.Boolean,
-      /** Files with more lines than this render without highlighting; omitted keeps Pierre's. */
-      tokenizeMaxLength: Schema.optionalKey(Schema.Number),
-      /** Shrinks the view to its rendered file, up to this height, as apps/web's notebook cells. */
-      maxHeight: Schema.optionalKey(Schema.Number),
-    },
-  },
+  { args: PierreFileArgs.fields },
   (node: HTMLDivElement, initial, changes) =>
     Effect.scoped(
       Effect.gen(function* () {
         if (typeof window === "undefined" || !("innerHTML" in node)) return Component.noop;
-        const diffs = yield* loadDiffs;
-        let current = initial;
-        let drawnTheme = "";
-        let version = 0;
-        const selection = new SourceSelection();
-        yield* Effect.acquireRelease(
-          Effect.sync(() => keepSourceSelection(node, selection, () => current.contents)),
-          (release) => Effect.sync(release),
-        );
-
-        const optionsOf = (args: typeof initial): CodeViewOptions<undefined, undefined> => {
-          const { name, themes } = diffThemesFor(diffs, args.theme);
-          drawnTheme = name;
-          return {
-            theme: themes,
-            themeType: args.theme,
-            disableFileHeader: true,
-            overflow: args.wrap ? "wrap" : "scroll",
-            preferredHighlighter: PREFERRED_HIGHLIGHTER,
-            ...(args.tokenizeMaxLength === undefined
-              ? {}
-              : { tokenizeMaxLength: args.tokenizeMaxLength }),
-            unsafeCSS: READ_ONLY_SOURCE_CSS,
-            // apps/web's StyledDiffCodeView metrics: no gap above the file, Pierre's 8px below.
-            itemMetrics: { spacing: 0, paddingTop: 0, paddingBottom: 8 },
-            layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
-            onPostRender: (fileNode: HTMLElement, _instance, phase) => {
-              if (phase !== "unmount" && fileNode.shadowRoot) {
-                selection.render(fileNode.shadowRoot, current.contents);
-                markLongLineNotes(fileNode);
-              }
-              const max = current.maxHeight;
-              if (max === undefined) return;
-              node.style.height = `${Math.min(max, Math.ceil(fileNode.getBoundingClientRect().height))}px`;
-            },
-          };
-        };
-        const itemOf = (args: typeof initial): CodeViewItem<undefined> => ({
-          id: "source",
-          type: "file",
-          version,
-          file: { name: args.fileName, contents: args.contents },
-        });
-
-        if (initial.maxHeight !== undefined) {
-          const lines = initial.contents.split("\n").length;
-          node.style.height = `${Math.min(initial.maxHeight, lines * 20 + 16)}px`;
-        }
-        const view = yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const instance = new diffs.CodeView<undefined, undefined>(optionsOf(initial));
-            instance.setup(node);
-            instance.setItems([itemOf(initial)]);
-            instance.render(true);
-            return instance;
-          }),
-          (instance) => Effect.sync(() => instance.cleanUp()),
-        );
-        const redraw = () => {
-          view.setOptions(optionsOf(current));
-          view.render(true);
-        };
-        yield* onThemeSyntaxChange(() => {
-          if (diffThemesFor(diffs, current.theme).name !== drawnTheme) redraw();
-        });
-        yield* Stream.runForEach(changes, (next) =>
-          Effect.sync(() => {
-            const previous = current;
-            current = next;
-            if (
-              next.theme !== previous.theme ||
-              next.wrap !== previous.wrap ||
-              next.tokenizeMaxLength !== previous.tokenizeMaxLength
-            ) {
-              redraw();
-            }
-            if (next.contents !== previous.contents || next.fileName !== previous.fileName) {
-              version += 1;
-              view.updateItem(itemOf(next));
-            }
-          }),
-        );
+        yield* drawPierreFile(node, initial, changes, new SourceSelection());
         return Component.noop;
       }),
     ),
