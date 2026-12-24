@@ -704,6 +704,7 @@ describe.skipIf(!fishAvailable)("fish setup completion", () => {
       command: 'node "${HOME:-.}/x.mjs" setup',
       failed: true,
     },
+    { name: "a command fish finds unfinished", command: "echo 'one", failed: true },
   ])("reports completion for $name", ({ command, failed }) =>
     Effect.gen(function* () {
       const ptyAdapter = yield* PtyAdapter.PtyAdapter;
@@ -725,6 +726,27 @@ describe.skipIf(!fishAvailable)("fish setup completion", () => {
         Option.some(7),
       );
     }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provide(NodeServices.layer)))),
+  );
+
+  it.live("expands an abbreviation the way a typed command does", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = yield* PtyAdapter.PtyAdapter;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // The wrapper keeps the name `fish`, which is how the runner picks its fish handling.
+      const shell = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "t3-fish-" }), "fish");
+      yield* fs.writeFileString(
+        shell,
+        `#!/bin/sh\nexec fish -C "abbr -a t3deps 'sh -c \\"exit 7\\"'" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const { completion } = yield* setup({ command: "t3deps", shell, ptyAdapter });
+      const result = yield* completion.pipe(Effect.timeoutOption("8 seconds"));
+      assert.deepEqual(
+        Option.map(result, ({ exitCode }) => exitCode),
+        Option.some(7),
+      );
+    }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
   it.live("fails a command fish cannot parse again on retry and shows the shell's error", () =>
