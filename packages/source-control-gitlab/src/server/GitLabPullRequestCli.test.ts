@@ -2296,6 +2296,96 @@ layer("GitLabPullRequestCli.layer", (it) => {
       expect(detail).toMatchObject({ number: 9, url: `${webUrl}/-/merge_requests/9` });
     }),
   );
+
+  // Each host has `subfolder: gitlab`; only `team/project` answers, never `gitlab/team/project`.
+  const belowPrefix = (prefixIsNamespace: boolean) => {
+    const sent: Array<string> = [];
+    mockedExecute.mockImplementation((request) => {
+      const command = request.args.join(" ");
+      sent.push(command);
+      if (command.startsWith("config get subfolder")) return Effect.succeed(output("gitlab\n"));
+      if (command.startsWith("config get")) return Effect.succeed(output("\n"));
+      if (command === "api namespaces/gitlab/exists") {
+        return Effect.succeed(output(JSON.stringify({ exists: prefixIsNamespace })));
+      }
+      if (command.startsWith("api projects/team%2Fproject/")) {
+        return Effect.succeed(output(command.includes("/commits") ? "[]" : "{}"));
+      }
+      if (command.startsWith("api projects/7/jobs/70/retry")) return Effect.succeed(output("{}"));
+      return Effect.fail(
+        new GitLabCli.GitLabCliCommandError({
+          operation: "execute",
+          command: "glab",
+          cwd: request.cwd,
+          cause: new VcsProcessExitError({
+            operation: "GitLabCli.execute",
+            command: "glab",
+            cwd: request.cwd,
+            exitCode: 1,
+            detail: "Merge request not found.",
+            failureKind: "not-found",
+          }),
+        }),
+      );
+    });
+    return sent;
+  };
+  const checks = [{ name: "test", url: null, nativeId: "7/70" }];
+
+  it.effect("writes nothing below a prefix that is also a namespace", () =>
+    Effect.gen(function* () {
+      const sent = belowPrefix(true);
+      const project = { cwd: "/w", host: "shared.example.com", repository: "gitlab/team/project" };
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      // Cold, and again once a read has been answered below the prefix.
+      for (const read of [false, true]) {
+        if (read) yield* cli.listCommits({ ...project, number: 9 });
+        const rerun = yield* cli.rerunChecks({ ...project, checks }).pipe(Effect.flip);
+        const comment = yield* cli
+          .commentOnMergeRequest({ ...project, number: 9, body: "hello" })
+          .pipe(Effect.flip);
+        expect([rerun._tag, comment._tag]).toEqual([
+          "GitLabCliCommandError",
+          "GitLabCliCommandError",
+        ]);
+      }
+      expect(sent.filter((command) => command.includes("--method POST"))).toEqual([
+        "api projects/gitlab%2Fteam%2Fproject/merge_requests/9/notes --method POST --input - --header Content-Type: application/json",
+        "api projects/gitlab%2Fteam%2Fproject/merge_requests/9/notes --method POST --input - --header Content-Type: application/json",
+      ]);
+    }),
+  );
+
+  it.effect("writes below a prefix no namespace is named like, without asking twice", () =>
+    Effect.gen(function* () {
+      const sent = belowPrefix(false);
+      const project = {
+        cwd: "/w",
+        host: "prefixed.example.com",
+        repository: "gitlab/team/project",
+      };
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      yield* cli.commentOnMergeRequest({ ...project, number: 9, body: "hello" });
+      yield* cli.commentOnMergeRequest({ ...project, number: 9, body: "again" });
+      expect(yield* cli.rerunChecks({ ...project, checks })).toEqual([
+        { name: "test", rerun: true, detail: null },
+      ]);
+
+      const note =
+        "merge_requests/9/notes --method POST --input - --header Content-Type: application/json";
+      expect(sent).toEqual([
+        `api projects/gitlab%2Fteam%2Fproject/${note}`,
+        "config get subfolder --host prefixed.example.com",
+        "config get api_host --host prefixed.example.com",
+        "api namespaces/gitlab/exists",
+        `api projects/team%2Fproject/${note}`,
+        `api projects/team%2Fproject/${note}`,
+        "api projects/7/jobs/70/retry --method POST",
+      ]);
+    }),
+  );
 });
 
 it("asks for a numeric reference's iid besides the recent issues and merge requests", () => {

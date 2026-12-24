@@ -41,6 +41,7 @@ import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 import * as GitLabCli from "./GitLabCli.ts";
+import * as GitLabProjectPath from "./gitLabProjectPath.ts";
 import {
   AWARD_EMOJI_GRAPHQL_QUERY,
   PIPELINE_STAGES_GRAPHQL_QUERY,
@@ -727,6 +728,9 @@ function projectPath(repository: string): string {
   return encodeURIComponent(repository.trim());
 }
 
+const PROJECT_REQUEST = /^projects\/([^/?]+)/u;
+const MUTATION = /^\s*mutation\b/u;
+
 function checkJobPath(check: ProviderCheckReference): string | null {
   const [, projectId, jobId] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(check.nativeId ?? "") ?? [];
   return projectId === undefined || jobId === undefined
@@ -1100,7 +1104,9 @@ export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const digest = yield* Digest.Digest;
 
-  const api = (input: {
+  const projects = yield* GitLabProjectPath.make(gitlab.execute);
+
+  const send = (input: {
     readonly cwd: string;
     readonly host?: string | undefined;
     readonly path: string;
@@ -1127,6 +1133,44 @@ export const make = Effect.gen(function* () {
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     });
+
+  const api = (input: Parameters<typeof send>[0]) => {
+    const named = PROJECT_REQUEST.exec(input.path);
+    if (named === null) return send(input);
+    const written = decodeURIComponent(named[1]!);
+    return projects.onProject(
+      { cwd: input.cwd, host: input.host, repository: written },
+      (repository) =>
+        send(
+          repository === written
+            ? input
+            : {
+                ...input,
+                path: `projects/${projectPath(repository)}${input.path.slice(named[0].length)}`,
+              },
+        ),
+      {
+        write: input.method !== undefined && input.method !== "GET",
+        missed: (result) =>
+          Result.isFailure(result) && GitLabProjectPath.isNotFound(result.failure),
+      },
+    );
+  };
+
+  // Job ids and a fork's path come from an earlier read, so a write by them never reaches
+  // `onProject`. It goes ahead only where that read cannot have been another project's.
+  const requireProjectAsRead = (input: GitLabProjectPath.GitLabProjectTarget) =>
+    projects.readsAreCertain(input).pipe(
+      Effect.flatMap((certain) =>
+        certain
+          ? Effect.void
+          : send({
+              cwd: input.cwd,
+              host: input.host,
+              path: `projects/${projectPath(input.repository)}?license=false`,
+            }).pipe(Effect.asVoid),
+      ),
+    );
 
   const listPage = (input: {
     readonly cwd: string;
@@ -1833,6 +1877,41 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const graphqlRequest = (input: {
+    readonly cwd: string;
+    readonly host?: string | undefined;
+    readonly query: string;
+    readonly variables: Record<string, unknown>;
+  }) =>
+    send({
+      cwd: input.cwd,
+      host: input.host,
+      path: "graphql",
+      method: "POST",
+      stdin: JSON.stringify({ query: input.query, variables: input.variables }),
+    });
+
+  const graphqlOnProject = (
+    input: Parameters<typeof graphqlRequest>[0],
+    key: "fullPath" | "projectPath",
+    write: boolean,
+  ) =>
+    typeof input.variables[key] !== "string"
+      ? graphqlRequest(input)
+      : projects.onProject(
+          { cwd: input.cwd, host: input.host, repository: input.variables[key] },
+          (repository) =>
+            graphqlRequest({ ...input, variables: { ...input.variables, [key]: repository } }),
+          {
+            write,
+            // GraphQL answers a project it does not know with null, not with an error.
+            missed: (result) =>
+              !write &&
+              Result.isSuccess(result) &&
+              result.success.stdout.includes('"project":null'),
+          },
+        );
+
   const graphqlRead = <A>(input: {
     readonly cwd: string;
     readonly host?: string | undefined;
@@ -1841,13 +1920,11 @@ export const make = Effect.gen(function* () {
     readonly variables: Record<string, unknown>;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }) =>
-    api({
-      cwd: input.cwd,
-      host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({ query: input.query, variables: input.variables }),
-    }).pipe(
+    graphqlOnProject(
+      input,
+      "fullPath" in input.variables ? "fullPath" : "projectPath",
+      MUTATION.test(input.query),
+    ).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
         return Result.isSuccess(decoded)
@@ -2066,6 +2143,7 @@ export const make = Effect.gen(function* () {
           number: input.number,
           reason,
         });
+      yield* requireProjectAsRead(input);
       const source = yield* sourceBranch(input);
       if (source === null) {
         return yield* new GitLabMergeRequestReadError({
@@ -2185,32 +2263,14 @@ export const make = Effect.gen(function* () {
     readonly ref: string;
     readonly paths: ReadonlyArray<string>;
   }): Effect.Effect<ReadonlyMap<string, string> | null, GitLabPullRequestCliError> =>
-    api({
+    graphqlRead({
       cwd: input.cwd,
       host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({
-        query: REPOSITORY_BLOBS_GRAPHQL_QUERY,
-        variables: { fullPath: input.repository, ref: input.ref, paths: input.paths },
-      }),
-    }).pipe(
-      Effect.flatMap(
-        (result): Effect.Effect<ReadonlyMap<string, string> | null, GitLabPullRequestCliError> => {
-          const decoded = decodeRepositoryBlobsJson(result.stdout.trim());
-          return Result.isSuccess(decoded)
-            ? Effect.succeed(decoded.success)
-            : Effect.fail(
-                new GitLabMergeRequestReadError({
-                  command: "glab",
-                  cwd: input.cwd,
-                  operation: "getFileRevisions",
-                  cause: decoded.failure,
-                }),
-              );
-        },
-      ),
-    );
+      operation: "getFileRevisions",
+      query: REPOSITORY_BLOBS_GRAPHQL_QUERY,
+      variables: { fullPath: input.repository, ref: input.ref, paths: input.paths },
+      decode: decodeRepositoryBlobsJson,
+    });
 
   const fileRevisions = (input: {
     readonly cwd: string;
@@ -2343,6 +2403,7 @@ export const make = Effect.gen(function* () {
     }),
 
     rerunChecks: Effect.fn("GitLabPullRequestCli.rerunChecks")(function* (input) {
+      yield* requireProjectAsRead(input);
       const located = input.checks.map((check) => ({
         check,
         path: checkJobPath(check),
