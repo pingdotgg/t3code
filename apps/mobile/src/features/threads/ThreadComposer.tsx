@@ -573,15 +573,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
-              readExistingCount: () => {
-                if (!queuedEdit) return 0;
-                const edit = getQueuedRunEdit(composerOwnerKey);
-                if (edit?.runId !== queuedEdit.edit.runId) return null;
-                return keptQueuedEditAttachments(
-                  edit,
-                  getComposerDraftSnapshot(composerDraftKey).context,
-                ).length;
-              },
+              isDraftCurrent: () =>
+                !queuedEdit || getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit.edit.runId,
             })
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,

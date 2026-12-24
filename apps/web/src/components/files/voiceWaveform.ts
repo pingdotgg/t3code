@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 const peaks = new Map<string, number[]>();
 export const waveformBars = Array.from({ length: 36 }, (_, i) => String(i));
 
-export function recordingFile(wav: Uint8Array<ArrayBuffer>) {
-  const name = `recording-${Date.now()}.wav`;
+export function recordingFile(wav: Uint8Array<ArrayBuffer>, recordedAt: number) {
+  const name = `recording-${recordedAt}.wav`;
   const file = new File([wav], name, { type: "audio/wav" });
   peaks.set(name, recordingPeaks(wav.buffer, wav.byteOffset, wav.byteLength));
   if (peaks.size > 64) peaks.delete(peaks.keys().next().value!);
