@@ -1,6 +1,9 @@
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { ServerProviderUsageWindow, UsageLimitsReport } from "@t3tools/contracts";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitsReport,
+} from "@t3tools/contracts/providerUsageLimits";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   type LimitPace,
@@ -10,7 +13,7 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatResetsIn, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Gauge, TrendingDown, TrendingUp } from "lucide";

@@ -1,12 +1,15 @@
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { HoverGroup } from "./HoverGroup.ts";
 import * as PreviewCard from "./PreviewCard.ts";

@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Checkbox as KitCheckbox } from "effect/ui/kit";
 
 import { mergeClasses } from "./internal.ts";

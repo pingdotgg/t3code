@@ -1,4 +1,4 @@
-import { CommandId, ProjectId } from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { assert, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

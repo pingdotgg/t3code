@@ -1,8 +1,8 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { CommandOutput } from "../domain/thread/threadNow.ts";
 import { ClientError } from "../services/Environments.ts";

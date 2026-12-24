@@ -1,17 +1,17 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import {
-  allowsPreviewTunnel,
-  EnvironmentId,
-  type ServerConfig as ServerConfigSchema,
-  DesktopPortForwardSchema,
-  DiscoveredLocalServer,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ServerConfig as ServerConfigSchema } from "@t3tools/contracts/server";
+import { DesktopPortForwardSchema } from "@t3tools/contracts/ipc";
+import { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part as gtPart } from "gt-i18n";

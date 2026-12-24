@@ -1,15 +1,13 @@
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
-import {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import * as Environments from "../../services/Environments.ts";
 import * as LinkedEnvironments from "../../services/LinkedEnvironments.ts";

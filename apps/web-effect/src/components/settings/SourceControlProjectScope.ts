@@ -1,9 +1,9 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   type ClientServerSettingsPatch,
-  type ModelSelection,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Equal from "effect/Equal";
 import * as Struct from "effect/Struct";
 

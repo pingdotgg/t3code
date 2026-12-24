@@ -7,7 +7,7 @@ import {
   QuitConfirmationMode,
   SidebarProjectSortOrder,
   TimestampFormat,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { ChartNoAxesColumn, CircleDot, GitPullRequestArrow } from "lucide";
 import {

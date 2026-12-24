@@ -10,11 +10,15 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { subagentStatusLabel } from "./subagentStatus.ts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
-import { Html, HtmlFiles } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
+import { GUEST_RENDER_ROUTE, GUEST_SHARE_PARAM } from "@t3tools/contracts/guestShare";
 import {
-  GUEST_RENDER_ROUTE,
-  GUEST_SHARE_PARAM,
   EnvironmentId,
   GuestShareId,
   RunId,
@@ -24,17 +28,21 @@ import {
   RuntimeRequestId,
   MessageId,
   TurnItemId,
-  AssistantCitation,
-  ProviderApprovalDecision,
   ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItemStatus,
+  type OrchestrationV2MessageMediaSizes,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type ToolActivityIcon,
   type ToolActivityNativeAppReference,
-  type PreviewAnnotationContextRecord,
-  type WorktreeSetupSnapshot,
-  type OrchestrationV2MessageMediaSizes,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
+import { type PreviewAnnotationContextRecord } from "@t3tools/contracts/composerContext";
+import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import {
   resolveSubagentMetadata,
@@ -71,7 +79,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
 import { msg, plural, part as gtPart, select } from "gt-i18n";

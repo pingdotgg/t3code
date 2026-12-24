@@ -1,9 +1,11 @@
-import { SecretReference } from "@t3tools/contracts";
+import { SecretReference } from "@t3tools/contracts/secretReference";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as UiAtom from "effect/ui/UiAtom";
 
 /** apps/web's PastedKey: a key pasted into a draft, waiting to be secured, removed or pasted as is. */
 export const PendingKey = Schema.Struct({

@@ -1,10 +1,10 @@
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  WS_METHODS,
   type ResourceTelemetryHistory,
   type ResourceTelemetryHistoryInput,
   type ResourceTelemetrySnapshot,
-  type ServerProcessSignal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { type ServerProcessSignal } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

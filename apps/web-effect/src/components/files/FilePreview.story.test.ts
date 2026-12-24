@@ -1,9 +1,9 @@
-import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";

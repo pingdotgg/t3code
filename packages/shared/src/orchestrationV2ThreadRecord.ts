@@ -3,16 +3,17 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2CreationSource,
   type OrchestrationV2Run,
-  type RunId,
   sideChatContextThreadId,
   type ThreadGroup,
-  type ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
-  threadIssueKeysEqual,
+} from "@t3tools/contracts/orchestrationV2";
+import { type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
+import {
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
 type ThreadRecord = OrchestrationV2ThreadProjection["thread"];

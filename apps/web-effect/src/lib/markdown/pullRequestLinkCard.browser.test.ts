@@ -1,7 +1,8 @@
-import { Component } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import { it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

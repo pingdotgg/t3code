@@ -1,9 +1,10 @@
-import { Component, UiSchema } from "effect/ui";
-import type { View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { TriangleAlert } from "lucide";

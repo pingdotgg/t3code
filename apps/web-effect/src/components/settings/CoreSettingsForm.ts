@@ -1,20 +1,26 @@
-import { Command, Component, Subscription, UiSchema, Validation, type View } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Validation from "effect/ui/Validation";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   ClientServerSettingsPatch,
-  EnvironmentId,
   NotificationMode,
   type ClientSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ClientSettingsPatch } from "../../domain/settings/clientSettingsPatch.ts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 

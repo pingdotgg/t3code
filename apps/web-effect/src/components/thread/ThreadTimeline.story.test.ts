@@ -1,11 +1,15 @@
-import { ProviderInstanceId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
-import { Locator, Story } from "effect/ui/testing";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
+import * as Story from "effect/ui/testing/Story";
 
 import { snapshotFromDetail, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { I18n } from "../../i18n/I18n.ts";

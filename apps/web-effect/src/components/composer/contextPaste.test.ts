@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, type PreviewAnnotationContextRecord } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PreviewAnnotationContextRecord } from "@t3tools/contracts/composerContext";
 import {
   formatComposerContextReference,
   toKindScopedComposerContextId,

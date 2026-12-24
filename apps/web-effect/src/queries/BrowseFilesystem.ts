@@ -1,7 +1,9 @@
-import { EnvironmentId, FilesystemBrowseResult, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ClientError } from "../services/Environments.ts";
 import { ProjectFoldersRequestError } from "../services/settings/DataProjectFoldersApi.ts";

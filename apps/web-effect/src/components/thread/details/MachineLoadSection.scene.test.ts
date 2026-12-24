@@ -1,4 +1,4 @@
-import { HtmlScene } from "effect/ui/html/testing";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

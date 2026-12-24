@@ -1,22 +1,24 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   ClientServerSettingsPatch,
-  EnvironmentId,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   readsIdleCompactionModes,
   idleCompactionPatch,
-  ProviderInstanceId,
-  UsageLimitSourceId,
   type IdleCompactionMode,
-  type ModelSelection,
-  isSecretReference,
-  SecretReference,
   type ServerSettings,
   TextGeneratorConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { SecretReference } from "@t3tools/contracts/secretReference";
 import {
   getBackgroundActivityBaseProfile,
   getBackgroundActivityPresetSettings,
@@ -32,7 +34,7 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";

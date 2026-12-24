@@ -1,6 +1,8 @@
-import { EnvironmentId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { EnvironmentId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";

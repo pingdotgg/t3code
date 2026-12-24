@@ -1,16 +1,18 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import {
   ProviderConsumeResetCreditInput,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderUsageAccess,
-  ResolvedKeybindingsConfig,
-  ServerProvider,
-  UsageModelPriceOverride,
-  UsageLimitSourceSnapshots,
-  UsageProviderKind,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ServerProvider } from "@t3tools/contracts/server";
+import { UsageModelPriceOverride } from "@t3tools/contracts/settings";
+import { UsageProviderKind } from "@t3tools/contracts/usage";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { storedJson } from "../../lib/storage.ts";

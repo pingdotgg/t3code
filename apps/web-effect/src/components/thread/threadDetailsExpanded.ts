@@ -1,9 +1,9 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import { storedAtom, storedJson } from "../../lib/storage.ts";
 

@@ -1,6 +1,6 @@
-import { IssueDetail } from "@t3tools/contracts";
+import { IssueDetail } from "@t3tools/contracts/issue";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { IssueRefArgs, toIssueRef } from "./issueRef.ts";

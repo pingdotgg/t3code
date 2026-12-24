@@ -8,12 +8,10 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  pendingGuestMessageCount,
-  type ProviderInstanceId,
-  type RunId,
-  RuntimeRequestId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type RunId, RuntimeRequestId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 
 import { createOrchestrationV2TurnItemVisibility } from "./orchestrationV2Timeline.ts";

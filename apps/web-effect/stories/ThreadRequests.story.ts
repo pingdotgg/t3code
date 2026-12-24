@@ -1,13 +1,12 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  SecretProviderId,
-  SecretProviderKind,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { DEFAULT_SERVER_SETTINGS, SecretProviderKind } from "@t3tools/contracts/settings";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestHtmlHost from "effect/ui/html/testing/TestHtmlHost";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";

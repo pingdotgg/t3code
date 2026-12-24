@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 
 /**
  * apps/web's ComposerStashMenu focusBeforeOpen: the element focused when the drawer opened takes

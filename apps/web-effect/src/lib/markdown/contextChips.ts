@@ -1,4 +1,4 @@
-import { PullRequestContextMetadata } from "@t3tools/contracts";
+import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Schema from "effect/Schema";

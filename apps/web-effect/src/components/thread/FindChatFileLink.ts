@@ -1,4 +1,5 @@
-import { ORCHESTRATION_V2_WS_METHODS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { agentDelegateWorktrees } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
@@ -7,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { findChatFileLink } from "../../lib/markdown/fileLinkLookup.ts";

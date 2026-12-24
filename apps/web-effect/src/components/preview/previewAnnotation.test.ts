@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { OrchestrationMessageContext, type PreviewAnnotationPayload } from "@t3tools/contracts";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 
 import { previewAnnotationContextRecord } from "./previewAnnotation.ts";

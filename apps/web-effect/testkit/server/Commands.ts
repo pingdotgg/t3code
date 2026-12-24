@@ -1,17 +1,15 @@
+import { CommandId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  CommandId,
-  RunId,
-  type ThreadId,
-  ModelSelection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   OrchestrationV2DispatchCommandError,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  OrchestrationDispatchCommandError,
-  WS_METHODS,
   RUN_STOPPED_BY_USER_REASON,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import { decideGuestMessageSend, decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";

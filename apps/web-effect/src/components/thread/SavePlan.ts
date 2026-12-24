@@ -1,6 +1,8 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { ThreadId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";

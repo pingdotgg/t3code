@@ -1,10 +1,9 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
   IssueInvolvement,
   IssueListState,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import * as Schema from "effect/Schema";
 
 import { storedJson } from "../../lib/storage.ts";

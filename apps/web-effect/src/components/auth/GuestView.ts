@@ -1,17 +1,23 @@
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Head, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Head from "effect/ui/Head";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   GUEST_ATTACHMENT_ROUTE,
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_NAME_MAX_LENGTH,
   GUEST_SHARE_PARAM,
-  GuestStreamEvent,
+  type ThreadGuestMessage,
+} from "@t3tools/contracts/guestShare";
+import { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import {
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
-import { GuestMessageId, GuestShareId } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { GuestMessageId, GuestShareId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

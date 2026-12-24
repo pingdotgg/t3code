@@ -1,9 +1,10 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
 
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveSkillMentions } from "../../queries/LiveSkillMentions.ts";

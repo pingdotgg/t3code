@@ -1,31 +1,36 @@
 import {
   ClientSettingsSchema,
-  type DesktopBridge,
   DEFAULT_CLIENT_SETTINGS,
-  WS_METHODS,
-  EnvironmentInternalError,
-  EnvironmentRequestInvalidError,
   ClientServerSettingsPatch,
   type ClientSettings,
   type ClientSettingsPatch,
-  EDITORS,
-  EditorId,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import { type DesktopBridge } from "@t3tools/contracts/ipc";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  EnvironmentInternalError,
+  EnvironmentRequestInvalidError,
+} from "@t3tools/contracts/environmentHttp";
+import { EDITORS, EditorId } from "@t3tools/contracts/editor";
+import {
   EnvironmentSpeechModels,
   EnvironmentSpeechStatus,
   CloudSpeechKeys,
   CloudSpeechModels,
   CloudSpeechProvider,
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
   type CloudSpeechModel,
-  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/speech";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import {
   type ServerRemoveKeybindingInput,
-  type ServerSettings,
   type ServerUpsertKeybindingInput,
   type ServerConfig as ServerConfigValue,
-  SecretReference,
-  isSecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { SecretReference } from "@t3tools/contracts/secretReference";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { DesktopBridgeRef } from "../lib/desktop.ts";
 import { DesktopBridgeError } from "./connection/desktop.ts";
@@ -47,7 +52,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   activeAudioChoice,

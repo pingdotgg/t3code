@@ -1,5 +1,5 @@
-import { ServerConfig as ServerConfigSchema } from "@t3tools/contracts";
-import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
+import { ServerConfig as ServerConfigSchema } from "@t3tools/contracts/server";
+import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 
 type Encoded = typeof ServerConfigSchema.Encoded;

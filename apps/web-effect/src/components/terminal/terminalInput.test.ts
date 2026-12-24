@@ -1,4 +1,4 @@
-import { TERMINAL_WRITE_MAX_LENGTH } from "@t3tools/contracts";
+import { TERMINAL_WRITE_MAX_LENGTH } from "@t3tools/contracts/terminal";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

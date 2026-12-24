@@ -2,14 +2,12 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { deriveThreadPendingBackgroundTasks } from "@t3tools/client-runtime/state/thread-execution";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2TurnItemStatus,
-  ThreadId,
-  TurnItemId,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

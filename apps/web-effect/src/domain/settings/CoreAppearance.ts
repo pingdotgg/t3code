@@ -1,4 +1,5 @@
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 import {
   ClientSettingsSchema,
   type ClientSettings,
@@ -8,7 +9,7 @@ import {
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

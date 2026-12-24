@@ -1,6 +1,6 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import {
   LinkPullRequestDialogMessage,

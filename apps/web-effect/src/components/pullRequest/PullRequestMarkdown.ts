@@ -1,14 +1,20 @@
-import { Command, Component, Query, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import {
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

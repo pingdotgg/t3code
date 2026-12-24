@@ -1,11 +1,12 @@
-import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import {
-  ChatGptHandoffInput,
-  ChatGptTransferredProfile,
-  EnvironmentId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { ChatGptHandoffInput, ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
@@ -14,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronRight, ExternalLink } from "lucide";

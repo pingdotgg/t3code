@@ -1,15 +1,16 @@
+import { PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   errorI18nMessage,

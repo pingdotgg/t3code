@@ -1,7 +1,7 @@
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -10,7 +10,8 @@ import {
   threadGroupName,
   threadGroupSearch,
 } from "@t3tools/client-runtime/state/thread-groups";
-import type { EnvironmentMachineKind, ThreadGroup } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part, part as gtPart } from "gt-i18n";

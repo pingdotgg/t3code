@@ -1,6 +1,6 @@
-import type { SpeechBenchmarkTier } from "@t3tools/contracts";
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type { SpeechBenchmarkTier } from "@t3tools/contracts/speech";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import { type SpeechRecommendationRole, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";

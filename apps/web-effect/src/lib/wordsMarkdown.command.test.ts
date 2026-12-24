@@ -2,15 +2,15 @@ import {
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   AssetWorkspaceAssetNotFoundError,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { makePlayApp } from "../../testkit/PlayApp.ts";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../i18n/I18n.ts";
 import { Toast } from "../ui/index.ts";

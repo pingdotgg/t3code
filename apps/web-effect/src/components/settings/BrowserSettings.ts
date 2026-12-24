@@ -1,17 +1,23 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
-  BROWSER_RECORDING_FRAME_RATES,
   BrowserLinkTarget,
-  BrowserRecordingFrameRate,
   BrowserSearchEngine,
   DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
   DEFAULT_BROWSER_LINK_TARGET,
-  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   DEFAULT_BROWSER_SEARCH_ENGINE,
   DEFAULT_BROWSER_VIEWPORT,
+} from "@t3tools/contracts/settings";
+import {
+  BROWSER_RECORDING_FRAME_RATES,
+  BrowserRecordingFrameRate,
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   FILL_PREVIEW_VIEWPORT,
@@ -22,8 +28,8 @@ import {
   PreviewAppearancePreference,
   PreviewViewportSetting,
   PreviewZoomFactor,
-  resolveBrowserProfiles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
 import { ClientSettingsPatch } from "../../domain/settings/clientSettingsPatch.ts";
 import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
@@ -34,7 +40,7 @@ import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { AgentsBanner, UnavailableGroup } from "./AgentsSettingsUi.ts";

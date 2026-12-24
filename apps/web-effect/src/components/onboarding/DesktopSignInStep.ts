@@ -1,6 +1,8 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

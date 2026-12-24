@@ -1,8 +1,5 @@
-import {
-  type DatabaseStorageStatus,
-  type StorageCleanupReport,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { type DatabaseStorageStatus, type StorageCleanupReport } from "@t3tools/contracts/settings";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 
 import {

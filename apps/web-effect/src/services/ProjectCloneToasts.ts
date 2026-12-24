@@ -1,11 +1,8 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import {
-  CommandId,
-  EnvironmentId,
-  ProjectCloneSnapshot,
-  ScopedProjectRef,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

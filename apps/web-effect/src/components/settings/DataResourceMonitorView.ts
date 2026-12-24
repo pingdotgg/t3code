@@ -1,7 +1,7 @@
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
+import type { BackgroundBooleanState } from "@t3tools/contracts/background";
 import type {
-  BackgroundBooleanState,
   ResourceAttributionEntry,
   ResourceTelemetryAggregate,
   ResourceTelemetryHistory,
@@ -13,8 +13,8 @@ import type {
   ResourceTelemetrySnapshot,
   ResourceTelemetrySourceHealth,
   ResourceTelemetrySourceStatus,
-  ServerProcessSignal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import type { ServerProcessSignal } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { msg, plural, part } from "gt-i18n";

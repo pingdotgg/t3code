@@ -1,5 +1,5 @@
-import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
-import { Html } from "effect/ui/html";
+import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
+import * as Html from "effect/ui/html/Html";
 import { msg, type M } from "gt-i18n";
 
 import { localeOf } from "../../i18n/messages.ts";

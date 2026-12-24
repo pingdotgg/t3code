@@ -11,21 +11,18 @@ import {
   subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  EnvironmentId,
-  type ModelSelection,
-  type OrchestrationV2TurnItemStatus,
-  resolveOfficialAcpRegistryIconUrl,
-  type ServerConfig,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type OrchestrationV2TurnItemStatus } from "@t3tools/contracts/orchestrationV2";
+import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

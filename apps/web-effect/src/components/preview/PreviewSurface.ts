@@ -1,6 +1,13 @@
-import { Command, Component, Mount, Renderer, Subscription, UiSchema } from "effect/ui";
-import { AsyncResult } from "effect/reactivity";
-import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Renderer from "effect/ui/Renderer";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import {
   previewStreamControlLabel,
   previewStreamDownloadUrl,
@@ -13,22 +20,23 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
-  DEFAULT_CLIENT_SETTINGS,
+  resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import {
   DEFAULT_PREVIEW_ZOOM_FACTOR,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_VIEWPORT_MAX_DIMENSION,
   PREVIEW_VIEWPORT_MIN_DIMENSION,
   PREVIEW_ZOOM_LEVELS,
   DiscoveredLocalServer,
   PreviewAppearancePreference,
   PreviewSessionSnapshot,
-  resolveBrowserProfiles,
-  type ClientSettings,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
-  ResolvedKeybindingsConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";

@@ -1,23 +1,24 @@
-import { Command, Component, Subscription } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
 import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
 import {
   chatShortcutContext,
   PAGE_SHORTCUT_CONTEXT,
   watchShortcutContext,
 } from "../threadShortcutContext.ts";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AppRoute } from "../../routes.ts";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import {
   pendingCommentsOf,
@@ -39,7 +40,7 @@ import {
 } from "./pullRequestHandoff.ts";
 import { buildPullRequestCommentContext, remarkSubject } from "./pullRequestRemark.ts";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part, select, type M } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";

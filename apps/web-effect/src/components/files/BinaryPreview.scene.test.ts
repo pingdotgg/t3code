@@ -1,10 +1,11 @@
-import { Locator } from "effect/ui/testing";
-import { HtmlCommand } from "effect/ui/html";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import * as Locator from "effect/ui/testing/Locator";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { Component } from "effect/ui";
+import * as Component from "effect/ui/Component";
 
 import {
   AskBinary,

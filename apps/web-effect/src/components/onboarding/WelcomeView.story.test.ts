@@ -1,6 +1,7 @@
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
-import { AgentSessionScanResult, ProjectId } from "@t3tools/contracts";
+import { AgentSessionScanResult } from "@t3tools/contracts/agentSessions";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";

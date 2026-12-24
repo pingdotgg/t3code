@@ -1,12 +1,13 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import {
-  reportedScheduledRunStatus,
-  ScheduledTaskId,
-  ThreadId,
-  TimestampFormat,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { reportedScheduledRunStatus } from "@t3tools/contracts/scheduledTask";
+import { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

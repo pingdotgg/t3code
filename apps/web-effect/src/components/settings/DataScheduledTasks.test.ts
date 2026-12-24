@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import type * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { draftToUpsert, newTaskDraft, type TaskDraft } from "./DataScheduledTasks.ts";

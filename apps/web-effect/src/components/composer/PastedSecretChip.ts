@@ -4,8 +4,8 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import { ChevronDown, Eye, EyeOff, KeyRound, TriangleAlert } from "lucide";
 

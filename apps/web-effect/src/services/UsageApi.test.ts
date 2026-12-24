@@ -1,12 +1,13 @@
-import { UsageSummaryInput, WS_METHODS } from "@t3tools/contracts";
+import { UsageSummaryInput } from "@t3tools/contracts/usage";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { TestHost } from "effect/ui/testing";
+import * as TestClock from "effect/testing/TestClock";
+import * as TestHost from "effect/ui/testing/TestHost";
 
 import type { FakeAnswers } from "../../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../../testkit/PlayApp.ts";

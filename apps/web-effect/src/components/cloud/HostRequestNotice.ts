@@ -1,5 +1,9 @@
-import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {
   HOST_REQUEST_MUTE_MS,
@@ -13,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

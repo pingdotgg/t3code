@@ -1,9 +1,10 @@
-import { ThreadId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
-import { Locator } from "effect/ui/testing";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as Locator from "effect/ui/testing/Locator";
 // oxlint-disable-next-line no-restricted-imports -- a scene stands in for the editor menu's kit child
 import { Menu, MenuEvents } from "effect/ui/kit";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

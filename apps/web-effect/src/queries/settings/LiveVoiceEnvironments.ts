@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { CoreVoiceEnvironment, SettingsCoreApi } from "../../services/SettingsCoreApi.ts";
 

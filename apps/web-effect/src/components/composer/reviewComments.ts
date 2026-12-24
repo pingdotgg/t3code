@@ -1,12 +1,15 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom, type AtomRegistry } from "effect/reactivity";
-import { Command, Component, UiAtom } from "effect/ui";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Atom from "effect/reactivity/Atom";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import {
   draftEntryOf,

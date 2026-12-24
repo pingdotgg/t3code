@@ -4,7 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 
 import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions.ts";
 import type { SelectionPlacement } from "../../lib/selectionToolbar.ts";

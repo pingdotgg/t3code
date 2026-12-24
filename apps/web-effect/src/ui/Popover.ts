@@ -1,6 +1,8 @@
-import type { Component, View } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import { Dismissal, Popover as KitPopover, type PopoverEvents } from "effect/ui/kit";
+import type * as Component from "effect/ui/Component";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
+import { Popover as KitPopover, type PopoverEvents } from "effect/ui/kit";
+import * as Dismissal from "effect/ui/kit/Dismissal";
 
 import {
   POPUP_SURFACE,

@@ -1,10 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  DevicePlatformAvailability,
-  WS_METHODS,
-  type SecretReference,
-  type SshDeviceHostConfig,
-} from "@t3tools/contracts";
+import { DevicePlatformAvailability, type SshDeviceHostConfig } from "@t3tools/contracts/device";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type SecretReference } from "@t3tools/contracts/secretReference";
 import { mSource } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -138,7 +135,6 @@ export const make = Effect.gen(function* () {
         ssh: config.settings.deviceHosts,
         eas: config.settings.easDeviceHosts,
         simlock: config.settings.simlockDeviceHosts,
-        simlockEnabled: config.settings.simlockDeviceHostsEnabled,
         supportsEas: state?.supportsEasHosts === true,
         supportsSimlock: state?.supportsSimlockHosts === true,
         supportsHostRetry: state?.supportsHostRetry === true,

@@ -1,7 +1,7 @@
 import { formatRelativeElapsed } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { DiscoveredLocalServer } from "@t3tools/contracts";
-import type { Html } from "effect/ui/html";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
+import type * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Globe, History, RadioTower, X } from "lucide";

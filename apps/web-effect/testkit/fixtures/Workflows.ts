@@ -5,7 +5,7 @@ import type {
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
   WorkflowStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 
 // A nightly triage run that finished and a release run waiting on a question, as a server lists
 // them, shared by the fake server and the memory WorkflowsApi.

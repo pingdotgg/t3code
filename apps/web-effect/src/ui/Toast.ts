@@ -1,10 +1,15 @@
-import { Command, Component, Subscription, UiSchema, View } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as View from "effect/ui/View";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { mSource, msg } from "gt-i18n";

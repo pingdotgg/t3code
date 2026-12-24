@@ -1,15 +1,14 @@
-import { Command, Component, Subscription } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
 import { orchestrationProtocolCompatibilityError } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
-import {
-  AuthAccessWriteScope,
-  AuthMcpClientAccess,
-  EnvironmentCloudLinkStateResult,
-  EnvironmentId,
-  EnvironmentMachineKind,
-  managedCapabilityDenial,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -2,7 +2,7 @@ import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { DIFF_THEMES, diffThemesFor, loadDiffs, PREFERRED_HIGHLIGHTER } from "../lib/pierreDiff.ts";
 import { themeSyntaxChanges } from "../lib/syntaxTheme.ts";

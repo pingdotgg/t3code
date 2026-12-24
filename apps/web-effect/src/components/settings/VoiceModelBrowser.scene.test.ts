@@ -1,5 +1,7 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId } from "@t3tools/contracts";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

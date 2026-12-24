@@ -1,5 +1,5 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { mSource, msg, ordinal, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
@@ -11,7 +11,7 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowRunReference, WorkflowRunSubject } from "@t3tools/contracts";
+import type { WorkflowRunReference, WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import {
   CircleCheck,
   CircleDot,

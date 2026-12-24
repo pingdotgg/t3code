@@ -1,9 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { LimitSource } from "../../domain/usage/usageModel.ts";
 import { UsageRequestError } from "../../services/UsageApi.ts";

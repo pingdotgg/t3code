@@ -1,5 +1,6 @@
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
-import type { Html, HtmlSubscription } from "effect/ui/html";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type * as Html from "effect/ui/html/Html";
+import type * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 
 import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";

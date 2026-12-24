@@ -1,7 +1,8 @@
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 
 import { issueListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { entryRef, issueFilterChoices, selectedOf } from "./issue/issueList.ts";

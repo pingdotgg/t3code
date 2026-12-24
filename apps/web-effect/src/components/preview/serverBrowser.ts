@@ -1,4 +1,5 @@
-import { Mount, UiSchema } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -8,7 +9,7 @@ import {
   previewStreamModifiers,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

@@ -1,25 +1,29 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import {
   sourceControlClients,
   type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   SourceControlCloneProtocol,
   SourceControlDiscoveryResult,
   SourceControlProviderKind,
   SourceControlPublishHostResult,
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryVisibility,
-  WS_METHODS,
   type SourceControlProviderDiscoveryItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

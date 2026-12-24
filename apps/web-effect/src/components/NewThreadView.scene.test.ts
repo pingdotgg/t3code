@@ -1,16 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { View } from "effect/ui";
-import { HtmlScene } from "effect/ui/html/testing";
+import type * as View from "effect/ui/View";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 
 import { I18n } from "../i18n/I18n.ts";
 import { DraftId } from "../routes.ts";

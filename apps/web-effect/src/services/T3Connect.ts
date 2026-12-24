@@ -23,13 +23,15 @@ import {
   AuthRelayConfigureScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import {
   type EnvironmentCloudLinkStateResult,
   type EnvironmentConnectReachability,
-  type EnvironmentId,
-  type ManagedPolicySummary,
-  sessionGrantsScope,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import type {
   RelayClientDeviceRecord,

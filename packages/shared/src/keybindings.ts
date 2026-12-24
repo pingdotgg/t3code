@@ -1,17 +1,19 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
-  canonicalJsonDigest,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ResolvedKeybindingsConfig,
   MAX_KEYBINDINGS_COUNT,
   MAX_WHEN_EXPRESSION_DEPTH,
   ResolvedKeybindingRule,
-  type ServerRemoveKeybindingInput,
-  type ServerUpsertKeybindingInput,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type {
+  ServerRemoveKeybindingInput,
+  ServerUpsertKeybindingInput,
+} from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 
 export {

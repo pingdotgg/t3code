@@ -1,11 +1,8 @@
-import {
-  EnvironmentId,
-  ManagedPolicySummary,
-  ServerInstallation,
-  ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
-import { UiAtom } from "effect/ui";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ServerInstallation, ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { storedAtom } from "../../lib/storage.ts";

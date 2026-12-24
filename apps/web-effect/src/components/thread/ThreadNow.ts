@@ -1,6 +1,10 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -17,7 +21,8 @@ import {
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/syntax-tokens";
-import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -31,7 +36,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part, type M } from "gt-i18n";
 import {
   CircleAlert,

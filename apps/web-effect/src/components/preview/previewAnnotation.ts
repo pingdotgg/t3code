@@ -7,10 +7,9 @@ import {
   COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
-  type PickedElementPayload,
   type PreviewAnnotationContextRecord,
-  type PreviewAnnotationPayload,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import { type PickedElementPayload, type PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import {

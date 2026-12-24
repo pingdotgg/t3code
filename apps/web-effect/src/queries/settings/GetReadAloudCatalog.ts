@@ -1,6 +1,7 @@
-import { EnvironmentId, SpeechSynthesisCatalog, SpeechSynthesisProvider } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SpeechSynthesisCatalog, SpeechSynthesisProvider } from "@t3tools/contracts/readAloud";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ReadAloud, ReadAloudRequestError } from "../../services/ReadAloud.ts";
 

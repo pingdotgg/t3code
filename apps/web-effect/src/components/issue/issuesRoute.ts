@@ -1,12 +1,11 @@
-import { Route } from "effect/ui";
+import * as Route from "effect/ui/Route";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
   IssueTrackerKind,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

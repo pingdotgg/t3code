@@ -1,5 +1,5 @@
 import type { FileReadExcerpt } from "@t3tools/client-runtime/work-log/item-detail";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, type M } from "gt-i18n";
 
 import { formatWorkspaceRelativePath } from "../../domain/thread/timeline.ts";

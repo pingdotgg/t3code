@@ -1,5 +1,5 @@
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import {

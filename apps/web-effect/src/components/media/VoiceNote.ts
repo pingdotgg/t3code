@@ -1,6 +1,8 @@
-import { Mount, UiSchema } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
-import { FetchHttpClient } from "effect/http";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

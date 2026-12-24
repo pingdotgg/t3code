@@ -1,7 +1,7 @@
 import { trimMessageText } from "@t3tools/shared/model";
 import { promptLinkSourceControl } from "@t3tools/client-runtime/prompt-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { type RepositoryIdentity, repositoryGroupingKeyOf } from "@t3tools/contracts";
+import { type RepositoryIdentity, repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -15,7 +15,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { StoredDraft } from "../../domain/composer/composerSchemas.ts";
 import { ComposerApi } from "../../services/ComposerApi.ts";

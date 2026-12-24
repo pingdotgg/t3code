@@ -1,17 +1,15 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  ChatFileAttachment,
-  DEFAULT_TERMINAL_ID,
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { Command, UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Command from "effect/ui/Command";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import { storedAtom, storedAtomSnapshot } from "../../lib/storage.ts";
 import { DeviceTabTarget, deviceTabId } from "../device/deviceTarget.ts";

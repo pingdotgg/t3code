@@ -1,17 +1,15 @@
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  type EditorId,
-  ORCHESTRATION_V2_WS_METHODS,
-  type ProjectId,
-  ReviewDiffChangeType,
-  TaskFolder,
-  ThreadId,
-  WS_METHODS,
-  WorkspaceFolder,
   type TerminalMetadataStreamEvent,
   type TerminalSessionSnapshot,
   type TerminalWriteInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
+import { type EditorId } from "@t3tools/contracts/editor";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ReviewDiffChangeType } from "@t3tools/contracts/review";
+import { TaskFolder, WorkspaceFolder } from "@t3tools/contracts/workspaceFolders";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,7 +21,7 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { reviewFileGroupSize } from "@t3tools/client-runtime/state/review";

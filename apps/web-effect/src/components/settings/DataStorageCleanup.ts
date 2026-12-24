@@ -1,13 +1,17 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import {
   databaseReclaimMinutes,
-  EnvironmentId,
   shouldRecommendDatabaseCompaction,
   StorageCleanupReport,
   type StorageCleanupReportEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

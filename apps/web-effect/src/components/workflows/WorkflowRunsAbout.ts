@@ -1,14 +1,14 @@
-import { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   readWorkflowQuestion,
 } from "@t3tools/client-runtime/workflows";
-import { WorkflowRunsAboutInput } from "@t3tools/contracts";
+import { WorkflowRunsAboutInput } from "@t3tools/contracts/workflow";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 

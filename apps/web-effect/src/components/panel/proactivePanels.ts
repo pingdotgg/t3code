@@ -2,13 +2,9 @@ import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/t
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadProjection,
-  RunId,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

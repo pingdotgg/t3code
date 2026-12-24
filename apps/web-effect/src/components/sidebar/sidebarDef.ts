@@ -1,4 +1,4 @@
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { AppClock } from "../../lib/appClock.ts";
@@ -24,7 +24,7 @@ import {
   LivePullRequestSummary,
 } from "../../queries/LivePullRequestSummary.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
 // Two letters reach the server only for titles below the older-settled cut.

@@ -1,7 +1,8 @@
-import { EnvironmentId, ServerConfig as ServerConfigSchema } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ServerConfig as ServerConfigSchema } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ServerConfig } from "../services/ServerConfig.ts";
 import { environmentRouter } from "./environment.ts";

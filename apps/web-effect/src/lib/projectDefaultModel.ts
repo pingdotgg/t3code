@@ -1,12 +1,9 @@
-import {
-  DEFAULT_MODEL_BY_PROVIDER,
-  defaultInstanceIdForDriver,
-  type ModelSelection,
-  type ProjectId,
-  resolveReportedProviderEnabled,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import { type ServerProvider } from "@t3tools/contracts/server";
 
 /**
  * apps/web's resolveProjectDefaultProviderModelSelection (providerInstances.ts, not shared): the

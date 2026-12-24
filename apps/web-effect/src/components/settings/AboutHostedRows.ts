@@ -1,5 +1,7 @@
-import { Component, Command, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Command from "effect/ui/Command";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

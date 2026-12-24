@@ -1,6 +1,12 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Mount, Renderer, UiSchema, type View } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Renderer from "effect/ui/Renderer";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

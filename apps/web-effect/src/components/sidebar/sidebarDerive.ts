@@ -7,7 +7,8 @@ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { canLeadThreadList } from "@t3tools/client-runtime/state/thread-list";
 import { insertLead, leadFor } from "@t3tools/client-runtime/state/thread-search";
-import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { sameThreadRef } from "../../model.ts";
 import type { ThreadSearchResults } from "../../services/SidebarApi.ts";

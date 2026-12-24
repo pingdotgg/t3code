@@ -1,4 +1,4 @@
-import { ProjectSearchContentsError } from "@t3tools/contracts";
+import { ProjectSearchContentsError } from "@t3tools/contracts/project";
 import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -6,17 +6,17 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Story } from "effect/ui/testing";
-import { HtmlCommand } from "effect/ui/html";
-import { Query } from "effect/ui";
-import { AsyncResult } from "effect/reactivity";
+import * as Story from "effect/ui/testing/Story";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Query from "effect/ui/Query";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { HighlightSearchLines, type SearchLineToken } from "../../queries/HighlightSearchLines.ts";
 import { setAppliedThemeSyntax } from "../../lib/syntaxTheme.ts";
 import { SidebarApi, SidebarRequestError } from "../../services/SidebarApi.ts";
 import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   CommandPaletteMessage,
   CommandPaletteNoDeps,

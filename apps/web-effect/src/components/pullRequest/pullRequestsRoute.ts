@@ -1,10 +1,6 @@
-import { Route } from "effect/ui";
-import {
-  PullRequestInvolvement,
-  PullRequestListState,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+import * as Route from "effect/ui/Route";
+import { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts/pullRequest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

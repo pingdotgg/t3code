@@ -1,10 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  PullRequestChangeBreakdown,
-  type GitStackedAction,
-  type ReviewDiffPreviewSource,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
+import { type GitStackedAction, type VcsStatusResult } from "@t3tools/contracts/git";
+import { type ReviewDiffPreviewSource } from "@t3tools/contracts/review";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import * as Schema from "effect/Schema";
 import { msg, select } from "gt-i18n";

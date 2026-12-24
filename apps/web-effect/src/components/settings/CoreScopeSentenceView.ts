@@ -1,11 +1,9 @@
-import {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import * as Schema from "effect/Schema";
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";

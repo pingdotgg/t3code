@@ -1,13 +1,16 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthMcpApprovalDetails,
   AuthMcpClientAccess,
-  isRuntimeModeAbove,
   parseMcpApprovalCode,
   type AuthMcpApprovalDecision,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";

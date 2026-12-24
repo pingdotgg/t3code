@@ -1,13 +1,12 @@
-import { Command, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ImageContextRecord } from "@t3tools/contracts/composerContext";
 import {
-  EnvironmentId,
-  ImageContextRecord,
-  MessageId,
   type SnapShotSource,
-  ThreadId,
   SnapShotSource as SnapShotSourceSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import {
   errorI18nMessage,
   MarkedText,

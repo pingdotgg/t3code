@@ -1,6 +1,8 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { applyTerminalMetadataStreamEvent } from "@t3tools/client-runtime/state/terminal";
-import { EnvironmentId, type TerminalSummary, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TerminalSummary } from "@t3tools/contracts/terminal";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

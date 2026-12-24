@@ -7,8 +7,8 @@ import {
   type DeviceServiceState,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 

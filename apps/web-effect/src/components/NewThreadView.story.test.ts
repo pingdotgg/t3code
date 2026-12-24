@@ -1,20 +1,18 @@
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  ProviderInstanceId,
-  RepositoryIdentity,
-  type ServerConfig as ServerConfigValue,
-  VcsStatusResult,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
+import { VcsStatusResult } from "@t3tools/contracts/git";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Component, Router } from "effect/ui";
-import { type Steps, Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import type * as Steps from "effect/ui/testing/Steps";
+import * as Story from "effect/ui/testing/Story";
 import { vi } from "vite-plus/test";
 
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";

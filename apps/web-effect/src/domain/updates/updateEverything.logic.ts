@@ -5,16 +5,17 @@ import {
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   defaultInstanceIdForDriver,
-  type DesktopUpdateChannel,
-  type EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ProviderInstanceId,
-  type ServerConfig,
+} from "@t3tools/contracts/providerInstance";
+import { type DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
+import {
   type ServerInstallation,
-  type ServerProvider,
   type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";

@@ -1,14 +1,10 @@
-import { UiSchema } from "effect/ui";
-import {
-  ModelSelection,
-  ProjectIconOverride,
-  ProviderInstanceId,
-  SidebarProjectGroupingMode,
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as UiSchema from "effect/ui/UiSchema";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProjectIconOverride } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 
 import {

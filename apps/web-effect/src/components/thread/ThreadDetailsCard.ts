@@ -1,37 +1,33 @@
-import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Query from "effect/ui/Query";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle, withIsolatedName } from "../../lib/bidi.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  EDITORS,
-  EditorId,
-  EnvironmentId,
-  NodeId,
-  type ClientSettings,
-  type ServerConfig as ServerConfigSchema,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  RunId,
-  ServerSettings,
-  type IssueDetail,
-  type ScopedThreadRef,
-  ThreadIssueLink,
-  VcsRef,
-  VcsStatusResult,
-  ThreadId,
-} from "@t3tools/contracts";
-import { buildRemoteOpenUrl } from "@t3tools/contracts";
+import { EDITORS, EditorId } from "@t3tools/contracts/editor";
+import { EnvironmentId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ClientSettings, ServerSettings } from "@t3tools/contracts/settings";
+import { type ServerConfig as ServerConfigSchema } from "@t3tools/contracts/server";
+import { ProjectScript } from "@t3tools/contracts/project";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { type IssueDetail, ThreadIssueLink } from "@t3tools/contracts/issue";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { VcsRef, VcsStatusResult } from "@t3tools/contracts/git";
+import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";

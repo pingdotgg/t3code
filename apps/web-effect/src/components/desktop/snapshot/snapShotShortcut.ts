@@ -1,11 +1,11 @@
 import {
   isModifierPairShortcut,
-  type KeybindingShortcut,
   type SnapShotModifier,
   type SnapShotShortcut,
   snapShotModifierPairLabel,
   snapShotShortcutModifierPair,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { type KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { isMacPlatform, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 
 import {

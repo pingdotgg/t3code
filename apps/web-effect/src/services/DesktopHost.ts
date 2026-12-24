@@ -1,5 +1,5 @@
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import type {
-  AdvertisedEndpoint,
   DesktopBridge,
   DesktopCliCommandState,
   DesktopServerExposureMode,
@@ -11,7 +11,7 @@ import type {
   DesktopWslState,
   PickedThemeFile,
   PickFolderOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

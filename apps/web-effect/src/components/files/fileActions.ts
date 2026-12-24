@@ -1,7 +1,9 @@
-import { Command } from "effect/ui";
-import { HtmlFiles } from "effect/ui/html";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
-import { EditorId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { EditorId } from "@t3tools/contracts/editor";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import { isWindowsAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";

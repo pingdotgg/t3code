@@ -1,21 +1,19 @@
-import { Command, Component, Router, UiAtom } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as UiAtom from "effect/ui/UiAtom";
 import { Toaster } from "../../ui/Toaster.ts";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { LiveShells } from "../../queries/LiveShells.ts";
-import {
-  clientRpcRequiredScopes,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { failureReason } from "../../lib/failureReason.ts";

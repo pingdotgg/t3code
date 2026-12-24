@@ -1,6 +1,6 @@
 import { persistQuery } from "@t3tools/client-runtime/state/query-persistence";
 import { queryPersistenceKey } from "@t3tools/client-runtime/state/runtime";
-import { type PullRequestListInput, PullRequestListResult } from "@t3tools/contracts";
+import { type PullRequestListInput, PullRequestListResult } from "@t3tools/contracts/pullRequest";
 
 // apps/web's per-query cache of each machine's list reads (client-runtime's persistQuery under
 // its list query's label), so a machine that is not connected answers from its last read.

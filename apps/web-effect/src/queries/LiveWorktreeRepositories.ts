@@ -1,9 +1,9 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { worktreeRepositoryChoices } from "@t3tools/client-runtime/state/thread-repositories";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ComposerApi } from "../services/ComposerApi.ts";
 import { SettingsDataApi } from "../services/SettingsDataApi.ts";

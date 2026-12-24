@@ -1,12 +1,14 @@
-import { Component, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { textDirection } from "@t3tools/shared/textDirection";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   PullRequestDetail,
   PullRequestRef,
   type PullRequestCheck,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

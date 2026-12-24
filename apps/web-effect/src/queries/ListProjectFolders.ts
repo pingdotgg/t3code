@@ -1,7 +1,8 @@
-import { EnvironmentId, ProjectId, WorkspaceFolder } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WorkspaceFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { DetailsActionError } from "../domain/thread/detailsData.ts";
 import { ThreadApi } from "../services/ThreadApi.ts";

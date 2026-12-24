@@ -1,10 +1,14 @@
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   AgentFeedbackMode,
   BackgroundActivityProfile,
   type BackgroundActivityOverrides,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { resolveBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";

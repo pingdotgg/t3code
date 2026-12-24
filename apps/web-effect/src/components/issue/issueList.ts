@@ -1,6 +1,9 @@
-import { Command, Component, Query, Router } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as Router from "effect/ui/Router";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   IssueCandidates,
   IssueInvolvement,
@@ -8,9 +11,8 @@ import {
   IssueListState,
   IssueTrackerSummary,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
-  ProjectId,
   type IssueListInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,9 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { SourceControlProviderKind, type SourceControlDiscoveryResult } from "@t3tools/contracts";
+import {
+  SourceControlProviderKind,
+  type SourceControlDiscoveryResult,
+} from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { HtmlCommand } from "effect/ui/html";
-import { Story } from "effect/ui/testing";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {

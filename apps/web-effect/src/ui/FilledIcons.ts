@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 // apps/web's FilledGlyphIcon set in Icons.tsx: a filled Lucide silhouette with a glyph cut out of
 // it and accent strokes drawn on top. Each is a self-contained SVG drawn as a masked currentColor

@@ -1,9 +1,10 @@
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
 } from "@t3tools/client-runtime/state/projects";
-import { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

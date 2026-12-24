@@ -1,5 +1,5 @@
-import type { Component } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as Component from "effect/ui/Component";
+import type * as Html from "effect/ui/html/Html";
 import { Autocomplete as KitAutocomplete, AutocompleteEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";

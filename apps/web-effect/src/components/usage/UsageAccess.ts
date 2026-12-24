@@ -1,8 +1,9 @@
-import { Command } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import type * as Html from "effect/ui/html/Html";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
-import type { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";

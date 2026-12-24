@@ -1,8 +1,9 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { redactedPlaceholder } from "../settings/AgentsSourceControlLogic.ts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { EnvironmentId, type ServerProvider } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   CHATGPT_USAGE_URL,

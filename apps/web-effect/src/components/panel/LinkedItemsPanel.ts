@@ -1,6 +1,9 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Command, Component, UiAtom, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { planThreadPullRequestMutation } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
   LINKED_PULL_REQUEST_SORTS,
@@ -8,16 +11,10 @@ import {
   resolveThreadPullRequestChains,
   sortPullRequestListLines,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  CommandId,
-  EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ThreadId,
-  IssueTrackerKind,
-  ProjectId,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { IssueTrackerKind, ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

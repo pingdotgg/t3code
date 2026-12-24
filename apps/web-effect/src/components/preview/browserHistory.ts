@@ -1,4 +1,4 @@
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import {
   isLocalLoopbackHost,
   isWildcardHost,
@@ -10,8 +10,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
-import { Command, UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as Command from "effect/ui/Command";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import { readStoredText, writeStoredText } from "../../lib/storage.ts";
 

@@ -1,11 +1,11 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ProviderAuthResponse,
   ProviderAuthState,
   ProviderInstallState,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerProvider } from "@t3tools/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,7 +13,9 @@ import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Component, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
 
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { firstClassAgents, setupCommand, welcomeAgentState } from "./welcomeLogic.ts";

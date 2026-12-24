@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 

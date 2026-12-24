@@ -1,12 +1,11 @@
+import { type McpGatewayServer } from "@t3tools/contracts/provider";
 import {
-  type McpGatewayServer,
   type McpServerConfig,
   type McpServerProjectOverrides,
-  type McpStartupFailure,
-  type ProjectId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { type McpStartupFailure, type ServerProvider } from "@t3tools/contracts/server";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;

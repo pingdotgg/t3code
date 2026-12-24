@@ -1,9 +1,11 @@
 import * as Schema from "effect/Schema";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { Component, Router } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
-import { Story } from "effect/ui/testing";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -11,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { I18n } from "../i18n/I18n.ts";
 import { declinedNavigations } from "../lib/navigationBlocks.ts";

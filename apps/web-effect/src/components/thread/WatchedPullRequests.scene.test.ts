@@ -1,6 +1,7 @@
-import { EnvironmentId, ProjectId, ThreadId, type ThreadPullRequestLink } from "@t3tools/contracts";
-import { HtmlScene } from "effect/ui/html/testing";
-import { Scene } from "effect/ui/testing";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Scene from "effect/ui/testing/Scene";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

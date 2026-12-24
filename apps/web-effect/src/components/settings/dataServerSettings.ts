@@ -1,5 +1,5 @@
-import { Subscription } from "effect/ui";
-import { EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import * as Subscription from "effect/ui/Subscription";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

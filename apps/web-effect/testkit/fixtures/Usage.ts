@@ -1,4 +1,4 @@
-import { UsageSummary } from "@t3tools/contracts";
+import { UsageSummary } from "@t3tools/contracts/usage";
 import * as Schema from "effect/Schema";
 
 // A month of Claude Code and Codex usage as the server's scan sums it; shared by the fake server

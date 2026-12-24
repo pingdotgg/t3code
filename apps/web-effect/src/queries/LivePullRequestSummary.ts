@@ -1,11 +1,12 @@
-import { EnvironmentId, PullRequestRef, PullRequestSummary } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { watchedValue } from "../lib/watchedValue.ts";
 import { SidebarApi, SidebarError } from "../services/SidebarApi.ts";

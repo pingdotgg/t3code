@@ -1,16 +1,12 @@
-import {
-  GitCommandError,
-  GitRefName,
-  ThreadId,
-  type VcsStatusResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { GitCommandError, type VcsStatusResult } from "@t3tools/contracts/git";
+import { GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Story from "effect/ui/testing/Story";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { makePlayApp, PlayServers } from "../../../testkit/PlayApp.ts";

@@ -2,10 +2,12 @@ import {
   CloudSpeechError,
   CloudSpeechKeys,
   EnvironmentSpeechPostProcessingRequest,
+} from "@t3tools/contracts/speech";
+import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   SpeechSynthesisCatalog,
-  EnvironmentRequestInvalidError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import { EnvironmentRequestInvalidError } from "@t3tools/contracts/environmentHttp";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

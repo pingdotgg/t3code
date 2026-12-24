@@ -1,5 +1,6 @@
-import { Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";

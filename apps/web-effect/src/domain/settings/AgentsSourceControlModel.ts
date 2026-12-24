@@ -1,5 +1,7 @@
-import { Query } from "effect/ui";
-import { ProviderInstanceId, ProviderOptionSelection, ServerSettings } from "@t3tools/contracts";
+import * as Query from "effect/ui/Query";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderOptionSelection } from "@t3tools/contracts/model";
+import { ServerSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 

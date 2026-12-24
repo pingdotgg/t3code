@@ -1,7 +1,7 @@
-import { UiSchema } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as Html from "effect/ui/html/Html";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   PullRequestAction,
   PullRequestDetail,
   PullRequestLabelCandidate,
@@ -9,14 +9,12 @@ import {
   PullRequestMergeMethod,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
-  PullRequestReviewGuideStop,
   PullRequestReviewerCandidate,
   PullRequestReviewVerdict,
   PullRequestThreadComment,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 
 import {

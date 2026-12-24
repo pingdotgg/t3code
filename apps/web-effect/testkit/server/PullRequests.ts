@@ -1,10 +1,10 @@
 import {
   type PullRequestListEntry,
-  type PullRequestReviewGuideResult,
   type PullRequestStack,
   PullRequestUnavailableError,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { type PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

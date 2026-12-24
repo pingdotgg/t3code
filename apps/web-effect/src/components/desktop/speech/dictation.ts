@@ -1,12 +1,12 @@
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  type EnvironmentId,
-  type ClientSettings,
-  DEFAULT_CLIENT_SETTINGS,
   type SpeechBenchmarkTier,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

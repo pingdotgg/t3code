@@ -1,5 +1,7 @@
-import { AgentMcpServers, EnvironmentId, McpGatewayServers, ProjectId } from "@t3tools/contracts";
-import { Query } from "effect/ui";
+import { AgentMcpServers } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { McpGatewayServers } from "@t3tools/contracts/provider";
+import * as Query from "effect/ui/Query";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

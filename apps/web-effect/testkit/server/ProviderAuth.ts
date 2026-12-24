@@ -3,9 +3,9 @@ import {
   type ProviderAuthInteraction,
   type ProviderAuthMethod,
   type ProviderAuthState,
-  ProviderInstanceId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";

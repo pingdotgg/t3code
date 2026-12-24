@@ -4,21 +4,19 @@ import {
   threadPanelsContext,
   watchShortcutContext,
 } from "./threadShortcutContext.ts";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { AsyncResult } from "effect/reactivity";
-import { Html } from "effect/ui/html";
-import {
-  type ClientSettings,
-  type ContextMenuItem,
-  ContextMenuSource,
-  DEFAULT_CODE_FONT_SIZE,
-  DEFAULT_TERMINAL_ID,
-  EnvironmentId,
-  ResolvedKeybindingsConfig,
-  type ServerConfig,
-  type TerminalSummary,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Html from "effect/ui/html/Html";
+import { type ClientSettings, DEFAULT_CODE_FONT_SIZE } from "@t3tools/contracts/settings";
+import { type ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import { DEFAULT_TERMINAL_ID, type TerminalSummary } from "@t3tools/contracts/terminal";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { getTerminalLabel, resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";

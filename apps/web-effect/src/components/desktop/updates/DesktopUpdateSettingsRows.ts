@@ -1,12 +1,14 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import type { View } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
 import {
   type DesktopUpdateChannel,
   DesktopUpdateChannelSchema,
   DesktopUpdateStateSchema,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   managedUpdatesDenial,
   managedUpdatesMessage,

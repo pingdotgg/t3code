@@ -2,7 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   type ClientSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { assert, describe, it } from "@effect/vitest";
 import { msg } from "gt-i18n";
 

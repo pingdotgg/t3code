@@ -1,19 +1,15 @@
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { refSearchMatches } from "@t3tools/shared/git";
-import {
-  EnvironmentId,
-  ProjectId,
-  RepositoryIdentity,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
 import {
   deriveTurnRepositoryChanges,
   threadChangedRepositories,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

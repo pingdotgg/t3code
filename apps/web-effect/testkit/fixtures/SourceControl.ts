@@ -1,18 +1,14 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind, type IssueDetail, type IssueListResult } from "@t3tools/contracts/issue";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
-  EnvironmentId,
-  IssueTrackerKind,
-  ProviderInstanceId,
-  type PullRequestReviewGuide,
-  ProjectId,
-  SourceControlProviderKind,
-  ThreadId,
-  type IssueDetail,
-  type IssueListResult,
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestReaction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 // A GitHub repository's two stacked pull requests (the bottom layer open, the top a draft) and an
 // issue, as the host reports them, shared by the fake server and the memory SourceControlApi.

@@ -1,9 +1,14 @@
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
-import { Html, HtmlCommand } from "effect/ui/html";
-import { EDITORS, EditorId, EnvironmentId, FileManagerRevealKind } from "@t3tools/contracts";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import { EDITORS, EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

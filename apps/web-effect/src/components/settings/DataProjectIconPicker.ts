@@ -1,7 +1,7 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
-import { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
+import * as Html from "effect/ui/html/Html";
+import { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 

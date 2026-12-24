@@ -1,26 +1,28 @@
+import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { ChatAttachmentId, SnapShotSource } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import {
-  AssistantCitation,
-  ChatAttachmentId,
-  ComposerContextClipboardFragment,
   EnvironmentId,
-  PreviewAnnotationContextRecord,
   ProjectId,
-  ThreadPullRequestLink,
-  ProviderInstanceId,
   RuntimeRequestId,
-  ScopedThreadRef,
-  SnapShotSource,
-  SpeechBenchmarkTier,
-  ResponseContextRecord,
-  TerminalContextRecord,
   RunId,
   ThreadId,
   TurnItemId,
-  VoiceMicrophoneEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  PreviewAnnotationContextRecord,
+  ResponseContextRecord,
+  TerminalContextRecord,
+} from "@t3tools/contracts/composerContext";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { SpeechBenchmarkTier } from "@t3tools/contracts/speech";
+import { VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
 import { MarkedText } from "@t3tools/client-runtime/errors";
-import { UiAtom, UiSchema } from "effect/ui";
-import { Atom } from "effect/reactivity";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import {

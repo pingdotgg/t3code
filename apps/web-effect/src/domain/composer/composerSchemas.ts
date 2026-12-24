@@ -1,27 +1,33 @@
-import { ThreadGroup } from "@t3tools/contracts";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   CommandId,
-  EnvironmentContextRecord,
   EnvironmentId,
-  EnvironmentIdentificationMode,
-  OrchestrationV2LimitRecovery,
-  PreviewAnnotationContextRecord,
-  ProjectCloneSnapshot,
   RunId,
   ProjectId,
-  ProviderInstanceId,
-  ProviderOptionDescriptor,
-  ResolvedKeybindingsConfig,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentContextRecord,
+  PreviewAnnotationContextRecord,
   ResponseContextRecord,
   ReviewCommentContextRecord,
+  TerminalContextRecord,
+} from "@t3tools/contracts/composerContext";
+import {
+  EnvironmentIdentificationMode,
+  TimestampFormat,
+  VoiceMicrophoneEntry,
+} from "@t3tools/contracts/settings";
+import { OrchestrationV2LimitRecovery } from "@t3tools/contracts/orchestrationV2";
+import { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import {
   ServerProviderSubProvider,
   ServerProviderUpdateRequiredModel,
   ServerProviderVersionAdvisory,
-  TerminalContextRecord,
-  ThreadId,
-  TimestampFormat,
-  VoiceMicrophoneEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 
 import { UploadedAttachment } from "../../model.ts";

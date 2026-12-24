@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 /** A block of code or output on the code surface. Chain the text; `wrap` breaks long lines. */
 export const CodeBlock = <M>(

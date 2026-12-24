@@ -1,11 +1,13 @@
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";

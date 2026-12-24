@@ -1,7 +1,8 @@
-import { HtmlFiles } from "effect/ui/html";
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { Mount, UiSchema } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,

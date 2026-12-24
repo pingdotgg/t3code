@@ -1,13 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
-import { Story } from "effect/ui/testing";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,7 +1,9 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
-import type { EnvironmentId, PullRequestSummary, VcsStatusResult } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { M } from "gt-i18n";
 
 import type { SidebarProject, SidebarThread } from "../sidebar/sidebarLogic.ts";

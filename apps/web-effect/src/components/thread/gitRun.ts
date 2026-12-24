@@ -1,15 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { Command, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as UiSchema from "effect/ui/UiSchema";
+import { EDITORS, EditorId } from "@t3tools/contracts/editor";
 import {
-  EDITORS,
-  EditorId,
   GitStackedAction,
-  ThreadId,
-  WS_METHODS,
   type GitActionProgressEvent,
   type VcsStatusResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { joinPath } from "@t3tools/shared/fileLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";

@@ -1,4 +1,4 @@
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -6,7 +6,9 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ScopedThreadRef, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";

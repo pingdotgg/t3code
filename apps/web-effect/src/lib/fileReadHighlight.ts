@@ -1,5 +1,6 @@
 import type { DiffsStreamTokenizer, ThemedToken } from "@pierre/diffs";
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

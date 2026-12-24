@@ -1,6 +1,7 @@
-import { IssueTrackerKind, ProjectId, type ThreadIssueLink } from "@t3tools/contracts";
-import { Router } from "effect/ui";
-import { BrowserHost } from "effect/ui/html";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Router from "effect/ui/Router";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

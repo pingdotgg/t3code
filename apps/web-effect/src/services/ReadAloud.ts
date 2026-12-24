@@ -14,12 +14,12 @@ import {
   removeSpeechSynthesisModel,
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,7 +27,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { currentLocale, messagesFor } from "../i18n/messages.ts";
 import { createReadAloudHighlight, type ReadAloudAway } from "../lib/readAloud/highlight.ts";

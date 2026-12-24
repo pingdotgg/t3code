@@ -1,10 +1,10 @@
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Html } from "effect/ui/html";
-import { HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { PullRequestMiniList } from "./sidebarLinkedItems.ts";

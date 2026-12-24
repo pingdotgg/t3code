@@ -1,11 +1,7 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConsumeResetCreditResult,
-  type UsageAccessRequest,
-  type UsageSummary,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderConsumeResetCreditResult } from "@t3tools/contracts/providerUsageLimits";
+import { type UsageAccessRequest, type UsageSummary } from "@t3tools/contracts/usage";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
 import { USAGE_SUMMARY } from "../fixtures/Usage.ts";

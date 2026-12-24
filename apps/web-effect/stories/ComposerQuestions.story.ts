@@ -1,16 +1,19 @@
-import { ComposerContextId, NodeId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
-import { Component, Router } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { NodeId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Html from "effect/ui/html/Html";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   formatComposerContextReference,

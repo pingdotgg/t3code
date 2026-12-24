@@ -1,6 +1,7 @@
-import { EnvironmentId, ScheduledTaskWebhookDeliveryId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskWebhookDeliveryId } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import {
   DataError,

@@ -1,6 +1,6 @@
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { ManagedRelay, relayRequestFailureText } from "@t3tools/client-runtime/relay";
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
   T3CHAT_PLAN_TUNNEL_LIMITS,

@@ -1,5 +1,6 @@
-import { Component, Mount } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Html from "effect/ui/html/Html";
 import type {
   CodeViewItem,
   CodeViewOptions,
@@ -22,7 +23,8 @@ import { msg } from "gt-i18n";
 import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
-import { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import {
   buildDiffReviewComment,
   relocateDiffReviewComment,

@@ -5,13 +5,15 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import { projectCloneDisplayName, type EnvironmentId } from "@t3tools/contracts";
+import { projectCloneDisplayName } from "@t3tools/contracts/projectClone";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import type { Component, View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as Component from "effect/ui/Component";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

@@ -1,11 +1,8 @@
-import {
-  type AgentSessionProjectCandidate,
-  type Project,
-  ProjectMutationError,
-  type OrchestrationProjectShell,
-  type WorktreeLayoutCommand,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { type AgentSessionProjectCandidate } from "@t3tools/contracts/agentSessions";
+import { type Project, ProjectMutationError } from "@t3tools/contracts/project";
+import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { type WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 

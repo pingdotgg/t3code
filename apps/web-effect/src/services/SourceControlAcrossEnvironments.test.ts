@@ -1,18 +1,15 @@
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import {
-  EnvironmentId,
-  ProjectId,
-  PullRequestUnavailableError,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestUnavailableError } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { TestHost } from "effect/ui/testing";
+import * as TestHost from "effect/ui/testing/TestHost";
 
 import * as Environments from "./Environments.ts";
 import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";

@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  type IssueRef,
-  type IssueScopeRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind, type IssueRef, type IssueScopeRef } from "@t3tools/contracts/issue";
 import * as Schema from "effect/Schema";
 
 import type { InEnvironment } from "../../services/SourceControlApi.ts";

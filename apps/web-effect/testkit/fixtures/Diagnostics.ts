@@ -4,10 +4,12 @@ import type {
   ResourceTelemetryHistory,
   ResourceTelemetryProcess,
   ResourceTelemetrySnapshot,
+} from "@t3tools/contracts/resourceTelemetry";
+import type {
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryResult,
   ServerTraceDiagnosticsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 

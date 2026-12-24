@@ -1,5 +1,5 @@
-import { Command } from "effect/ui";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";

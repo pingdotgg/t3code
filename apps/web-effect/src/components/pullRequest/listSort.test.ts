@@ -1,4 +1,4 @@
-import type { PullRequestListEntry } from "@t3tools/contracts";
+import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { sortPullRequestGroups } from "./listSort.ts";

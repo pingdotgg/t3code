@@ -90,7 +90,7 @@ import {
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
 import * as Redacted from "effect/Redacted";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,

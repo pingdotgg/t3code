@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Toggle as KitToggle, type ToggleElement } from "effect/ui/kit";
 
 import { mergeClasses } from "./internal.ts";

@@ -1,18 +1,20 @@
 import {
   ChatAttachmentId,
-  ComposerContextId,
-  type DesktopSnapShot,
-  type DesktopSnapShotEvent,
-  OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { type DesktopSnapShot, type DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
+import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestFiles from "effect/ui/html/testing/TestFiles";
+import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { Locator } from "effect/ui/testing";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

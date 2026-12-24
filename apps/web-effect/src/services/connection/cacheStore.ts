@@ -10,7 +10,9 @@ import {
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
 } from "@t3tools/client-runtime/platform";
-import { EnvironmentId, ServerConfig, type ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ServerConfig } from "@t3tools/contracts/server";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

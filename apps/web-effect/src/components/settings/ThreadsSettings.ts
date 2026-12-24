@@ -1,16 +1,18 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   DEFAULT_SNOOZE_PRESETS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MAX_SNOOZE_PRESET_MINUTES,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-  ProviderInstanceId,
-  type ProjectId,
-  type ModelSelection,
   type ResponseStreamingMode,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

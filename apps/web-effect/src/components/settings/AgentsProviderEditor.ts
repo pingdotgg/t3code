@@ -1,18 +1,15 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { localeOf } from "../../i18n/messages.ts";
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 import * as Redacted from "effect/Redacted";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
-import {
-  isProviderDriverKind,
-  isSecretReference,
-  type ProjectId,
-  type ProviderInstanceId,
-  type SecretReference,
-} from "@t3tools/contracts";
+import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type SecretReference } from "@t3tools/contracts/secretReference";
 
 import { Icons } from "../Icons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";

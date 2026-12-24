@@ -1,9 +1,7 @@
-import { Command, Subscription } from "effect/ui";
-import {
-  DesktopUpdateChannelSchema,
-  DesktopUpdateStateSchema,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Subscription from "effect/ui/Subscription";
+import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   acceptsTrackSwitchRelease,
   cliReleaseChannelOf,

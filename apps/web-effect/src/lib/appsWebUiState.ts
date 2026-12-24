@@ -1,6 +1,8 @@
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
-import { EnvironmentId, PullRequestMergeMethod } from "@t3tools/contracts";
-import { Command, Component } from "effect/ui";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

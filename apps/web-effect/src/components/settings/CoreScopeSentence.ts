@@ -1,6 +1,8 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Component, Mount, type View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import type * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -10,11 +12,9 @@ import {
   selectGroupDefaultProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import { DEFAULT_PROJECT_GROUPING } from "../../lib/projectGroups.ts";
 import { type ProjectItem, projectRefOf } from "../../model.ts";

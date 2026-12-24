@@ -1,5 +1,6 @@
-import { Mount, type View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Mount from "effect/ui/Mount";
+import type * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

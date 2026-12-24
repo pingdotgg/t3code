@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 
 // The two rects can disagree by float rounding (~0.00001px on phones); real overflow is at least
 // one layout unit, 1/64 of a device pixel.

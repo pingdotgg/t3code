@@ -1,10 +1,13 @@
-import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AtomRegistry } from "effect/reactivity";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

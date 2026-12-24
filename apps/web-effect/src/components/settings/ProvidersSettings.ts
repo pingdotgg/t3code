@@ -1,19 +1,21 @@
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
-import { Command, Component, Subscription, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as Html from "effect/ui/html/Html";
+import { ClientServerSettingsPatch } from "@t3tools/contracts/settings";
+import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import {
-  ClientServerSettingsPatch,
-  resolveOfficialAcpRegistryIconUrl,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderInstanceMutation,
-  PROVIDER_DISPLAY_NAMES,
-  type ProjectId,
   type ProviderInstanceConfig,
-  type SecretReference,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type SecretReference } from "@t3tools/contracts/secretReference";
+import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
 import { CircleArrowUp, Copy, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +24,7 @@ import * as Effect from "effect/Effect";
 import * as EffectRecord from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

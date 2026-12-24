@@ -1,12 +1,14 @@
 import type {
   ContextMenuItem,
   ContextMenuSource,
-  DesktopAppActivationRequest,
-  DesktopAppActivationResponse,
   DesktopBridge,
   DesktopTheme,
   QuitShortcutHintEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type {
+  DesktopAppActivationRequest,
+  DesktopAppActivationResponse,
+} from "@t3tools/contracts/desktopAppActivation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

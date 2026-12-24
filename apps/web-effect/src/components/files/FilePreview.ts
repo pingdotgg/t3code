@@ -1,13 +1,14 @@
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
-import {
-  buildRemoteOpenUrl,
-  DEFAULT_CLIENT_SETTINGS,
-  EDITORS,
-  EditorId,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import { buildRemoteOpenUrl, EDITORS, EditorId } from "@t3tools/contracts/editor";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";

@@ -1,11 +1,7 @@
-import { Route } from "effect/ui";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Route from "effect/ui/Route";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 
 import { IssuesRouteDef } from "./components/issue/issuesRoute.ts";

@@ -1,7 +1,7 @@
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { previewFileMimeType } from "@t3tools/client-runtime/state/attachments";
-import { Command } from "effect/ui";
-import { HtmlFiles } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";

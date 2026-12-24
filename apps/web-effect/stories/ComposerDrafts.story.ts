@@ -1,23 +1,19 @@
-import {
-  type AssistantCitation,
-  ChatAttachmentId,
-  EnvironmentId,
-  MessageId,
-  WS_METHODS,
-  ProviderInstanceId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { type AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";

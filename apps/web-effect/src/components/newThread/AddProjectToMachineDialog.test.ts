@@ -1,5 +1,7 @@
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
-import { ProjectId, type ProjectCloneSnapshot, WS_METHODS } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

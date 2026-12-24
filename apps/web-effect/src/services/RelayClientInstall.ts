@@ -1,7 +1,7 @@
 import {
   RelayClientInstallProgressStageSchema,
   type RelayClientInstallProgressEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/relayClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -9,8 +9,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as UiAtom from "effect/ui/UiAtom";
 
 // apps/web/src/cloud/relayClientInstallDialog.ts: linking asks the user before the host downloads
 // the relay client, then shows its progress. The dialog reads `InstallState`; linking calls

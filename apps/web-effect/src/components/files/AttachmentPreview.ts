@@ -1,7 +1,11 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Html from "effect/ui/html/Html";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -9,8 +13,10 @@ import { filePreviewKind, isFilePreviewDecodeError } from "@t3tools/shared/fileP
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

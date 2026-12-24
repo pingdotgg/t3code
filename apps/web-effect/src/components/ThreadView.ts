@@ -1,24 +1,25 @@
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { bidiTitle } from "../lib/bidi.ts";
 import { recallableComposerPrompt } from "../lib/recallablePrompt.ts";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  type ChatAttachment,
   CheckpointId,
   CheckpointScopeId,
-  DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
-  EnvironmentMachineKind,
   GuestMessageId,
-  isProviderDriverKind,
-  ModelSelection,
-  type OrchestrationV2Subagent,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  ThreadPullRequestLink,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW } from "@t3tools/contracts/settings";
+import {
+  EnvironmentMachineKind,
   ScopedProjectRef,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { isProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { StoredLastInvokedScripts } from "./thread/lastInvokedScripts.ts";
 import { readableReplies } from "./thread/ReadAloud.ts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -26,17 +27,17 @@ import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
-import {
-  Command,
-  Component,
-  Mount,
-  Router,
-  Subscription,
-  UiAtom,
-  UiSchema,
-  type View,
-} from "effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   resolveSideThreadOpenTarget,
   type SideThreadOpenIntent,
@@ -48,19 +49,18 @@ import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  ProviderApprovalDecision,
-  type ResolvedKeybindingsConfig,
-  RuntimeRequestId,
-  type ServerConfig,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { type ServerConfig } from "@t3tools/contracts/server";
+import { type VcsStatusResult } from "@t3tools/contracts/git";
 import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { AskDraft } from "./pullRequest/pullRequestHandoff.ts";
@@ -102,7 +102,7 @@ import {
   formatAssistantCitationForComposer,
 } from "../domain/composer/composerLogic.ts";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import { clampManagedRuntimeMode } from "@t3tools/contracts";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSchemas.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import { messageContext } from "../services/ComposerApi.ts";

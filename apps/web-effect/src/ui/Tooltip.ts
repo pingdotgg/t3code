@@ -1,12 +1,17 @@
-import { Command, Mount, Subscription, UiSchema, View, type Component } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as Component from "effect/ui/Component";
+import * as Command from "effect/ui/Command";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import {
-  Positioning,
   Tooltip as KitTooltip,
   TooltipEvents,
   TooltipProps,
   TooltipProviderProps,
 } from "effect/ui/kit";
+import * as Positioning from "effect/ui/kit/Positioning";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

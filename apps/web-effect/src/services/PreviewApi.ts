@@ -2,15 +2,14 @@ import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import {
   type DiscoveredLocalServer,
-  type EnvironmentId,
   type PreviewEvent,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
   type PreviewAppearancePreference,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

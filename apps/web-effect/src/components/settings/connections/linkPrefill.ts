@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { FleetLinkOffer } from "@t3tools/client-runtime/environments-map";
 import * as Schema from "effect/Schema";
 

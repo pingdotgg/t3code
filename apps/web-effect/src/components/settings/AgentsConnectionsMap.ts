@@ -1,9 +1,11 @@
 import { bidiTitle } from "../../lib/bidi.ts";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
-import { Mount, type View } from "effect/ui";
+import * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
+import * as Mount from "effect/ui/Mount";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthMcpClientAccess, type EnvironmentId } from "@t3tools/contracts";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part as gtPart, n } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";

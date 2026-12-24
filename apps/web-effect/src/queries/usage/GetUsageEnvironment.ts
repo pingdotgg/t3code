@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { UsageEnvironment } from "../../domain/usage/usageModel.ts";
 import { UsageError } from "../../services/UsageApi.ts";

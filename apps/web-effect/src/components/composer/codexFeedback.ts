@@ -2,10 +2,10 @@ import {
   codexFeedbackMessage,
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as UiAtom from "effect/ui/UiAtom";
 import type { M } from "gt-i18n";
 
 import { ThreadRow } from "../../domain/thread/timeline.ts";

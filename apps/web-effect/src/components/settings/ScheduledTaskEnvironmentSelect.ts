@@ -1,8 +1,9 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import { HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
-import { Html } from "effect/ui/html";
-import { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 
 import { Select } from "../../ui/index.ts";

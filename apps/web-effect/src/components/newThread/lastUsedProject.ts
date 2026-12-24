@@ -1,10 +1,10 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Subscription } from "effect/ui";
+import * as Subscription from "effect/ui/Subscription";
 
 import { storedJson } from "../../lib/storage.ts";
 import type { AppRoute } from "../../routes.ts";

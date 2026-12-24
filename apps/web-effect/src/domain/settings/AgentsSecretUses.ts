@@ -1,17 +1,17 @@
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { CLOUD_SPEECH_LABELS, CloudSpeechProvider } from "@t3tools/contracts/speech";
+import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "@t3tools/contracts/device";
 import {
-  CLOUD_SPEECH_LABELS,
-  CloudSpeechProvider,
-  EasDeviceHostConfig,
   isSecretReference,
   secretReferencesInSettings,
-  SimlockDeviceHostConfig,
+} from "@t3tools/contracts/settingsSecretValue";
+import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
-  type SecretProviderId,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { type SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

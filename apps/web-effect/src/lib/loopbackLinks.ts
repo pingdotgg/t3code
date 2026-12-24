@@ -1,4 +1,4 @@
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,

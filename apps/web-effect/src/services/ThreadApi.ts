@@ -30,43 +30,45 @@ import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import {
   CheckpointId,
   CheckpointScopeId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   GuestMessageId,
-  ORCHESTRATION_V2_WS_METHODS,
   RunId,
-  type RuntimeMode,
   ThreadId,
   TurnItemId,
-  WS_METHODS,
-  type AgentFeedbackAnswerInput,
-  type ChatAttachment,
   type MessageId,
-  type OrchestrationMessageContext,
-  type GitStackedAction,
-  type AssetImageDimensions,
-  type AssetResource,
-  type McpAppCallToolResult,
-  type McpAppToolInfo,
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
-  type ProviderMcpSignInCompleteInput,
-  type ProviderMcpSignInCompleteResult,
-  type ProviderMcpSignInStartInput,
-  type ProviderMcpSignInStartResult,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Subagent,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2ProviderGoal,
-  type PeerLinkRequestAnswerInput,
-  type SecretRequestAnswerInput,
-  type ThreadHandoffOption,
   type OrchestrationV2ThreadHandoff,
-  type EnvironmentId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type VcsStatusResult,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS, type ThreadHandoffOption } from "@t3tools/contracts/rpc";
+import { type AgentFeedbackAnswerInput } from "@t3tools/contracts/agentFeedback";
+import { type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { type OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { type GitStackedAction, type VcsStatusResult } from "@t3tools/contracts/git";
+import { type AssetImageDimensions, type AssetResource } from "@t3tools/contracts/assets";
+import { type McpAppCallToolResult, type McpAppToolInfo } from "@t3tools/contracts/mcpApps";
+import {
+  type ProviderMcpSignInCompleteInput,
+  type ProviderMcpSignInCompleteResult,
+  type ProviderMcpSignInStartInput,
+  type ProviderMcpSignInStartResult,
+} from "@t3tools/contracts/provider";
+import { type PeerLinkRequestAnswerInput } from "@t3tools/contracts/peerLink";
+import { type SecretRequestAnswerInput } from "@t3tools/contracts/secretRequest";
+import { type SecretReference } from "@t3tools/contracts/secretReference";
 import type { M } from "gt-i18n";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
@@ -113,13 +115,10 @@ import {
   type SubagentsSummary,
 } from "../domain/thread/subagentsOverview.ts";
 import { findLatestTaskList, type TaskList } from "../components/thread/details/taskList.ts";
-import type {
-  EditorId,
-  ProjectId,
-  TaskFolder,
-  VcsListRefsResult,
-  WorkspaceFolder,
-} from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { TaskFolder, WorkspaceFolder } from "@t3tools/contracts/workspaceFolders";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import { nextId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import * as Environments from "./Environments.ts";
 import { lazyCachedProjectFavicon } from "./ProjectFavicons.ts";

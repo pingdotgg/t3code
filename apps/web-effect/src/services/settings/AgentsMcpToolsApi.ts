@@ -1,14 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  type CodexMcpToolApproval,
-  isManagedSettingPath,
-  McpServerConfig,
-  type ProjectId,
-  WS_METHODS,
-  type AgentMcpServers,
-  type McpGatewayServers,
-  type ServerConfig as ServerConfigValue,
-} from "@t3tools/contracts";
+import { type CodexMcpToolApproval } from "@t3tools/contracts/settings";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { McpServerConfig, type AgentMcpServers } from "@t3tools/contracts/agentTools";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type McpGatewayServers } from "@t3tools/contracts/provider";
+import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
 import { mSource } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

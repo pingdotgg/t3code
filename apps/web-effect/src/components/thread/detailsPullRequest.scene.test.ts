@@ -1,6 +1,7 @@
-import { ProjectId, ThreadId } from "@t3tools/contracts";
-import { HtmlScene } from "effect/ui/html/testing";
-import { Locator, Scene } from "effect/ui/testing";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
+import * as Scene from "effect/ui/testing/Scene";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

@@ -7,7 +7,7 @@ import {
   type ClientServerSettingsPatch,
   type ServerSettings,
   type UnifiedSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   isDefaultSidebarRowLayout,
   resolveSidebarRowLayout,

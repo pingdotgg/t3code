@@ -1,11 +1,9 @@
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
-import {
-  AuthPreviewOperateScope,
-  type ClientSettings,
-  type EnvironmentId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { type ClientSettings } from "@t3tools/contracts/settings";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

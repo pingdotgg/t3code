@@ -1,5 +1,5 @@
-import { PreviewViewportSetting } from "@t3tools/contracts";
-import { UiSchema } from "effect/ui";
+import { PreviewViewportSetting } from "@t3tools/contracts/preview";
+import * as UiSchema from "effect/ui/UiSchema";
 import * as Schema from "effect/Schema";
 
 /** What the preview chrome asks the page to do. */

@@ -1,4 +1,4 @@
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 
 /**

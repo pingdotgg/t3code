@@ -1,6 +1,10 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { PullRequestArtifacts, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { PullRequestArtifacts } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

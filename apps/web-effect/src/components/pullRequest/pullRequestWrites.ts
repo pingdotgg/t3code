@@ -1,7 +1,9 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   PullRequestAction,
   PullRequestActivity,
   PullRequestDetail,
@@ -16,7 +18,7 @@ import {
   PullRequestStackHead,
   PullRequestReviewThread,
   PullRequestThreadComment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { msg } from "gt-i18n";

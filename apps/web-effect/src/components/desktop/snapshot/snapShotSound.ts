@@ -1,5 +1,6 @@
-import { Command, Component } from "effect/ui";
-import { SnapShotSound } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import { SnapShotSound } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

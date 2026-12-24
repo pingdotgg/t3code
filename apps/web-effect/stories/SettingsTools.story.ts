@@ -1,13 +1,12 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  McpServerName,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,7 +33,6 @@ const toolsApp = (primary: Omit<PlayHost, "environmentId"> = {}) =>
           ...primary.serverConfig,
           settings: {
             ...DEFAULT_SERVER_SETTINGS,
-            mcpGatewayEnabled: true,
             ...primary.serverConfig?.settings,
           },
         },
@@ -183,7 +181,6 @@ it.effect(
               serverConfig: {
                 settings: {
                   ...DEFAULT_SERVER_SETTINGS,
-                  mcpGatewayEnabled: true,
                   projectSettingsOverrides: {
                     [ProjectId.make("proj-1")]: {
                       mcpServers: {
@@ -291,7 +288,6 @@ it.effect(
           serverConfig: {
             settings: {
               ...DEFAULT_SERVER_SETTINGS,
-              mcpGatewayEnabled: true,
               mcpServers: { [McpServerName.make("files")]: stdio("files-mcp") },
             },
           },
@@ -344,7 +340,6 @@ it.effect(
           serverConfig: {
             settings: {
               ...DEFAULT_SERVER_SETTINGS,
-              mcpGatewayEnabled: true,
               mcpServers: {
                 [McpServerName.make("intranet")]: http("https://intranet.corp/mcp"),
                 [McpServerName.make("offline")]: http("https://offline.example/mcp"),

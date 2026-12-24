@@ -1,7 +1,7 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { isolateRightToLeft } from "../../lib/bidi.ts";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -56,18 +56,16 @@ import {
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
 } from "@t3tools/client-runtime/state/projects";
-import type { ResolvedKeybindingsConfig, SidebarProjectSortOrder } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FilesystemBrowseEntry, FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
-  FilesystemBrowseEntry,
-  FilesystemBrowseResult,
-  ProviderInstanceId,
-  ScopedProjectRef,
-  ScopedThreadRef,
   SourceControlDiscoveryResult,
   SourceControlProviderKind,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import { SettingsSectionId } from "../../routes.ts";
 import type { PromptLinks } from "../palette/palettePromptLinks.ts";
 import {
@@ -609,11 +607,7 @@ function settingsItems(
 
 /** Sections a server must offer, hidden like the settings nav hides them. */
 const sectionAvailable = (section: string, availability: SettingsAvailability) =>
-  section === "secrets"
-    ? availability.secretProviders
-    : section === "tools"
-      ? availability.mcpGateway
-      : true;
+  section === "secrets" ? availability.secretProviders : true;
 
 function settingsSectionItems(
   m: M,

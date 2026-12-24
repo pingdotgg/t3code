@@ -1,14 +1,10 @@
-import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  ProviderThreadId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 
 import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import * as Toast from "../../ui/Toast.ts";

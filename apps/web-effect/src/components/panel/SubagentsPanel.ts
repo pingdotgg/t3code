@@ -3,17 +3,21 @@ import {
   resolveSubagentMetadata,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ArrowUpRight, Bot, ChevronDown, GitBranch, GitFork, Square } from "lucide";

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as UiAtom from "effect/ui/UiAtom";
 
 const dropsAtom = Atom.family((_draftKey: string) =>
   Atom.make<ReadonlyArray<File>>([]).pipe(Atom.keepAlive),

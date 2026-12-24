@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import {
   makeCoreSettingsForm,

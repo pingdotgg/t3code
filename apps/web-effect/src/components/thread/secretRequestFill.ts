@@ -1,10 +1,10 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 
 type FillSecret = (value: string) => boolean;
 const pendingRequests = new Map<string, Set<FillSecret>>();

@@ -1,4 +1,4 @@
-import { Router } from "effect/ui";
+import * as Router from "effect/ui/Router";
 import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
@@ -13,9 +13,8 @@ import {
   type PullRequestInvolvement,
   type PullRequestListFilters,
   type PullRequestProviderSummary,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";

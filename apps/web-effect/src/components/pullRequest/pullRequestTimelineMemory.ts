@@ -1,4 +1,6 @@
-import { Command, Component, Mount } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

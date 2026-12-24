@@ -1,6 +1,8 @@
-import { ServerLifecycleLegacyThreadMigrationPayload, WS_METHODS } from "@t3tools/contracts";
-import { Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

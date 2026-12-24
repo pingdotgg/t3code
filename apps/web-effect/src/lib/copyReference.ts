@@ -4,18 +4,16 @@ import {
   threadChipCopyTarget,
   type ThreadReferenceCopyTarget,
 } from "@t3tools/client-runtime/thread-reference";
-import {
-  ComposerContextClipboardFragment,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { Toaster } from "../ui/Toaster.ts";
 import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";

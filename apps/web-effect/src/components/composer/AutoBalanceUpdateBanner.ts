@@ -1,9 +1,12 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

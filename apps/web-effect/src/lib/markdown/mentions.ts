@@ -3,16 +3,13 @@ import {
   providerSkillHasFile,
   resolveProviderMentionSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import {
-  type ProviderInstanceId,
-  resolveOfficialAcpRegistryIconUrl,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
+import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { formatProviderSkillDisplayName, matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import * as Schema from "effect/Schema";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 
 import { providerLogoColor } from "../../components/composer/providerIcons.ts";
 import type { RetainedSkillMentions } from "../../queries/LiveSkillMentions.ts";

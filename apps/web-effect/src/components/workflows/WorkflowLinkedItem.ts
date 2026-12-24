@@ -1,11 +1,14 @@
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   workflowReferenceIssue,
   workflowReferenceLabel,
   workflowReferencePullRequest,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, ScopedThreadRef, ThreadId, WorkflowRunReference } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { WorkflowRunReference } from "@t3tools/contracts/workflow";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { ExternalLink } from "lucide";

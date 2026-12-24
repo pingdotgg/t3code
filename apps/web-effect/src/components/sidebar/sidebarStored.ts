@@ -1,5 +1,5 @@
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
-import { UiAtom } from "effect/ui";
+import * as UiAtom from "effect/ui/UiAtom";
 import * as Schema from "effect/Schema";
 
 import { readUiState } from "../../lib/appsWebUiState.ts";

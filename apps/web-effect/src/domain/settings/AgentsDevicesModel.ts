@@ -1,9 +1,9 @@
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 import {
   EasDeviceHostConfig,
   SimlockDeviceHostConfig,
   SshDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Schema from "effect/Schema";
 
 export const AgentsDeviceHostsTag = Query.Tag("settings-agents/device-hosts");
@@ -13,7 +13,6 @@ export const AgentsDeviceHosts = Schema.Struct({
   ssh: Schema.Array(SshDeviceHostConfig),
   eas: Schema.Array(EasDeviceHostConfig),
   simlock: Schema.Array(SimlockDeviceHostConfig),
-  simlockEnabled: Schema.Boolean,
   supportsEas: Schema.Boolean,
   supportsSimlock: Schema.Boolean,
   supportsHostRetry: Schema.Boolean,

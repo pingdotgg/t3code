@@ -1,6 +1,7 @@
-import { Command, Subscription } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Subscription from "effect/ui/Subscription";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { DesktopUpdateStateSchema, type DesktopUpdateState } from "@t3tools/contracts";
+import { DesktopUpdateStateSchema, type DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

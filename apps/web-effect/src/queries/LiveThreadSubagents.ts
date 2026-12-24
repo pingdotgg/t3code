@@ -1,8 +1,9 @@
-import { EnvironmentId, OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ClientError } from "../services/Environments.ts";
 import { ThreadApi } from "../services/ThreadApi.ts";

@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MarkedText } from "@t3tools/client-runtime/errors";
 import {
   decodeFilePreviewText,
@@ -8,12 +8,14 @@ import {
 } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { environmentRouter } from "../../queries/environment.ts";
 import { FilesApi } from "../../services/FilesApi.ts";

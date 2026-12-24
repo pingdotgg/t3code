@@ -1,5 +1,5 @@
-import type { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 
 import { Toast } from "../src/ui/index.ts";

@@ -4,9 +4,9 @@ import {
   type KeybindingWhenNode,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   isMacPlatform,
@@ -19,7 +19,7 @@ import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { isElectron } from "./desktop.ts";
 
 export { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-export type { KeybindingCommand } from "@t3tools/contracts";
+export type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 
 /** The keymap a server config query holds, the user's overrides included; the defaults while it loads. */
 export const keybindingsOf = (

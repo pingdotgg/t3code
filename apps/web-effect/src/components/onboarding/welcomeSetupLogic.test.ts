@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ServerProvider, type ProviderAuthState } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerProvider } from "@t3tools/contracts/server";
+import { type ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import * as Schema from "effect/Schema";
 
 import { agentSetupSteps, welcomeSetupStep } from "./welcomeSetupLogic.ts";

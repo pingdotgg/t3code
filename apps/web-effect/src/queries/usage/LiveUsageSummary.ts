@@ -1,10 +1,11 @@
-import { EnvironmentId, UsageSummary, UsageSummaryInput } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { UsageSummary, UsageSummaryInput } from "@t3tools/contracts/usage";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { UsageWindowDays } from "../../domain/usage/usageModel.ts";
 import { UsageError } from "../../services/UsageApi.ts";

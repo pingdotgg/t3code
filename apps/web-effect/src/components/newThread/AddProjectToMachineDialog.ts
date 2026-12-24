@@ -5,16 +5,12 @@ import {
   getCloneDestinationPath,
   getCloneDirectoryPath,
 } from "@t3tools/client-runtime/operations/projects";
-import {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ProjectId,
-  ProjectIgnoredFile,
-  type ProjectCloneSnapshot,
-  ScopedProjectRef,
-  type ServerConfig,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ProjectIgnoredFile } from "@t3tools/contracts/project";
+import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import { type ServerConfig } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type CloneProtocol,
   cloneUrlForProtocol,
@@ -27,11 +23,16 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ProjectCloneToasts } from "../../services/ProjectCloneToasts.ts";
-import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Subscription, UiAtom, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { ArrowRight } from "lucide";
 import { msg, part, plural } from "gt-i18n";
 

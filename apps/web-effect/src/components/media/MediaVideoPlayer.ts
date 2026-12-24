@@ -1,5 +1,6 @@
-import { Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";

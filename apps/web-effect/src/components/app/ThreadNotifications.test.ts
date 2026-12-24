@@ -1,9 +1,9 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { LOCAL_ENVIRONMENT_ID, SHELL_STATE } from "../../../testkit/fixtures/ViewModels.ts";

@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

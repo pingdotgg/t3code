@@ -1,6 +1,7 @@
-import { EnvironmentId, CloudSpeechKeys } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { CloudSpeechKeys } from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { SettingsCoreApi, SpeechReadError } from "../../services/SettingsCoreApi.ts";
 

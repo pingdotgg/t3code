@@ -1,4 +1,5 @@
-import type { ServerConfig, ServerSettings } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";

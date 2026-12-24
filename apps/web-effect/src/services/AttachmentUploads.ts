@@ -12,15 +12,17 @@ import {
   type QueuedUploadedAttachment,
 } from "@t3tools/client-runtime/state/attachment-upload-queue";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as UiAtom from "effect/ui/UiAtom";
 import { msg } from "gt-i18n";
 
 import { forgetVoiceRecording, readVoiceRecording } from "../lib/voiceRecordingStore.ts";

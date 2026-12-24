@@ -1,16 +1,15 @@
 import {
   GuestRouteErrorBody,
-  CommandId,
   GUEST_SHARE_TTL_MS,
   GuestShareCreateError,
-  GuestShareId,
-  WS_METHODS,
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
   GuestRedeemRequest,
-  GuestStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import { CommandId, GuestShareId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { GuestStreamEvent } from "@t3tools/contracts/guestStream";
 import { decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";
 import { guestShareView, guestThreadModel } from "@t3tools/shared/guestShareView";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";

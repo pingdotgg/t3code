@@ -2,8 +2,8 @@ import {
   type WorkflowRun,
   WorkflowRequestError,
   type WorkflowRunsSnapshot,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

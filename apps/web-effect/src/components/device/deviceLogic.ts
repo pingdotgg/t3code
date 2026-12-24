@@ -1,6 +1,6 @@
 // Ported from apps/web/src/components/device/{DevicePanel,DeviceSetup,DeviceStreamView,deviceFrameLayout}.
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
-import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts";
+import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts/device";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

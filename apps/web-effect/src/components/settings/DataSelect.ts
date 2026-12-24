@@ -1,6 +1,6 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import { HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import * as Schema from "effect/Schema";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";

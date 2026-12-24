@@ -1,5 +1,5 @@
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 
 import { StandalonePage as Page } from "../../ui/index.ts";
 

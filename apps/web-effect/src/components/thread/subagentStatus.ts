@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItemStatus } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItemStatus } from "@t3tools/contracts/orchestrationV2";
 import { msg, type M } from "gt-i18n";
 
 // apps/web V2LifecycleRow STATUS_VISUALS.

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 
 /** apps/web's ADD_TO_MACHINE_LABEL_CLASS: the action reads quieter than the machines. */
 export const ADD_TO_MACHINE_LABEL =

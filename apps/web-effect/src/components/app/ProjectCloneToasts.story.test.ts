@@ -1,8 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { Toast } from "../../ui/index.ts";

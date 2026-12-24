@@ -1,33 +1,10 @@
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { nextId } from "../lib/clientIds.ts";
 import { planThreadPullRequestMutation } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { CommandId, ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
   PullRequestDiffResult,
-  ThreadId,
-  WS_METHODS,
-  type IssueCandidates,
-  type IssueCommentInput,
-  type IssueCommentsPage,
-  type IssueCommentsPageInput,
-  type IssueCreateInput,
-  type IssueCreateResult,
-  type IssueDetail,
-  IssueLinkedThreadsResult,
-  type IssueListInput,
-  IssueListEntry,
-  type IssueListResult,
-  type IssueReactionInput,
-  type IssueRef,
-  type IssueSummariesInput,
-  type IssueSummary,
-  type IssueCandidatesInput,
-  type IssueScopeRef,
-  type IssueSetStateInput,
-  type IssueTemplateList,
-  type IssueTrackerConnectionList,
-  type IssueUpdateInput,
   type PullRequestActionInput,
   type PullRequestActivity,
   type PullRequestArtifacts,
@@ -64,17 +41,42 @@ import {
   type PullRequestThreadReplyInput,
   type PullRequestThreadResolutionInput,
   type PullRequestUpdateInput,
+  type PullRequestStack,
+} from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  type IssueCandidates,
+  type IssueCommentInput,
+  type IssueCommentsPage,
+  type IssueCommentsPageInput,
+  type IssueCreateInput,
+  type IssueCreateResult,
+  type IssueDetail,
+  IssueLinkedThreadsResult,
+  type IssueListInput,
+  IssueListEntry,
+  type IssueListResult,
+  type IssueReactionInput,
+  type IssueRef,
+  type IssueSummariesInput,
+  type IssueSummary,
+  type IssueCandidatesInput,
+  type IssueScopeRef,
+  type IssueSetStateInput,
+  type IssueTemplateList,
+  type IssueTrackerConnectionList,
+  type IssueUpdateInput,
   type ThreadIssueKey,
+} from "@t3tools/contracts/issue";
+import {
   type GitPreparePullRequestThreadInput,
   type GitRunStackedActionInput,
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
   type GitResolvePullRequestResult,
-  type PullRequestReviewGuideResult,
-  type PullRequestStack,
-  type ScopedProjectRef,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import { type PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
@@ -90,7 +92,8 @@ import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { failureReason } from "../lib/failureReason.ts";
 import * as T3Rpc from "./T3Rpc.ts";

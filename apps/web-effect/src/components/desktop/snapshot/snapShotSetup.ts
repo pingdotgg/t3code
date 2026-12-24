@@ -1,4 +1,4 @@
-import type { DesktopSnapShotState } from "@t3tools/contracts";
+import type { DesktopSnapShotState } from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";

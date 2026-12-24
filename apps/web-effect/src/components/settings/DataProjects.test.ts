@@ -1,6 +1,7 @@
-import { DEFAULT_SERVER_SETTINGS, type ProjectScript } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { type ProjectScript } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 

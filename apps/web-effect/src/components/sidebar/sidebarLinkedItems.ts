@@ -4,9 +4,10 @@ import {
   type PullRequestListLine,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { IssueState, ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, part as gtPart, plural, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

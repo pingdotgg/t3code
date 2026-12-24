@@ -1,22 +1,24 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
-import { Command, Component, Mount, Router, Subscription } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
 import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  type ClientSettings,
-  type ScopedProjectRef,
-  resolveEnvironmentMachineKind,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { type ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Scheduler from "effect/Scheduler";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

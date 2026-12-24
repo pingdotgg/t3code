@@ -1,17 +1,16 @@
 import { producerIdFromComposerContextId } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   ComposerContextId,
-  type ComposerContextClipboardFragment,
   type ComposerContextRecord,
-  type EnvironmentId,
   type EnvironmentContextRecord,
   type FileContextRecord,
   type ImageContextRecord,
   type KnownComposerContextRecord,
   type PreviewAnnotationContextRecord,
   type TerminalContextRecord,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import { type ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextClipboardHtml,

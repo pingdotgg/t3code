@@ -1,10 +1,12 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it } from "@effect/vitest";
-import { Story } from "effect/ui/testing";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
+import * as Component from "effect/ui/Component";
 
 import { Toast } from "../../ui/index.ts";
 

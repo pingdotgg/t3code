@@ -7,15 +7,16 @@ import {
 import {
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
-  type GuestMessageId,
-  type GuestShareView,
-  type GuestStreamEvent,
+  type ThreadGuestMessage,
+} from "@t3tools/contracts/guestShare";
+import { type GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { type GuestShareView, type GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
-  type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { imageMimeType } from "@t3tools/shared/image";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

@@ -63,11 +63,11 @@ import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
-  EnvironmentId,
   sessionGrantsScope,
   sessionHasLegacyPermissions,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -78,7 +78,10 @@ import * as Schema from "effect/Schema";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
 import { DesktopBridgeRef } from "../lib/desktop.ts";

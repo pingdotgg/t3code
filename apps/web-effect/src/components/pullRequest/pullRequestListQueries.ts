@@ -1,20 +1,21 @@
-import { Command, Component, Query } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
 import {
   boundPullRequestFilters,
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
+import { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
   PullRequestInvolvement,
   PullRequestFilterOptions,
   PullRequestListFilters,
   PullRequestListState,
   PullRequestProviderSummary,
   PullRequestReferenceSigil,
-  type ScopedProjectRef,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

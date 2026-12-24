@@ -1,9 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { Router } from "effect/ui";
+import * as Router from "effect/ui/Router";
 
 import { AppRoute } from "../routes.ts";
 import { makePlayApp } from "../../testkit/PlayApp.ts";

@@ -1,4 +1,5 @@
-import { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

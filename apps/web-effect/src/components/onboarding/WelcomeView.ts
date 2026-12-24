@@ -1,17 +1,19 @@
-import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { AppRoute } from "../../routes.ts";
-import {
-  AgentSessionScanResult,
-  AgentSessionSource,
-  ServerProvider,
-  ProviderInstanceId,
-  ProjectId,
-  ResolvedKeybindingsConfig,
-  EnvironmentId,
-  CommandId,
-  ScopedProjectRef,
-} from "@t3tools/contracts";
+import { AgentSessionScanResult, AgentSessionSource } from "@t3tools/contracts/agentSessions";
+import { ServerProvider } from "@t3tools/contracts/server";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectId, EnvironmentId, CommandId } from "@t3tools/contracts/baseSchemas";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type { M as Messages } from "gt-i18n";

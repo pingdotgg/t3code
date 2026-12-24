@@ -2,9 +2,9 @@ import {
   type AgentMcpServer,
   McpServerName,
   type McpServerTransport,
-  type ProjectId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";
@@ -42,7 +42,7 @@ export const install = (ctx: ServerContext, options: ToolsOptions = {}) => {
     );
   };
   answer(ctx.host, WS_METHODS.mcpGatewayServers, ({ projectId }) => ({
-    enabled: ctx.host.serverConfig.settings.mcpGatewayEnabled,
+    enabled: true,
     servers: configured(projectId).map(({ name, transport }) => {
       const unreachable = options.unreachable?.[name];
       return {

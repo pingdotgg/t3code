@@ -1,9 +1,13 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { compactCount } from "../../lib/diffStats.ts";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -54,16 +58,11 @@ import {
 } from "../../services/FilesApi.ts";
 import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import {
-  CHECKPOINT_DIFF_TRUNCATED_MARKER,
-  DEFAULT_CLIENT_SETTINGS,
-  EDITORS,
-  EditorId,
-  EnvironmentId,
-  FileManagerRevealKind,
-  RepositoryIdentity,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EDITORS, EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
 import { reviewFileGroupSize } from "@t3tools/client-runtime/state/review";
 import * as ServerConfig from "../../services/ServerConfig.ts";

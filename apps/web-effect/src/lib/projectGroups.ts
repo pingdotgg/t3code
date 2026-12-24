@@ -11,11 +11,8 @@ import {
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import {
-  type EnvironmentId,
-  repositoryGroupingKeyOf,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf, type ScopedProjectRef } from "@t3tools/contracts/environment";
 
 import type { M } from "gt-i18n";
 

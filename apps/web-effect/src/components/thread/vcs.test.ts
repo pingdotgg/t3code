@@ -1,4 +1,4 @@
-import type { VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { assert, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 

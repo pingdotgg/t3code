@@ -1,4 +1,5 @@
-import { Component, Mount } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -6,7 +7,7 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import type { PullRequestComment, PullRequestReviewThread } from "@t3tools/contracts";
+import type { PullRequestComment, PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

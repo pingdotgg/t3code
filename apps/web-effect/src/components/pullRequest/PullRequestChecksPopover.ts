@@ -1,13 +1,14 @@
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   PullRequestCheck,
   PullRequestChecksState,
   type PullRequestCheckStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {

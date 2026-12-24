@@ -1,5 +1,8 @@
-import { ContextMenuSource, ThreadId, WS_METHODS } from "@t3tools/contracts";
-import { Mount, UiSchema } from "effect/ui";
+import { ContextMenuSource } from "@t3tools/contracts/ipc";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { isTerminalUrl } from "@t3tools/terminal-ghostty/links";

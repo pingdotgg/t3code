@@ -1,5 +1,6 @@
-import { Command } from "effect/ui";
-import { AuthSettingsWriteScope, EnvironmentId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -1,14 +1,13 @@
 import { HostPressureDismissals } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   HostPressure,
   type HostPressureAgent,
-  type ThreadId,
   hostPressureCulprit,
   hostPressureRanking,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
-import { UiAtom } from "effect/ui";
+import * as UiAtom from "effect/ui/UiAtom";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

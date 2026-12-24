@@ -8,8 +8,8 @@ import {
   type SidebarRowToken,
   type StoredSidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, n, plural, part as gtPart } from "gt-i18n";
@@ -48,14 +48,11 @@ import {
 } from "../../ui/index.ts";
 import { sameThreadRef } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  EnvironmentId,
-  type IssueState,
-  type ProjectIconColor,
-  type PullRequestSummary,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type IssueState } from "@t3tools/contracts/issue";
+import { type ProjectIconColor } from "@t3tools/contracts/project";
+import { type PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Icons } from "../Icons.ts";
 import { TitleWhenCutOff } from "../thread/mounts.ts";
 import { FilledIcon, type FilledIconName } from "../../ui/FilledIcons.ts";

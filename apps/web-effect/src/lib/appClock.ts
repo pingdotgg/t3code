@@ -2,11 +2,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { UiAtom } from "effect/ui";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import { DesktopBridgeRef } from "./desktop.ts";
 import { onPopoutWindowsChange, openPopoutWindows } from "./ownerWindow.ts";

@@ -4,7 +4,7 @@ import {
   PREVIEW_VIEWPORT_MIN_DIMENSION,
   type PreviewViewportSetting,
   type PreviewViewportSize,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 
 // apps/web's browserViewportLayout, browserDeviceToolbarState and useBrowserViewportResize: the

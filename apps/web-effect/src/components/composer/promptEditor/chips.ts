@@ -1,11 +1,9 @@
 import type { NodeViewRendererProps } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { NodeView } from "@tiptap/pm/view";
-import type {
-  AssistantCitation,
-  EnvironmentMachineKind,
-  PullRequestContextMetadata,
-} from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import { secretRequestPrivacyNote } from "@t3tools/client-runtime/secret-request";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { fileDisplayName } from "@t3tools/shared/path";

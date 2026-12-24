@@ -1,6 +1,8 @@
-import { DEFAULT_CLIENT_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../../i18n/I18n.ts";

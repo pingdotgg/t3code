@@ -1,7 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import {
   CloneLinkedRepository,

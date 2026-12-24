@@ -1,20 +1,16 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { textDirection } from "@t3tools/shared/textDirection";
-import {
-  EnvironmentId,
-  ProjectId,
-  PullRequestContextMetadata,
-  ThreadId,
-  type PullRequestActor,
-  type PullRequestSummary,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import { type PullRequestActor, type PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";

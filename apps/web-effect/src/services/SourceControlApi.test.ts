@@ -3,7 +3,8 @@ import {
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   type PullRequestRefreshLog,
 } from "@t3tools/client-runtime/state/pull-requests";
-import { ProjectId, type PullRequestRefreshEvent } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type PullRequestRefreshEvent } from "@t3tools/contracts/pullRequest";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";

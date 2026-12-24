@@ -1,7 +1,7 @@
-import { VcsRef } from "@t3tools/contracts";
+import { VcsRef } from "@t3tools/contracts/git";
 import { assert, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { BranchMenu, BranchMenuEvents, BranchMenuMessage, LoadMoreRefs } from "./BranchMenu.ts";
 

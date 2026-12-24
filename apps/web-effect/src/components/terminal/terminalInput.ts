@@ -4,7 +4,7 @@ import {
   TERMINAL_BRACKETED_PASTE_START,
   type TerminalWriteInput,
   terminalWritePhase,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Effect from "effect/Effect";
 
 export type TerminalWriteFraming = Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;

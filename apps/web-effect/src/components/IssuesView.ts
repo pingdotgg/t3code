@@ -1,22 +1,24 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
-import {
-  EnvironmentId,
-  type IssueTrackerSummary,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type IssueTrackerSummary } from "@t3tools/contracts/issue";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

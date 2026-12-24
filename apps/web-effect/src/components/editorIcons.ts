@@ -1,5 +1,5 @@
-import type { Html } from "effect/ui/html";
-import type { EditorId } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { FolderClosed } from "lucide";
 

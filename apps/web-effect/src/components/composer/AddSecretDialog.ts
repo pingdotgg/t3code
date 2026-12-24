@@ -1,5 +1,6 @@
-import { Html } from "effect/ui/html";
-import { Component, UiSchema } from "effect/ui";
+import * as Html from "effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
 import {
   configuredSecretSources,
   detectPastedSecret,
@@ -7,18 +8,15 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
 } from "@t3tools/client-runtime/secret-request";
-import {
-  AuthProvidersManageScope,
-  EnvironmentId,
-  SecretProviderId,
-  SecretReference,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 

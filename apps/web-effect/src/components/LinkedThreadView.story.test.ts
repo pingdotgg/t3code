@@ -1,8 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component, Router } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Story from "effect/ui/testing/Story";
 
 import { AppRoute } from "../routes.ts";
 import { THREAD_DETAILS } from "../../testkit/fixtures/ViewModels.ts";

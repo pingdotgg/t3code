@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { TestHost } from "effect/ui/testing";
+import * as TestHost from "effect/ui/testing/TestHost";
 
 import * as FilesApi from "../../services/FilesApi.ts";
 import { makePlayApp, PlayServers } from "../../../testkit/PlayApp.ts";

@@ -1,8 +1,9 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Mount, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Mount from "effect/ui/Mount";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
@@ -12,16 +13,16 @@ import {
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { matchingPullRequestLabels } from "@t3tools/client-runtime/pull-request-selection";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   pullRequestConversationThreads,
   type PullRequestActor,
   type PullRequestComment,
   type PullRequestActivity,
-  type SourceControlProviderKind,
   type PullRequestConversationThread,
   type PullRequestReviewVerdict,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { type SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { msg, plural, part, select } from "gt-i18n";
 import { asText, localeOf } from "../../i18n/messages.ts";
@@ -70,7 +71,7 @@ import {
   Popover,
   type LucideIconNode,
 } from "../../ui/index.ts";
-import { identity } from "effect/Function";
+import * as Function from "effect/Function";
 import * as ToggleGroup from "../../ui/ToggleGroup.ts";
 import { Icons } from "../Icons.ts";
 import {
@@ -193,8 +194,8 @@ export function CommentCard(
           comment.path ? h.span.class(`truncate font-mono ${MUTED}`).children(comment.path) : null,
         ),
         h.span.class("flex shrink-0 items-center gap-1").children(
-          options.collapse ? FinishedTrigger(h, options.collapse, m, identity) : null,
-          AddToChatButton(h, model, { kind: "comment", comment }, m, identity, "icon"),
+          options.collapse ? FinishedTrigger(h, options.collapse, m, Function.identity) : null,
+          AddToChatButton(h, model, { kind: "comment", comment }, m, Function.identity, "icon"),
           h.span
             .class(`font-mono ${MUTED}`)
             .children(
@@ -437,10 +438,17 @@ function FinishedCard(
                 ),
               )
           : null,
-        FinishedTrigger(h, { ...collapse, open: false }, m, identity),
+        FinishedTrigger(h, { ...collapse, open: false }, m, Function.identity),
         item.kind === "comment"
-          ? AddToChatButton(h, model, { kind: "comment", comment }, m, identity, "icon")
-          : AddToChatButton(h, model, { kind: "thread", thread: item.thread }, m, identity, "icon"),
+          ? AddToChatButton(h, model, { kind: "comment", comment }, m, Function.identity, "icon")
+          : AddToChatButton(
+              h,
+              model,
+              { kind: "thread", thread: item.thread },
+              m,
+              Function.identity,
+              "icon",
+            ),
         ReactionBar(h, {
           reactions: comment.reactions,
           m,
@@ -1353,7 +1361,16 @@ export function SummaryTab(
                       m,
                       collapse ? { collapse } : {},
                     )
-                  : ThreadCard(h, model, loaded.detail, item.thread, theme, m, identity, collapse);
+                  : ThreadCard(
+                      h,
+                      model,
+                      loaded.detail,
+                      item.thread,
+                      theme,
+                      m,
+                      Function.identity,
+                      collapse,
+                    );
               }),
             ),
         activity?.commentsTruncated

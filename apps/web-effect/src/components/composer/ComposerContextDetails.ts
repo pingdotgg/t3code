@@ -1,9 +1,12 @@
-import type { PreviewAnnotationContextRecord, TerminalContextRecord } from "@t3tools/contracts";
+import type {
+  PreviewAnnotationContextRecord,
+  TerminalContextRecord,
+} from "@t3tools/contracts/composerContext";
 import {
   isFileQuoteReviewComment,
   isUserAuthoredReviewComment,
 } from "@t3tools/shared/reviewCommentFormat";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, part, plural, type M } from "gt-i18n";
 import { Terminal } from "lucide";
 

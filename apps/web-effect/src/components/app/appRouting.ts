@@ -1,6 +1,7 @@
 import { visibilityParentKey } from "@t3tools/client-runtime/state/thread-tag-filter";
 import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ProjectId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

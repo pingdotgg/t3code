@@ -1,6 +1,6 @@
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import type { HttpRequest } from "@t3tools/client-runtime/testkit/Wire";
-import { EnvironmentHttpApi } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as Schema from "effect/Schema";

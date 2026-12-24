@@ -9,16 +9,19 @@ import {
   type DesktopPreviewColorScheme,
   type DesktopPreviewRecordingArtifact,
   type DesktopPreviewScreenshotArtifact,
-  type EnvironmentId,
-  FILL_PREVIEW_VIEWPORT,
-  PreviewCaptureFailure,
   type PreviewAnnotationSubmissionResult,
-  type PreviewCaptureFailureEncoded,
+} from "@t3tools/contracts/ipc";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  FILL_PREVIEW_VIEWPORT,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import {
+  PreviewCaptureFailure,
+  type PreviewCaptureFailureEncoded,
+} from "@t3tools/contracts/previewCapture";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import * as Context from "effect/Context";
 
 /**

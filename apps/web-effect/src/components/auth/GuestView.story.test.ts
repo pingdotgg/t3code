@@ -1,8 +1,9 @@
-import { GuestShareId, GuestStreamEvent } from "@t3tools/contracts";
+import { GuestShareId } from "@t3tools/contracts/baseSchemas";
+import { GuestStreamEvent } from "@t3tools/contracts/guestStream";
 import { assert, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { Head } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import * as Head from "effect/ui/Head";
+import * as Story from "effect/ui/testing/Story";
 
 import { EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET } from "@t3tools/client-runtime/state/thread-history-merge";
 

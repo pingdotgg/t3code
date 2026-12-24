@@ -1,5 +1,9 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,12 +13,10 @@ import * as Stream from "effect/Stream";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   AssistantCitation,
-  ReadAloudSettings,
-  EnvironmentId,
-  MessageId,
-  ResolvedKeybindingsConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
@@ -57,7 +59,7 @@ import {
 import { ShortcutValues, chatShortcutContext } from "../threadShortcutContext.ts";
 import { ReadAloud } from "../../services/ReadAloud.ts";
 import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isPressMove } from "../../lib/pressPointer.ts";
 
 const FIND_HIGHLIGHT = "t3-thread-find";

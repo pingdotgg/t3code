@@ -1,6 +1,7 @@
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 /**
  * apps/web's onNavigationBlocked: counts the navigations an unsaved-changes prompt kept the

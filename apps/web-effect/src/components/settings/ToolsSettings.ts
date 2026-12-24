@@ -1,24 +1,30 @@
-import { EnvironmentId, isManagedSettingPath, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { AppRoute } from "../../routes.ts";
-import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
   CodexMcpToolApproval,
   codexMcpToolApprovalKey,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import {
   McpServerConfig,
   mcpServerTransportSummary,
   suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServers,
   type AgentMcpServerSource,
-  type McpGatewayServer,
-  type McpGatewayServers,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
+import { type McpGatewayServer, type McpGatewayServers } from "@t3tools/contracts/provider";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import {
   formatAgentSourcesCompact,
@@ -31,7 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Building, Check, Globe, Pencil, Plus, Terminal, Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -58,12 +64,10 @@ import {
   Settings,
   LinkButton,
   Spinner,
-  Switch,
   Textarea,
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
-import { mcpServerStartup } from "@t3tools/client-runtime/tools-settings";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { CopyLink, McpSignIn, OpenPage } from "../thread/McpSignIn.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
@@ -1745,34 +1749,8 @@ export const ToolsSettings = Html.component({
       const config = Option.getOrNull(AsyncResult.value(h.queries.config));
       // An administrator's policy keeps the agents' servers that are off as they are.
       const switchLocked = isManagedSettingPath(config?.managedPolicy, "disabledAgentMcpServers");
-      // apps/web's ServerStartup: a Claude command server starts on first use unless set here.
-      const serverStartup = (
-        name: string,
-        server: Parameters<typeof mcpServerStartup>[3],
-        disabled: boolean,
-      ) => {
-        const startup = mcpServerStartup(
-          config?.settings ?? null,
-          config?.managedPolicy,
-          name,
-          server,
-        );
-        return startup === null
-          ? null
-          : h.label
-              .key(`startup:${name}`)
-              .class("mt-1 flex w-fit items-center gap-2 text-xs text-muted-foreground")
-              .children(
-                Switch(h, {
-                  size: "sm",
-                  checked: startup.value,
-                  disabled: disabled || startup.disabled,
-                  onCheckedChange: (eager) =>
-                    ToolsSettingsMessage.ToggledServerEager({ server: name, eager }),
-                }),
-                m(msg("Start with every Claude session")),
-              );
-      };
+      // Interim while the startup switch moves into the server dialog, as apps/web.
+      const serverStartup = (_name: string, _server: unknown, _disabled: boolean) => null;
       const scopeMembers = projectScopeMembers(h.props);
       const failures = canManage
         ? scopedMcpFailures(mcpStartupFailureRows(config), projectScoped ? scopeMembers : null)

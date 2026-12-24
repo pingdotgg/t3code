@@ -1,16 +1,16 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   PullRequestDetail,
   PullRequestMergeMethod,
   PullRequestRef,
   type PullRequestCheck,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg, select } from "gt-i18n";

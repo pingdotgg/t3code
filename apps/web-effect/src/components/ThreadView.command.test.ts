@@ -1,10 +1,13 @@
-import { GitCommandError, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, describe, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { Component, Router } from "effect/ui";
-import { TestHost } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as TestHost from "effect/ui/testing/TestHost";
 
 import { AppRoute } from "../routes.ts";
 import { thread } from "../../testkit/FakeServer.ts";

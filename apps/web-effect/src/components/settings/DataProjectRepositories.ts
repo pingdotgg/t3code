@@ -1,6 +1,9 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
@@ -12,16 +15,14 @@ import {
   hasTrailingPathSeparator,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
+import { FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import { PROJECT_TRACKED_FOLDERS_MAX, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import {
-  FilesystemBrowseResult,
-  PROJECT_TRACKED_FOLDERS_MAX,
-  ProjectTrackedFolder,
   WorkspaceFolder,
   WorkspaceScannedFolder,
   type WorkspaceFolderState,
-  ProjectId,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workspaceFolders";
+import { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   fileBasename,
@@ -34,7 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";

@@ -1,13 +1,13 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
-  type ClientSettings,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
-  type ServerRemoveKeybindingInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import { type ClientSettings } from "@t3tools/contracts/settings";
+import { type ServerRemoveKeybindingInput } from "@t3tools/contracts/server";
 import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";

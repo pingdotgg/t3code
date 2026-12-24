@@ -1,5 +1,5 @@
-import { Locator } from "effect/ui/testing";
-import { HtmlScene } from "effect/ui/html/testing";
+import * as Locator from "effect/ui/testing/Locator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

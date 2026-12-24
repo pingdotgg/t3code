@@ -1,13 +1,9 @@
-import { UiSchema } from "effect/ui";
-import {
-  DesktopAppActivationRequest,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadGroup,
-} from "@t3tools/contracts";
+import * as UiSchema from "effect/ui/UiSchema";
+import { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 import { ThemeMode, ThemePaletteId } from "../../lib/theme.ts";

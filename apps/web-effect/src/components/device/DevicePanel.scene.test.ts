@@ -1,5 +1,6 @@
-import { DeviceId, type DeviceServiceState, ThreadId } from "@t3tools/contracts";
-import { Story } from "effect/ui/testing";
+import { DeviceId, type DeviceServiceState } from "@t3tools/contracts/device";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 
 import { hostIdOf, host } from "../../services/DeviceApi.ts";

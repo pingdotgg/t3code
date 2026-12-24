@@ -1,14 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  GitRefName,
-  ThreadId,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
-import { Story } from "effect/ui/testing";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type VcsStatusResult } from "@t3tools/contracts/git";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
-import { Component } from "effect/ui";
+import * as Component from "effect/ui/Component";
 import { vi } from "vite-plus/test";
 
 import type { PatchFile } from "../../domain/patch.ts";

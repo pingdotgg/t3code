@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Button as KitButton } from "effect/ui/kit";
 
 // apps/web's `InlineButton` (components/ui/button.tsx): text in a sentence that acts, underlined

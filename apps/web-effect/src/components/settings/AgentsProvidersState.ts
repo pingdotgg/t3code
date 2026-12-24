@@ -1,10 +1,10 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  ProjectId,
-  ProviderInstanceId,
   SecretProviderId,
   SecretReference as SecretReferenceSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/secretReference";
 import * as Schema from "effect/Schema";
 
 import { AgentsAuthState } from "../../domain/settings/AgentsModel.ts";

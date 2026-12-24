@@ -1,9 +1,9 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { PullRequestDetail } from "@t3tools/contracts";
+import { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { storedJson } from "../../lib/storage.ts";
 import { PullRequestRefArgs } from "./pullRequestRef.ts";

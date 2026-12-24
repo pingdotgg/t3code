@@ -1,4 +1,4 @@
-import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import { assert, describe, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 

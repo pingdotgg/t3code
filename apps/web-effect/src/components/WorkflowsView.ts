@@ -1,16 +1,16 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
-import {
-  Command,
-  Component,
-  type Renderer,
-  Router,
-  Subscription,
-  UiSchema,
-  type View,
-} from "effect/ui";
+import type * as Renderer from "effect/ui/Renderer";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -22,23 +22,22 @@ import {
   withWorkflowRun,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
+import { EDITORS } from "@t3tools/contracts/editor";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import {
-  EDITORS,
-  EnvironmentId,
-  ScopedThreadRef,
-  type ServerConfig,
-  ThreadId,
   WorkflowRequestError,
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
   type WorkflowRunReference,
   type WorkflowRunSubject,
   type WorkflowStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ExternalLink, FileCode2, Maximize2, PanelsTopLeft } from "lucide";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

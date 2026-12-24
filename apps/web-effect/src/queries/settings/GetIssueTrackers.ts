@@ -1,5 +1,6 @@
-import { Query } from "effect/ui";
-import { IssueTrackerConnectionList, EnvironmentId } from "@t3tools/contracts";
+import * as Query from "effect/ui/Query";
+import { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";

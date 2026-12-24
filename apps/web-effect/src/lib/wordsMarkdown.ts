@@ -1,7 +1,10 @@
 import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
@@ -51,16 +54,12 @@ import {
 } from "lucide";
 import type { M } from "gt-i18n";
 
-import {
-  type AssetResource,
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  FileManagerRevealKind,
-  isLocalEditorFileUrl,
-  PullRequestContextMetadata,
-  ThreadId,
-  OrchestrationV2MessageMediaSizes,
-} from "@t3tools/contracts";
+import { type AssetResource } from "@t3tools/contracts/assets";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FileManagerRevealKind, isLocalEditorFileUrl } from "@t3tools/contracts/editor";
+import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts/orchestrationV2";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   absoluteFilePathMatches,

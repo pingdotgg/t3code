@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { updateTooltip } from "./updateLogic.ts";

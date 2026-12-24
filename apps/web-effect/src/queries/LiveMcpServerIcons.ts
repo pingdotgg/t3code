@@ -1,8 +1,9 @@
-import { EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ServerConfig } from "../services/ServerConfig.ts";
 import { T3Rpc } from "../services/T3Rpc.ts";
@@ -45,7 +46,8 @@ export class LiveMcpServerIcons extends Query.StreamService<LiveMcpServerIcons>(
               );
               return config.config.pipe(
                 Stream.map(({ settings }) => {
-                  if (!settings.mcpGatewayEnabled) return null;
+                  // Most environments have no servers, so they never ask.
+                  if (Object.keys(settings.mcpServers).length === 0) return null;
                   return Object.entries(settings.mcpServers)
                     .map(([name, server]) =>
                       server.transport.type === "http" ? `${name} ${server.transport.url}` : name,

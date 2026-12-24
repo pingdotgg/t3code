@@ -1,11 +1,8 @@
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type {
-  ProjectIconColor,
-  ProjectIconOverride,
-  ScopedThreadRef,
-  ThreadGroup,
-} from "@t3tools/contracts";
+import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 
 import { sameThreadRef } from "../../model.ts";
 import type { SidebarSection, SidebarThread } from "./sidebarLogic.ts";

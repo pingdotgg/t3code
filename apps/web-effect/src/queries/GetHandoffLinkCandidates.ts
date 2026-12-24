@@ -1,8 +1,9 @@
 import { handoffLinkCandidates } from "@t3tools/client-runtime/handoff-request";
-import { AuthAccessWriteScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import * as Environments from "../services/Environments.ts";
 import * as T3Connect from "../services/T3Connect.ts";

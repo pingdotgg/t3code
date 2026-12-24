@@ -1,5 +1,7 @@
-import { Mount, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   selectableProviderOptionChoices,
   serviceTierSpeed,
@@ -11,12 +13,11 @@ import {
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  isProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  PullRequestState,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

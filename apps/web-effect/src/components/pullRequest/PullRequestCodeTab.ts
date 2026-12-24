@@ -1,16 +1,20 @@
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import { DEFAULT_CLIENT_SETTINGS, DiffLayout } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_CLIENT_SETTINGS,
-  DiffLayout,
   PullRequestCommit,
   PullRequestDetail,
   PullRequestOmittedFileStat,
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";

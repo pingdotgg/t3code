@@ -1,7 +1,7 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
-import type { IssueListEntry } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import type { IssueListEntry } from "@t3tools/contracts/issue";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { ExternalLink } from "lucide";

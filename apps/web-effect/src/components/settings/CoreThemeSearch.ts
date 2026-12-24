@@ -1,5 +1,7 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   importOpenVsxThemeExtension,

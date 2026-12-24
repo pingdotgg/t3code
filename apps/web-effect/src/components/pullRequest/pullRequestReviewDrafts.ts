@@ -1,8 +1,9 @@
-import type { PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import type { PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { msg, type M as Messages } from "gt-i18n";
 
 import { storedString } from "../../lib/storage.ts";

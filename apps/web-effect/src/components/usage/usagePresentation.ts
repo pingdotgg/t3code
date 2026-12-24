@@ -1,4 +1,4 @@
-import type { UsageProviderKind, UsageTokenTotals } from "@t3tools/contracts";
+import type { UsageProviderKind, UsageTokenTotals } from "@t3tools/contracts/usage";
 import { msg } from "gt-i18n";
 import {
   isModelCostUnknown,

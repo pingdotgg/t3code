@@ -1,18 +1,11 @@
-import {
-  CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  ProjectSearchContentsError,
-  type ProviderInstanceId,
-  type PullRequestRef,
-  type PullRequestSummary,
-  SourceControlProviderKind,
-  ScopedThreadRef,
-  ThreadId,
-  type ThreadWorkspaceDestination,
-  WS_METHODS,
-  type ThreadGroup,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { ProjectSearchContentsError } from "@t3tools/contracts/project";
+import { type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type PullRequestRef, type PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ThreadWorkspaceDestination, WS_METHODS } from "@t3tools/contracts/rpc";
 import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { ThreadCommandQueue, ThreadShellUpdates } from "@t3tools/client-runtime/state/threads";

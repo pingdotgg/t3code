@@ -1,4 +1,5 @@
-import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueCommentAudience } from "@t3tools/contracts/issue";
 
 /** apps/web's commentDrafts atom: in memory, per issue, for as long as the app runs. */
 export const commentDrafts = new Map<

@@ -1,6 +1,9 @@
-import { SCRIPT_RUN_COMMAND_PATTERN, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import {
+  SCRIPT_RUN_COMMAND_PATTERN,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
 import * as Schema from "effect/Schema";
-import { UiAtom } from "effect/ui";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import { storedAtom } from "../../lib/storage.ts";
 

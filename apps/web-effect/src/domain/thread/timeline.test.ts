@@ -2,17 +2,18 @@ import { assert, it } from "@effect/vitest";
 import {
   ContextHandoffId,
   EnvironmentId,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RunAttempt,
-  OrchestrationV2RuntimeRequest,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";

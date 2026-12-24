@@ -3,8 +3,8 @@ import {
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2RunStatus,
   type OrchestrationV2ThreadProjection,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type RunId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 /** apps/web TaskListPlan, as far as the details card reads it. */

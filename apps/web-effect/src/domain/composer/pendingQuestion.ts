@@ -5,14 +5,14 @@ import {
   togglePendingUserInputOptionSelection,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import {
-  RuntimeRequestId,
   type ComposerContextRecord,
   type PreviewAnnotationContextRecord,
   type ReviewCommentContextRecord,
   type TerminalContextRecord,
   type ThreadContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import {
   projectComposerContextForProvider,
   replaceComposerContextReferences,

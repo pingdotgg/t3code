@@ -1,4 +1,5 @@
-import { EnvironmentId, SshDeviceHostConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SshDeviceHostConfig } from "@t3tools/contracts/device";
 import { assert, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
@@ -27,7 +28,6 @@ const member = (id: string, ssh: ReadonlyArray<SshDeviceHostConfig>): DeviceHost
     ssh,
     eas: [],
     simlock: [],
-    simlockEnabled: false,
     supportsEas: false,
     supportsSimlock: false,
     supportsHostRetry: false,

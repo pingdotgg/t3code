@@ -1,5 +1,8 @@
-import { HtmlLocator, HtmlPlay, HtmlScene, TestGlobalEvents } from "effect/ui/html/testing";
-import { TestHost } from "effect/ui/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

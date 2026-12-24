@@ -2,7 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Query } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Query from "effect/ui/Query";
 
 import { watchedValue } from "../lib/watchedValue.ts";
 

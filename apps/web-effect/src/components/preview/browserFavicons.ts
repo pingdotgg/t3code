@@ -2,18 +2,19 @@ import {
   type DesktopPreviewFavicon,
   FAVICON_CAPTURED_AT_MAX,
   FAVICON_DATA_URL_MAX_LENGTH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import {
   isLocalLoopbackHost,
   isWildcardHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import { Command, UiAtom } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as UiAtom from "effect/ui/UiAtom";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { readStoredText, storedJson } from "../../lib/storage.ts";
 

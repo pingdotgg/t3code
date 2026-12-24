@@ -1,7 +1,7 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import {

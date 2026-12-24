@@ -1,20 +1,23 @@
 import { mSource, msg } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EditorId } from "@t3tools/contracts/editor";
 import {
-  type ClientSettings,
-  DEFAULT_CLIENT_SETTINGS,
-  EditorId,
   KeybindingCommand,
   type KeybindingWhenNode,
   type ResolvedKeybindingRule,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 
 import { ENVIRONMENT_WIDE_NOTE } from "./DataProjectScope.ts";

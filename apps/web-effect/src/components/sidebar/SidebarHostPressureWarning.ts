@@ -1,6 +1,8 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { hostReportsMoveBlockers } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -13,16 +15,16 @@ import {
   shownHostPressureKinds,
   type ShownHostPressure,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   HOST_PRESSURE_KINDS,
-  ORCHESTRATION_V2_WS_METHODS,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
-  ScopedThreadRef,
   hostPressureRanking,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

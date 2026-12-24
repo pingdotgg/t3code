@@ -1,6 +1,6 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { Html } from "effect/ui/html";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Html from "effect/ui/html/Html";
 
 import type { SidebarDerived } from "./sidebarDerive.ts";
 import { isWorking, type SidebarThread } from "./sidebarLogic.ts";

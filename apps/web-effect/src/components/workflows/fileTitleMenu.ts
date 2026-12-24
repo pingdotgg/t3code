@@ -1,11 +1,7 @@
-import { Command } from "effect/ui";
-import {
-  type ContextMenuItem,
-  EDITORS,
-  type EditorId,
-  type FileManagerRevealKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import { type ContextMenuItem } from "@t3tools/contracts/ipc";
+import { EDITORS, type EditorId, type FileManagerRevealKind } from "@t3tools/contracts/editor";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";

@@ -1,6 +1,11 @@
-import { Command, Component, Mount, type Renderer, UiSchema } from "effect/ui";
+import type * as Renderer from "effect/ui/Renderer";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
 import {
@@ -15,7 +20,8 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronLeft, ChevronRight, File, Folder } from "lucide";

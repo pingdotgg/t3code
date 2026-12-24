@@ -1,10 +1,11 @@
 import { verifiedHostRequestCode } from "@t3tools/client-runtime/relay";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
-import { Component } from "effect/ui";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

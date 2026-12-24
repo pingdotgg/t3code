@@ -2,10 +2,11 @@ import {
   configuredSecretSources,
   secretRequestReference,
 } from "@t3tools/client-runtime/secret-request";
-import { CloudSpeechApiKey, type SecretProviderId, SecretReference } from "@t3tools/contracts";
+import { CloudSpeechApiKey } from "@t3tools/contracts/speech";
+import { type SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { msg, type M } from "gt-i18n";
 
 import type { SecretSource } from "../../domain/settings/AgentsModel.ts";

@@ -1,17 +1,15 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderUploadFeedbackError,
-  WS_METHODS,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { Component, Router } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

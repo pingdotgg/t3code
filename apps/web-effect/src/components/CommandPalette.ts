@@ -1,6 +1,12 @@
 import { MiddleTruncate } from "../ui/MiddleTruncate.ts";
-import { Command, Component, Query, Router, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -10,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CopyReferenceTarget, panelCopyTarget } from "../lib/copyReference.ts";
@@ -37,23 +43,18 @@ import { messagesFor } from "../i18n/messages.ts";
 import { ThemeMode, ThemePaletteId } from "../lib/theme.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  allowsPreviewTunnel,
-  AuthFilesystemReadScope,
-  AuthTerminalOperateScope,
-  DesktopPortForwardSchema,
-  EnvironmentId,
-  PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  ProviderInstanceId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  SidebarProjectSortOrder,
-  SourceControlProviderKind,
-  ThreadGroup,
-  ThreadId,
-  WS_METHODS,
-  type FilesystemBrowseResult,
-} from "@t3tools/contracts";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import { DesktopPortForwardSchema } from "@t3tools/contracts/ipc";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import { readUiState } from "../lib/appsWebUiState.ts";
 import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
 import { AppRoute } from "../routes.ts";
@@ -1346,7 +1347,6 @@ function settingsAvailabilityOf(configs: PaletteResults["configs"]): SettingsAva
       (config) => config.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ),
     secretProviders: loaded.some((config) => config.featureFlags?.secretProviders === true),
-    mcpGateway: loaded.some((config) => config.settings.mcpGatewayEnabled === true),
   };
 }
 

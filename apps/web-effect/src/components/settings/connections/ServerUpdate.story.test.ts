@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, it } from "@effect/vitest";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { Toast } from "../../../ui/index.ts";
 import { CLIENT_VERSION, OutdatedMessage, OutdatedServerUpdateAction } from "./ServerUpdate.ts";

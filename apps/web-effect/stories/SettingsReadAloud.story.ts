@@ -1,15 +1,19 @@
 import {
   DEFAULT_READ_ALOUD_SETTINGS,
-  DEFAULT_SERVER_SETTINGS,
-  SecretProviderId,
-  SecretProviderKind,
-  type ServerSettings,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   type SpeechSynthesisCatalog,
-} from "@t3tools/contracts";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+} from "@t3tools/contracts/readAloud";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderKind,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

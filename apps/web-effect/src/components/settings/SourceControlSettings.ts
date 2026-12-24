@@ -1,5 +1,10 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   boundIssueTrackerScopes,
   hasIssueTrackerTeams,
@@ -13,16 +18,18 @@ import {
 import {
   ClientServerSettingsPatch,
   TimestampFormat,
-  IssueTrackerBindProjectInput,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
+} from "@t3tools/contracts/settings";
+import {
+  IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
-  ProjectId,
-  ProviderInstanceId,
-  SecretReference,
-  isSecretReference,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretReference } from "@t3tools/contracts/secretReference";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -31,7 +38,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";

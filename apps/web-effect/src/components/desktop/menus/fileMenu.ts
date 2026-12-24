@@ -1,4 +1,5 @@
-import { type ContextMenuItem, EDITORS, type EditorId } from "@t3tools/contracts";
+import { type ContextMenuItem } from "@t3tools/contracts/ipc";
+import { EDITORS, type EditorId } from "@t3tools/contracts/editor";
 
 const ICONS: Readonly<Record<string, string>> = {
   open: "pencil",

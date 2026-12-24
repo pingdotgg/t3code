@@ -1,5 +1,6 @@
-import { Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import {
   type FilePreviewScroll,

@@ -1,6 +1,10 @@
-import { Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { isOrchestrationV2WorkActive, OrchestrationV2TurnItemStatus } from "@t3tools/contracts";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2TurnItemStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";

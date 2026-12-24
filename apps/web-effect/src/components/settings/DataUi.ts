@@ -1,5 +1,5 @@
-import type { View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 
 import { ChevronRight } from "lucide";
 

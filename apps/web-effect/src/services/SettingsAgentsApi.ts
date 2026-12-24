@@ -1,25 +1,29 @@
+import { AuthOtherClientSessionsRevokeResult } from "@t3tools/contracts/environmentHttp";
 import {
-  AuthOtherClientSessionsRevokeResult,
   AuthPairingCredentialResult,
-  EnvironmentId,
   mcpClientScopes,
-  ProviderDriverKind,
-  ClientServerSettingsPatch,
-  ProviderInstanceId,
-  WS_METHODS,
   type AuthAccessSnapshot,
   type AuthClientMetadata,
   type AuthGrantScope,
   type AuthMcpClientAccess,
-  type DeviceServiceState,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
   type ProviderInstanceMutation,
-  type PeerLinkSummary,
-  type SecretReference,
-  type SecretSourceCheckResult,
+} from "@t3tools/contracts/providerInstance";
+import { ClientServerSettingsPatch } from "@t3tools/contracts/settings";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type DeviceServiceState } from "@t3tools/contracts/device";
+import { type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { type SecretReference } from "@t3tools/contracts/secretReference";
+import { type SecretSourceCheckResult } from "@t3tools/contracts/settingsSecretValue";
+import {
   type ServerConfig as ServerConfigValue,
   type ServerProvider,
-  type SourceControlDiscoveryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { type SourceControlDiscoveryResult } from "@t3tools/contracts/sourceControl";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,7 +32,8 @@ import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { mSource, msg } from "gt-i18n";
 
 import {

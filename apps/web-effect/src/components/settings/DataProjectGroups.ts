@@ -7,7 +7,8 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 

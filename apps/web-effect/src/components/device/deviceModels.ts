@@ -4,7 +4,7 @@ import {
   type DeviceAccessorySource,
   type DeviceModelSource,
 } from "@t3tools/client-runtime/device/model";
-import type { DevicePlatform } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts/device";
 import iphoneDuo from "../../../../web/src/components/device/models/iphone-duo.glb?url";
 import iphone18Pro from "../../../../web/src/components/device/models/iphone-18-pro.glb?url";
 import iphone18ProMax from "../../../../web/src/components/device/models/iphone-18-pro-max.glb?url";

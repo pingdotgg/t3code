@@ -1,4 +1,4 @@
-import { PullRequestListEntry } from "@t3tools/contracts";
+import { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z";

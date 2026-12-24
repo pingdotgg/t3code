@@ -1,6 +1,9 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { HTML_RENDER_FULLSCREEN_PARAM, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,21 +1,21 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import type { View } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import type * as View from "effect/ui/View";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
-import {
-  EnvironmentId,
-  ManagedPolicySummary,
-  ServerInstallation,
-  ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ServerInstallation, ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { CircleArrowUp } from "lucide";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

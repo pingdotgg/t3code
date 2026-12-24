@@ -1,5 +1,6 @@
-import { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
-import { Query } from "effect/ui";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import * as Query from "effect/ui/Query";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

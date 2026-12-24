@@ -1,20 +1,21 @@
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   GitRefName,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type VcsStatusResult } from "@t3tools/contracts/git";
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component, Router } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
 
 import { memoryStorage } from "../../testkit/fixtures/AppsWebDrafts.ts";
 import { savedRightPanels } from "../../testkit/fixtures/RightPanel.ts";

@@ -1,6 +1,6 @@
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { OrchestrationV2PlanStep } from "@t3tools/contracts";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { OrchestrationV2PlanStep } from "@t3tools/contracts/orchestrationV2";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";

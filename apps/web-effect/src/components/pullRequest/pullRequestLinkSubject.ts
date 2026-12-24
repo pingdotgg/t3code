@@ -1,6 +1,10 @@
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestActivity, PullRequestActor, PullRequestCommit } from "@t3tools/contracts";
+import type {
+  PullRequestActivity,
+  PullRequestActor,
+  PullRequestCommit,
+} from "@t3tools/contracts/pullRequest";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,

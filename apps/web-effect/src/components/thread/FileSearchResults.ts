@@ -1,7 +1,7 @@
-import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts";
+import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts/orchestrationV2";
 import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
 import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, plural, part as gtPart, type M } from "gt-i18n";
 
 import { formatWorkspaceRelativePath } from "../../domain/thread/timeline.ts";

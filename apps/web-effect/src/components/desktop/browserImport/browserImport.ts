@@ -1,16 +1,16 @@
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import {
   BROWSER_PROFILE_MAX_COUNT,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
-  BrowserImportFailureReason,
-  BrowserImportSource,
   type BrowserProfile,
   DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
   resolveBrowserProfiles,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { BrowserImportFailureReason, BrowserImportSource } from "@t3tools/contracts/browserImport";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

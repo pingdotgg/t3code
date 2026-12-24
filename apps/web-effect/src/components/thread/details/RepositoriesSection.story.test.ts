@@ -1,9 +1,12 @@
-import { ProjectId, ThreadId, type TaskFolder } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
-import { Locator, Story } from "effect/ui/testing";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import * as Component from "effect/ui/Component";
+import * as Locator from "effect/ui/testing/Locator";
+import * as Story from "effect/ui/testing/Story";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";

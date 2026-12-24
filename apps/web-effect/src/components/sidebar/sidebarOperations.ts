@@ -4,13 +4,8 @@ import * as Effect from "effect/Effect";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
@@ -20,7 +15,7 @@ import { threadPath } from "../../model.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import { SidebarOperation } from "./sidebarSchema.ts";
 import { draftIdOfComposerKey, removeDraftSession } from "./draftSessions.ts";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { clearPendingKeys } from "../composer/pendingKeys.ts";
 
 const HOSTED_APP_URL = import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;

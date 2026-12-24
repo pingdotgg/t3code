@@ -4,7 +4,7 @@ import {
   mediaReferenceFileName,
   mediaUrlReference,
 } from "@t3tools/client-runtime/media-reference";
-import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts";
+import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts/orchestrationV2";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
 import {
   classifyMarkdownImageSource,

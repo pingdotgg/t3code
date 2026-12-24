@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import * as TestClock from "effect/testing/TestClock";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Schema from "effect/Schema";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../i18n/I18n.ts";
 import { makePlayApp } from "../../testkit/PlayApp.ts";

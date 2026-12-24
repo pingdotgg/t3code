@@ -1,13 +1,15 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   threadLinkCandidates,
   threadLinkMatcher,
   threadLinkPickerNotice,
 } from "@t3tools/client-runtime/thread-link-picker";
-import { EnvironmentId, ThreadId, ThreadIssueKey, threadIssueKeysEqual } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadIssueKey, threadIssueKeysEqual } from "@t3tools/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Check, MessageSquare } from "lucide";

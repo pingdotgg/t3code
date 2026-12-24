@@ -1,10 +1,11 @@
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
-import { EnvironmentId, ProviderInstanceId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 /** client-runtime's RetainedSkillMentions: skill names kept from this client's folder scans. */
 export const RetainedSkillMentions = Schema.Array(

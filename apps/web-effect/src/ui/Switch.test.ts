@@ -1,4 +1,5 @@
-import { Html, HtmlServer } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlServer from "effect/ui/html/HtmlServer";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

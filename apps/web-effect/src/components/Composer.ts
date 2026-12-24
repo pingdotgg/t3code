@@ -17,8 +17,16 @@ import {
   ThreadShortcutContext,
   type ShortcutValues,
 } from "./threadShortcutContext.ts";
-import { Command, Component, Mount, Router, Subscription, type View } from "effect/ui";
-import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
@@ -36,33 +44,34 @@ import {
   getSpeechModelDownloadOutcome,
   resolveTranscriptCommit,
 } from "@t3tools/client-runtime/voice-input";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import {
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type ComposerContextRecord,
+  type PreviewAnnotationContextRecord,
+} from "@t3tools/contracts/composerContext";
+import {
   EnvironmentId,
-  type EnvironmentSpeechModel,
-  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  OrchestrationV2LimitRecoveryUpdate,
-  ProviderConsumeResetCreditInput,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts/speech";
+import { MODEL_PICKER_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
+import { OrchestrationV2LimitRecoveryUpdate } from "@t3tools/contracts/orchestrationV2";
+import { ProviderConsumeResetCreditInput } from "@t3tools/contracts/providerUsageLimits";
+import {
   ChatAttachmentId,
   isProviderSendTurnSupportedImageMimeType,
-  type PreviewAnnotationContextRecord,
-  ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type SnapShotSource,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  ProviderInstanceId,
-  type PullRequestListEntry,
-  RuntimeMode,
-  RuntimeRequestId,
-  SpeechBenchmarkTier,
-  ThreadId,
-  type ClientSettings,
-  type ServerConfig,
-  VoiceMicrophoneEntry,
-  type ProviderRuntimeModeLimit,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type PullRequestListEntry } from "@t3tools/contracts/pullRequest";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { type ClientSettings, VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
+import { type ServerConfig, type ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
 import { chooseSetupSpeechModel, voiceMessageDuration } from "@t3tools/shared/speech";
 import { appendCodexArtifactTemplateUsePrompt } from "@t3tools/shared/codexArtifactTemplates";
 import {
@@ -114,7 +123,8 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
   ArrowRight,
   Check,

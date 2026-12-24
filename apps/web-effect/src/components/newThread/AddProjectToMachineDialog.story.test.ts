@@ -1,8 +1,9 @@
-import { EnvironmentId, ProjectId, RepositoryIdentity } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";

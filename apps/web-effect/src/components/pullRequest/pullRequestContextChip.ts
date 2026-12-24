@@ -1,5 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { PullRequestContextMetadata } from "@t3tools/contracts";
+import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import { msg, select, type M } from "gt-i18n";
 import {
   GitMerge,

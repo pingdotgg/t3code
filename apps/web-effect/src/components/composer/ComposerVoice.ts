@@ -1,6 +1,6 @@
-import { Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import type { VoiceMicrophoneEntry } from "@t3tools/contracts";
+import * as Mount from "effect/ui/Mount";
+import type * as Html from "effect/ui/html/Html";
+import type { VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,5 +1,5 @@
 import { assert, describe, it, vi } from "@effect/vitest";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { browserHistoryKey, historyAtom, recordVisit } from "./browserHistory.ts";

@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 /** `split` puts the text and a trailing hint at either end, on one baseline. */
 export const Label = <M>(

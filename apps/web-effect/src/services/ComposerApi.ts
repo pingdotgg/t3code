@@ -1,22 +1,10 @@
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
-  AuthProvidersManageScope,
-  isManagedDriverAllowed,
   CloudSpeechError,
-  EnvironmentInternalError,
   CloudSpeechKeys,
   type CloudSpeechProvider,
-  type ProviderConsumeResetCreditInput,
-  type ProviderConsumeResetCreditResult,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  EnvironmentId,
-  CommandId,
-  MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  type ProjectId,
-  ProviderInstanceId,
-  RuntimeMode,
-  ThreadId,
-  WS_METHODS,
   EnvironmentSpeechModelDownload,
   EnvironmentSpeechModels,
   type EnvironmentSpeechPostProcessingRequest,
@@ -26,16 +14,32 @@ import {
   SPEECH_STREAM_PATH,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
+} from "@t3tools/contracts/speech";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import {
+  type ProviderConsumeResetCreditInput,
+  type ProviderConsumeResetCreditResult,
+} from "@t3tools/contracts/providerUsageLimits";
+import {
+  EnvironmentId,
+  CommandId,
+  MessageId,
+  type ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
-  type ServerConfig,
-  type ServerProvider,
-  type VoiceMicrophoneEntry,
   type OrchestrationV2LimitRecoveryUpdate,
-  type ResponseContextRecord,
-  type ChatAttachment,
-  ChatAttachmentId,
-  type VcsRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
+import { type VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
+import { type ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import { type ChatAttachment, ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { type VcsRef } from "@t3tools/contracts/git";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
@@ -104,8 +108,11 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   type DraftContext,

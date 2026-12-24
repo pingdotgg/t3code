@@ -1,10 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { type DesktopBridge, ThreadId } from "@t3tools/contracts";
+import { type DesktopBridge } from "@t3tools/contracts/ipc";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { Component, Router } from "effect/ui";
-import { TestHost } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { Toaster } from "../../ui/Toaster.ts";
 
 import * as SidebarApi from "../../services/SidebarApi.ts";

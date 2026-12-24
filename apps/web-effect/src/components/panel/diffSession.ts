@@ -1,5 +1,5 @@
-import { Atom } from "effect/reactivity";
-import { UiAtom } from "effect/ui";
+import * as Atom from "effect/reactivity/Atom";
+import * as UiAtom from "effect/ui/UiAtom";
 import * as Schema from "effect/Schema";
 
 /**

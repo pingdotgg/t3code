@@ -1,5 +1,6 @@
-import { Command, Component } from "effect/ui";
-import type { AssistantCitation } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
   assistantCitationLabel,
   collectAssistantCitations,

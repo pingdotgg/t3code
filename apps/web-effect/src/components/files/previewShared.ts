@@ -1,7 +1,9 @@
-import { Component, Mount, UiSchema } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
 import * as Effect from "effect/Effect";
 import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ZIP_ERROR_MESSAGES } from "@t3tools/client-runtime/zip/error-messages";
 import { msg } from "gt-i18n";

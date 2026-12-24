@@ -5,9 +5,9 @@ import {
 } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
-import { UiAtom } from "effect/ui";
+import * as UiAtom from "effect/ui/UiAtom";
 
 import { isElectron } from "../lib/desktop.ts";
 

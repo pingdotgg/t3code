@@ -1,6 +1,10 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { appleSpeechBridge } from "../desktop/speech/appleSpeech.ts";
@@ -11,26 +15,29 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
+import {
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechKeys,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  ModelSelection,
-  EnvironmentId,
-  ProviderInstanceId,
+  type SpeechCustomWords,
+} from "@t3tools/contracts/speech";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   VoiceShortcutMode,
   ClientServerSettingsPatch,
   type ClientSettings,
   type ClientSettingsPatch,
-  type SpeechCustomWords,
   type VoiceMicrophoneEntry,
-  SecretProviderId,
-  SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";

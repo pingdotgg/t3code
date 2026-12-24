@@ -1,14 +1,17 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import type { View } from "effect/ui";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { EditorId } from "@t3tools/contracts/editor";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EditorId,
-  EnvironmentId,
   ResourceTelemetryHistory,
   ResourceTelemetrySnapshot,
-  type ServerProcessSignal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { type ServerProcessSignal } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

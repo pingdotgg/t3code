@@ -1,10 +1,9 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   PullRequestReferenceSigil,
   type PullRequestCapabilities,
   type PullRequestRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 
 import type { InEnvironment } from "../../services/SourceControlApi.ts";

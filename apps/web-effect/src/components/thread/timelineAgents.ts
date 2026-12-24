@@ -1,4 +1,4 @@
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";

@@ -1,6 +1,6 @@
 // Ported from apps/web/src/components/device/{deviceStreamSession,DeviceStreamView,mountDeviceViewer,
 // DevicePhoneViewport,DeviceDuoViewport}: one mount owns the video, input and 3D viewer.
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 import { createDuoPinch } from "@t3tools/client-runtime/device/duo-control";
 import { createCanvasFrameSink } from "@t3tools/client-runtime/device/frame";
 import { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";
@@ -10,7 +10,7 @@ import {
   type DeviceScreenSize,
   type DeviceStreamClient,
 } from "@t3tools/client-runtime/device/stream";
-import { DeviceHostId, DeviceId } from "@t3tools/contracts";
+import { DeviceHostId, DeviceId } from "@t3tools/contracts/device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

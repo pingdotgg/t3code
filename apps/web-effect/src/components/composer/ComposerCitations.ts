@@ -1,10 +1,13 @@
-import { Html } from "effect/ui/html";
-import { Mount } from "effect/ui";
+import * as Html from "effect/ui/html/Html";
+import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,

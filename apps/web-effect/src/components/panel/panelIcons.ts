@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 import { fileTypeIconStyle, LUCIDE_STROKE_WIDTH } from "../../ui/index.ts";
 

@@ -1,5 +1,5 @@
-import type { Html } from "effect/ui/html";
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 
 import { LINUX_PATH, MACHINE_LUCIDE_ICONS } from "../../lib/machineGlyphs.ts";

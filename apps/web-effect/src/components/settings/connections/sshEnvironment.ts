@@ -1,13 +1,13 @@
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import {
   DesktopDiscoveredSshHostSchema,
   DesktopSshEnvironmentTargetSchema,
-  EnvironmentId,
   type DesktopDiscoveredSshHost,
   type DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";

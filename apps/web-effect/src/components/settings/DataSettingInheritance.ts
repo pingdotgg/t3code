@@ -1,18 +1,18 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
   AgentFeedbackMode,
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentMachineKind,
   globalIdleCompaction,
   IdleCompactionMode,
-  PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  ProjectId,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { PROJECT_FILE_BACKED_SETTINGS } from "@t3tools/contracts/t3ProjectFile";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Equal from "effect/Equal";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";

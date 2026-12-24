@@ -2,7 +2,7 @@ import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-
 import { isTriggerAtPromptStart } from "@t3tools/shared/composerTrigger";
 import { assert, it } from "@effect/vitest";
 
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   activeTrigger,

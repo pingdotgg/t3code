@@ -1,16 +1,14 @@
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  type DeviceServiceState,
-  EnvironmentId,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Command } from "effect/ui";
+import { type DeviceServiceState } from "@t3tools/contracts/device";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Command from "effect/ui/Command";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as DeviceApi from "../../services/DeviceApi.ts";
 import * as Environments from "../../services/Environments.ts";

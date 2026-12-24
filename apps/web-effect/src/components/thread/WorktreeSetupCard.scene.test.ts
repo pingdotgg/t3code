@@ -1,7 +1,9 @@
-import { Component } from "effect/ui";
-import { Locator } from "effect/ui/testing";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import * as Component from "effect/ui/Component";
+import * as Locator from "effect/ui/testing/Locator";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

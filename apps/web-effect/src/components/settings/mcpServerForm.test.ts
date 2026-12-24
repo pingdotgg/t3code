@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "@t3tools/contracts";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.ts";

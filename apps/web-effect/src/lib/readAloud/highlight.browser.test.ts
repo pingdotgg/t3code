@@ -1,5 +1,5 @@
 import { createReadAloudController } from "@t3tools/client-runtime/read-aloud";
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { expect, it } from "vite-plus/test";
 

@@ -1,7 +1,11 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
-import { BrowserImportSource, EnvironmentId } from "@t3tools/contracts";
+import { BrowserImportSource } from "@t3tools/contracts/browserImport";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ArrowDown, ArrowRight, Check, CircleCheck, HardDrive } from "lucide";

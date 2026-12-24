@@ -1,5 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { Command, Router } from "effect/ui";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Command from "effect/ui/Command";
+import * as Router from "effect/ui/Router";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

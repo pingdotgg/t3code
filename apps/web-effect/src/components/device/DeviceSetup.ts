@@ -1,6 +1,9 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { AuthSettingsWriteScope, DeviceHostId, DeviceServiceState } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { DeviceHostId, DeviceServiceState } from "@t3tools/contracts/device";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

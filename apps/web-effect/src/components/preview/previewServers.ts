@@ -1,4 +1,4 @@
-import type { DiscoveredLocalServer } from "@t3tools/contracts";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
 // apps/web's useDiscoveredLocalServers: live servers on a port a project script's `previewUrl`

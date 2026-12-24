@@ -1,17 +1,19 @@
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   buildTraitsTriggerDisplay,
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  type ProviderOptionDescriptor,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 import { selectsPlanAgent, withoutPlanAgentOption } from "../composer/modelOptions.ts";
 import * as Effect from "effect/Effect";

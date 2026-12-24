@@ -1,22 +1,19 @@
+import { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import {
-  ProviderApprovalDecision,
   RuntimeRequestId,
   CheckpointId,
   CheckpointScopeId,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
-  ThreadPullRequestLink,
   TurnItemId,
-} from "@t3tools/contracts";
-import { UiSchema } from "effect/ui";
-import {
-  AssistantCitation,
-  GuestMessageId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as UiSchema from "effect/ui/UiSchema";
+import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { AskDraft, PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 

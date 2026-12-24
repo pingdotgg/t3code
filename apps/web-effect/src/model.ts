@@ -1,34 +1,37 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import type {
-  ThreadLinkedPullRequest,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   ChatAttachmentId,
+  PastedTextAttachmentSource,
+  SnapShotSource,
+} from "@t3tools/contracts/chatAttachment";
+import {
   CheckpointId,
   CheckpointScopeId,
   EnvironmentId,
-  isListedThreadLineage,
   type MessageId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isListedThreadLineage,
   OrchestrationV2ThreadHandoff,
   OrchestrationV2UserInputQuestion,
-  ProjectId,
-  ProjectScript,
-  ProviderInstanceId,
-  RuntimeRequestId,
-  ScopedProjectRef,
-  PastedTextAttachmentSource,
-  SnapShotSource,
-  type ScopedThreadRef,
-  ThreadId,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-  TurnItemId,
   ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProjectScript } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScopedProjectRef, type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -48,7 +51,7 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { RepositoryIdentity } from "@t3tools/contracts";
+import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { loneFileOperationPatch } from "./domain/patch.ts";
 import { asText, storedMessages } from "./i18n/messages.ts";

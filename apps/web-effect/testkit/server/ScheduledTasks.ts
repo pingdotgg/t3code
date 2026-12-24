@@ -1,11 +1,11 @@
 import {
   type ScheduledTask,
   ScheduledTaskError,
-  ScheduledTaskId,
   type ScheduledTaskWebhookDelivery,
   ScheduledTaskWebhookDeliveryId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import { scheduledTaskNextRunAt, scheduledTaskSave } from "@t3tools/shared/scheduledTaskSchedule";
 import * as DateTime from "effect/DateTime";

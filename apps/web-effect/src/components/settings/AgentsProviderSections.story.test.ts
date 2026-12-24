@@ -1,14 +1,12 @@
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  SecretProviderId,
-  ServerSettings,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";

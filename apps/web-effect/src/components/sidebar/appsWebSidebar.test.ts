@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  RepositoryIdentity,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { assert, describe, it } from "@effect/vitest";
 

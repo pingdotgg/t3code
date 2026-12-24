@@ -1,10 +1,10 @@
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 import { localeOf } from "../../i18n/messages.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

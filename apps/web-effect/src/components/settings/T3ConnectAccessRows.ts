@@ -1,17 +1,20 @@
-import { Command, Component, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {
   connectReachabilityHelpUrl,
   type EnvironmentCloudLinkStateResult,
-  EnvironmentId,
   formatConnectReachable,
-  ClientServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ClientServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

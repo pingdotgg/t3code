@@ -1,5 +1,5 @@
-import type { Html } from "effect/ui/html";
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 
 import type * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { ProjectIcon } from "../../ui/index.ts";

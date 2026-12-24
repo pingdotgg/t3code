@@ -1,5 +1,5 @@
 import { queryPersistenceKey } from "@t3tools/client-runtime/state/runtime";
-import type { IssueListInput } from "@t3tools/contracts";
+import type { IssueListInput } from "@t3tools/contracts/issue";
 
 export { issueListPersistence } from "@t3tools/client-runtime/state/issues";
 

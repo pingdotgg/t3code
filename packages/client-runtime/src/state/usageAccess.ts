@@ -1,13 +1,14 @@
 import {
   AuthDiagnosticsReadScope,
   sessionGrantsScope,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  type ServerProvider,
   type SessionGrantInput,
-  type UsageAccessRequest,
-  type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UsageAccessRequest, UsageSummary } from "@t3tools/contracts/usage";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";

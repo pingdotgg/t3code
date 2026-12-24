@@ -1,6 +1,7 @@
-import { Component } from "effect/ui";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

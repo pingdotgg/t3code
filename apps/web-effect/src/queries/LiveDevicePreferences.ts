@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { CoreDevicePreferences } from "../domain/settings/CoreSettingsDomain.ts";
 import { SettingsCoreApi } from "../services/SettingsCoreApi.ts";

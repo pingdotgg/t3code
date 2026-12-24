@@ -1,22 +1,25 @@
+import { ACP_REGISTRY_MAX_AGENTS } from "@t3tools/contracts/acpRegistry";
 import {
-  ACP_REGISTRY_MAX_AGENTS,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
-  ProjectId,
-  ProviderInstanceId,
-  WS_METHODS,
+} from "@t3tools/contracts/auth";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
   type ChatGptHandoffInput,
   type ChatGptReconnectProfile,
   type ChatGptTransferredProfile,
-  type ClientServerSettingsPatch,
-  type EnvironmentId,
   type ProviderAuthResponse,
   type ProviderAuthState,
   type ProviderInstallState,
+} from "@t3tools/contracts/providerSetup";
+import {
+  type ClientServerSettingsPatch,
   type ServerSettings,
   type TextGeneratorConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

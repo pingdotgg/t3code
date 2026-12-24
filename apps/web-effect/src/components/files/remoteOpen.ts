@@ -4,18 +4,15 @@ import {
   type ConnectionRoute,
   type ConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import {
-  EditorId,
-  EnvironmentId,
-  REMOTE_CAPABLE_EDITOR_IDS,
-  RemoteOpenTarget,
-} from "@t3tools/contracts";
+import { EditorId, REMOTE_CAPABLE_EDITOR_IDS, RemoteOpenTarget } from "@t3tools/contracts/editor";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Command, Query } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Query from "effect/ui/Query";
 
 import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { storedJson } from "../../lib/storage.ts";

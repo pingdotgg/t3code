@@ -2,39 +2,50 @@ import {
   ClientServerSettingsPatch,
   DatabaseStorageStatus,
   DEFAULT_SERVER_SETTINGS,
-  defaultInstanceIdForDriver,
-  ORCHESTRATION_V2_WS_METHODS,
-  ProjectIconOverride,
-  ProjectId,
-  ProjectScript,
-  ModelSelection,
-  ProviderInstanceId,
-  ProviderOptionDescriptor,
-  ProjectTrackedFolder,
-  ScheduledTask,
-  ScheduledTaskId,
-  ScheduledTaskWebhookDeliveryId,
-  ManagedPolicySummary,
-  ServerProvider,
   ServerSettings,
   StorageCleanupReport,
-  ThreadEnvMode,
+} from "@t3tools/contracts/settings";
+import {
+  defaultInstanceIdForDriver,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ProjectIconOverride,
+  ProjectScript,
+  ProjectTrackedFolder,
+} from "@t3tools/contracts/project";
+import {
+  ProjectId,
+  ScheduledTaskId,
   ThreadId,
   EnvironmentId,
-  ScopedProjectRef,
-  type ScopedThreadRef,
-  WS_METHODS,
-  WorktreeLayoutCommand,
-  KeybindingCommand,
-  T3_PROJECT_FILE_NAME,
-  type T3ProjectFileScript,
-  type OrchestrationProjectShell,
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import {
+  ScheduledTask,
+  ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskUpsertInput,
+} from "@t3tools/contracts/scheduledTask";
+import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import {
+  ServerProvider,
   type ServerConfig as ServerConfigValue,
   type ServerProcessSignal,
   type ServerProcessResourceHistoryInput,
   isProviderCheckoutInvestigationCapable,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  ThreadEnvMode,
+  ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
+import { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import { T3_PROJECT_FILE_NAME, type T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
+import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { nextCommandId } from "../lib/clientIds.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

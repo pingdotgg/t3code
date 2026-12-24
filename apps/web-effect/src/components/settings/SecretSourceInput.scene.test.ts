@@ -1,5 +1,7 @@
-import { SecretProviderId, SecretProviderKind } from "@t3tools/contracts";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretProviderKind } from "@t3tools/contracts/settings";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

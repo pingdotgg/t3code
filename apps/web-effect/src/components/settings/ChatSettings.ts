@@ -5,7 +5,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 

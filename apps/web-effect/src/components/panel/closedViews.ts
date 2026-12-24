@@ -1,16 +1,13 @@
-import {
-  EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  PreviewSessionSnapshot,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { Command } from "effect/ui";
+import * as Command from "effect/ui/Command";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { readStoredText, writeStoredText } from "../../lib/storage.ts";
 import { IssueRefArgs } from "../issue/issueRef.ts";

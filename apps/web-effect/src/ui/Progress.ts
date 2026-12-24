@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Progress as KitProgress } from "effect/ui/kit";
 
 // A progress bar on ui-kit's `Progress`, which owns the ARIA and sizes the indicator. A null

@@ -1,7 +1,8 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
-import { Component, Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import type * as Html from "effect/ui/html/Html";
 import { MessagesSquare } from "lucide";
 
 import { LucideIcon } from "../../ui/index.ts";

@@ -1,10 +1,9 @@
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import {
-  isProviderAvailable,
   type ProviderAuthInteraction,
   type ProviderAuthState,
   type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
 
 import { welcomeAgentState } from "./welcomeLogic.ts";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";

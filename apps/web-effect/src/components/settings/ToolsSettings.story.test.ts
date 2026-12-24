@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { McpServerConfig } from "@t3tools/contracts";
+import { McpServerConfig } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { ToolsSettings } from "./ToolsSettings.ts";
 

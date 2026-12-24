@@ -4,7 +4,7 @@ import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 import type { CoreServerState } from "../../domain/settings/CoreSettingsDomain.ts";
 import {
@@ -47,8 +47,6 @@ type BooleanServerKey =
   | "threadGroupsEnabled"
   | "guestSharingEnabled"
   | "workflowsEnabled"
-  | "mcpGatewayEnabled"
-  | "simlockDeviceHostsEnabled"
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "backgroundCompactionEnabled";
@@ -316,51 +314,6 @@ function LabsSettingsContent(
             server,
             "backgroundCompactionEnabled",
             m(msg("Background compaction")),
-            model.savingServer,
-          ),
-        }),
-        Settings.Row(h, {
-          id: "mcp-gateway-beta",
-          title: settingTitle("mcp-gateway-beta", m),
-          badge: layers("mcpGatewayEnabled"),
-          disabled: unavailable,
-          description: m(
-            msg(
-              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
-            ),
-          ),
-          control: ServerSwitch(
-            h,
-            server,
-            "mcpGatewayEnabled",
-            m(msg("MCP gateway")),
-            model.savingServer,
-          ),
-        }),
-        Settings.Row(h, {
-          id: "simlock-hosts",
-          title: settingTitle("simlock-hosts", m),
-          badge: layers("simlockDeviceHostsEnabled"),
-          disabled: unavailable,
-          description: InlineLinks(
-            m,
-            (slot) =>
-              msg`Let the Device panel lease simulators and emulators from your own ${{ simlock: slot.simlock }} pool, added in ${{ devices: slot.devices }}. An alpha that may change or break. T3 Code never installs Simlock.`,
-            {
-              simlock: h.a
-                .attr("href", "https://incubator.callstack.com/simlock/")
-                .attr("target", "_blank")
-                .attr("rel", "noreferrer")
-                .class("underline underline-offset-2")
-                .children("Simlock"),
-              devices: SectionLink(h, "devices", m(msg("Devices"))),
-            },
-          ),
-          control: ServerSwitch(
-            h,
-            server,
-            "simlockDeviceHostsEnabled",
-            m(msg("Simlock device hosts")),
             model.savingServer,
           ),
         }),

@@ -1,6 +1,8 @@
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -69,16 +71,8 @@ it.effect(
         { workflowSkippedRunsKept: 7 },
       );
 
-      // The MCP gateway brings Tools into the rail and search.
-      const tools = HtmlLocator.role("button", { name: "Tools" });
-      yield* play.expect(tools).toBeAbsent();
-      yield* play.click(HtmlLocator.label("MCP gateway"));
-      yield* play.expect(tools).toExist();
+      yield* play.expect(HtmlLocator.label("MCP gateway")).toBeAbsent();
       yield* play.click(HtmlLocator.label("Background compaction"));
-      assert.deepInclude(
-        settings.settingsWrites.map((write) => write.patch),
-        { mcpGatewayEnabled: true },
-      );
       assert.deepInclude(
         settings.settingsWrites.map((write) => write.patch),
         { backgroundCompactionEnabled: true },

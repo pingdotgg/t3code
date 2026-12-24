@@ -1,5 +1,6 @@
-import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
-import type { ThreadIssueLink } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

@@ -1,9 +1,6 @@
-import {
-  type KeybindingRule,
-  KeybindingsConfigError,
-  type ProviderRuntimeModeLimitsResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { type KeybindingRule, KeybindingsConfigError } from "@t3tools/contracts/keybindings";
+import { type ProviderRuntimeModeLimitsResult } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";

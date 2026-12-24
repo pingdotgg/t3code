@@ -1,5 +1,6 @@
-import type { DesktopBridge } from "@t3tools/contracts";
-import { Html, BrowserHost } from "effect/ui/html";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import * as Html from "effect/ui/html/Html";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

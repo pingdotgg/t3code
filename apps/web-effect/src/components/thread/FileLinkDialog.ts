@@ -1,5 +1,5 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { Html } from "effect/ui/html";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type * as Html from "effect/ui/html/Html";
 import { msg, type M as Messages } from "gt-i18n";
 import { PanelRight } from "lucide";
 

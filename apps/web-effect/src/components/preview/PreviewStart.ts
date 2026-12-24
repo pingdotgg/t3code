@@ -1,7 +1,11 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { AsyncResult } from "effect/reactivity";
-import { Html } from "effect/ui/html";
-import { DiscoveredLocalServer, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Html from "effect/ui/html/Html";
+import { DiscoveredLocalServer, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

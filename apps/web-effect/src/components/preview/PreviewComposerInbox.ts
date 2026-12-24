@@ -1,13 +1,14 @@
+import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AssistantCitation,
-  ThreadId,
   type PreviewAnnotationContextRecord,
   type TerminalContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import * as Context from "effect/Context";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

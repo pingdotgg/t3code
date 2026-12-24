@@ -1,6 +1,9 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { Head, Router, UiSchema } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
+import * as Head from "effect/ui/Head";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

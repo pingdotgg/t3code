@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { collectChildThreadInputs } from "@t3tools/client-runtime/state/threads";
@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { Environments } from "../services/Environments.ts";
 

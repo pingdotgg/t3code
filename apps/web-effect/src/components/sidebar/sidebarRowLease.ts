@@ -1,11 +1,11 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import type { PullRequestSummary } from "@t3tools/contracts";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
-import { Mount } from "effect/ui";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

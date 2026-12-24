@@ -1,24 +1,22 @@
 import { storesPastedSecretsOf } from "../composer/pendingKeys.ts";
-import {
-  AssistantCitation,
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  ProviderApprovalDecision,
-  type ServerConfig,
-  ProviderInstanceId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import { type ServerConfig } from "@t3tools/contracts/server";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { readableReplies } from "../thread/ReadAloud.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { replyWorkingDirectories } from "../../lib/markdown/fileLinkLookup.ts";
 import { citingReply, FindChatFileLink } from "../thread/FindChatFileLink.ts";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
-import { AsyncResult } from "effect/reactivity";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -107,7 +105,7 @@ import {
   subagentRelationshipStatus,
 } from "../thread/SubagentHoverCard.ts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { withParentLink } from "../thread/parentLink.ts";
 import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";

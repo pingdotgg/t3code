@@ -1,9 +1,9 @@
-import { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";

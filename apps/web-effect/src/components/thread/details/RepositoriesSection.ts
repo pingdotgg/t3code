@@ -1,6 +1,8 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -8,17 +10,12 @@ import {
   threadRepositorySections,
   type ThreadRepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import {
-  EditorId,
-  EnvironmentId,
-  ProjectId,
-  TaskFolder,
-  ThreadId,
-  type WorkspaceFolder,
-} from "@t3tools/contracts";
+import { EditorId } from "@t3tools/contracts/editor";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TaskFolder, type WorkspaceFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";

@@ -15,16 +15,9 @@ import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-ti
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
-  ModelSelection,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ScheduledTaskId,
   ScheduledTaskSendMode,
   ScheduledTaskThreadMode,
   scheduledTaskThreadMode,
-  ThreadId,
   isWebhookDedupeTemplate,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ScheduledTask,
@@ -33,7 +26,11 @@ import {
   type ScheduledTaskUpsertInput,
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookFilter,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Schema from "effect/Schema";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";

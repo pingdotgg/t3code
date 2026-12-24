@@ -1,9 +1,7 @@
-import {
-  GitCommandError,
-  ORCHESTRATION_V2_WS_METHODS,
-  type ReviewDiffPreviewSourceKind,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { type ReviewDiffPreviewSourceKind } from "@t3tools/contracts/review";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

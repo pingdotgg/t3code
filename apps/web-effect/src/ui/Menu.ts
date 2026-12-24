@@ -1,5 +1,7 @@
-import { Component, Mount, View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import {
   Menu as KitMenu,
   type MenuChangeReason,

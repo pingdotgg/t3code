@@ -1,8 +1,5 @@
-import {
-  type DesktopSnapShotState,
-  isModifierPairShortcut,
-  type SnapShotShortcut,
-} from "@t3tools/contracts";
+import { type DesktopSnapShotState } from "@t3tools/contracts/ipc";
+import { isModifierPairShortcut, type SnapShotShortcut } from "@t3tools/contracts/settings";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";

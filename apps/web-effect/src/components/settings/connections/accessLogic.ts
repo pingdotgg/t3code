@@ -1,5 +1,5 @@
-import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts";
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
 import { t3ConnectMcpUrl } from "../../../cloud/t3ConnectState.ts";

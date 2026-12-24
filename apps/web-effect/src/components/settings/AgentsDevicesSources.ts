@@ -1,22 +1,26 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   EasDeviceHostConfig,
   SimlockDeviceHostConfig,
   SshDeviceHostConfig,
-  isSecretReference,
-  SecretReference,
-  type SettingsSecretValue,
-  EnvironmentId,
   DevicePlatformAvailability,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
+import {
+  isSecretReference,
+  type SettingsSecretValue,
+} from "@t3tools/contracts/settingsSecretValue";
+import { SecretReference } from "@t3tools/contracts/secretReference";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -2789,9 +2793,7 @@ export const AgentsDeviceSources = Html.component({
           const addItems = [
             { value: "ssh", label: m(msg("Machine over SSH")) },
             ...(hosts.supportsEas ? [{ value: "eas", label: m(msg("Expo Simulators")) }] : []),
-            ...(hosts.supportsSimlock && hosts.simlockEnabled
-              ? [{ value: "simlock", label: m(msg("Simlock pool (alpha)")) }]
-              : []),
+            ...(hosts.supportsSimlock ? [{ value: "simlock", label: m(msg("Simlock pool")) }] : []),
           ];
           const addMenu = Menu.Root(h, {
             key: "add-source",

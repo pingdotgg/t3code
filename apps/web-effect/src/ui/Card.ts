@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 // A bordered surface, with optional header / content / footer slots. Each returns its builder.
 

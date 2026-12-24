@@ -1,14 +1,17 @@
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
-import { READ_ALOUD_SPEEDS, ReadAloudSettings } from "@t3tools/contracts";
+import { READ_ALOUD_SPEEDS, ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg, type M } from "gt-i18n";
 import { ArrowDown, ArrowUp, Pause, Play, Square, Volume2 } from "lucide";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { I18n } from "../../i18n/I18n.ts";

@@ -1,13 +1,13 @@
+import { MAX_SCRIPT_ID_LENGTH } from "@t3tools/contracts/keybindings";
 import {
-  MAX_SCRIPT_ID_LENGTH,
   ProjectIconColor,
   ProjectMonogramText,
   ProjectScriptIcon,
   type ProjectIconOverride,
   type ProjectScript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 
 import type { DataProject } from "../../services/SettingsDataApi.ts";

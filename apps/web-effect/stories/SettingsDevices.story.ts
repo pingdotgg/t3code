@@ -1,7 +1,10 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@t3tools/contracts";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +25,7 @@ const devicesApp = (
       primary: {
         ...reachable,
         serverConfig: {
-          settings: { ...DEFAULT_SERVER_SETTINGS, simlockDeviceHostsEnabled: true },
+          settings: DEFAULT_SERVER_SETTINGS,
         },
       },
       ...(options.saved === undefined ? {} : { saved: options.saved }),
@@ -118,7 +121,7 @@ it.effect(
       yield* play.click(saveHost);
       yield* play.expect(Locator.text("me@build-mac")).toHaveCount(1);
       yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
-      yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool (alpha)" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool" }));
       yield* play.expect(Locator.text("Agent token · Local")).toExist();
       yield* play.type(HtmlLocator.label("Agent token · Studio"), "fake-token-123");
       yield* play.click(saveHost);
@@ -143,7 +146,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
-      yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool (alpha)" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool" }));
       yield* play
         .expect(HtmlLocator.label("Gateway URL"))
         .toHaveValue("https://gateway.example.ts.net:4700");

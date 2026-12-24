@@ -1,5 +1,6 @@
-import type { Component, View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as Component from "effect/ui/Component";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import { ToggleGroup as KitToggleGroup } from "effect/ui/kit";
 
 import { mergeClasses } from "./internal.ts";

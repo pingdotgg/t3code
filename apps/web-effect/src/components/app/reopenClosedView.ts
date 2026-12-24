@@ -1,18 +1,16 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type KeybindingCommand,
-  ORCHESTRATION_V2_WS_METHODS,
   type PreviewForwardedShortcut,
-  ProjectId,
   type ResolvedKeybindingsConfig,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Command } from "effect/ui";
+} from "@t3tools/contracts/keybindings";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import * as Command from "effect/ui/Command";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";

@@ -1,15 +1,16 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Mount, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Mount from "effect/ui/Mount";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { localeOf } from "../../i18n/messages.ts";
-import { identity } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   pullRequestConversationThreads,
   type PullRequestActor,
   type PullRequestComment,
   type PullRequestCommit,
   type PullRequestConversationThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import {
   newestPullRequestCommitTime,
@@ -342,7 +343,7 @@ function VerdictRow(
             Msg.PressedToggleReaction({ subject: comment.id, content, reacted }),
           onTogglePicker: Msg.ToggledReactionPicker({ subject: comment.id }),
         }),
-        AddToChatButton(h, model, { kind: "comment", comment }, m, identity, "icon"),
+        AddToChatButton(h, model, { kind: "comment", comment }, m, Function.identity, "icon"),
         comment.url
           ? LinkButton(h, { href: comment.url, variant: "ghost-muted", size: "icon-micro" })
               .attr("aria-label", m(msg("Open activity on host")))
@@ -539,7 +540,15 @@ export function TimelineTab(
                             top: "top-6 -translate-y-1/2",
                           },
                         ),
-                        ThreadCard(h, model, loaded.detail, event.thread, theme, m, identity),
+                        ThreadCard(
+                          h,
+                          model,
+                          loaded.detail,
+                          event.thread,
+                          theme,
+                          m,
+                          Function.identity,
+                        ),
                       ),
                   );
                 case "comment": {

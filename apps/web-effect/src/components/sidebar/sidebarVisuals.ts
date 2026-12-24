@@ -3,15 +3,13 @@ import {
   textDirection,
   type TextDirection,
 } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import {
-  isProviderDriverKind,
-  ProjectIconColor,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProjectIconColor } from "@t3tools/contracts/project";
+import { type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import {
   findSearchTokenRanges,

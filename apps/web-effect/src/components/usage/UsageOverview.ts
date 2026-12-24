@@ -1,5 +1,5 @@
-import type { Html } from "effect/ui/html";
-import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
 import {
   formatCount,
   formatDayShort,

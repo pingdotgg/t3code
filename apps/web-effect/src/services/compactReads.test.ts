@@ -1,10 +1,10 @@
-import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { TestHost } from "effect/ui/testing";
+import * as TestClock from "effect/testing/TestClock";
+import * as TestHost from "effect/ui/testing/TestHost";
 
 import { makePlayApp, PlayServers } from "../../testkit/PlayApp.ts";
 import { LinkedThreadsApi } from "./LinkedThreadsApi.ts";

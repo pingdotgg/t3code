@@ -1,10 +1,8 @@
-import {
-  CloudSpeechProvider,
-  EditorId,
-  ResolvedKeybindingsConfig,
-  ServerSettings,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import { CloudSpeechProvider } from "@t3tools/contracts/speech";
+import { EditorId } from "@t3tools/contracts/editor";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { OPTIONAL_NAVIGATION_ENTRIES } from "@t3tools/client-runtime/navigation-entries";
 

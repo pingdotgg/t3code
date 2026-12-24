@@ -1,4 +1,4 @@
-import { TestHost } from "effect/ui/testing";
+import * as TestHost from "effect/ui/testing/TestHost";
 import * as Effect from "effect/Effect";
 
 /** A window tall enough to hold every list on the page, as a browser's lists measure it. */

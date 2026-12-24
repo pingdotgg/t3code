@@ -1,6 +1,7 @@
 import { physicalShortcutLetter } from "@t3tools/shared/keybindings";
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { Html, HtmlSubscription } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
+import type * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";

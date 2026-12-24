@@ -1,5 +1,5 @@
-import { Mount } from "effect/ui";
-import { FetchHttpClient } from "effect/http";
+import * as Mount from "effect/ui/Mount";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";

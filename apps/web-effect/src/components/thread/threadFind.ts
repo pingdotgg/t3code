@@ -3,12 +3,14 @@ import {
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
-import { ProviderInstanceId, RunId, type ServerConfig, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type { Renderer } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as Renderer from "effect/ui/Renderer";
+import type * as Html from "effect/ui/html/Html";
 import { msg, type M } from "gt-i18n";
 import { ChevronDown, ChevronUp, X } from "lucide";
 

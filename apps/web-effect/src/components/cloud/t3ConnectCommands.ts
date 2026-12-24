@@ -1,10 +1,12 @@
-import { Command, Query, Subscription } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Query from "effect/ui/Query";
+import * as Subscription from "effect/ui/Subscription";
 import {
   EnvironmentCloudLinkStateResult,
   EnvironmentConnectReachability,
-  EnvironmentId,
-  ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
   RelayClientDeviceRecord,
   RelayClientEnvironmentRecord,

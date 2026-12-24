@@ -1,8 +1,5 @@
-import {
-  type EnvironmentId,
-  type PullRequestListInput,
-  PullRequestListResult,
-} from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PullRequestListInput, PullRequestListResult } from "@t3tools/contracts/pullRequest";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

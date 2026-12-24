@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Switch as KitSwitch, type ButtonElement } from "effect/ui/kit";
 
 import { mergeClasses } from "./internal.ts";

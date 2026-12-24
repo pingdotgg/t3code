@@ -1,5 +1,6 @@
-import { UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";

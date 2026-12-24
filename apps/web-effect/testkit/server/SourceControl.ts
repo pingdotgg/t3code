@@ -1,8 +1,6 @@
-import {
-  SourceControlProviderKind,
-  type VcsStatusStreamEvent,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { type VcsStatusStreamEvent } from "@t3tools/contracts/git";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Option from "effect/Option";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 

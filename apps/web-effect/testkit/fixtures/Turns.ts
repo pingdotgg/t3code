@@ -1,4 +1,5 @@
-import { ComposerContextId, type ComposerContextKind, ThreadId } from "@t3tools/contracts";
+import { ComposerContextId, type ComposerContextKind } from "@t3tools/contracts/composerContext";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 import * as Projection from "./Timeline.ts";

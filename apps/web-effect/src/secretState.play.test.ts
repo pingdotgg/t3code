@@ -1,7 +1,11 @@
-import { Route, Router, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import * as Route from "effect/ui/Route";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

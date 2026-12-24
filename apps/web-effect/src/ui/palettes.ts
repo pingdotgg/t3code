@@ -1,4 +1,4 @@
-import type { ProjectIconColor } from "@t3tools/contracts";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 // The only raw Tailwind palette colours outside index.css: identity colours a user or the data
 // picks (project icons, workflow chips), which semantic tokens can't express. Status and tone

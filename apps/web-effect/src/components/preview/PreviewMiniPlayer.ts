@@ -1,7 +1,12 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { type PreviewEvent, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { type PreviewEvent, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

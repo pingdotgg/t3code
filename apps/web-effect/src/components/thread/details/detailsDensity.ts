@@ -1,4 +1,4 @@
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

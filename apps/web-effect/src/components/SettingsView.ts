@@ -2,17 +2,22 @@ import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
 import { CircleAlert } from "lucide";
 import { msg, part as gtPart, plural } from "gt-i18n";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
-import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
-import { AsyncResult } from "effect/reactivity";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
-import {
-  EnvironmentCloudLinkStateResult,
-  resolveEnvironmentMachineKind,
-  ServerSettings,
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -315,7 +320,6 @@ const SettingsAvailabilityModel = Schema.Struct({
   deleteOldToolCalls: Schema.Boolean,
   textGenerators: Schema.Boolean,
   secretProviders: Schema.Boolean,
-  mcpGateway: Schema.Boolean,
 });
 
 export const SettingsModel = Schema.Struct({
@@ -794,20 +798,10 @@ function availabilityOf(
   });
   return {
     ...model.availability,
-    // apps/web's useHasSecretProvidersEnvironment and useHasMcpGatewayEnvironment: any environment.
-    // Tools stays reachable with servers to manage, or failures to fix, as apps/web.
+    // apps/web's useHasSecretProvidersEnvironment: any environment.
     secretProviders:
       model.availability.secretProviders ||
       configs.some((config) => config.featureFlags?.secretProviders === true),
-    mcpGateway:
-      model.availability.mcpGateway ||
-      configs.some(
-        (config) =>
-          config.settings.mcpGatewayEnabled ||
-          config.settings.disabledAgentMcpServers.length > 0 ||
-          Object.keys(config.settings.mcpServers).length > 0 ||
-          mcpStartupFailureRows(config).length > 0,
-      ),
     cloud: hasCloudPublicConfig(),
     wsl: model.wslVisible,
     managedTunnel:
@@ -1531,7 +1525,6 @@ const SettingsViewBase = SettingsDef.make({
                   deleteOldToolCalls: state.deleteOldToolCalls,
                   textGenerators: state.textGenerators,
                   secretProviders: state.secretProviders,
-                  mcpGateway: state.settings.mcpGatewayEnabled,
                 },
               }),
             ),

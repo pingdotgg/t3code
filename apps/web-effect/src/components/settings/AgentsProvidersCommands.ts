@@ -1,5 +1,5 @@
-import { Command } from "effect/ui";
-import { ClientServerSettingsPatch } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import { ClientServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

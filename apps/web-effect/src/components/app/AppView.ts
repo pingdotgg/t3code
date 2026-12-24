@@ -1,18 +1,19 @@
-import { Component, Mount } from "effect/ui";
-import { AsyncResult } from "effect/reactivity";
-import type { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Html from "effect/ui/html/Html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   EnvironmentMachineKind,
-  ProviderInstanceId,
-  ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";

@@ -1,7 +1,8 @@
-import { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { DataError, DataT3FileScripts, SettingsDataApi } from "../../services/SettingsDataApi.ts";
 import { environmentRouter } from "../environment.ts";

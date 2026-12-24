@@ -1,23 +1,27 @@
 import { bidiTitle } from "../../lib/bidi.ts";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   ANOTHER_ADDRESS,
   linkDestination,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
-  AuthMcpClientAccess,
   DesktopDiscoveredSshHostSchema,
   type DesktopDiscoveredSshHost,
-  EnvironmentMachineKind,
-  isEnvironmentMachineKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
-  resolveEnvironmentMachineKind,
-  EnvironmentId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import { EnvironmentMachineKind, isEnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronsLeftRightEllipsis, Plus, Terminal } from "lucide";
@@ -28,7 +32,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -145,7 +149,8 @@ import { GetHostPeerLinks } from "../../queries/settings/GetHostPeerLinks.ts";
 import { GetSessionGrants } from "../../queries/settings/GetSessionGrants.ts";
 import { fleetGraphOf, GetFleetMachines, linkHosts, phaseOf } from "./connections/fleetGraph.ts";
 import { linkBackOffer } from "@t3tools/client-runtime/link-batch";
-import type { PeerLinkSummary, ServerConfig as ServerConfigContract } from "@t3tools/contracts";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { ServerConfig as ServerConfigContract } from "@t3tools/contracts/server";
 import type { ConnectDiscovery as ConnectDiscoveryType } from "../cloud/cloudConnectionCommands.ts";
 import {
   fleetFocusRects,

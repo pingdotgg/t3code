@@ -1,4 +1,5 @@
-import { ResolvedKeybindingsConfig, ThreadId } from "@t3tools/contracts";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
@@ -13,8 +14,9 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";

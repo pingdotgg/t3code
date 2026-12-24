@@ -1,18 +1,16 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Component, Query, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { textDirection } from "@t3tools/shared/textDirection";
-import {
-  EnvironmentId,
-  IssueDetail,
-  IssueTrackerConnectionList,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueDetail, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 

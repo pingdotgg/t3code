@@ -1,11 +1,8 @@
-import {
-  AcpRegistryDistribution,
-  ChatGptTransferredProfile,
-  EnvironmentId,
-  ManagedPolicySummary,
-  ServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AcpRegistryDistribution } from "@t3tools/contracts/acpRegistry";
+import { ChatGptTransferredProfile } from "@t3tools/contracts/providerSetup";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ServerSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { AgentsAuthState } from "./AgentsModel.ts";

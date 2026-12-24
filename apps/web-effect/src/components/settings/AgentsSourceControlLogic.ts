@@ -3,7 +3,8 @@ import {
   sourceControlClients,
   type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
-import { acceptsSecretReference, isSecretSetting } from "@t3tools/contracts";
+import { acceptsSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { isSecretSetting } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import type {

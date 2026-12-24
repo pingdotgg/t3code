@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { ExternalLink, Lock, LockOpen, Plus, Search, X } from "lucide";
 import * as Redacted from "effect/Redacted";
@@ -7,11 +7,11 @@ import type { M } from "gt-i18n";
 
 import {
   ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
-  isSecretReference,
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/acpRegistry";
+import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
+import { type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 
 import {
   Alert,

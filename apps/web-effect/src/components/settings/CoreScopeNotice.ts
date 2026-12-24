@@ -1,7 +1,7 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronRight } from "lucide";

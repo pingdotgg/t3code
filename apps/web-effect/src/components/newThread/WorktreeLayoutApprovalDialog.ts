@@ -1,5 +1,5 @@
-import { WorktreeLayoutCommand } from "@t3tools/contracts";
-import type { Html } from "effect/ui/html";
+import { WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
+import type * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { msg, type M } from "gt-i18n";
 

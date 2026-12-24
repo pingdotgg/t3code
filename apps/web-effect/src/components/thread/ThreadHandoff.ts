@@ -4,25 +4,19 @@ import {
 } from "@t3tools/client-runtime/handoff-request";
 import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
-import {
-  AuthMcpClientAccess,
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadId,
-  TurnItemId,
-  WS_METHODS,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-  type ThreadHandoffOption,
-} from "@t3tools/contracts";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { WS_METHODS, type ThreadHandoffOption } from "@t3tools/contracts/rpc";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { MonitorUp } from "lucide";

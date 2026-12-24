@@ -1,5 +1,5 @@
-import { Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import * as Mount from "effect/ui/Mount";
+import type * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

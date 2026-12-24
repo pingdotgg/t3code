@@ -1,8 +1,12 @@
-import { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestHtmlHost from "effect/ui/html/testing/TestHtmlHost";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

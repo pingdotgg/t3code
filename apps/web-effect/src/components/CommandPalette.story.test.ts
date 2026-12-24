@@ -1,9 +1,9 @@
-import { Component } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
-import { Story } from "effect/ui/testing";
+import * as Component from "effect/ui/Component";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../ui/index.ts";

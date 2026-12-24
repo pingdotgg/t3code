@@ -1,8 +1,8 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import type { View } from "effect/ui";
+import type * as View from "effect/ui/View";
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
-import type { PullRequestListEntry } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {

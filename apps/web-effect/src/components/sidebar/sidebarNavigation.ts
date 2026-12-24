@@ -1,5 +1,6 @@
-import { Command, Router } from "effect/ui";
-import type { EnvironmentId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Router from "effect/ui/Router";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { AppRoute } from "../../routes.ts";
 

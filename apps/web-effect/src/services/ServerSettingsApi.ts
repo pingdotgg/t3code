@@ -1,9 +1,6 @@
-import {
-  type ClientServerSettingsPatch,
-  type ServerConfig as ServerConfigValue,
-  type ServerSettings,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { type ClientServerSettingsPatch, type ServerSettings } from "@t3tools/contracts/settings";
+import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,12 +1,14 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { hostRequestObservedLabel, verifiedHostRequestCode } from "@t3tools/client-runtime/relay";
 import { RelayHostRequest } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { MonitorSmartphone } from "lucide";

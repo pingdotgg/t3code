@@ -1,4 +1,4 @@
-import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { type CustomModelDefinition, createModelCapabilities } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";

@@ -1,14 +1,20 @@
-import { Command, Component, Router, Subscription, UiAtom, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  EnvironmentId,
-  ProviderInstanceId,
   ServerProviders,
-  TimestampFormat,
   type ServerProvider,
   type ServerConfig as ServerConfigSchema,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { TimestampFormat } from "@t3tools/contracts/settings";
+import { type ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import {
   type LimitPace,
   type LimitPoolMember,
@@ -22,7 +28,8 @@ import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";

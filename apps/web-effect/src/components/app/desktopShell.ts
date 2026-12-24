@@ -1,4 +1,4 @@
-import type { DesktopTheme } from "@t3tools/contracts";
+import type { DesktopTheme } from "@t3tools/contracts/ipc";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

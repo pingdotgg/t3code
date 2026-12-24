@@ -1,5 +1,6 @@
-import { Query } from "effect/ui";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Query from "effect/ui/Query";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";

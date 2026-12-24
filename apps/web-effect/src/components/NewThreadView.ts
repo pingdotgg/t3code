@@ -1,26 +1,34 @@
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
-import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { lastUsedProjectOf } from "./newThread/lastUsedProject.ts";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
-  managedCapabilityDenial,
-  WorktreeLayoutCommand,
+} from "@t3tools/contracts/auth";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
+import {
   EnvironmentMachineKind,
-  ProjectId,
-  ProviderInstanceId,
-  resolveReportedProviderEnabled,
-  type ServerConfig as ServerConfigValue,
-  type VcsStatusResult,
-  EnvironmentId,
   ScopedProjectRef,
   ScopedThreadRef,
-  ThreadId,
-  WS_METHODS,
-  ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { ProjectId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
+import { type VcsStatusResult } from "@t3tools/contracts/git";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
@@ -64,7 +72,7 @@ import {
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";

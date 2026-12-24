@@ -1,7 +1,7 @@
 import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   type TerminalContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,

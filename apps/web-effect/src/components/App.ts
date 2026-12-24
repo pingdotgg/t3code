@@ -1,18 +1,26 @@
-import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Head from "effect/ui/Head";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
 import { RAW_AUDIO_HINT_TOAST_ID } from "./composer/voiceRawAudio.ts";
 import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { watchShortcutContext } from "./threadShortcutContext.ts";
-import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlHead from "effect/ui/html/HtmlHead";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
-import type { EnvironmentId, ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
@@ -122,7 +130,7 @@ import { NO_FOCUS_CONTEXT, WorkspaceFocus } from "./app/workspaceFocus.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, keybindingsOf } from "../lib/keybindings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { storedListSearch } from "./pullRequest/pullRequestListPreferences.ts";
 import {
   forwardPreviewShortcuts,

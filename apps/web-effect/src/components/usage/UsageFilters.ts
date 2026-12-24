@@ -1,10 +1,9 @@
-import type { Html } from "effect/ui/html";
-import { Component, Mount } from "effect/ui";
-import type {
-  EnvironmentId,
-  ResolvedKeybindingsConfig,
-  UsageProviderKind,
-} from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronDown, CircleAlert, Pin, PinOff, SlidersHorizontal } from "lucide";

@@ -1,5 +1,5 @@
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { themeColorToHex } from "@t3tools/shared/themeColors";

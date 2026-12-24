@@ -1,5 +1,6 @@
-import { UiSchema } from "effect/ui";
-import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as UiSchema from "effect/ui/UiSchema";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import * as Schema from "effect/Schema";
 
 import { DetailTab } from "../pullRequest/pullRequestRef.ts";

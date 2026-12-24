@@ -1,11 +1,8 @@
-import {
-  ComposerContextRecord,
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { RICH_TEXT_FORMATTING_CHORDS } from "../../../lib/keybindings.ts";
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

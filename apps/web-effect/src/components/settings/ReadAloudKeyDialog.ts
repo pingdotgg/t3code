@@ -1,19 +1,16 @@
-import {
-  AuthOrchestrationOperateScope,
-  AuthSettingsWriteScope,
-  CLOUD_SPEECH_PROVIDER_NAMES,
-  CloudSpeechSynthesisProvider,
-  EnvironmentId,
-  READ_ALOUD_LABELS,
-  SecretProviderId,
-  SecretReference,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
+import { CloudSpeechSynthesisProvider, READ_ALOUD_LABELS } from "@t3tools/contracts/readAloud";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";

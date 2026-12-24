@@ -1,9 +1,9 @@
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
-  type EnvironmentId,
   type IssueState,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";

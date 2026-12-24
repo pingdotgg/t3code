@@ -1,27 +1,26 @@
+import { type AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
-  type AssistantCitation,
   ComposerContextId,
-  EnvironmentId,
   type FileContextRecord,
   type ImageContextRecord,
   type TerminalContextRecord,
-  MessageId,
-  ProjectId,
-  ServerProvider,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+} from "@t3tools/contracts/composerContext";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ServerProvider } from "@t3tools/contracts/server";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { HtmlLocator } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";

@@ -1,8 +1,9 @@
-import { ComposerContextId, MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { attachmentMessage } from "../../../testkit/fixtures/Turns.ts";

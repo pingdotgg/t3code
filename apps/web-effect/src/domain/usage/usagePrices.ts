@@ -1,4 +1,4 @@
-import type { UsageModelPriceOverride } from "@t3tools/contracts";
+import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";

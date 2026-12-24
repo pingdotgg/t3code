@@ -2,8 +2,8 @@ import {
   pinThreadRepository,
   unpinThreadRepository,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { UiAtom } from "effect/ui";
-import { Atom } from "effect/reactivity";
+import * as UiAtom from "effect/ui/UiAtom";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 // apps/web threadRepositoryPinsStore: the repositories a user added to a thread's details card.

@@ -1,7 +1,7 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { Check, ChevronDown, Info } from "lucide";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";

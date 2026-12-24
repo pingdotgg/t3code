@@ -1,4 +1,6 @@
-import { type DesktopUpdateChannel, ServerNpmReleaseError, WS_METHODS } from "@t3tools/contracts";
+import { type DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { ServerNpmReleaseError } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

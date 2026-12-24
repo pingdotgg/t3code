@@ -1,17 +1,18 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  EnvironmentId,
-  GitResolvePullRequestResult,
-  SourceControlProviderInfo,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitResolvePullRequestResult } from "@t3tools/contracts/git";
+import { SourceControlProviderInfo } from "@t3tools/contracts/sourceControl";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg, part, select, type M } from "gt-i18n";
 

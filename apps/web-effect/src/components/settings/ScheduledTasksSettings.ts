@@ -8,9 +8,13 @@ import {
   textDirection,
   textDirectionIsolate,
 } from "@t3tools/shared/textDirection";
-import type { View } from "effect/ui";
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
@@ -20,13 +24,15 @@ import {
   ScheduledTaskUpsertInput,
   scheduledTaskThreadMode,
   type ScheduledTask,
+  ScheduledTaskWebhookDeliveryId,
+} from "@t3tools/contracts/scheduledTask";
+import {
   EnvironmentId,
   ScheduledTaskId,
-  ScheduledTaskWebhookDeliveryId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

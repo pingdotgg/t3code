@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { Story } from "effect/ui/testing";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

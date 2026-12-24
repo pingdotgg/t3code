@@ -4,20 +4,21 @@ import {
   deriveInstanceId,
 } from "@t3tools/client-runtime/provider-instance-ids";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { acceptsSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import {
-  acceptsSecretReference,
   ProviderInstanceEnvironmentVariableName,
-  isManagedDriverAllowed,
-  isSecretSetting,
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
-  resolveProviderInstanceEnabled,
-  type ManagedPolicySummary,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  type SecretReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import {
+  isManagedDriverAllowed,
+  type ManagedPolicySummary,
+} from "@t3tools/contracts/managedPolicy";
+import { isSecretSetting, resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { type SecretReference } from "@t3tools/contracts/secretReference";
 import {
   readCustomModelEntries,
   toCustomModelSetting,

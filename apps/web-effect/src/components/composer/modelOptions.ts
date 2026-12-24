@@ -8,12 +8,8 @@ import {
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import {
-  DEFAULT_MODEL_BY_PROVIDER,
-  isProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderOptionDescriptor,
-} from "@t3tools/contracts";
+import { DEFAULT_MODEL_BY_PROVIDER, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,

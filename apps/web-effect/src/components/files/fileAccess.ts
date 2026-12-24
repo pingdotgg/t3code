@@ -1,10 +1,11 @@
 import { EnvironmentSessions } from "@t3tools/client-runtime/state/session";
-import { AuthFilesystemWriteScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import * as Environments from "../../services/Environments.ts";
 

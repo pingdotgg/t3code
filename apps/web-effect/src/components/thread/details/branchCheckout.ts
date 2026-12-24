@@ -1,4 +1,4 @@
-import type { VcsRef } from "@t3tools/contracts";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 // apps/web BranchToolbar.logic: where a picked ref is checked out, and which checkout the thread

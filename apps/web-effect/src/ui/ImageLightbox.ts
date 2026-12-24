@@ -1,16 +1,20 @@
-import {
-  AssetResource,
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AssetResource } from "@t3tools/contracts/assets";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand, HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlKeyboard from "effect/ui/html/HtmlKeyboard";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";

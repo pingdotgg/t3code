@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { CoreSpeechCatalog } from "../../domain/settings/CoreSettingsDomain.ts";
 import { SettingsCoreApi, SpeechReadError } from "../../services/SettingsCoreApi.ts";

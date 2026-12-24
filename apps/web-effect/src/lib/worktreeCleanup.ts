@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 
 /** apps/web's worktreeCleanup: the thread's worktree when no other thread or project uses it. */

@@ -1,5 +1,6 @@
-import type { Html } from "effect/ui/html";
-import { AuthSettingsWriteScope, ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts";
+import type * as Html from "effect/ui/html/Html";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

@@ -1,8 +1,8 @@
-import { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { CircleAlert, FolderGit2, GitBranch, TriangleAlert } from "lucide";

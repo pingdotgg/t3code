@@ -1,6 +1,5 @@
 import {
   type OrchestrationV2CommandOutputFrame,
-  EventId,
   type OrchestrationV2DomainEvent,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ConversationMessage,
@@ -8,8 +7,8 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { EventId, RunId } from "@t3tools/contracts/baseSchemas";
 import { applyOrchestrationV2ProjectionEvent } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-requests";

@@ -1,6 +1,8 @@
-import { ThreadId, EnvironmentId, type KeybindingCommand } from "@t3tools/contracts";
-import { Command, Component } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type KeybindingCommand } from "@t3tools/contracts/keybindings";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import type * as Html from "effect/ui/html/Html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

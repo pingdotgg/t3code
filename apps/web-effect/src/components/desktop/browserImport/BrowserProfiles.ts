@@ -1,16 +1,19 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   BROWSER_PROFILE_MAX_COUNT,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
-  BrowserImportSource,
-  EnvironmentId,
   findBrowserProfile,
   isBuiltInBrowserProfileId,
-  ManagedPolicySummary,
   resolveBrowserProfiles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { BrowserImportSource } from "@t3tools/contracts/browserImport";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { EllipsisVertical, Plus } from "lucide";

@@ -1,6 +1,9 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { DesktopUpdateStateSchema, type DesktopUpdateState } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { DesktopUpdateStateSchema, type DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";

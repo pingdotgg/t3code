@@ -1,11 +1,16 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
@@ -30,18 +35,18 @@ import {
   type WorkflowQuickSteps,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   WorkflowRunsSnapshot,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { ArrowLeft, ArrowUpRight, Square } from "lucide";
 import { msg, plural, part as gtPart } from "gt-i18n";

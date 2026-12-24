@@ -1,6 +1,11 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
-import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
 import * as Queue from "effect/Queue";
@@ -9,21 +14,19 @@ import {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AppRoute } from "../routes.ts";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Stream from "effect/Stream";
-import {
-  ProjectId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  EnvironmentId,
-  ResolvedKeybindingsConfig,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import { acceptsObservedMergeability } from "@t3tools/client-runtime/state/pull-requests";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {

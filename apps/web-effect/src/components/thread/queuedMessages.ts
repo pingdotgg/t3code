@@ -1,4 +1,5 @@
-import type { KeybindingShortcut, RunId } from "@t3tools/contracts";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -11,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ArrowUp, CalendarClock, ChevronDown, ChevronUp, Clock3, MessagesSquare } from "lucide";

@@ -4,10 +4,10 @@ import {
   type PullRequestDetail,
   PullRequestMergeMethod,
   type PullRequestStack,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { type ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { localeOf } from "../../i18n/messages.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { textDirection } from "@t3tools/shared/textDirection";
 import {
   allowedPullRequestUpdateMethods,

@@ -1,11 +1,13 @@
-import { ThreadGroup } from "@t3tools/contracts";
-import { EnvironmentId, ProjectId, type ScopedProjectRef, ThreadId } from "@t3tools/contracts";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { ModelChoice, RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 
 import { listSessions, readSession, writeSession } from "../composer/composerDraftFile.ts";
 import { DraftId } from "../../routes.ts";

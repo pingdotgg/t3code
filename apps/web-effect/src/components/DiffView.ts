@@ -1,5 +1,11 @@
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Renderer from "effect/ui/Renderer";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { scopedProjectKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -9,23 +15,20 @@ import {
   ThreadShortcutContext,
 } from "./threadShortcutContext.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
-import {
-  type ContextMenuItem,
-  DEFAULT_TERMINAL_ID,
-  EditorId,
-  PreviewEvent,
-  PreviewSessionSnapshot,
-  resolveBrowserProfiles,
-  ThreadId,
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import { type ContextMenuItem } from "@t3tools/contracts/ipc";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import { EditorId } from "@t3tools/contracts/editor";
+import { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
+import { ThreadId, EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

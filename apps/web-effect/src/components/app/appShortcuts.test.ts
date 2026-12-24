@@ -1,9 +1,9 @@
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 
 import { AppRoute, DraftId } from "../../routes.ts";

@@ -1,13 +1,14 @@
-import { Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { applyAuthAccessStreamEvent } from "@t3tools/client-runtime/state/auth";
 import {
   type AuthAccessSnapshot,
   AuthAccessWriteScope,
   type AuthClientMetadata,
-  type EnvironmentId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

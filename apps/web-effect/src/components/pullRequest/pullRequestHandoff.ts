@@ -1,7 +1,8 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
-import type { PullRequestReviewGuideStop, PullRequestState } from "@t3tools/contracts";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 
 import { insertContextReference } from "../../domain/composer/composerLogic.ts";

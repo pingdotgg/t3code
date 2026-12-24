@@ -1,6 +1,9 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

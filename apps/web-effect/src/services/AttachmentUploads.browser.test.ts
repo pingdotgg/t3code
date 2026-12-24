@@ -1,4 +1,5 @@
-import { AssetAttachmentNotFoundError, WS_METHODS } from "@t3tools/contracts";
+import { AssetAttachmentNotFoundError } from "@t3tools/contracts/assets";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

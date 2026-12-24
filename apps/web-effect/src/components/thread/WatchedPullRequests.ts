@@ -1,18 +1,16 @@
-import { Component, UiSchema } from "effect/ui";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
-import {
-  EnvironmentId,
-  OrchestrationV2PendingBackgroundTask,
-  ThreadId,
-  type PullRequestSummary,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
+import { type PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { type ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { pullRequestWatchTaskId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";

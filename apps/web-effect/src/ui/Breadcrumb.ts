@@ -1,5 +1,5 @@
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 
 // apps/web/src/components/WorkspaceBreadcrumb.tsx: the page-title trail in a workspace header.
 // Chain layout classes (margins, flex placement) on any part.

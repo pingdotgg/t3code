@@ -3,14 +3,16 @@ import {
   type SideThreadOpenIntent,
   sideThreadOpenIntentOf,
 } from "@t3tools/client-runtime/side-thread";
-import { type ContextMenuItem, EnvironmentId } from "@t3tools/contracts";
+import { type ContextMenuItem } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
-import { type Component, Query } from "effect/ui";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
 import { msg, type M } from "gt-i18n";
 
 import { isElectron } from "../../lib/desktop.ts";

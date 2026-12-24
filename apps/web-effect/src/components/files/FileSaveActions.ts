@@ -1,9 +1,14 @@
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html, HtmlFiles } from "effect/ui/html";
-import { ThreadId } from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Copy, Download } from "lucide";

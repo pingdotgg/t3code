@@ -1,8 +1,9 @@
-import { EnvironmentId, McpGatewayServers, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { McpGatewayServers } from "@t3tools/contracts/provider";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ServerConfig } from "../services/ServerConfig.ts";
 import * as SettingsAgentsApi from "../services/SettingsAgentsApi.ts";

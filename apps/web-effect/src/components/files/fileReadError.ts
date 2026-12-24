@@ -1,4 +1,8 @@
-import { ProjectFileFailure, ProjectFileOperation, ProjectReadFileError } from "@t3tools/contracts";
+import {
+  ProjectFileFailure,
+  ProjectFileOperation,
+  ProjectReadFileError,
+} from "@t3tools/contracts/project";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";

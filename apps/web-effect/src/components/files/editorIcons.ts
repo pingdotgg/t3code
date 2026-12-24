@@ -1,4 +1,4 @@
-import type { EditorId } from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 // apps/web OpenInPicker's editor order; the logos themselves are components/editorIcons.ts.

@@ -1,6 +1,7 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, type View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import type * as Html from "effect/ui/html/Html";
 import type {
   PullRequestAction,
   PullRequestActor,
@@ -12,8 +13,8 @@ import type {
   PullRequestReactionContent,
   PullRequestReviewDecision,
   PullRequestState,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,

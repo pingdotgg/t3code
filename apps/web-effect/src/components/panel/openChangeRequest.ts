@@ -1,16 +1,13 @@
-import { Command, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as UiSchema from "effect/ui/UiSchema";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
 import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  ThreadId,
-  WS_METHODS,
-  type IssueTrackerConnectionList,
-  type OrchestrationProjectShell,
-  ProjectId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type IssueTrackerConnectionList } from "@t3tools/contracts/issue";
+import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

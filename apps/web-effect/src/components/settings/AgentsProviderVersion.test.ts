@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { mSource } from "gt-i18n";
 
 import { providerUpdateToast } from "./AgentsProviderUpdates.ts";

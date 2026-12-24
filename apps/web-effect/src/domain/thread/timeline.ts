@@ -1,4 +1,4 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
@@ -89,17 +89,28 @@ import {
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
-  isThreadMoveMessage,
-  ModelSelection,
   missingWorkspacePath,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2MessageMediaSizes,
   type OrchestrationV2TurnItem,
-  type ChatAttachment,
-  ComposerContextRecord,
   parseGoalCommand,
   OrchestrationV2ExecutionNode,
+  OrchestrationV2TurnItemStatus,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  isOrchestrationV2WorkActive,
+  OrchestrationV2FileSearchResult,
+} from "@t3tools/contracts/orchestrationV2";
+import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ChatAttachment, SnapShotSource } from "@t3tools/contracts/chatAttachment";
+import {
+  ComposerContextRecord,
+  ImageContextRecord,
+  PreviewAnnotationContextRecord,
+  PullRequestContextMetadata,
+} from "@t3tools/contracts/composerContext";
+import {
   CheckpointId,
   EnvironmentId,
   ProjectId,
@@ -109,23 +120,16 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   TurnItemId,
-  ProviderInstanceId,
   ProviderThreadId,
-  ThreadGuestShare,
-  ImageContextRecord,
-  OrchestrationV2TurnItemStatus,
-  SnapShotSource,
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  isOrchestrationV2WorkActive,
-  WorktreeSetupSnapshot,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import {
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
-  ToolActivityIcon,
-  ToolActivitySurface,
-  PreviewAnnotationContextRecord,
-  OrchestrationV2FileSearchResult,
-  PullRequestContextMetadata,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import { ToolActivityIcon, ToolActivitySurface } from "@t3tools/contracts/providerRuntime";
 import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,

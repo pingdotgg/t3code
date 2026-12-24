@@ -1,4 +1,6 @@
-import { ProjectWriteFileError, type WorktreeSetupSnapshot, WS_METHODS } from "@t3tools/contracts";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Effect from "effect/Effect";

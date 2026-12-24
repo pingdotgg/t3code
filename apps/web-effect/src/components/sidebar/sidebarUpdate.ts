@@ -1,11 +1,14 @@
 import { nativeSidebarMenu } from "./sidebarNativeMenu.ts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { GroupHeading, SectionEntry } from "./sidebarGroups.ts";
-import type { KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
-import { Command, Component } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   activeOrderKeyAt,
@@ -19,14 +22,9 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
-import {
-  EnvironmentId,
-  ProjectId,
-  type ScopedProjectRef,
-  ScopedThreadRef,
-  type ServerConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";

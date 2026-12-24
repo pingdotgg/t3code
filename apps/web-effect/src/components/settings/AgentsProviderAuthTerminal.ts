@@ -1,5 +1,6 @@
-import { Mount } from "effect/ui";
-import { ProviderInstanceId, type ProviderAuthResponse } from "@t3tools/contracts";
+import * as Mount from "effect/ui/Mount";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ProviderAuthResponse } from "@t3tools/contracts/providerSetup";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import * as Effect from "effect/Effect";

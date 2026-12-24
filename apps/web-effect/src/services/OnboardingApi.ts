@@ -1,6 +1,5 @@
+import { AgentSessionScanResult, AgentSessionSource } from "@t3tools/contracts/agentSessions";
 import {
-  AgentSessionScanResult,
-  AgentSessionSource,
   AuthMcpApprovalDecisionRequest,
   AuthMcpApprovalDetails,
   AuthMcpApprovalError,
@@ -9,33 +8,43 @@ import {
   AuthProvidersManageScope,
   AuthSessionState,
   AuthTerminalOperateScope,
+  type AuthMcpApprovalDecision,
+} from "@t3tools/contracts/auth";
+import {
   type CommandId,
-  DEFAULT_TERMINAL_ID,
   type EnvironmentId,
+  ProjectId,
+  ThreadId,
+  GuestShareId,
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
+import {
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
   GuestRedeemRequest,
-  GuestStreamEvent,
-  OrchestrationV2ThreadHistoryPage,
-  ProjectId,
+  GuestRouteErrorBody,
+} from "@t3tools/contracts/guestShare";
+import { GuestStreamEvent } from "@t3tools/contracts/guestStream";
+import { OrchestrationV2ThreadHistoryPage } from "@t3tools/contracts/orchestrationV2";
+import {
   ProviderDriverKind,
   ProviderInstanceId,
-  WS_METHODS,
-  isManagedDriverAllowed,
+  type ProviderInstanceConfig,
+  withProviderUsageAccess,
+} from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import {
   type ProviderAuthResponse,
   type ProviderAuthState,
   type ProviderInstallState,
-  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerSetup";
+import {
   type ServerConfig as ServerConfigValue,
-  type ServerSettings,
-  type AuthMcpApprovalDecision,
   type ServerProvider,
-  ThreadId,
-  GuestShareId,
-  withProviderUsageAccess,
-  GuestRouteErrorBody,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { type ServerSettings } from "@t3tools/contracts/settings";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
@@ -50,7 +59,9 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { desktopBridge } from "../lib/desktop.ts";
 import { openInNewTab } from "../lib/openInNewTab.ts";

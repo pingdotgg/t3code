@@ -1,4 +1,5 @@
-import type { ClientSettings, PreviewSessionSnapshot } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import {
   isPreviewUrlNormalizationError,
   resolveAddressBarInput,

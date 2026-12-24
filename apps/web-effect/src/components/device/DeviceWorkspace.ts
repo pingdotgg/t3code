@@ -1,6 +1,11 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import { Html as HtmlComponent, HtmlFiles } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as Html from "effect/ui/html/Html";
+import * as HtmlComponent from "effect/ui/html/Html";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import { duoFoldState, duoHoldOrientation } from "@t3tools/client-runtime/device/duo-control";
 import { captureDeviceScreenshot } from "@t3tools/client-runtime/device/screenshot";
 import {
@@ -10,7 +15,7 @@ import {
   DeviceId,
   DeviceSummary,
   DeviceTextSize,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

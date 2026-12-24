@@ -1,5 +1,7 @@
-import { Command, Component } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { unansweredUsageAccessRequests } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { mergeAnsweredUsage } from "@t3tools/client-runtime/state/usage-selection";
@@ -8,15 +10,15 @@ import {
   usageLoadingState,
   updatingProvidersLabel,
 } from "@t3tools/client-runtime/state/usage-progress";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderConsumeResetCreditInput } from "@t3tools/contracts/providerUsageLimits";
 import {
-  EnvironmentId,
-  ProviderConsumeResetCreditInput,
   USAGE_CONTRACT_VERSION,
-  UsageModelPriceOverride,
   type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
+import { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { formatDateTimeShort, formatDayShort } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
@@ -24,7 +26,7 @@ import { isCompatibleUsageContractVersion } from "@t3tools/shared/usageMerge";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { appModalTitlebarInsets } from "../lib/nativeTitlebar.ts";
 import { msg, plural, part } from "gt-i18n";

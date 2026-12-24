@@ -1,12 +1,11 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 

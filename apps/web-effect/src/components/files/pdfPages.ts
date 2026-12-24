@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
-import { Mount } from "effect/ui";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Mount from "effect/ui/Mount";
 
 import { openPdf } from "./pdfDocument.ts";
 import {

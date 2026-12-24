@@ -1,4 +1,4 @@
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";

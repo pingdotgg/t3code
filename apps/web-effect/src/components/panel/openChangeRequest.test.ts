@@ -1,4 +1,5 @@
-import { ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, describe, it } from "@effect/vitest";
 
 import { mayOpenInPanel, panelHostThread, workspaceCommitOf } from "./openChangeRequest.ts";

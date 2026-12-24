@@ -1,17 +1,19 @@
-import { Command, Component, Mount, Query, Router, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Query from "effect/ui/Query";
+import * as Router from "effect/ui/Router";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import { Plus, X } from "lucide";
 
 import { Alert, Button, ConfirmDialog, Input, LucideIcon, PlainButton } from "../../ui/index.ts";
-import {
-  clientRpcRequiredScopes,
-  EnvironmentId,
-  WorkflowDefinitionFiles,
-  WorkflowDefinitionProblem,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefinitionFiles, WorkflowDefinitionProblem } from "@t3tools/contracts/workflow";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";

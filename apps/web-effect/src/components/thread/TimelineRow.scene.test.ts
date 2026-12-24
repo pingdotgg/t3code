@@ -1,17 +1,13 @@
-import {
-  ComposerContextId,
-  EnvironmentId,
-  ProviderInstanceId,
-  RuntimeRequestId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { EnvironmentId, RuntimeRequestId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 // oxlint-disable-next-line no-restricted-imports -- a scene stands in for the approval menu's kit child
 import { Menu, MenuEvents } from "effect/ui/kit";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 
 import { projectThreadSnapshot, ThreadRow } from "../../domain/thread/timeline.ts";
 import { item, projection } from "../../../testkit/fixtures/Turns.ts";

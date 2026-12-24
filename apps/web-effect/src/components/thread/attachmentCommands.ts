@@ -1,12 +1,8 @@
-import { Command, Component } from "effect/ui";
-import {
-  AssetResource,
-  EnvironmentId,
-  GUEST_ATTACHMENT_ROUTE,
-  GUEST_SHARE_PARAM,
-  GuestShareId,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import { AssetResource } from "@t3tools/contracts/assets";
+import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GUEST_ATTACHMENT_ROUTE, GUEST_SHARE_PARAM } from "@t3tools/contracts/guestShare";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

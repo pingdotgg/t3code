@@ -5,7 +5,8 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
-import { WorktreeSetupSnapshot, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import { type OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

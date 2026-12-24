@@ -1,5 +1,5 @@
-import type { ModelCapabilities } from "@t3tools/contracts";
-import type { Html } from "effect/ui/html";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Plus, X } from "lucide";

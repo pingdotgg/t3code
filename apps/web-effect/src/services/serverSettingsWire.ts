@@ -1,7 +1,5 @@
-import {
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  type ServerUpsertKeybindingResult,
-} from "@t3tools/contracts";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
+import { type ServerUpsertKeybindingResult } from "@t3tools/contracts/server";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,

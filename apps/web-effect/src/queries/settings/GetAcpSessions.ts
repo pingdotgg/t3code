@@ -1,5 +1,6 @@
-import { Query } from "effect/ui";
-import { EnvironmentId, ProviderInstanceId, ProjectId } from "@t3tools/contracts";
+import * as Query from "effect/ui/Query";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

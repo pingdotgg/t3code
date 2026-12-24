@@ -1,13 +1,15 @@
-import { Command, Component, Subscription } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   type ClientSettingsPatch,
-  DesktopSnapShotSetupAction,
-  type DesktopSnapShotState,
   isModifierPairShortcut,
   SnapShotShortcut,
   SnapShotSound,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { DesktopSnapShotSetupAction, type DesktopSnapShotState } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";

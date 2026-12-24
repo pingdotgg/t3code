@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 
 // apps/web's resolveRestingComposerControlsLayout: 1px of slack before a hidden control comes back,
 // so natural-width jitter cannot flip it in and out.

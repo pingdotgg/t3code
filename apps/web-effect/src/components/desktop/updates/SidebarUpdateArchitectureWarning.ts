@@ -1,6 +1,6 @@
-import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { DesktopUpdateStateSchema } from "@t3tools/contracts";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { TriangleAlert } from "lucide";

@@ -1,12 +1,10 @@
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import {
-  CommandId,
-  isProviderAvailable,
   managedCapabilityDenial,
   type ManagedPolicySummary,
-  ProjectId,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isProviderCheckPending,
   resolveProviderInstanceDisplayName,

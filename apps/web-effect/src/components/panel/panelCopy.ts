@@ -1,4 +1,4 @@
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { M } from "gt-i18n";
 
 import { panelCopyTarget, type PanelCopy } from "../../lib/copyReference.ts";

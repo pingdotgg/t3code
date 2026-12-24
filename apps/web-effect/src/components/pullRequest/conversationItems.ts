@@ -2,8 +2,8 @@ import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-re
 import type {
   PullRequestComment,
   PullRequestConversationThread,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Schema from "effect/Schema";
 
 import { storedJson } from "../../lib/storage.ts";

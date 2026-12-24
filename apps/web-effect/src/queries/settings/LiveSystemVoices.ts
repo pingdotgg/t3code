@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 const SystemVoice = Schema.Struct({ id: Schema.String, name: Schema.String });
 

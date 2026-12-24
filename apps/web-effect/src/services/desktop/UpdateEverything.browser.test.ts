@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";

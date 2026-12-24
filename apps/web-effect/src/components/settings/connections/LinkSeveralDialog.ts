@@ -1,12 +1,15 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   linkBatchBlockLabel,
   linkBatchCandidates,
   type LinkBatchBlock,
 } from "@t3tools/client-runtime/link-batch";
-import { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { msg, n, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";

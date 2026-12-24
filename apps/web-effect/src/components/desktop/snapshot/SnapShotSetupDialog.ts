@@ -1,8 +1,5 @@
-import {
-  type DesktopSnapShotSetupAction,
-  type DesktopSnapShotState,
-  isModifierPairShortcut,
-} from "@t3tools/contracts";
+import { type DesktopSnapShotSetupAction, type DesktopSnapShotState } from "@t3tools/contracts/ipc";
+import { isModifierPairShortcut } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CircleCheck } from "lucide";

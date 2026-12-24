@@ -1,14 +1,13 @@
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentContextRecord,
-  EnvironmentId,
-  ModelSelection,
-  PastedTextAttachmentSource,
-  PreviewAnnotationPayloadSchema,
   ResponseContextRecord,
-  SnapShotSource,
   ThreadContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { PastedTextAttachmentSource, SnapShotSource } from "@t3tools/contracts/chatAttachment";
+import { PreviewAnnotationPayloadSchema } from "@t3tools/contracts/ipc";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,

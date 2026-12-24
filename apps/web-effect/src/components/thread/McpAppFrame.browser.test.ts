@@ -1,6 +1,8 @@
-import { EnvironmentId, ThreadId, TurnItemId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
-import { BrowserHost, Html } from "effect/ui/html";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

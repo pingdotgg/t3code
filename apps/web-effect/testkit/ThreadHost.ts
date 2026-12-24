@@ -1,6 +1,6 @@
-import { ThreadId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as Html from "effect/ui/html/Html";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 

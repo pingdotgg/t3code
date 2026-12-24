@@ -1,6 +1,10 @@
-import { ResolvedKeybindingsConfig, ThreadId } from "@t3tools/contracts";
-import { Component, Mount, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import * as Schema from "effect/Schema";
 import { msg, plural, part } from "gt-i18n";
 import { ChevronDown, ChevronUp, Minus, Plus, X } from "lucide";

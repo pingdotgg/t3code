@@ -1,13 +1,20 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import {
   letterStopNotes,
   stepTourPosition,
   stopFilePaths,
   stopSubline,
 } from "@t3tools/client-runtime/review-guide-tour";
-import { PullRequestReviewGuideResult, PullRequestReviewGuideStop } from "@t3tools/contracts";
+import {
+  PullRequestReviewGuideResult,
+  PullRequestReviewGuideStop,
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import * as Effect from "effect/Effect";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";

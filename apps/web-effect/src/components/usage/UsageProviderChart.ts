@@ -1,6 +1,7 @@
-import { Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
 import {
   enumerateDays,
   enumerateHourStarts,

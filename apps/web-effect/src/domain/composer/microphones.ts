@@ -1,4 +1,4 @@
-import type { VoiceMicrophoneEntry } from "@t3tools/contracts";
+import type { VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
 
 /** The fields of a browser audio input the choice reads. */
 export interface BrowserMicrophone {

@@ -1,4 +1,4 @@
-import type { PullRequestAction, PullRequestProviderSummary } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestProviderSummary } from "@t3tools/contracts/pullRequest";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import * as Schema from "effect/Schema";

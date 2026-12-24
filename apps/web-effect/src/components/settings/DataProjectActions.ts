@@ -1,13 +1,12 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import {
-  ClientServerSettingsPatch,
-  ProjectScriptIcon,
-  ServerSettings,
-  type ProjectScript,
-  ScopedProjectRef,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { ClientServerSettingsPatch, ServerSettings } from "@t3tools/contracts/settings";
+import { ProjectScriptIcon, type ProjectScript } from "@t3tools/contracts/project";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Effect from "effect/Effect";

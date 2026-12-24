@@ -1,4 +1,5 @@
-import type { KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   resolveSnoozePresets,
   type SnoozePreset,

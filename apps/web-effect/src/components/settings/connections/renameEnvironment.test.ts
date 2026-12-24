@@ -1,4 +1,4 @@
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { assert, describe, it } from "@effect/vitest";
 
 import { messagesFor } from "../../../i18n/messages.ts";

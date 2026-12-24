@@ -1,13 +1,10 @@
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import type { Component } from "effect/ui";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Component from "effect/ui/Component";
 
 import { expectsPrimaryEnvironment } from "../../cloud/hostedApp.ts";
 import { isElectron } from "../../lib/desktop.ts";

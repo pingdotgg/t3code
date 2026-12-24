@@ -2,7 +2,7 @@ import {
   OrchestrationV2AppThread,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 const APP_THREAD_FIELDS = Object.keys(OrchestrationV2AppThread.fields);
 

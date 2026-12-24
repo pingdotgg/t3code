@@ -1,6 +1,8 @@
-import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

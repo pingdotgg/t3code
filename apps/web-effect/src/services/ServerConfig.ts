@@ -1,4 +1,4 @@
-import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
+import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import * as Effect from "effect/Effect";

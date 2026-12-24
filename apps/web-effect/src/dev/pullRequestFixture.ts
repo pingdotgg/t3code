@@ -1,6 +1,10 @@
-import { ProjectId, type PullRequestCheck } from "@t3tools/contracts";
-import { Component, Router, type View } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type PullRequestCheck } from "@t3tools/contracts/pullRequest";
+import type * as View from "effect/ui/View";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

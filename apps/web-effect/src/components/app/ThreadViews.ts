@@ -1,6 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
-import { Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv, ThreadViewProps } from "../ThreadView.ts";

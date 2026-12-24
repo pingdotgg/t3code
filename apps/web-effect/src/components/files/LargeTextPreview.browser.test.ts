@@ -1,5 +1,6 @@
-import { Component } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
+import * as Component from "effect/ui/Component";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

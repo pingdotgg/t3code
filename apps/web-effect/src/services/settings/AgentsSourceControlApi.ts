@@ -2,19 +2,19 @@ import {
   readHostCredentialSettings,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type ClientServerSettingsPatch } from "@t3tools/contracts/settings";
 import {
-  isManagedSettingPath,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-  WS_METHODS,
-  type ClientServerSettingsPatch,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnectionList,
-  type ModelSelection,
-  type ServerConfig as ServerConfigValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";

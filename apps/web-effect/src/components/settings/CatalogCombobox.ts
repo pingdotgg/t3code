@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { foldSearchText } from "@t3tools/shared/path";
 import { PICKER_HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import type { M } from "gt-i18n";

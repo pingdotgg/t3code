@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import {
   DataBranchPicker,

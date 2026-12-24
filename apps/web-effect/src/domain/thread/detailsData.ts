@@ -39,21 +39,23 @@ import {
 import {
   CheckpointScopeId,
   EnvironmentId,
-  isOrchestrationV2WorkActive,
   NodeId,
-  OrchestrationV2TurnItemStatus,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestrationV2WorkActive,
+  OrchestrationV2TurnItemStatus,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Schema from "effect/Schema";
 
 // What the details card reads from the open thread's projection: its linked pull requests and
@@ -287,7 +289,11 @@ export function deriveThreadRelations(
   const others =
     current === null
       ? []
-      : pipe(visibleThreadPullRequests(links), resolveThreadPullRequestChains, pullRequestListLines)
+      : Function.pipe(
+          visibleThreadPullRequests(links),
+          resolveThreadPullRequestChains,
+          pullRequestListLines,
+        )
           .map((line) => line.link)
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(current));
 

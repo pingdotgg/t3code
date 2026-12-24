@@ -1,13 +1,14 @@
-import { Command, Component, Query, Router, Subscription } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as Router from "effect/ui/Router";
+import * as Subscription from "effect/ui/Subscription";
+import * as Html from "effect/ui/html/Html";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import {
-  EnvironmentId,
-  ProjectId,
-  SidebarProjectGroupingMode,
-  ScopedProjectRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

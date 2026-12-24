@@ -1,6 +1,6 @@
-import { Mount } from "effect/ui";
+import * as Mount from "effect/ui/Mount";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";

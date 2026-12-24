@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { pullRequestPath, pullRequestTab } from "./panelSurface.ts";
 import { rightPanelChangeAtom, rightPanelKeyOf, savedFrontTab } from "./rightPanelStore.ts";

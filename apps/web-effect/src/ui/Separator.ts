@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { Separator as KitSeparator } from "effect/ui/kit";
 
 export const Separator = <M>(

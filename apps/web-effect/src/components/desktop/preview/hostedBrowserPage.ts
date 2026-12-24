@@ -1,5 +1,6 @@
-import { Mount, UiSchema } from "effect/ui";
-import { PreviewSessionSnapshot } from "@t3tools/contracts";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

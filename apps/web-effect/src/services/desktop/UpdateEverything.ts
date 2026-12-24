@@ -1,4 +1,5 @@
-import { type DesktopUpdateChannel, EnvironmentId } from "@t3tools/contracts";
+import { type DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { acceptsTrackSwitchRelease } from "@t3tools/shared/cliRelease";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -1,17 +1,11 @@
 import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
-import {
-  AuthClientMetadataDeviceType,
-  AuthMcpClientAccess,
-  AuthSessionId,
-  ProviderInstanceConfig,
-  ProviderInstanceId,
-  SecretProviderConfig,
-  SecretProviderId,
-  ServerSettings,
-  EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
-import { Query } from "effect/ui";
+import { AuthClientMetadataDeviceType, AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderConfig, ServerSettings } from "@t3tools/contracts/settings";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { type ServerConfig } from "@t3tools/contracts/server";
+import * as Query from "effect/ui/Query";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { mSource } from "gt-i18n";

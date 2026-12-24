@@ -1,7 +1,9 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as UiSchema from "effect/ui/UiSchema";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { Html } from "effect/ui/html";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";

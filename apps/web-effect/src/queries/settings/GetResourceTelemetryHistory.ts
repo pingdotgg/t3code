@@ -1,11 +1,11 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { ClientError } from "../../services/Environments.ts";
 import { SettingsDataApi } from "../../services/SettingsDataApi.ts";

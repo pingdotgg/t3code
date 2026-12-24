@@ -1,6 +1,6 @@
 import { textDirection } from "@t3tools/shared/textDirection";
 import type { WorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { FolderGit2, Search } from "lucide";
 import { msg, type M } from "gt-i18n";
 import { foldSearchText } from "@t3tools/shared/path";

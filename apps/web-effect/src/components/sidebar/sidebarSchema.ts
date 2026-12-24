@@ -1,17 +1,18 @@
-import { UiSchema } from "effect/ui";
+import * as UiSchema from "effect/ui/UiSchema";
 import {
   EnvironmentMachineKind,
-  EnvironmentId,
-  EnvironmentIdentificationMode,
-  IssueState,
-  ProjectIconOverride,
-  ProjectId,
-  ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+} from "@t3tools/contracts/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentIdentificationMode,
   SidebarProjectSortOrder,
-  ThreadGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { IssueState } from "@t3tools/contracts/issue";
+import { ProjectIconOverride } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 import { StoredDraft } from "../../domain/composer/composerSchemas.ts";

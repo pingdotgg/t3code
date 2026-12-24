@@ -1,10 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ClaudeSettings,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -219,6 +216,70 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     assert.isDefined(captured.settingsPath);
     assert.isFalse(yield* fileSystem.exists(captured.settingsPath!));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("passes plugins enabled by launch --settings to the probe with hooks still off", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const capturePath = path.join(workspace, "capture.json");
+    const binaryPath = yield* writeFakeClaudeCli(
+      workspace,
+      "claude-plugins",
+      makeFakeClaudeCliSource({ capturePath }),
+    );
+    const enabledPlugins = { "work@shop": true };
+    const settingsPath = path.join(workspace, "work-settings.json");
+    yield* fileSystem.writeFileString(settingsPath, JSON.stringify({ enabledPlugins }));
+    yield* probeClaudeCapabilities(
+      yield* decodeClaudeSettings({ binaryPath, launchArgs: `--settings ${settingsPath}` }),
+      { PATH: hostPath, HOME: workspace },
+      workspace,
+      false,
+    );
+
+    const captured = JSON.parse(yield* fileSystem.readFileString(capturePath)) as {
+      readonly settingsPath: string;
+      readonly settingsFile: string | undefined;
+    };
+    assert.deepEqual(JSON.parse(captured.settingsFile ?? captured.settingsPath), {
+      disableAllHooks: true,
+      enabledPlugins,
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "drops launch --settings plugins that would make Claude Code ignore the hook switch",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped();
+      const capturePath = path.join(workspace, "capture.json");
+      const binaryPath = yield* writeFakeClaudeCli(
+        workspace,
+        "claude-invalid-plugins",
+        makeFakeClaudeCliSource({ capturePath }),
+      );
+      const env = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" };
+      const enabledPlugins = { "work@shop": true, "other@shop": { version: "1.0.0" } };
+      yield* probeClaudeCapabilities(
+        yield* decodeClaudeSettings({
+          binaryPath,
+          launchArgs: `--settings '${JSON.stringify({ env, enabledPlugins })}'`,
+        }),
+        { PATH: hostPath, HOME: workspace },
+        workspace,
+        false,
+      );
+
+      const captured = JSON.parse(yield* fileSystem.readFileString(capturePath)) as {
+        readonly settingsFile: string | undefined;
+      };
+      assert.deepEqual(JSON.parse(captured.settingsFile ?? ""), { disableAllHooks: true, env });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps the launch --settings endpoint when Claude Code cannot report its settings", () =>

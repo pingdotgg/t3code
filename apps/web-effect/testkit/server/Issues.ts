@@ -4,8 +4,8 @@ import {
   type IssueTrackerConnectionList,
   IssueTrackerConnectionError,
   type IssueTrackerScope,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 

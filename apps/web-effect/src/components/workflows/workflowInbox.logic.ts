@@ -13,7 +13,7 @@ import {
   WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 

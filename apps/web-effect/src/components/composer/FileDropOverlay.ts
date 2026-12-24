@@ -1,4 +1,4 @@
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Paperclip } from "lucide";

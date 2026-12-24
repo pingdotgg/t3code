@@ -1,5 +1,5 @@
-import { Router } from "effect/ui";
-import type { DesktopPreviewAnnotationVoiceEvent } from "@t3tools/contracts";
+import * as Router from "effect/ui/Router";
+import type { DesktopPreviewAnnotationVoiceEvent } from "@t3tools/contracts/ipc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

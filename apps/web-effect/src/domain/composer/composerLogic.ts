@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   listContinuationForEnter,
   listIndentForTab,
@@ -18,17 +19,22 @@ import {
   resolveComposerDispatchMode,
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
   FileContextRecord,
   ImageContextRecord,
   ResponseContextRecord,
+} from "@t3tools/contracts/composerContext";
+import type {
   ServerProviderSkill,
   ServerProvider,
   ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,

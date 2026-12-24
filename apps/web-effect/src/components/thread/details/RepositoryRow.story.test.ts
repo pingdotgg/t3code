@@ -1,9 +1,9 @@
-import { WS_METHODS } from "@t3tools/contracts";
-import { GitRefName, ThreadId } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";

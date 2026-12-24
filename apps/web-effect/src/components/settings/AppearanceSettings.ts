@@ -1,5 +1,6 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import { Mount, type View } from "effect/ui";
+import type * as View from "effect/ui/View";
+import * as Mount from "effect/ui/Mount";
 import { msg, part, plural } from "gt-i18n";
 import { MousePointer2, X } from "lucide";
 import { asText } from "../../i18n/messages.ts";
@@ -30,7 +31,7 @@ import {
   PromptFontSize,
   TerminalFontSize,
   type ClientSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import {

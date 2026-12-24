@@ -1,4 +1,4 @@
-import type { PullRequestInvolvement, PullRequestListEntry } from "@t3tools/contracts";
+import type { PullRequestInvolvement, PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import { msg } from "gt-i18n";
 import {
   CalendarArrowDown,

@@ -1,9 +1,6 @@
-import {
-  EnvironmentId,
-  type PeerLinkName,
-  type PeerLinkSummary,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type PeerLinkName, type PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as DateTime from "effect/DateTime";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 

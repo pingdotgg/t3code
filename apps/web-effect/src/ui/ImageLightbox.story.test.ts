@@ -1,5 +1,5 @@
-import { HtmlCommand } from "effect/ui/html";
-import { Story } from "effect/ui/testing";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Story from "effect/ui/testing/Story";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

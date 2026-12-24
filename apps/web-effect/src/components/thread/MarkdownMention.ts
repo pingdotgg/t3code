@@ -1,5 +1,6 @@
-import { UiSchema } from "effect/ui";
-import { BrowserHost, Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Box } from "lucide";

@@ -1,4 +1,6 @@
-import { EnvironmentId, EnvironmentMachineKind, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 
 import { ProjectItem, ServerSummary } from "../../model.ts";

@@ -1,4 +1,4 @@
-import { Component } from "effect/ui";
+import * as Component from "effect/ui/Component";
 
 /** The device panel loads lazily into its own chunk, as React's device surface does. */
 export const LazyDevicePanel = Component.lazy("DevicePanel", () =>

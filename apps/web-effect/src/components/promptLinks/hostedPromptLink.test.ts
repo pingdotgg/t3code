@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 
 import { AppRoute } from "../../routes.ts";

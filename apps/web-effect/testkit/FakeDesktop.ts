@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 /** A bridge member the test did not fake; calling it fails the test that reached it. */
 const unfaked = (name: string) => (): never => {
@@ -161,6 +161,7 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
     setForwardedShortcuts: unfaked("preview.setForwardedShortcuts"),
     createTab: unfaked("preview.createTab"),
     closeTab: unfaked("preview.closeTab"),
+    closeDevTools: unfaked("preview.closeDevTools"),
     registerWebview: unfaked("preview.registerWebview"),
     navigate: unfaked("preview.navigate"),
     goBack: unfaked("preview.goBack"),

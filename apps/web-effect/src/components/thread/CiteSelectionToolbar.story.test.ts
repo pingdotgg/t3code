@@ -1,6 +1,6 @@
-import { MessageId, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
-import { Story } from "effect/ui/testing";
+import * as Story from "effect/ui/testing/Story";
 import { compileResolvedKeybindingRule } from "@t3tools/shared/keybindings";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";

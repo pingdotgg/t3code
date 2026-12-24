@@ -1,5 +1,10 @@
-import { Command, Component, Mount, Subscription, UiSchema, View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as View from "effect/ui/View";
+import * as Html from "effect/ui/html/Html";
 import {
   PreviewCard as KitPreviewCard,
   PreviewCardDismissReason,

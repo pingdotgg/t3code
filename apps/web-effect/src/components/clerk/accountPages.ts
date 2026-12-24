@@ -1,7 +1,7 @@
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { CustomPage } from "@clerk/shared/types";
-import { Command } from "effect/ui";
-import { BrowserHost } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";

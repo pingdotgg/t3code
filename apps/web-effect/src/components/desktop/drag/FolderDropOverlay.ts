@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import { FolderPlus } from "lucide";
 
 import { LucideIcon } from "../../../ui/index.ts";

@@ -3,7 +3,7 @@ import {
   providerInstanceGlyphs,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 import antigravityLogo from "./antigravity.png";
 

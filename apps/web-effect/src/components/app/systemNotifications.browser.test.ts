@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { afterEach, assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

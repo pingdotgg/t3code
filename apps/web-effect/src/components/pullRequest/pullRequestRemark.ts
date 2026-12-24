@@ -1,9 +1,9 @@
+import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS } from "@t3tools/contracts/composerContext";
 import {
-  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   type PullRequestComment,
   type PullRequestOverviewThread,
   type PullRequestReviewThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,

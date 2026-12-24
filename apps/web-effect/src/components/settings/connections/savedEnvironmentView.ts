@@ -1,12 +1,12 @@
 import { textDirection } from "@t3tools/shared/textDirection";
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import type { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
 import {
   ENVIRONMENT_MACHINE_KINDS,
-  type EnvironmentId,
   type EnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";

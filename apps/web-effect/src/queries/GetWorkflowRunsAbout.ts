@@ -1,6 +1,7 @@
-import { EnvironmentId, WorkflowRunsAbout, WorkflowRunsAboutInput } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowRunsAbout, WorkflowRunsAboutInput } from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { WorkflowsApi, WorkflowsRequestError } from "../services/WorkflowsApi.ts";
 import { environmentRouter } from "./environment.ts";

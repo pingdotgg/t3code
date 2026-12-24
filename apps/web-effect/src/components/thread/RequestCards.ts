@@ -1,5 +1,9 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { feedbackRequestFailureMessage } from "@t3tools/client-runtime/feedback-request";
 import {
   linkRequestAnswerInput,
@@ -13,17 +17,11 @@ import {
   secretRequestFailureMessage,
   secretRequestReference,
 } from "@t3tools/client-runtime/secret-request";
-import {
-  AuthProvidersManageScope,
-  EnvironmentId,
-  SecretProviderId,
-  SecretReference,
-  ThreadId,
-  TurnItemId,
-  type AuthMcpClientAccess,
-  type SecretRequestAnswerInput,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
+import { type SecretRequestAnswerInput } from "@t3tools/contracts/secretRequest";
+import { type ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -31,7 +29,7 @@ import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M as Messages } from "gt-i18n";

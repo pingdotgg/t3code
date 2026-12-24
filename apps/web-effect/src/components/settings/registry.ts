@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Component from "effect/ui/Component";
+import type * as Html from "effect/ui/html/Html";
 
 import type { CoreFormEvents, CoreFormProps } from "./CoreSettingsForm.ts";
 import type { SettingsSectionProps } from "./SettingsSectionProps.ts";

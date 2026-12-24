@@ -1,16 +1,18 @@
-import { UiSchema } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import * as UiSchema from "effect/ui/UiSchema";
+import type * as Html from "effect/ui/html/Html";
 import {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
   DesktopSnapShotSetupAction,
   DesktopSnapShotShortcutAvailability,
   DesktopSnapShotState,
+} from "@t3tools/contracts/ipc";
+import {
   isModifierPairShortcut,
-  KeybindingShortcut,
   SnapShotShortcut,
   SnapShotSound,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";

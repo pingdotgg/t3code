@@ -1,10 +1,10 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import {
-  ProjectId,
-  WS_METHODS,
-  type FilesystemBrowseResult,
   type WorkspaceFolder,
   type WorkspaceScannedFolder,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workspaceFolders";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

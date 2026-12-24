@@ -1,6 +1,9 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
-import { AsyncResult } from "effect/reactivity";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   chooseSetupSpeechModel,
   recommendSpeechModels,
@@ -14,12 +17,9 @@ import { DeviceRow } from "./DataProjectScope.ts";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M, Msg as GtMsg } from "gt-i18n";
-import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
-  EnvironmentId,
-  SpeechModelUnloadTimeout,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SpeechModelUnloadTimeout } from "@t3tools/contracts/speech";
 import { ArrowDownUp, Languages } from "lucide";
 
 import {

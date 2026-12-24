@@ -1,6 +1,7 @@
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { type DiffRow, excerptRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
-import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts";
+import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

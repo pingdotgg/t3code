@@ -3,15 +3,15 @@ import {
   EnvironmentId,
   GitRefName,
   ProjectId,
-  SourceControlProviderKind,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import * as Environments from "../services/Environments.ts";
 import { makePlayApp, type PlayAppOptions } from "../../testkit/PlayApp.ts";

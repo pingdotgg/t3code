@@ -1,6 +1,6 @@
 import type { Marked } from "@t3tools/client-runtime/errors";
-import type { ProjectScriptIcon } from "@t3tools/contracts";
-import type { Html } from "effect/ui/html";
+import type { ProjectScriptIcon } from "@t3tools/contracts/project";
+import type * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import { Bug, FlaskConical, Hammer, ListChecks, Play, Wrench } from "lucide";
 

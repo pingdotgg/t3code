@@ -1,9 +1,11 @@
-import { MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,6 +1,7 @@
 import * as Stream from "effect/Stream";
-import { Subscription, type View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import * as Subscription from "effect/ui/Subscription";
+import type * as Html from "effect/ui/html/Html";
 
 /** Each fold with the search targets (row ids) inside it. */
 export type FoldTargets<Fold extends string> = ReadonlyArray<

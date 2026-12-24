@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 // Mirrors apps/web/src/components/ui/table.tsx. Root wraps the <table> in a scroll container;
 // chain rows on the returned <table>.

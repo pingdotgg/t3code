@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Subscription } from "effect/ui";
+import * as Subscription from "effect/ui/Subscription";
 
 import type { DraftContext } from "../../domain/composer/composerSchemas.ts";
 import { readContext, writeContext } from "./composerDraftFile.ts";

@@ -1,19 +1,18 @@
-import { Command, Component, Query, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
-import {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  IssueState,
-  ScopedProjectRef,
-  ThreadId,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-  VcsRef,
-} from "@t3tools/contracts";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { VcsRef } from "@t3tools/contracts/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Folder, FolderGit2, Plus } from "lucide";

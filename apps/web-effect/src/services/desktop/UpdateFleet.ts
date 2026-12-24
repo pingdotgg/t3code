@@ -16,15 +16,11 @@ import {
   type ServerUpdateStage,
   type ServerUpdateState,
 } from "@t3tools/client-runtime/state/server";
-import {
-  AuthEnvironmentMaintainScope,
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
-  type ServerSelfUpdateOutcome,
-  type ServerConfig,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { AuthEnvironmentMaintainScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { type ServerSelfUpdateOutcome, type ServerConfig } from "@t3tools/contracts/server";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -276,6 +272,8 @@ const make = Effect.gen(function* () {
         },
         currentConfig: () => config,
         setState: (state) => setState(id, state),
+        // Settings writes here go straight to the server, with no queue to wait behind.
+        awaitQueuedConfigWrites: Effect.void,
       }).pipe(
         Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
         Effect.exit,

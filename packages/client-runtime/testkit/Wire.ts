@@ -1,9 +1,10 @@
-import { WsRpcGroup } from "@t3tools/contracts";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import type { FakeHost, FakeWebSocket } from "./FakeHost.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { Rpc, RpcGroup } from "effect/rpc";
-import { RpcSchema } from "effect/rpc";
+import type * as Rpc from "effect/rpc/Rpc";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Deferred from "effect/Deferred";
 
 type WsRpcs = RpcGroup.Rpcs<typeof WsRpcGroup>;

@@ -4,7 +4,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../lib/desktop.ts";
 import { hostedAppChannel } from "../../lib/hostedApp.ts";
-import { type KeybindingCommand, STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { type KeybindingCommand, STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { mSource, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
@@ -113,7 +113,6 @@ export type SettingsRequirement =
   | "agentFeedbackOnly"
   | "textGeneratorsOnly"
   | "secretProvidersOnly"
-  | "mcpGatewayOnly"
   | "releaseChannelOnly"
   | "desktopOnly"
   | "requiresThreadAutoSettlement"
@@ -139,8 +138,6 @@ export interface SettingsAvailability {
   readonly deleteOldToolCalls: boolean;
   readonly textGenerators: boolean;
   readonly secretProviders: boolean;
-  /** The Labs MCP gateway is on, which shows Settings → Tools. */
-  readonly mcpGateway: boolean;
 }
 
 export const NO_ENVIRONMENT_AVAILABILITY: SettingsAvailability = {
@@ -150,7 +147,6 @@ export const NO_ENVIRONMENT_AVAILABILITY: SettingsAvailability = {
   deleteOldToolCalls: false,
   textGenerators: false,
   secretProviders: false,
-  mcpGateway: false,
 };
 
 function requirementHolds(requirement: SettingsRequirement, availability: SettingsAvailability) {
@@ -176,8 +172,6 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return availability.textGenerators;
     case "secretProvidersOnly":
       return availability.secretProviders;
-    case "mcpGatewayOnly":
-      return availability.mcpGateway;
     case "cloudOnly":
       return availability.cloud === true;
     case "managedTunnelOnly":
@@ -203,17 +197,11 @@ export function availableSettingsSearchItems(
   );
 }
 
-/**
- * Sidebar groups, as in apps/web: Secrets shows only when the server enables secret providers, and
- * Tools only when the Labs MCP gateway is on.
- */
+/** Sidebar groups, as in apps/web: Secrets shows only when the server enables secret providers. */
 export function settingsNavGroups(
   availability: SettingsAvailability,
 ): ReadonlyArray<SettingsNavGroup> {
-  const { secretProviders, mcpGateway } = availability;
-  return NAV_GROUPS_BY_AVAILABILITY[
-    secretProviders ? (mcpGateway ? "11" : "10") : mcpGateway ? "01" : "00"
-  ];
+  return availability.secretProviders ? SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<string, Marked>> = {
@@ -297,14 +285,7 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
   }));
 
 /** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<
-  Record<"11" | "10" | "01" | "00", ReadonlyArray<SettingsNavGroup>>
-> = {
-  "11": SETTINGS_NAV_GROUPS,
-  "10": navGroupsWithout(new Set(["tools"])),
-  "01": navGroupsWithout(new Set(["secrets"])),
-  "00": navGroupsWithout(new Set(["secrets", "tools"])),
-};
+const NAV_GROUPS_WITHOUT_SECRETS = navGroupsWithout(new Set(["secrets"]));
 
 const RENAMED_SETTINGS_SECTIONS: ReadonlyMap<string, string> = new Map([
   ["beta", "labs"],

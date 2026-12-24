@@ -7,19 +7,21 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import {
   type EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
-  WS_METHODS,
-  type ModelSelection,
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   type ProviderApprovalDecision,
   type RuntimeMode,
-  type ScopedThreadRef,
-  type TerminalWriteInput,
   type UserInputAttachments,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type TerminalWriteInput } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -29,7 +31,9 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { mSource, msg } from "gt-i18n";
 import { nextCommandId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import {

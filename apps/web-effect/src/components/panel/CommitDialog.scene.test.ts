@@ -1,9 +1,10 @@
-import { GitRefName } from "@t3tools/contracts";
+import { GitRefName } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { commitDialogStatus } from "../../queries/LiveVcsStatus.ts";

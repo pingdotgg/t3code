@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 const CONFIGURED_HOSTED_APP_URL =

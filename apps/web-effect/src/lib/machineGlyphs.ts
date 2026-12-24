@@ -1,4 +1,4 @@
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { Cloud, Laptop, Monitor, Server, type IconNode } from "lucide";
 
 // apps/web/src/components/EnvironmentMachineIcon.tsx's glyphs, shared by the settings pages, the

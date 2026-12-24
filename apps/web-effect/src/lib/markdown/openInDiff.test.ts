@@ -1,5 +1,5 @@
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { CheckpointRef, RunId } from "@t3tools/contracts";
+import { CheckpointRef, RunId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 
 import { resolveOpenInDiff } from "./openInDiff.ts";

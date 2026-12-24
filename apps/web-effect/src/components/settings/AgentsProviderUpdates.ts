@@ -1,10 +1,8 @@
-import { Command, Query } from "effect/ui";
-import {
-  EnvironmentId,
-  PROVIDER_DISPLAY_NAMES,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import * as Command from "effect/ui/Command";
+import * as Query from "effect/ui/Query";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

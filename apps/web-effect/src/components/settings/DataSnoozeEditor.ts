@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 import {
   resolveSnoozePreset,
   resolveSnoozePresets,
@@ -10,7 +10,7 @@ import {
   MAX_SNOOZE_PRESETS,
   SnoozePresetDay,
   SnoozePresetSetting,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { msg, plural } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";

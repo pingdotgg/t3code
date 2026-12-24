@@ -1,16 +1,15 @@
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { CLOUD_SPEECH_PROVIDER_NAMES } from "@t3tools/contracts/speech";
 import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechSynthesisProvider,
-  EnvironmentId,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   ReadAloudSettings,
   SpeechSynthesisCatalog,
   SpeechSynthesisModelInstall,
   WORD_TIMING_MODEL_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   isSpeechModelBusyError,
@@ -19,10 +18,15 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as View from "effect/ui/View";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
 import { DeviceRow } from "./DataProjectScope.ts";
-import { Html } from "effect/ui/html";
+import * as Html from "effect/ui/html/Html";
 import { msg, part, plural, type M } from "gt-i18n";
 import { ArrowDownUp, Check, Download, KeyRound, Languages, Star, Trash2, Unplug, X } from "lucide";
 

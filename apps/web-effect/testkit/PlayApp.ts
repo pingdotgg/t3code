@@ -1,4 +1,5 @@
-import { type DesktopBridge, EnvironmentId } from "@t3tools/contracts";
+import { type DesktopBridge } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
   PrimaryConnectionRegistration,
@@ -29,12 +30,12 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
-import { AtomRegistry } from "effect/reactivity";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Socket from "effect/socket/Socket";
-import { Router } from "effect/ui";
-import { TestHtmlHost } from "effect/ui/html/testing";
-import { TestHost } from "effect/ui/testing";
+import * as Router from "effect/ui/Router";
+import * as TestHtmlHost from "effect/ui/html/testing/TestHtmlHost";
+import * as TestHost from "effect/ui/testing/TestHost";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";

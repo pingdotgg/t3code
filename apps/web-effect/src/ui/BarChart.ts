@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import type * as Html from "effect/ui/html/Html";
 
 // A static bar chart of plain divs: heights are percentages of the largest value, nothing
 // animates, and each bar's `title` carries its label and formatted value for hover.

@@ -1,7 +1,8 @@
-import { EnvironmentCloudLinkStateResult, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Query } from "effect/ui";
+import * as Query from "effect/ui/Query";
 
 import { CloudLinkError } from "../../cloud/linkEnvironment.ts";
 import { T3Connect } from "../../services/T3Connect.ts";

@@ -1,4 +1,4 @@
-import type { ClientSettingsPatch } from "@t3tools/contracts";
+import type { ClientSettingsPatch } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { storedString } from "../../lib/storage.ts";

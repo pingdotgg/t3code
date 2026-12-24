@@ -1,9 +1,11 @@
-import { EnvironmentId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Mount } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Mount from "effect/ui/Mount";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

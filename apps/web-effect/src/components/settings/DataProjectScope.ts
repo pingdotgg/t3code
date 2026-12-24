@@ -1,7 +1,8 @@
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import { PROJECT_SCOPED_SERVER_SETTING_KEYS, type ProjectId } from "@t3tools/contracts";
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { PROJECT_SCOPED_SERVER_SETTING_KEYS } from "@t3tools/contracts/settings";
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 

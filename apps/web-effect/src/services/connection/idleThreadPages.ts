@@ -8,13 +8,13 @@ import {
   ThreadCommandQueue,
   threadsThatWentIdle,
 } from "@t3tools/client-runtime/state/threads";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   isListedThreadLineage,
   type OrchestrationV2ShellSnapshot,
-  type ScopedThreadRef,
-  type ServerConfig as ServerConfigValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

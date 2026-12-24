@@ -1,20 +1,18 @@
-import { Command, Component } from "effect/ui";
-import { HtmlFiles } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as HtmlFiles from "effect/ui/html/HtmlFiles";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
   executeConnectedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
 } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
-import {
-  ComposerContextClipboardFragment,
-  EnvironmentId,
-  EnvironmentRequestInvalidError,
-  FileContextRecord,
-  ImageContextRecord,
-  type OrchestrationV2ThreadTranscript,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentRequestInvalidError } from "@t3tools/contracts/environmentHttp";
+import { FileContextRecord, ImageContextRecord } from "@t3tools/contracts/composerContext";
+import { type OrchestrationV2ThreadTranscript } from "@t3tools/contracts/orchestrationV2";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
@@ -23,7 +21,9 @@ import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

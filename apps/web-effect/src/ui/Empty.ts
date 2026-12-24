@@ -1,5 +1,5 @@
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 
 // apps/web/src/components/ui/empty.tsx: header (stacked icon tile, title, description), then
 // the actions. `compact` is for panels and lists, `hero` for whole pages.

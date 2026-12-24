@@ -6,11 +6,9 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { referencesNameLink } from "@t3tools/shared/paletteSearch";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type {
-  PullRequestSummary,
-  ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@t3tools/contracts";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 

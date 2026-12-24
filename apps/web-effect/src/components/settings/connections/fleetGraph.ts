@@ -1,11 +1,9 @@
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  PeerLinkSummary,
-  ServerConfig,
-} from "@t3tools/contracts";
-import { Query } from "effect/ui";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Query from "effect/ui/Query";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

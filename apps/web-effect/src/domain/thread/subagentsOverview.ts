@@ -25,18 +25,16 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { hiddenThreadKeys } from "@t3tools/client-runtime/state/thread-tag-filter";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   isOrchestrationV2WorkActive,
-  ModelSelection,
-  NodeId,
   OrchestrationV2TurnItemStatus,
-  ProviderInstanceId,
-  ThreadId,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";

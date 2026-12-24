@@ -1,5 +1,6 @@
-import type { Component, View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import type * as Component from "effect/ui/Component";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
 import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
 import { textDirection } from "@t3tools/shared/textDirection";

@@ -1,12 +1,9 @@
-import {
-  GitRefName,
-  type VcsStatusStreamEvent,
-  OrchestrationProjectShell,
-  OrchestrationV2ThreadShell,
-  ServerProvider,
-  EnvironmentSpeechModel,
-  EnvironmentSpeechStatus,
-} from "@t3tools/contracts";
+import { GitRefName } from "@t3tools/contracts/baseSchemas";
+import { type VcsStatusStreamEvent } from "@t3tools/contracts/git";
+import { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ServerProvider } from "@t3tools/contracts/server";
+import { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

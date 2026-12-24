@@ -1,7 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Component, Router } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import * as Component from "effect/ui/Component";
+import * as Router from "effect/ui/Router";
+import * as Story from "effect/ui/testing/Story";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 

@@ -1,10 +1,12 @@
-import { Command, Component } from "effect/ui";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { PAGE_SHORTCUT_CONTEXT } from "../threadShortcutContext.ts";
-import type { View } from "effect/ui";
-import { type Html, HtmlSubscription } from "effect/ui/html";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type * as View from "effect/ui/View";
+import type * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import * as Effect from "effect/Effect";
 import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";

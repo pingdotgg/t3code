@@ -1,4 +1,4 @@
-import { WorkflowReferenceKind } from "@t3tools/contracts";
+import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
 import * as Schema from "effect/Schema";
 
 // apps/web's workflowPane.logic: what is open beside a run, one tab per transcript or reference.

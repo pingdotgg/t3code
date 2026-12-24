@@ -1,27 +1,35 @@
-import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
+import * as Query from "effect/ui/Query";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
 import {
   allowsPreviewTunnel,
-  EnvironmentId,
+  isManagedSettingPath,
+  ManagedPolicySummary,
+} from "@t3tools/contracts/managedPolicy";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   ENVIRONMENT_MACHINE_KINDS,
   EnvironmentMachineKind,
   isEnvironmentMachineKind,
-  resolveEnvironmentMachineKind,
-  ClientServerSettingsPatch,
+} from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { ClientServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthRelayConfigureScope,
-  AdvertisedEndpoint,
-  DesktopServerExposureStateSchema,
-  isManagedSettingPath,
-  ManagedPolicySummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+import { DesktopServerExposureStateSchema } from "@t3tools/contracts/ipc";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import {
   Check,
   ChevronRight,
@@ -38,7 +46,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";

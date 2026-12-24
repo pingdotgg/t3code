@@ -38,15 +38,11 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import {
-  ProjectId,
-  RunId,
-  type SidebarProjectSortOrder,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
+import { type SidebarProjectSortOrder } from "@t3tools/contracts/settings";
+import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
