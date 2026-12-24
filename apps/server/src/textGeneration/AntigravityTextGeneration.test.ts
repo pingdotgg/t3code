@@ -55,6 +55,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly audio?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -62,6 +63,8 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-test-" });
   const profileDirectory = path.join(root, "profile");
   const projectDirectory = path.join(root, "project");
+  const attachmentsDir = path.join(root, "attachments");
+  yield* fs.makeDirectory(attachmentsDir);
   const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
   const nativeSessionId = options.sessionId ?? SESSION_ID;
   const sessionBase = path.join(conversations, SESSION_ID);
@@ -122,7 +125,12 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             yield* fs.writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact");
             return {
               sessionId: nativeSessionId,
-              initializeResult: { protocolVersion: 1 },
+              initializeResult: {
+                protocolVersion: 1,
+                ...(options.audio
+                  ? { agentCapabilities: { promptCapabilities: { audio: true } } }
+                  : {}),
+              },
               sessionSetupResult: { sessionId: nativeSessionId },
               modelConfigId: "model",
             };
@@ -251,6 +259,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    attachmentsDir,
     makeRuntime,
     withProcess,
   });
@@ -274,6 +283,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     path,
     profileDirectory,
     projectDirectory,
+    attachmentsDir,
     sessionBase,
     brainDirectory,
     state,
@@ -357,6 +367,43 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       expect(fixture.state.cancellations).toBe(1);
       yield* fixture.assertCleaned;
     }),
+  );
+
+  it.effect.each([{ audio: true }, { audio: false }])(
+    "sends a voice message to a title model that takes audio ($audio)",
+    ({ audio }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ audio });
+        const bytes = Buffer.alloc(32_044, 7);
+        const recording = {
+          type: "file" as const,
+          id: "thread-1-00000000-0000-4000-8000-000000000001",
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: bytes.length,
+        };
+        yield* fixture.fs.writeFile(
+          fixture.path.join(fixture.attachmentsDir, `${recording.id}.wav`),
+          bytes,
+        );
+        yield* fixture.textGeneration.generateThreadTitle({
+          ...fixture.titleInput,
+          message: "",
+          attachments: [
+            recording,
+            {
+              type: "image",
+              id: "thread-1-00000000-0000-4000-8000-000000000002",
+              name: "screenshot.png",
+              mimeType: "image/png",
+              sizeBytes: 4_018,
+            },
+          ],
+        });
+        expect(fixture.state.prompts[0]?.prompt.slice(1)).toEqual(
+          audio ? [{ type: "audio", data: bytes.toString("base64"), mimeType: "audio/wav" }] : [],
+        );
+      }),
   );
 
   it.effect("rejects native permission and choice requests instead of answering them", () =>

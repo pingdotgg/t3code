@@ -12,9 +12,11 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import {
   antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
+  buildAntigravityPrompt,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
@@ -24,6 +26,7 @@ import {
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 
 import { isAntigravityTextGenerationAvailable } from "../provider/acp/AntigravityConfig.ts";
 export { isAntigravityTextGenerationAvailable };
@@ -58,6 +61,7 @@ type AntigravityTextRuntime = Pick<
 
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
+  readonly attachmentsDir: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
@@ -252,6 +256,31 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
+            // A voice message is the request itself, so an agent that takes audio hears it.
+            const recordings =
+              started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true
+                ? (input.attachments ?? []).filter(
+                    (attachment) => voiceMessageDuration(attachment) !== null,
+                  )
+                : [];
+            const audio =
+              recordings.length === 0
+                ? []
+                : yield* buildAntigravityPrompt({
+                    input: undefined,
+                    attachments: recordings,
+                    resolveAttachmentPath: (attachment) =>
+                      resolveAttachmentPath({
+                        attachmentsDir: options.attachmentsDir,
+                        attachment,
+                      }),
+                    promptCapabilities: { audio: true },
+                  }).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fs),
+                    Effect.provideService(Path.Path, path),
+                    // A recording that is gone or too large leaves the title to the text alone.
+                    Effect.orElseSucceed(() => []),
+                  );
             const prompt = runtime.prompt({
               prompt: [
                 {
@@ -263,6 +292,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                     input.prompt,
                   ].join("\n"),
                 },
+                ...audio,
               ],
             });
             const result = yield* prompt.pipe(

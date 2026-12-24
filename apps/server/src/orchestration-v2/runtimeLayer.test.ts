@@ -4078,6 +4078,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
     { name: "screenshot", text: "blank", settled: true, screenshot: true },
+    { name: "screenshot-chip", text: "chip", settled: true, screenshot: true },
   ])(
     "titles a voice thread again once its first turn completes ($name)",
     ({ name, text, settled, screenshot }) =>
@@ -4093,11 +4094,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           mimeType: "audio/wav",
           sizeBytes: 32_044,
         };
-        const chip = {
-          kind: "file" as const,
-          contextId: ComposerContextId.make(`file_${recording.id}`),
-          label: "Voice",
+        const image = {
+          type: "image" as const,
+          id: createAttachmentId(threadId)!,
+          name: "screenshot.png",
+          mimeType: "image/png",
+          sizeBytes: 4_018,
         };
+        const bound = screenshot ? image : recording;
+        const chip = screenshot
+          ? {
+              kind: "image" as const,
+              contextId: ComposerContextId.make(`image_${image.id}`),
+              label: "Screenshot",
+            }
+          : {
+              kind: "file" as const,
+              contextId: ComposerContextId.make(`file_${recording.id}`),
+              label: "Voice",
+            };
 
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -4131,26 +4146,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     {
                       ...chip,
                       version: 1,
-                      attachmentId: recording.id,
-                      name: recording.name,
-                      mimeType: recording.mimeType,
-                      sizeBytes: recording.sizeBytes,
+                      attachmentId: bound.id,
+                      name: bound.name,
+                      mimeType: bound.mimeType,
+                      sizeBytes: bound.sizeBytes,
                     },
                   ],
                 },
               }),
-          attachments: screenshot
-            ? [
-                recording,
-                {
-                  type: "image",
-                  id: createAttachmentId(threadId)!,
-                  name: "screenshot.png",
-                  mimeType: "image/png",
-                  sizeBytes: 4_018,
-                },
-              ]
-            : [recording],
+          attachments: screenshot ? [recording, image] : [recording],
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });

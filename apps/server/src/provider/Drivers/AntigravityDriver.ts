@@ -1267,6 +1267,7 @@ export const AntigravityDriver: ProviderDriver<
         Effect.flatMap(({ makeAntigravityTextGeneration }) =>
           makeAntigravityTextGeneration({
             profileDirectory,
+            attachmentsDir: host.paths.attachmentsDir,
             defaultModel,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>

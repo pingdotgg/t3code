@@ -4231,13 +4231,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const attachmentIds = new Set(message.attachments.map((attachment) => attachment.id));
     const attachmentChips = new Set(
       (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && attachmentIds.has(record.attachmentId)
+        (record.kind === "file" || record.kind === "image") &&
+        "attachmentId" in record &&
+        attachmentIds.has(record.attachmentId)
           ? [record.contextId]
           : [],
       ),
     );
     const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && attachmentChips.has(reference.contextId) ? "" : reference.source,
+      attachmentChips.has(reference.contextId) ? "" : reference.source,
     ).trim();
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
