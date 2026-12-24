@@ -4048,6 +4048,7 @@ describe("worktrees kept for local changes", () => {
     yield* fs.writeFileString(`${worktree}/node_modules/big.bin`, "package\n");
     yield* fs.writeFileString(`${worktree}/packages/a/node_modules/tool.js`, "tool\n");
     yield* fs.makeDirectory(`${worktree}/node_modules/.cache`);
+    yield* fs.writeFileString(`${worktree}/node_modules/.cache/big.bin`, "cache\n");
     for (const cache of ["target", "node_modules/.cache"])
       yield* fs.writeFileString(`${worktree}/${cache}/CACHEDIR.TAG`, CACHE_TAG);
     yield* fs.writeFileString(`${worktree}/target/.gitignore`, "*\n");
