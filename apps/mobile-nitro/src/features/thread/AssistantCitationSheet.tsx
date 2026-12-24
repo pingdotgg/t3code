@@ -1,35 +1,38 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
-  type EnvironmentId,
-  type MessageId,
-  type ReviewCommentContextRecord,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   createAssistantTextSelector,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { currentFormattingLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
 import {
   assistantCitationDraftWithinLimit,
@@ -130,6 +133,23 @@ export function openAssistantCitationSheet(input: {
   );
 }
 
+/** Shows the message or preview a quote came from, in this thread or the one it was taken in. */
+export function goToCitedMessage(
+  navigation: Pick<StackNavigationProp<DetailRoutes>, "push">,
+  current: ScopedThreadRef,
+  citation: AssistantCitation,
+): void {
+  const key = scopedThreadKey(citation);
+  requestThreadMessageJump(key, citation.messageId);
+  if (key === scopedThreadKey(current)) return;
+  navigation.push("Thread", {
+    environmentId: citation.environmentId,
+    threadId: citation.threadId,
+    title: "",
+    subtitle: "",
+  });
+}
+
 /** Opens a picker sheet to quote a passage from an assistant message into the composer. */
 export function openQuoteAssistantMessageSheet(input: {
   readonly environmentId: EnvironmentId;
@@ -198,7 +218,10 @@ export function FileQuoteCard({ record }: { readonly record: ReviewCommentContex
         presentCitationSheet({ kind: "file", session: ++sessions, record }, record.label)
       }
       layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 6, paddingBottom: 6, gap: 2 }}
-      style={{ background: `${theme.userBubbleForeground}20`, cornerRadius: 8 }}
+      style={{
+        background: colorWithAlpha(theme.userBubbleForeground, 0x20 / 255),
+        cornerRadius: 8,
+      }}
     >
       <Text fontSize={12} fontWeight="medium" color={theme.userBubbleForeground} numberOfLines={1}>
         {record.label}
