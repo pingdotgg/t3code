@@ -28,6 +28,7 @@ import { useEffect, useState } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { usePickedValues } from "../../lib/usePickedValues.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
@@ -87,9 +88,18 @@ export function VoiceModelsScreen() {
   // The input is uncontrolled: a new revision empties it.
   const [path, setPath] = useState({ text: "", revision: 0 });
 
-  const catalog = (AsyncResult.getOrElse(modelsResult, () => null)?.models ?? []).map((model) => {
+  const listed = AsyncResult.getOrElse(modelsResult, () => null);
+  const { shown, pick } = usePickedValues<
+    NonNullable<typeof listed> & { readonly active?: string }
+  >(listed);
+  const picked = shown?.active;
+  const catalog = (shown?.models ?? []).map((model) => {
     const benchmark = benchmarks.get(model.id);
-    return benchmark ? { ...model, benchmark } : model;
+    return {
+      ...model,
+      active: picked === undefined ? model.active : model.id === picked,
+      ...(benchmark ? { benchmark } : {}),
+    };
   });
   const downloading = requested !== null || catalog.some(isDownloading);
 
@@ -103,7 +113,7 @@ export function VoiceModelsScreen() {
   const navBar = (
     <NavigationBar
       itemStyle="standard"
-      title={{ text: m(msg("Transcription models")) }}
+      title={{ text: m(msg("Transcription models")), subtitle: environment }}
       search={{ placeholder: m(msg("Search models or languages")), onChange: setQuery }}
     />
   );
@@ -125,7 +135,7 @@ export function VoiceModelsScreen() {
   }
 
   const ready = status?.supported === true && canManage;
-  const disabled = !ready || busy || downloading;
+  const disabled = !ready || downloading;
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const spoken = [...new Set(catalog.flatMap((model) => model.languages))];
   const device = deviceSpeechLanguage();
@@ -220,7 +230,7 @@ export function VoiceModelsScreen() {
               ? m(msg("Verifying download…"))
               : m(msg`${{ percent }}% downloaded · Tap to cancel`)
           }
-          disabled={!ready || busy}
+          disabled={!ready}
           onPress={() =>
             void run(
               cancelVoiceModelDownload,
@@ -270,10 +280,12 @@ export function VoiceModelsScreen() {
             onSelect={(id) => {
               if (id === "delete") void remove(model);
               else
-                void run(
-                  selectVoiceModel,
-                  { prepared: connection, modelId: model.id },
-                  m(msg("Could not select the model")),
+                void pick({ active: model.id }, () =>
+                  run(
+                    selectVoiceModel,
+                    { prepared: connection, modelId: model.id },
+                    m(msg("Could not select the model")),
+                  ),
                 );
             }}
           />
