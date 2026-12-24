@@ -570,6 +570,7 @@ describe("CopilotAdapter", () => {
       "before acknowledgement",
       "after acknowledgement",
       "as a separate run after acknowledgement",
+      "from the queue after the answer",
     ])("finishes the next turn when Copilot echoes a cancelled steer %s", (timing) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -610,6 +611,10 @@ describe("CopilotAdapter", () => {
               session.idle();
             }
             session.say("Real answer");
+            if (timing === "from the queue after the answer") {
+              session.emit("user.message", { ...echo, delivery: "queued" });
+              session.say("Late answer");
+            }
             session.idle();
           };
           const next = yield* thread.turn("Also this");
