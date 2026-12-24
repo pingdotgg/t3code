@@ -3785,7 +3785,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return fallbackRemoteName;
     }
 
-    return yield* resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+    const remoteNames: ReadonlyArray<string> = yield* listRemoteNames(cwd).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    if (remoteNames.includes("origin")) return "origin";
+    if (remoteNames.length <= 1) return remoteNames[0] ?? null;
+    // With no upstream branch beside it, this is where Git pushes the branch, not its base.
+    const branchRemote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
+    if (
+      branchRemote &&
+      remoteNames.includes(branchRemote) &&
+      !(yield* readConfigValue(cwd, `branch.${refName}.merge`))
+    ) {
+      return branchRemote;
+    }
+    // With `upstream` and `fork` either one is a guess, and a wrong one publishes the branch.
+    return yield* new GitCommandError({
+      ...gitCommandContext({
+        operation: "GitVcsDriver.resolvePushRemoteName",
+        cwd,
+        args: ["push"],
+      }),
+      detail: `This repository has several remotes and none is named origin, so T3 Code won't guess where to push ${refName}. Run git push -u <remote> ${refName}, or set remote.pushDefault in Git config. Nothing was pushed.`,
+    });
   });
 
   const isAncestorRef = (cwd: string, ancestor: string, descendant: string) =>
@@ -6669,9 +6691,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (localUpstream === null) return null;
       // A local upstream is a base; publish under the full local name so `origin/main` never lands on remote `main`.
-      const remoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
-        Effect.orElseSucceed(() => null),
-      );
+      const remoteName = yield* resolvePushRemoteName(cwd, branch);
       if (!remoteName) return null;
       return {
         remoteName,
@@ -6708,9 +6728,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         pushRemote,
       };
     }
-    const publishRemoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const publishRemoteName = yield* resolvePushRemoteName(cwd, branch);
     const remoteName = publishRemoteName ?? upstream.remoteName;
     return {
       remoteName,

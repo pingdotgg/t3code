@@ -11988,6 +11988,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("won't guess where to push a branch when several remotes have no origin", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remotes = [yield* makeTmpDir("git-upstream-"), yield* makeTmpDir("git-fork-")];
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        for (const [index, name] of ["upstream", "fork"].entries()) {
+          yield* git(remotes[index]!, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", name, remotes[index]!]);
+        }
+        yield* git(cwd, ["checkout", "-b", "topic"]);
+        yield* writeTextFile(cwd, "topic.txt", "topic\n");
+        yield* git(cwd, ["add", "-A"]);
+        yield* driver.commit(cwd, "Add topic", "");
+
+        const refused = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+
+        assert.include(refused.detail, "git push -u <remote> topic");
+        for (const remote of remotes) {
+          assert.equal(yield* git(remote, ["--git-dir=.", "for-each-ref"]), "");
+        }
+        yield* git(cwd, ["config", "remote.pushDefault", "fork"]);
+        const pushed = yield* driver.pushCurrentBranch(cwd, null);
+        assert.equal(pushed.upstreamBranch, "fork/topic");
+      }),
+    );
+
     it.effect.each(["branch.topic.pushRemote"] as const)(
       "pushes a branch tracking its upstream head to the %s remote",
       (configKey) =>
