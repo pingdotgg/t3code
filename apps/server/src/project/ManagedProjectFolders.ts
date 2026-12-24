@@ -307,18 +307,24 @@ const make = Effect.gen(function* () {
     ),
     Effect.onInterrupt(() => invalidate),
   );
-  // A symlinked scratch folder lets the No project live at either the link or its target.
-  const scratchProjectRoot = (root: string) =>
-    fileSystem.realPath(root).pipe(
-      Effect.flatMap((target) =>
-        target === root
-          ? Effect.succeed(root)
-          : projects
-              .getByWorkspaceRoot(target)
-              .pipe(Effect.map((project) => (Option.isSome(project) ? target : root))),
-      ),
-      Effect.orElseSucceed(() => root),
-    );
+  // The No project may be stored under another path to this folder: a symlinked scratch folder or its
+  // target, or the name the T3 home had before a rename left a symlink behind.
+  const scratchProjectRoot = Effect.fnUntraced(
+    function* (root: string) {
+      const target = yield* fileSystem.realPath(root);
+      for (const candidate of target === root ? [root] : [target, root]) {
+        if (Option.isSome(yield* projects.getByWorkspaceRoot(candidate))) return candidate;
+      }
+      for (const { workspaceRoot } of yield* projects.listShells()) {
+        // Skips resolving every project folder, which may sit on a slow or dead mount.
+        if (path.basename(workspaceRoot) !== path.basename(root)) continue;
+        const resolved = yield* fileSystem.realPath(workspaceRoot).pipe(Effect.option);
+        if (Option.contains(resolved, target)) return workspaceRoot;
+      }
+      return root;
+    },
+    (effect, root) => Effect.orElseSucceed(effect, () => root),
+  );
   const rootFromProbe = (probed: Result.Result<string, ScratchUnavailableError>) =>
     Result.isSuccess(probed)
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
