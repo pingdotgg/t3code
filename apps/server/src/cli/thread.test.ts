@@ -953,6 +953,48 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
   ),
 );
 
+it.effect("settle and unsettle organize the named thread and report its new state", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-settle-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<unknown> = [];
+    const run = Command.runWith(threadCommand, { version: "0.0.0" });
+    const toolSession = provideToolSession((tool, args) => {
+      if (tool !== "t3_thread_organize") return Effect.die(`unexpected ${tool} call`);
+      calls.push(args);
+      return Effect.succeed({ structuredContent: { sequence: calls.length } });
+    });
+    yield* run(["settle", threadId, "--base-dir", baseDir]).pipe(toolSession);
+    yield* run(["unsettle", threadId, "--json", "--base-dir", baseDir]).pipe(toolSession);
+    assert.deepStrictEqual(calls, [
+      { threadId, action: "settle" },
+      { threadId, action: "unsettle" },
+    ]);
+    assert.deepStrictEqual((yield* TestConsole.logLines).slice(-2), [
+      "Settled.",
+      JSON.stringify({ threadId, settled: false }),
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("show counts the replacement reply even when a withdrawn draft sorts last", () =>
   Effect.gen(function* () {
     const message = { type: "assistant_message", status: "completed", text: "" };
