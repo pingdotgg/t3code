@@ -2,7 +2,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
-import { getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import { providerVersionRow } from "./providerPageText.ts";
+import { getProviderVersionAdvisoryPresentation } from "./providerUpdate.ts";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -86,4 +87,41 @@ it("shows compatibility in the version popover even when the installed version i
     emphasis: "normal",
     targetVersion: null,
   });
+});
+
+it("gives a phone one row: update it, or copy the command where T3 Code can't", () => {
+  const behind = {
+    ...provider,
+    versionAdvisory: {
+      status: "behind_latest" as const,
+      currentVersion: "1.0.0",
+      latestVersion: "2.0.0",
+      updateCommand: "npm install -g fixture@latest",
+      canUpdate: true,
+      checkedAt: provider.checkedAt,
+      message: "Install the update now or review provider settings.",
+    },
+  };
+  const row = (value: ServerProvider, locked = false) =>
+    providerVersionRow(value, {
+      enabled: true,
+      locked,
+      dispatching: false,
+      error: null,
+      environment: "Mac mini",
+    });
+  expect(row(provider)).toBeNull();
+  expect(row(behind)).toMatchObject({
+    label: "Update to v2.0.0",
+    does: { kind: "update" },
+    footer: null,
+  });
+  const byHand = { ...behind.versionAdvisory, canUpdate: false };
+  expect(row({ ...behind, versionAdvisory: byHand })).toMatchObject({
+    label: "Copy update command",
+    does: { kind: "copy", command: "npm install -g fixture@latest" },
+    footer: "Run it on Mac mini.",
+  });
+  // A session that can't change the provider isn't told to run the command either.
+  expect(row(behind, true)).toMatchObject({ does: { kind: "explain" } });
 });

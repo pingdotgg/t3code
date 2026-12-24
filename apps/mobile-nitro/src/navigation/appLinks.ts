@@ -88,6 +88,7 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
+  | { readonly name: "AccessClient"; readonly clientKey: string }
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
@@ -100,12 +101,22 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "AccessEnvironment"
+        | "AccessClient"
+        | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
         | "Provider"
         | "ProviderSecret"
         | "ProviderVariable"
-        | "ClaudeAccount"
+        | "AddProvider"
+        | "AddProviderEnvironments"
+        | "AddProviderAgent"
+        | "AddProviderDetails"
+        | "AddProviderSecret"
+        | "AddProviderVariable"
+        | "AddProviderSignIn"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
@@ -113,6 +124,7 @@ export type SettingsLinkScreen =
         | "ScheduledTaskBranch"
         | "WorktreeBranch"
         | "ScheduledTaskThread"
+        | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"
         | "Project"
@@ -133,6 +145,7 @@ const IGNORED_LIFECYCLE_LINK =
 const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
+  access: { name: "Access" },
   "environment-new": { name: "AddEnvironment" },
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },

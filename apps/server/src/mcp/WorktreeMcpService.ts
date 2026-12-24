@@ -429,6 +429,7 @@ const make = Effect.gen(function* () {
                     continuation: {
                       messageId: ids.continuationMessageId,
                       text: input.continuationPrompt,
+                      ...(resumeRunId === null ? {} : { resumeRunId }),
                     },
                   }
                 : resumeRunId === null
