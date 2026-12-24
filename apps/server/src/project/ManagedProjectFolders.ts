@@ -249,27 +249,19 @@ const make = Effect.gen(function* () {
     for (let attempt = 1; ; attempt++) {
       const folder = yield* folderFor(attempt);
       if (Option.isNone(folder)) return folder;
-      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
-      const claimed = yield* Effect.uninterruptibleMask((restore) =>
-        fileSystem.makeDirectory(folder.value).pipe(
-          Effect.as(true),
-          Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
-            () => Effect.succeed(false),
-          ),
-          Effect.mapError((cause) => onError(folder.value, cause)),
-          Effect.flatMap((didClaim) => {
-            if (!didClaim) return Effect.succeed(false);
-            return restore(isOwned(folder.value)).pipe(
-              Effect.onError(() => release),
-              Effect.flatMap((owned) =>
-                owned ? release.pipe(Effect.as(false)) : Effect.succeed(true),
-              ),
-            );
-          }),
+      const claimed = yield* fileSystem.makeDirectory(folder.value).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.succeed(false),
         ),
+        Effect.mapError((cause) => onError(folder.value, cause)),
       );
-      if (claimed) return folder;
+      if (!claimed) continue;
+      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
+      const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
+      if (!owned) return folder;
+      yield* release;
     }
   });
 
@@ -444,7 +436,8 @@ const make = Effect.gen(function* () {
               ),
         ),
       (folder, cause) => new NamedProjectFolderError({ folder, cause }),
-      // A project whose folder was removed from disk still owns its path.
+      // A project whose folder was removed from disk still owns its path. Checked after the claim
+      // because getByWorkspaceRoot fails on a missing folder.
       (folder) =>
         projects.getByWorkspaceRoot(folder).pipe(
           Effect.map(Option.isSome),

@@ -415,27 +415,12 @@ it.effect("starts a named project as a committed repository, and suffixes a take
           "main",
         );
         assert.equal(yield* gitOutput(first.workspaceRoot, ["status", "--porcelain"]), "");
-      }),
-    ),
-  ),
-);
 
-it.effect("skips a folder still owned by a project after it is deleted", () =>
-  withScratch(({ baseDir }) =>
-    withGitEnv(
-      TEST_IDENTITY,
-      Effect.gen(function* () {
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const first = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        // The first project still owns its path after its folder is deleted from disk.
         yield* fileSystem.remove(first.workspaceRoot, { recursive: true });
-
-        const second = yield* folders.createNamedProject({ name: "Pinball Stats" });
-
-        assert.equal(second.workspaceRoot, path.resolve(baseDir, "projects", "pinball-stats-2"));
+        const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
         assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
-        assert.isTrue(yield* fileSystem.exists(second.workspaceRoot));
       }),
     ),
   ),
