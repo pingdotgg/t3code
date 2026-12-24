@@ -1686,6 +1686,7 @@ export const FilePreviewNoDeps = Html.component({
               name: props.relativePath,
               path: workspaceHostPath(props.cwd, props.relativePath),
               workspaceRoot: props.cwd,
+              environmentId: props.environmentId,
             },
           });
         case "font":

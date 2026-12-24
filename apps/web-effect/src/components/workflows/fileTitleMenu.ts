@@ -42,13 +42,18 @@ export class LoadFileTitleMenu extends Command.Service<LoadFileTitleMenu>()(
 const revealKindForOs = (os: string): FileManagerRevealKind =>
   os === "darwin" ? "finder" : os === "windows" ? "file-explorer" : "files";
 
-/** apps/web's useFileContextMenu capabilities: the server's editors, and reveal when it can. */
+/**
+ * apps/web's useFileContextMenu capabilities: the server's editors, reveal when it can, and on
+ * desktop Copy file.
+ */
 export const fileTitleMenuActions = (
   config: Pick<
     ServerConfig,
     "availableEditors" | "environment" | "shellRevealInFileManager" | "shellRevealInFileManagerKind"
   > | null,
+  desktop: boolean,
 ) => ({
+  copyFile: desktop,
   editors: config?.availableEditors ?? [],
   revealKind:
     config?.shellRevealInFileManager === true && config.availableEditors.includes("file-manager")
@@ -58,7 +63,7 @@ export const fileTitleMenuActions = (
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
-/** Copy path, then apps/web's file context menu: Open, Reveal, and Open with. */
+/** Copy path and Copy file, then apps/web's file context menu: Open, Reveal, and Open with. */
 export function fileTitleMenuItems(
   actions: ReturnType<typeof fileTitleMenuActions>,
   m: M,
@@ -71,6 +76,7 @@ export function fileTitleMenuItems(
         : m(msg("Reveal in Files"));
   return [
     { value: "copy-path", label: m(msg("Copy path")) },
+    ...(actions.copyFile ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
     ...(actions.editors.includes("file-manager")
       ? [{ value: "open", label: m(msg({ context: "verb, opens a file" })`Open`) }]
       : []),
@@ -105,15 +111,17 @@ export const pageFileTitleMenuItems = (
       : [item],
   );
 
-/** What a picked item does to the open file: copy its path, or open it with an editor. */
+/** What a picked item does to the open file: copy its path or itself, or open it with an editor. */
 export const fileTitleMenuAction = (
   value: string,
   actions: ReturnType<typeof fileTitleMenuActions>,
 ):
   | { readonly _tag: "copy" }
+  | { readonly _tag: "copy-file" }
   | { readonly _tag: "open"; readonly editor: EditorId; readonly reveal: boolean }
   | null => {
   if (value === "copy-path") return { _tag: "copy" };
+  if (value === "copy-file" && actions.copyFile) return { _tag: "copy-file" };
   if (value === "open") return { _tag: "open", editor: "file-manager", reveal: false };
   if (value === "reveal-in-folder") return { _tag: "open", editor: "file-manager", reveal: true };
   const editor = actions.editors.find((id) => `editor:${id}` === value);

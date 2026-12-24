@@ -19,7 +19,14 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ShowLightbox } from "../../ui/ImageLightbox.ts";
 import { LucideIcon, type LucideIconNode, Menu, Toast } from "../../ui/index.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import {
+  CopyFile,
+  CopyFileOutcome,
+  copyFileOutcomeToast,
+  type CopyFileSource,
+  copyFileStartedToast,
+} from "../../lib/copyFile.ts";
+import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { closedTooltip, IconButton, IconToggle, OpenTooltip, type Tips } from "../panel/chrome.ts";
@@ -141,6 +148,7 @@ export const PreviewImageMessage = UiSchema.TaggedEnum({
   DismissedImageMenu: {},
   PickedImageMenuItem: { value: Schema.NullOr(Schema.String) },
   SucceededImageAction: {},
+  SettledCopyFile: { outcome: CopyFileOutcome },
   FailedImageAction: {
     action: Schema.Literals(["save", "copy-image"]),
     failure: ImageActionFailure,
@@ -187,13 +195,36 @@ const PreviewImageProps = Schema.Struct({
   /** The image's host path and workspace, for the menu's Copy full / relative path. */
   path: Schema.optional(Schema.String),
   workspaceRoot: Schema.optional(Schema.String),
+  /** The image's machine, for desktop's Copy file. */
+  environmentId: Schema.optional(Schema.String),
 });
 type PreviewImageProps = typeof PreviewImageProps.Type;
 
 const IMAGE_ACTION_TOAST = "preview-image-action";
 
+const imageFileName = (props: PreviewImageProps) =>
+  (props.path ?? props.name).split(/[\\/]/).at(-1) || props.name;
+
+/** What desktop fetches to copy: a web URL as is, else the workspace file the image shows. */
+const copyFileSource = (props: PreviewImageProps): CopyFileSource | null => {
+  if (/^https?:/i.test(props.src)) {
+    return { _tag: "Url", url: props.src, path: props.path ?? null, name: imageFileName(props) };
+  }
+  const relativePath =
+    props.path === undefined
+      ? undefined
+      : mediaFileReference(props.path, props.workspaceRoot).relativePath;
+  return relativePath === undefined || props.workspaceRoot === undefined
+    ? null
+    : { _tag: "Workspace", cwd: props.workspaceRoot, path: relativePath };
+};
+
 /** apps/web's MediaActions items for a workspace image. */
-const imageMenuItems = (props: PreviewImageProps, m: M): Array<ContextMenuItem> => {
+const imageMenuItems = (
+  props: PreviewImageProps,
+  desktop: boolean,
+  m: M,
+): Array<ContextMenuItem> => {
   const reference =
     props.path === undefined ? null : mediaFileReference(props.path, props.workspaceRoot);
   return [
@@ -203,18 +234,18 @@ const imageMenuItems = (props: PreviewImageProps, m: M): Array<ContextMenuItem> 
       : []),
     { id: "save", label: m(msg("Save image")) },
     { id: "copy-image", label: m(msg("Copy image")), disabled: !canCopyImage() },
+    ...(desktop && copyFileSource(props) !== null
+      ? [{ id: "copy-file", label: m(msg("Copy file")) }]
+      : []),
   ];
 };
-
-const imageFileName = (props: PreviewImageProps) =>
-  (props.path ?? props.name).split(/[\\/]/).at(-1) || props.name;
 
 export const PreviewImageNoDeps = Html.component({
   name: "PreviewImage",
   props: PreviewImageProps,
   model: PreviewImageModel,
   message: PreviewImageMessage,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, desktop: DesktopWindow },
   restore: false,
 }).make({
   init: () => ({
@@ -248,8 +279,10 @@ export const PreviewImageNoDeps = Html.component({
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     OpenedImageMenu: ($, menu) =>
       $.evolve({ menu, tooltip: null }).run(
-        ...nativeMenu(imageMenuItems($.props, messagesFor($.reads.i18n.locale)), menu, (value) =>
-          Msg.PickedImageMenuItem({ value }),
+        ...nativeMenu(
+          imageMenuItems($.props, $.reads.desktop, messagesFor($.reads.i18n.locale)),
+          menu,
+          (value) => Msg.PickedImageMenuItem({ value }),
         ),
       ),
     DismissedImageMenu: ($) => $.evolve({ menu: null }),
@@ -311,9 +344,25 @@ export const PreviewImageNoDeps = Html.component({
                 }),
               ),
             );
+        case "copy-file": {
+          const source = copyFileSource($.props);
+          return source === null
+            ? closed
+            : closed
+                .send(Toast.Owner, copyFileStartedToast(m))
+                .run(
+                  CopyFile.make({ environmentId: $.props.environmentId ?? null, source }).pipe(
+                    Command.map((outcome) => Msg.SettledCopyFile({ outcome })),
+                  ),
+                );
+        }
         default:
           return closed;
       }
+    },
+    SettledCopyFile: ($, { outcome }) => {
+      const toast = copyFileOutcomeToast(messagesFor($.reads.i18n.locale), outcome);
+      return toast === null ? $ : $.send(Toast.Owner, toast);
     },
     SucceededImageAction: ($) => $.send(Toast.Owner, Toast.close(IMAGE_ACTION_TOAST)),
     FailedImageAction: ($, { action, failure }) => {
@@ -354,7 +403,7 @@ export const PreviewImageNoDeps = Html.component({
     const scale = scaleOf(model);
     const format = new Intl.NumberFormat(locale);
     const menu = model.menu;
-    const menuItems = menu === null ? [] : imageMenuItems(props, m);
+    const menuItems = menu === null ? [] : imageMenuItems(props, h.reads.desktop, m);
     return (
       h.div
         .class("flex min-h-0 flex-1 flex-col overflow-hidden")
@@ -499,6 +548,12 @@ export const PreviewImageNoDeps = Html.component({
 
 export const PreviewImage = PreviewImageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(ShowLightbox.layer, ShowNativeMenu.layer, SaveImage.layer, CopyImage.layer),
+    Layer.mergeAll(
+      ShowLightbox.layer,
+      ShowNativeMenu.layer,
+      SaveImage.layer,
+      CopyImage.layer,
+      CopyFile.layer,
+    ),
   ),
 );

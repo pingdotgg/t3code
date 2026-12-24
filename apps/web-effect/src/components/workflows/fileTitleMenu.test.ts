@@ -8,7 +8,11 @@ import {
 } from "./fileTitleMenu.ts";
 
 const m = messagesFor("en");
-const actions = { editors: ["file-manager", "vscode"] as const, revealKind: "finder" as const };
+const actions = {
+  copyFile: false,
+  editors: ["file-manager", "vscode"] as const,
+  revealKind: "finder" as const,
+};
 
 describe("Workflows file title menu", () => {
   it("offers Copy path, Open, Reveal and Open with, as apps/web (#51940)", () => {
@@ -29,6 +33,21 @@ describe("Workflows file title menu", () => {
       editor: "vscode",
       reveal: false,
     });
-    expect(fileTitleMenuItems({ editors: [], revealKind: null }, m)).toHaveLength(1);
+    expect(fileTitleMenuItems({ copyFile: false, editors: [], revealKind: null }, m)).toHaveLength(
+      1,
+    );
+  });
+
+  it("on desktop, offers Copy file after Copy path, as apps/web", () => {
+    const desktop = { ...actions, copyFile: true };
+    expect(fileTitleMenuItems(desktop, m).map((item) => item.label)).toEqual([
+      "Copy path",
+      "Copy file",
+      "Open",
+      "Reveal in Finder",
+      "Open with",
+    ]);
+    expect(fileTitleMenuAction("copy-file", desktop)).toEqual({ _tag: "copy-file" });
+    expect(fileTitleMenuAction("copy-file", actions)).toBeNull();
   });
 });

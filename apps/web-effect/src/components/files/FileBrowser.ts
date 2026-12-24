@@ -55,7 +55,13 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { ListDirectory } from "../../queries/ListDirectory.ts";
 import { SearchEntries } from "../../queries/SearchEntries.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chrome.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import {
+  CopyFile,
+  CopyFileOutcome,
+  copyFileOutcomeToast,
+  copyFileStartedToast,
+} from "../../lib/copyFile.ts";
+import { DesktopWindow, isElectron } from "../../lib/desktop.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 
@@ -180,6 +186,7 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   PaintedMissedRow: { path: Schema.String },
   SucceededOpenInEditor: {},
   FailedOpenInEditor: { message: Schema.String },
+  SettledCopyFile: { outcome: CopyFileOutcome },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
 });
@@ -307,6 +314,7 @@ const rowMenuItems = (
   model: Pick<FileBrowserModel, "editors" | "revealKind">,
   target: { readonly path: string; readonly kind: "file" | "directory" },
   canOpenPreview: boolean,
+  desktop: boolean,
   m: M,
 ) => {
   const revealLabel =
@@ -331,6 +339,7 @@ const rowMenuItems = (
     ...(isFile
       ? [{ value: "download", label: m(msg({ context: "verb, saves a file" })`Download`) }]
       : []),
+    ...(isFile && desktop ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
     { value: "copy-path", label: m(msg("Copy path")) },
     { value: "copy-mention", label: m(msg("Copy mention")) },
     { value: "add-to-chat", label: m(msg("Add to chat")) },
@@ -557,7 +566,7 @@ export const FileBrowserNoDeps = Html.component({
   model: FileBrowserModel,
   message: FileBrowserMessage,
   events: FileBrowserEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, desktop: DesktopWindow },
   queries: {
     // The workspace root and every open folder. A refetch keeps the last listing showing.
     dirs: {
@@ -806,6 +815,7 @@ export const FileBrowserNoDeps = Html.component({
               $.model,
               menu,
               $.props.canOpenPreview === true,
+              $.reads.desktop,
               messagesFor($.reads.i18n.locale),
             ),
             $.model.editors,
@@ -818,6 +828,10 @@ export const FileBrowserNoDeps = Html.component({
         ),
       ),
     DismissedRowMenu: ($) => $.evolve({ menu: null, openWithOpen: false }),
+    SettledCopyFile: ($, { outcome }) => {
+      const toast = copyFileOutcomeToast(messagesFor($.reads.i18n.locale), outcome);
+      return toast === null ? $ : $.send(Toast.Owner, toast);
+    },
     OpenedOpenWithMenu: ($) => $.evolve({ openWithOpen: true }),
     DismissedOpenWithMenu: ($) => $.evolve({ openWithOpen: false }),
     ChangedFileActions: ($, { editors, revealKind }) => $.evolve({ editors, revealKind }),
@@ -870,6 +884,14 @@ export const FileBrowserNoDeps = Html.component({
                 FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
             }),
           ),
+        );
+      }
+      if (value === "copy-file") {
+        return step.send(Toast.Owner, copyFileStartedToast(messagesFor($.reads.i18n.locale))).run(
+          CopyFile.make({
+            environmentId: $.props.environmentId,
+            source: { _tag: "Workspace", cwd: $.props.cwd, path: projectPanelPath(menu.path) },
+          }).pipe(Command.map((outcome) => FileBrowserMessage.SettledCopyFile({ outcome }))),
         );
       }
       if (value === "copy-mention" || value === "copy-path") {
@@ -1125,7 +1147,9 @@ export const FileBrowserNoDeps = Html.component({
     const menu = model.menu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
     const menuItems =
-      menu === null ? [] : rowMenuItems(model, menu, props.canOpenPreview === true, m);
+      menu === null
+        ? []
+        : rowMenuItems(model, menu, props.canOpenPreview === true, h.reads.desktop, m);
     const menuIcon = (value: string) =>
       value === "open"
         ? LucideIcon(h, Pencil, { size: 16 }).attr("class", "pointer-events-none size-4 opacity-80")
@@ -1397,5 +1421,7 @@ export const FileBrowserNoDeps = Html.component({
 export const FileBrowser = FileBrowserNoDeps.pipe(
   Component.provide(ShowNativeMenu.layer),
   Component.provide(Layer.mergeAll(ListDirectory.layer, SearchEntries.layer, RefreshFiles.layer)),
-  Component.provide(Layer.mergeAll(OpenFileInEditor.layer, DownloadWorkspaceFile.layer)),
+  Component.provide(
+    Layer.mergeAll(OpenFileInEditor.layer, DownloadWorkspaceFile.layer, CopyFile.layer),
+  ),
 );

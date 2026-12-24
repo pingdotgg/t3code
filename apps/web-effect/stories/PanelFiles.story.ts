@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import type { DesktopCopyFileInput } from "@t3tools/contracts/ipc";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
@@ -170,6 +171,62 @@ it.effect(
           }),
           TestGlobalEvents.layer,
           TestFiles.layer,
+        ),
+      ),
+    ),
+);
+
+const copied: Array<DesktopCopyFileInput> = [];
+
+it.effect(
+  "on desktop, Copy file in the Files tree and on an image puts the file itself on the clipboard",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+      // A folder is no file to copy.
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "src" }), "contextmenu", pointer);
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy path" })).toExist();
+      yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toBeAbsent();
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "math.ts" }), "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Copy file" }));
+      yield* play.expect(Locator.text("File copied")).toExist();
+      // An image's own menu, as apps/web's MediaActions, copies it too.
+      yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
+      yield* play.fire(
+        HtmlLocator.role("img", { name: "assets/logo.png" }),
+        "contextmenu",
+        pointer,
+      );
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Copy file" }));
+      assert.deepStrictEqual(
+        copied.map(({ path, name }) => ({ path, name })),
+        [
+          { path: "/workspace/codething-mvp/src/math.ts", name: "math.ts" },
+          { path: "/workspace/codething-mvp/assets/logo.png", name: "logo.png" },
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            desktop: {
+              copyFile: async (input) => {
+                copied.push(input);
+                return "copied";
+              },
+            },
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: { files: FILES },
+            },
+          }),
+          TestGlobalEvents.layer,
         ),
       ),
     ),

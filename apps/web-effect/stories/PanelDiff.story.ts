@@ -18,6 +18,7 @@ import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, type PlayAppOptions, PlayServers } from "../testkit/PlayApp.ts";
 import type { ReviewOptions } from "../testkit/server/Review.ts";
+import type { DesktopCopyFileInput } from "@t3tools/contracts/ipc";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -59,11 +60,13 @@ const diffApp = (
   url = "/local/thread-1",
   threadTimelines: Record<string, unknown> = timelines,
   storage?: PlayAppOptions["storage"],
+  desktop?: PlayAppOptions["desktop"],
 ) =>
   Layer.mergeAll(
     makePlayApp({
       url,
       ...(storage === undefined ? {} : { storage }),
+      ...(desktop === undefined ? {} : { desktop }),
       primary: {
         shell: {
           threads: [
@@ -390,4 +393,38 @@ it.effect("a fresh app starts with none of an earlier app's folds", () =>
     yield* play.expect(region("src/math.ts")).toExist();
     yield* play.expect(toggle("Expand", "src/math.ts")).toExist();
   }).pipe(Effect.provide(foldedApp())),
+);
+
+const copiedFiles: Array<DesktopCopyFileInput> = [];
+
+it.effect("on desktop, a diff file header's menu copies the file itself", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.fire(
+      Locator.inside(region("src/math.ts"), Locator.attr("data-diffs-header")),
+      "contextmenu",
+      { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false },
+    );
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Copy file" }));
+    yield* play.expect(Locator.text("File copied")).toExist();
+    assert.deepStrictEqual(
+      copiedFiles.map(({ path, name }) => ({ path, name })),
+      [{ path: "/workspace/codething-mvp/src/math.ts", name: "math.ts" }],
+    );
+  }).pipe(
+    Effect.provide(
+      diffApp(
+        { branch: { files: [{ path: "src/math.ts", hunks: hunk("clamp") }] } },
+        "/local/thread-1",
+        timelines,
+        undefined,
+        {
+          copyFile: async (input) => {
+            copiedFiles.push(input);
+            return "copied";
+          },
+        },
+      ),
+    ),
+  ),
 );

@@ -13,12 +13,12 @@ import { makePlayApp } from "../../testkit/PlayApp.ts";
 import * as Story from "effect/ui/testing/Story";
 
 import { I18n } from "../i18n/I18n.ts";
+import { CopyFile } from "./copyFile.ts";
 import { Toast } from "../ui/index.ts";
 import {
   ChatMarkdown,
   ChatMarkdownEvents,
   ChatMarkdownMessage,
-  CopyFile,
   extractFenceTitle,
   ResolveMarkdownImages,
 } from "./wordsMarkdown.ts";
@@ -230,25 +230,25 @@ it("Copy file hands the file to desktop and says how it went, as apps/web (#6357
       .send(ChatMarkdownMessage.PickedFileAction({ value: "copy-file" }))
       .sent(
         Toast.Owner,
-        Toast.add({ id: "markdown-file-copy", variant: "loading", title: "Copying file…" }),
+        Toast.add({ id: "file-copy", variant: "loading", title: "Copying file…" }),
       );
   copy()
-    .resolve(CopyFile, ChatMarkdownMessage.CopiedFile({ name: "shot.png" }))
+    .resolve(CopyFile, { _tag: "Copied", name: "shot.png" })
     .sent(
       Toast.Owner,
       Toast.add({
-        id: "markdown-file-copy",
+        id: "file-copy",
         variant: "success",
         title: "File copied",
         description: "shot.png",
       }),
     );
   copy()
-    .resolve(CopyFile, ChatMarkdownMessage.FailedCopyFile({ message: "write-failed" }))
+    .resolve(CopyFile, { _tag: "Failed", failure: "write-failed" })
     .sent(
       Toast.Owner,
       Toast.add({
-        id: "markdown-file-copy",
+        id: "file-copy",
         variant: "error",
         title: "Could not copy file",
         description: "The file could not be saved on this computer. Check its free disk space.",

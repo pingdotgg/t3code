@@ -66,7 +66,7 @@ import {
   literalFileLinkLabel,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { fileBasename, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
@@ -78,6 +78,12 @@ import { I18n } from "../i18n/I18n.ts";
 import { WorkspaceRevision } from "./WorkspaceRevision.ts";
 import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
 import { desktopBridge, isElectron } from "./desktop.ts";
+import {
+  CopyFile,
+  CopyFileOutcome,
+  copyFileOutcomeToast,
+  copyFileStartedToast,
+} from "./copyFile.ts";
 import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
 import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -2751,8 +2757,7 @@ export const ChatMarkdownMessage = UiSchema.TaggedEnum({
   },
   PickedFileAction: { value: Schema.String },
   FailedDownloadFile: { message: Schema.String },
-  CopiedFile: { name: Schema.String },
-  FailedCopyFile: { message: Schema.NullOr(Schema.String) },
+  SettledCopyFile: { outcome: CopyFileOutcome },
   PressedRunCommand: { command: Schema.String },
   PressedUseArtifactTemplate: { template: ArtifactTemplate },
   PressedChangeRequestLink: { url: Schema.String },
@@ -3099,69 +3104,6 @@ class DownloadFile extends Command.Service<DownloadFile>()("t3/markdown/Download
   );
 }
 
-/** apps/web's copyFileToClipboard: desktop puts the file itself on the OS clipboard. */
-export class CopyFile extends Command.Service<CopyFile>()("t3/markdown/CopyFile", {
-  args: { environmentId: Schema.NullOr(Schema.String), cwd: Schema.String, path: Schema.String },
-  success: Schema.Union([ChatMarkdownMessage, Component.Noop]),
-  // A newer copy takes the clipboard; desktop answers the older one "superseded".
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* ThreadApi.ThreadApi;
-      return ({ environmentId, cwd, path }) => {
-        const absolutePath = resolveWorkspaceFilePath(path, cwd);
-        const name = fileBasename(absolutePath);
-        return api
-          .absoluteAssetUrl({ _tag: "draft-workspace-file", cwd, path, disposition: "attachment" })
-          .pipe(
-            Effect.mapError((error) => ThreadApi.threadApiErrorText(error)),
-            Effect.flatMap((url) =>
-              Effect.tryPromise({
-                try: async () =>
-                  (await desktopBridge?.copyFile?.({
-                    environmentId,
-                    path: absolutePath,
-                    url,
-                    name,
-                  })) ?? "clipboard-failed",
-                catch: () => null,
-              }),
-            ),
-            Effect.match({
-              onSuccess: (result) =>
-                result === "copied"
-                  ? ChatMarkdownMessage.CopiedFile({ name })
-                  : result === "superseded"
-                    ? Component.noop
-                    : ChatMarkdownMessage.FailedCopyFile({ message: result }),
-              onFailure: (message) => ChatMarkdownMessage.FailedCopyFile({ message }),
-            }),
-          );
-      };
-    }),
-  );
-}
-
-const COPY_FILE_TOAST = "markdown-file-copy";
-
-/** apps/web's copy failure texts, by desktop's result; any other text is the request's own. */
-const copyFileFailure = (m: M, failure: string | null) => {
-  switch (failure) {
-    case "web-page":
-      return m(msg("This link returned a web page instead of media. Open the original URL."));
-    case "write-failed":
-      return m(msg("The file could not be saved on this computer. Check its free disk space."));
-    case "fetch-failed":
-      return m(msg("The file could not be fetched. Check the connection and try again."));
-    case null:
-    case "clipboard-failed":
-      return m(msg("Please try again."));
-    default:
-      return failure;
-  }
-};
-
 const openFileEvent = (target: FileChipTarget) =>
   ChatMarkdownEvents.RequestedOpenFile({
     path: withoutTrailingSeparator(target.path),
@@ -3472,22 +3414,12 @@ export const ChatMarkdown = Html.component({
           const cwd = $.props.cwd;
           if (cwd === undefined) return closed;
           const m = messagesFor($.reads.i18n.locale);
-          return closed
-            .send(
-              Toast.Owner,
-              Toast.add({
-                id: COPY_FILE_TOAST,
-                variant: "loading",
-                title: m(msg("Copying file…")),
-              }),
-            )
-            .run(
-              CopyFile.make({
-                environmentId: $.props.environmentId ?? null,
-                cwd,
-                path: withoutTrailingSeparator(target.path),
-              }),
-            );
+          return closed.send(Toast.Owner, copyFileStartedToast(m)).run(
+            CopyFile.make({
+              environmentId: $.props.environmentId ?? null,
+              source: { _tag: "Workspace", cwd, path: withoutTrailingSeparator(target.path) },
+            }).pipe(Command.map((outcome) => ChatMarkdownMessage.SettledCopyFile({ outcome }))),
+          );
         }
         if (value === "download") {
           const cwd = $.props.cwd;
@@ -3545,29 +3477,9 @@ export const ChatMarkdown = Html.component({
             );
         }
       },
-      CopiedFile: ($, { name }) => {
-        const m = messagesFor($.reads.i18n.locale);
-        return $.send(
-          Toast.Owner,
-          Toast.add({
-            id: COPY_FILE_TOAST,
-            variant: "success",
-            title: m(msg("File copied")),
-            description: name,
-          }),
-        );
-      },
-      FailedCopyFile: ($, { message }) => {
-        const m = messagesFor($.reads.i18n.locale);
-        return $.send(
-          Toast.Owner,
-          Toast.add({
-            id: COPY_FILE_TOAST,
-            variant: "error",
-            title: m(msg("Could not copy file")),
-            description: copyFileFailure(m, message),
-          }),
-        );
+      SettledCopyFile: ($, { outcome }) => {
+        const toast = copyFileOutcomeToast(messagesFor($.reads.i18n.locale), outcome);
+        return toast === null ? $ : $.send(Toast.Owner, toast);
       },
       FailedDownloadFile: ($, { message }) => {
         const m = messagesFor($.reads.i18n.locale);
