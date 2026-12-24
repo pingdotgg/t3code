@@ -699,10 +699,10 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/HybridListView.swift b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
-index cc7d74d95406bdfcf3ea792f859fa3802947307c..7bbb71a3cbdf180c92548520d9c34e56f418ee2e 100644
+index cc7d74d95406bdfcf3ea792f859fa3802947307c..86207f572efa52e786c30ceb7ec085783800d885 100644
 --- a/Sources/NitroUIRenderer/Components/List/HybridListView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/HybridListView.swift
-@@ -13,6 +13,10 @@ final class HybridListView: HybridListViewSpec {
+@@ -13,6 +13,15 @@ final class HybridListView: HybridListViewSpec {
      view.collectionView.onScroll = callback
    }
  
@@ -710,10 +710,15 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..7bbb71a3cbdf180c92548520d9c34e56
 +    view.collectionView.setOnReorder(callback)
 +  }
 +
++  var reorderCornerRadius: Double {
++    get { Double(view.collectionView.reorderCornerRadius) }
++    set { view.collectionView.reorderCornerRadius = CGFloat(newValue) }
++  }
++
    private static let defaultEstimatedItemSize = 44.0
    private var estimatedItemSize = defaultEstimatedItemSize
    private var contentPadding = UIEdgeInsets.zero
-@@ -44,6 +48,14 @@ final class HybridListView: HybridListViewSpec {
+@@ -44,6 +53,14 @@ final class HybridListView: HybridListViewSpec {
          UIErrorHandler.report(error)
        }
      }
@@ -728,7 +733,7 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..7bbb71a3cbdf180c92548520d9c34e56
    }
  
    func setHorizontal(horizontal: Bool) throws {
-@@ -131,9 +143,10 @@ final class HybridListView: HybridListViewSpec {
+@@ -131,9 +148,10 @@ final class HybridListView: HybridListViewSpec {
    }
  
    func clearDataSource() throws {
@@ -741,7 +746,7 @@ index cc7d74d95406bdfcf3ea792f859fa3802947307c..7bbb71a3cbdf180c92548520d9c34e56
    }
  
    func setFrame(frame: Frame) throws {
-@@ -160,14 +173,23 @@ final class HybridListView: HybridListViewSpec {
+@@ -160,14 +178,23 @@ final class HybridListView: HybridListViewSpec {
    private func applyPendingUpdates() {
      isApplyScheduled = false
      let collectionView = view.collectionView
@@ -821,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28cc7e5e04 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..131d4ac12232323bd8f4fa8b0bb85700035bef24 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,22 @@
@@ -1033,7 +1038,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -174,30 +212,405 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +212,429 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1277,6 +1282,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
 +  /// From the finger to the middle of the row, so the row doesn't jump under it.
 +  private var liftOffset = CGPoint.zero
 +  private var droppedItem: (id: String, index: Int)?
++  var reorderCornerRadius: CGFloat = 0
 +
 +  func setOnReorder(_ callback: (any Callback<(String, Double), Void>)?) {
 +    onReorder = callback
@@ -1363,7 +1369,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
 +  private func reorderEnded() {
 +    isReordering = false
 +    reorderRange = nil
-+    liftedCell = nil
++    defer {
++      if let liftedCell { resetLift(liftedCell) }
++      liftedCell = nil
++    }
 +    if let droppedItem {
 +      self.droppedItem = nil
 +      do {
@@ -1384,14 +1393,34 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
 +
 +  private func setLifted(_ lifted: Bool, _ cell: UICollectionViewCell) {
 +    let layer = cell.layer
-+    layer.shadowPath = UIBezierPath(rect: cell.bounds).cgPath
 +    layer.shadowRadius = 12
 +    layer.shadowOffset = CGSize(width: 0, height: 4)
-+    let fade = CABasicAnimation(keyPath: "shadowOpacity")
-+    fade.fromValue = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
-+    fade.duration = 0.2
-+    layer.shadowOpacity = lifted ? 0.2 : 0
-+    layer.add(fade, forKey: "lift")
++    animateLift(layer, "shadowOpacity", to: Float(lifted ? 0.2 : 0))
++    if lifted {
++      cell.contentView.clipsToBounds = reorderCornerRadius > 0
++      layer.shadowPath = UIBezierPath(roundedRect: cell.bounds, cornerRadius: reorderCornerRadius).cgPath
++    }
++    // Rows at the ends of a group are often rounded. One dropped there stays round until JS has drawn it.
++    if !lifted, let reorderRange, let index = (cell as? NativeListCell)?.itemId.flatMap({ indices[$0] }),
++      index == reorderRange.lowerBound || index == reorderRange.upperBound { return }
++    animateLift(cell.contentView.layer, "cornerRadius", to: lifted ? reorderCornerRadius : 0)
++  }
++
++  private func animateLift(_ layer: CALayer, _ key: String, to value: Any) {
++    let animation = CABasicAnimation(keyPath: key)
++    animation.fromValue = (layer.presentation() ?? layer).value(forKeyPath: key)
++    animation.duration = 0.2
++    layer.setValue(value, forKeyPath: key)
++    layer.add(animation, forKey: "lift.\(key)")
++  }
++
++  private func resetLift(_ cell: UICollectionViewCell) {
++    CATransaction.begin()
++    CATransaction.setDisableActions(true)
++    cell.contentView.layer.cornerRadius = 0
++    cell.contentView.clipsToBounds = false
++    cell.layer.shadowPath = nil
++    CATransaction.commit()
 +  }
 +
 +  func collectionView(
@@ -1449,7 +1478,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
      layoutIfNeeded()
    }
  
-@@ -205,19 +618,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +642,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1476,7 +1505,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
      }
    }
  
-@@ -227,9 +635,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +659,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1490,7 +1519,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..11d1f058b1a70bb40ae6381bf5515c28
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +679,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +703,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -2982,14 +3011,16 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9fe923f20 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..68e95365eeb5001c6ea68c4d980e7263eccd07cd 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-@@ -1,24 +1,62 @@
+@@ -1,24 +1,64 @@
  package com.margelo.nitro.renderer
  
++import android.animation.ValueAnimator
  import android.content.Context
 +import android.graphics.Color
++import android.graphics.Outline
 +import android.view.HapticFeedbackConstants
  import android.view.View
  import android.view.ViewGroup
@@ -3051,7 +3082,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
    private val recyclerView = RecyclerView(shell.context)
    private val layoutManager = LinearLayoutManager(shell.context)
    private val horizontal: Boolean get() = layoutManager.orientation == RecyclerView.HORIZONTAL
-@@ -42,6 +80,8 @@ class HybridListView private constructor(
+@@ -42,6 +82,8 @@ class HybridListView private constructor(
    private var snapshotCompletion: Callback<() -> Unit>? = null
    private var snapshotGeneration = 0L
    private var appliedFrame: Frame? = null
@@ -3060,7 +3091,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -52,21 +92,160 @@ class HybridListView private constructor(
+@@ -52,21 +94,160 @@ class HybridListView private constructor(
    private var nextCellId = 0
    private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
@@ -3224,7 +3255,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
        }
      })
      recyclerView.clipToPadding = false
-@@ -94,6 +273,114 @@ class HybridListView private constructor(
+@@ -94,6 +275,122 @@ class HybridListView private constructor(
      onScroll = callback
    }
  
@@ -3232,6 +3263,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
 +  // the drop. A row stays among the neighbors of its `reorderGroup`. JS hears only of the drop.
 +  private var onReorder: Callback<(String, Double) -> Unit>? = null
 +  private var reorderHelper: ItemTouchHelper? = null
++  override var reorderCornerRadius = 0.0
 +
 +  /** The row being dragged and where it was, from the lift until the drop has settled. */
 +  private var reordering: Reordering? = null
@@ -3288,18 +3320,25 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
 +
 +    override fun onSelectedChanged(holder: RecyclerView.ViewHolder?, actionState: Int) {
 +      super.onSelectedChanged(holder, actionState)
-+      if (actionState != ItemTouchHelper.ACTION_STATE_DRAG || holder == null) return
++      if (actionState != ItemTouchHelper.ACTION_STATE_DRAG || holder == null) {
++        val dropped = reordering ?: return
++        val position = items.indexOfFirst { it.descriptor.id == dropped.itemId }
++        val range = reorderableRange(position)
++        // Rows at the ends of a group are often rounded. One dropped there stays round until JS has drawn it.
++        dropped.lift.lower(keepsCorners = range != null && (position == range.first || position == range.last))
++        return
++      }
 +      val position = holder.bindingAdapterPosition
 +      val item = items.getOrNull(position) ?: return
-+      reordering = Reordering(item.descriptor.id, position)
++      val view = holder.itemView
++      val lift = Lift(view, reorderCornerRadius.toFloat() * nativeState.density, LIFT_ELEVATION * nativeState.density)
++      reordering = Reordering(item.descriptor.id, position, lift)
 +      anchorId = null
 +      anchorPosition = RecyclerView.NO_POSITION
 +      // Animates the rows that make room.
 +      recyclerView.itemAnimator = itemAnimator
-+      val view = holder.itemView
 +      view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-+      view.outlineProvider = ViewOutlineProvider.BOUNDS
-+      view.animate().translationZ(LIFT_ELEVATION * nativeState.density).setDuration(LIFT_MS).start()
++      lift.raise()
 +    }
 +
 +    override fun canDropOver(
@@ -3327,19 +3366,19 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
 +    // Also runs while the row is being detached, where nothing may change the list's views.
 +    override fun clearView(list: RecyclerView, holder: RecyclerView.ViewHolder) {
 +      super.clearView(list, holder)
-+      val view = holder.itemView
-+      view.animate().cancel()
-+      view.translationZ = 0f
-+      view.outlineProvider = ViewOutlineProvider.BACKGROUND
 +      val ended = reordering ?: return
-+      handler.post { endReorder(ended) }
++      handler.post {
++        endReorder(ended)
++        // After the snapshot that the drop led to.
++        handler.post { ended.lift.reset() }
++      }
 +    }
 +  }
 +
    /** How far the row's leading edge sits before the padded leading edge of the viewport, in pixels. */
    private fun startDistance(cell: View): Long {
      if (horizontal == false) return recyclerView.paddingTop.toLong() - cell.top
-@@ -173,7 +460,9 @@ class HybridListView private constructor(
+@@ -173,7 +470,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -3350,7 +3389,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -200,6 +489,8 @@ class HybridListView private constructor(
+@@ -200,6 +499,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3359,7 +3398,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
      scheduleApply()
      return control
    }
-@@ -213,6 +504,8 @@ class HybridListView private constructor(
+@@ -213,6 +514,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -3368,7 +3407,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
      scheduleApply()
    }
  
-@@ -260,6 +553,7 @@ class HybridListView private constructor(
+@@ -260,6 +563,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -3376,7 +3415,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -282,6 +576,7 @@ class HybridListView private constructor(
+@@ -282,6 +586,7 @@ class HybridListView private constructor(
      snapshotGeneration += 1
      pendingSnapshot = null
      snapshotCompletion = null
@@ -3384,7 +3423,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
      cellRenderer = null
      anchorId = null
      anchorPosition = RecyclerView.NO_POSITION
-@@ -308,25 +603,32 @@ class HybridListView private constructor(
+@@ -308,25 +613,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -3426,7 +3465,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +637,56 @@ class HybridListView private constructor(
+@@ -335,24 +647,56 @@ class HybridListView private constructor(
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
        appliedCrossAxisSize = crossAxisSize
@@ -3493,7 +3532,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +694,7 @@ class HybridListView private constructor(
+@@ -360,6 +704,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3501,7 +3540,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
        }
      } finally {
        isApplying = false
-@@ -369,6 +704,7 @@ class HybridListView private constructor(
+@@ -369,6 +714,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3509,7 +3548,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -383,11 +719,17 @@ class HybridListView private constructor(
+@@ -383,11 +729,17 @@ class HybridListView private constructor(
    private fun applySnapshotUpdate(snapshot: PendingSnapshot) {
      snapshotGeneration += 1
      val previous = items
@@ -3528,7 +3567,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +743,8 @@ class HybridListView private constructor(
+@@ -401,7 +753,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3538,7 +3577,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +771,13 @@ class HybridListView private constructor(
+@@ -428,9 +781,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3552,16 +3591,58 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +843,8 @@ class HybridListView private constructor(
+@@ -496,6 +853,50 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
-+  private class Reordering(val itemId: String, val from: Int)
++  private class Reordering(val itemId: String, val from: Int, val lift: Lift)
++
++  /** The shadow and rounded corners of a dragged row. */
++  private class Lift(private val view: View, private val radius: Float, private val elevation: Float) :
++    ViewOutlineProvider() {
++    private var animator: ValueAnimator? = null
++    private var corners = 0f
++
++    override fun getOutline(view: View, outline: Outline) =
++      outline.setRoundRect(0, 0, view.width, view.height, corners)
++
++    fun raise() {
++      view.outlineProvider = this
++      view.clipToOutline = radius > 0f
++      animate(radius, elevation)
++    }
++
++    fun lower(keepsCorners: Boolean) = animate(if (keepsCorners) corners else 0f, 0f)
++
++    private fun animate(toCorners: Float, toElevation: Float) {
++      animator?.cancel()
++      val fromCorners = corners
++      val fromElevation = view.translationZ
++      animator = ValueAnimator.ofFloat(0f, 1f).apply {
++        duration = LIFT_MS
++        addUpdateListener {
++          val progress = it.animatedFraction
++          corners = fromCorners + (toCorners - fromCorners) * progress
++          view.translationZ = fromElevation + (toElevation - fromElevation) * progress
++          view.invalidateOutline()
++        }
++        start()
++      }
++    }
++
++    fun reset() {
++      animator?.cancel()
++      if (view.outlineProvider !== this) return
++      view.translationZ = 0f
++      view.clipToOutline = false
++      view.outlineProvider = BACKGROUND
++    }
++  }
 +
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +892,12 @@ class HybridListView private constructor(
+@@ -543,9 +944,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3575,7 +3656,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..acbdb46c6bb36a177649de60322788a9
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +906,23 @@ class HybridListView private constructor(
+@@ -554,12 +958,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -4740,7 +4821,7 @@ index 0000000000000000000000000000000000000000..11d133770449e4c65033114f5f2dab18
 +
 +} // namespace margelo::nitro::renderer
 diff --git a/nitrogen/generated/android/c++/JHybridListViewSpec.cpp b/nitrogen/generated/android/c++/JHybridListViewSpec.cpp
-index f8a0a8a809e097f5128d62ba8028b76bc4da1185..cf49c206486e6fe71ad423dbe30cb902ffc08bb3 100644
+index f8a0a8a809e097f5128d62ba8028b76bc4da1185..9a2ca14e6b3b20c69132731c19a1ac107918c614 100644
 --- a/nitrogen/generated/android/c++/JHybridListViewSpec.cpp
 +++ b/nitrogen/generated/android/c++/JHybridListViewSpec.cpp
 @@ -14,6 +14,7 @@
@@ -4751,7 +4832,14 @@ index f8a0a8a809e097f5128d62ba8028b76bc4da1185..cf49c206486e6fe71ad423dbe30cb902
  #include <NitroModules/JNIConverter+String.hpp>
  #include <NitroModules/JSIConverter+JString.hpp>
  #include <NitroUIRenderer/private/JEdgeInsets.hpp>
-@@ -45,6 +46,7 @@ namespace margelo::nitro::renderer {
+@@ -39,12 +40,14 @@ namespace margelo::nitro::renderer {
+ 
+   const std::shared_ptr<const HybridClass>& JHybridListViewSpec::Class::get() {
+     static const auto hybridClass = HybridClass::create<Class>([](HybridClass& clazz) {
++      clazz.registerHybridProperty("reorderCornerRadius", &JHybridListViewSpec::getReorderCornerRadius, &JHybridListViewSpec::setReorderCornerRadius);
+       clazz.registerHybridProperty("showsVerticalScrollIndicator", &JHybridListViewSpec::getShowsVerticalScrollIndicator, &JHybridListViewSpec::setShowsVerticalScrollIndicator);
+       clazz.registerHybridProperty("showsHorizontalScrollIndicator", &JHybridListViewSpec::getShowsHorizontalScrollIndicator, &JHybridListViewSpec::setShowsHorizontalScrollIndicator);
+       clazz.registerHybridMethod("setOnScroll", &JHybridListViewSpec::setOnScroll);
        clazz.registerHybridMethod("setHorizontal", &JHybridListViewSpec::setHorizontal);
        clazz.registerHybridMethod("setRefreshControl", &JHybridListViewSpec::setRefreshControl);
        clazz.registerHybridMethod("clearRefreshControl", &JHybridListViewSpec::clearRefreshControl);
@@ -4759,7 +4847,23 @@ index f8a0a8a809e097f5128d62ba8028b76bc4da1185..cf49c206486e6fe71ad423dbe30cb902
        clazz.registerHybridMethod("setEstimatedItemSize", &JHybridListViewSpec::setEstimatedItemSize);
        clazz.registerHybridMethod("setAnchorItemId", &JHybridListViewSpec::setAnchorItemId);
        clazz.registerHybridMethod("setContentPadding", &JHybridListViewSpec::setContentPadding);
-@@ -125,6 +127,10 @@ namespace margelo::nitro::renderer {
+@@ -89,6 +92,15 @@ namespace margelo::nitro::renderer {
+   }
+ 
+   // Properties
++  jdouble JHybridListViewSpec::getReorderCornerRadius() {
++    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jdouble()>("getReorderCornerRadius");
++    auto __result = __method(_javaPart, CxxPart::getClass());
++    return __result;
++  }
++  void JHybridListViewSpec::setReorderCornerRadius(jdouble reorderCornerRadius) {
++    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void(jdouble /* reorderCornerRadius */)>("setReorderCornerRadius");
++    __method(_javaPart, CxxPart::getClass(), reorderCornerRadius);
++  }
+   jboolean JHybridListViewSpec::getShowsVerticalScrollIndicator() {
+     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jboolean()>("getShowsVerticalScrollIndicator");
+     auto __result = __method(_javaPart, CxxPart::getClass());
+@@ -125,6 +137,10 @@ namespace margelo::nitro::renderer {
      static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void()>("clearRefreshControl");
      __method(_javaPart, CxxPart::getClass());
    }
@@ -4893,7 +4997,7 @@ index 0000000000000000000000000000000000000000..79e09c4612d5757f8aa81854cafec5ad
 +
 +} // namespace margelo::nitro::renderer
 diff --git a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridListViewSpec.hpp b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridListViewSpec.hpp
-index ee5257696e9f0cf75f1dd1689cdbb641d74c3a62..57680c81dc0128fef8da8b62151af05b85c4f17f 100644
+index ee5257696e9f0cf75f1dd1689cdbb641d74c3a62..72a9ec2676e9dacc3de601827a5b644dece9e143 100644
 --- a/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridListViewSpec.hpp
 +++ b/nitrogen/generated/android/c++/include/NitroUIRenderer/private/JHybridListViewSpec.hpp
 @@ -20,6 +20,7 @@
@@ -4904,7 +5008,16 @@ index ee5257696e9f0cf75f1dd1689cdbb641d74c3a62..57680c81dc0128fef8da8b62151af05b
  #include <NitroModules/JNIConverter+String.hpp>
  #include <NitroModules/JSIConverter+JString.hpp>
  #include <NitroUIRenderer/private/JEdgeInsets.hpp>
-@@ -92,6 +93,7 @@ namespace margelo::nitro::renderer {
+@@ -81,6 +82,8 @@ namespace margelo::nitro::renderer {
+ 
+   public:
+     // Properties
++    jdouble getReorderCornerRadius();
++    void setReorderCornerRadius(jdouble reorderCornerRadius);
+     jboolean getShowsVerticalScrollIndicator();
+     void setShowsVerticalScrollIndicator(jboolean showsVerticalScrollIndicator);
+     jboolean getShowsHorizontalScrollIndicator();
+@@ -92,6 +95,7 @@ namespace margelo::nitro::renderer {
      void setHorizontal(jboolean horizontal);
      void setRefreshControl(const jni::local_ref<JCallback<margelo::nitro::renderer::JCallback_void::JavaPart>>& onRefresh, jboolean refreshing, jdouble offset, const jni::local_ref<JOptional<jni::JDouble>>& tint);
      void clearRefreshControl();
@@ -5036,10 +5149,23 @@ index 0000000000000000000000000000000000000000..a438dbc6c9946d9778b6ffc7d2fe0e1c
 +  private external fun callAndForget_cxx(itemId: String, index: Double): Unit
 +}
 diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridListViewSpec.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridListViewSpec.kt
-index bf481fd029efe2585e53b966fee390c605ed65aa..2de501262c46d6bef6342512cb89e88663fe5d43 100644
+index bf481fd029efe2585e53b966fee390c605ed65aa..1f891d832ac10ffb143372e693fc9e61d794ca0c 100644
 --- a/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridListViewSpec.kt
 +++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/renderer/HybridListViewSpec.kt
-@@ -57,6 +57,10 @@ abstract class HybridListViewSpec: HybridViewSpec() {
+@@ -28,6 +28,12 @@ import com.margelo.nitro.core.HybridObject
+ )
+ abstract class HybridListViewSpec: HybridViewSpec() {
+   // Properties
++  @get:DoNotStrip
++  @get:Keep
++  @set:DoNotStrip
++  @set:Keep
++  abstract var reorderCornerRadius: Double
++
+   @get:DoNotStrip
+   @get:Keep
+   @set:DoNotStrip
+@@ -57,6 +63,10 @@ abstract class HybridListViewSpec: HybridViewSpec() {
    @Keep
    abstract fun clearRefreshControl(): Unit
  
@@ -5171,10 +5297,25 @@ index c99aed9dc589b27163e6ad3f69d2da4629325def..4c950b68559ef7b4b9b99b9c711be78d
    Result<void, margelo::nitro::renderer::swift_bridge::ResultTag> callSync_Callback_void_double___NitroUIRenderer__HybridViewSpec_cxx_swift__String_double(const Callback_void_double___NitroUIRenderer__HybridViewSpec_cxx_swift__String_double& callback, double param0, const void* NON_NULL param1, const void* NON_NULL param2, double param3) noexcept;
    Promise<void> callAsync_Callback_void_double___NitroUIRenderer__HybridViewSpec_cxx_swift__String_double(const Callback_void_double___NitroUIRenderer__HybridViewSpec_cxx_swift__String_double& callback, double param0, const void* NON_NULL param1, const void* NON_NULL param2, double param3);
 diff --git a/nitrogen/generated/apple/c++/HybridListViewSpecSwift.cpp b/nitrogen/generated/apple/c++/HybridListViewSpecSwift.cpp
-index 6ea9e3d220d52a871d534875294e5b88720f3417..8e32ca4084228e75f57a54d41e6124bd17668cad 100644
+index 6ea9e3d220d52a871d534875294e5b88720f3417..77edbb772af6763f64f46f1752b96519fbe3eb55 100644
 --- a/nitrogen/generated/apple/c++/HybridListViewSpecSwift.cpp
 +++ b/nitrogen/generated/apple/c++/HybridListViewSpecSwift.cpp
-@@ -66,6 +66,13 @@ namespace margelo::nitro::renderer {
+@@ -18,6 +18,14 @@ namespace margelo::nitro::renderer {
+ 
+   // Properties
+ 
++  double HybridListViewSpecSwift::getReorderCornerRadius() {
++    return _swiftPart.getReorderCornerRadius();
++  }
++
++  void HybridListViewSpecSwift::setReorderCornerRadius(double reorderCornerRadius) {
++    return _swiftPart.setReorderCornerRadius(reorderCornerRadius);
++  }
++
+   bool HybridListViewSpecSwift::getShowsVerticalScrollIndicator() {
+     return _swiftPart.getShowsVerticalScrollIndicator();
+   }
+@@ -66,6 +74,13 @@ namespace margelo::nitro::renderer {
      }
    }
  
@@ -5188,7 +5329,14 @@ index 6ea9e3d220d52a871d534875294e5b88720f3417..8e32ca4084228e75f57a54d41e6124bd
    void HybridListViewSpecSwift::setEstimatedItemSize(const swift::Optional<double>& size) {
      auto __result = _swiftPart.setEstimatedItemSize(size);
      if (__result.hasError()) [[unlikely]] {
-@@ -125,6 +132,7 @@ namespace margelo::nitro::renderer {
+@@ -119,12 +134,14 @@ namespace margelo::nitro::renderer {
+ 
+   const std::shared_ptr<const HybridClass>& HybridListViewSpecSwift::Class::get() {
+     static const auto hybridClass = HybridClass::create<Class>([](HybridClass& clazz) {
++      clazz.registerHybridProperty("reorderCornerRadius", &HybridListViewSpecSwift::getReorderCornerRadius, &HybridListViewSpecSwift::setReorderCornerRadius);
+       clazz.registerHybridProperty("showsVerticalScrollIndicator", &HybridListViewSpecSwift::getShowsVerticalScrollIndicator, &HybridListViewSpecSwift::setShowsVerticalScrollIndicator);
+       clazz.registerHybridProperty("showsHorizontalScrollIndicator", &HybridListViewSpecSwift::getShowsHorizontalScrollIndicator, &HybridListViewSpecSwift::setShowsHorizontalScrollIndicator);
+       clazz.registerHybridMethod("setOnScroll", &HybridListViewSpecSwift::setOnScroll);
        clazz.registerHybridMethod("setHorizontal", &HybridListViewSpecSwift::setHorizontal);
        clazz.registerHybridMethod("setRefreshControl", &HybridListViewSpecSwift::setRefreshControl);
        clazz.registerHybridMethod("clearRefreshControl", &HybridListViewSpecSwift::clearRefreshControl);
@@ -5255,10 +5403,19 @@ index 6ea9143bd67e2e24131c46ceba49121a0ed97c22..55aaca66eca8c62d87c0d8d25bc2116b
  
  } // namespace margelo::nitro
 diff --git a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp
-index 6785d2c68123f0746e3b332f39f96153b1e08ffb..48f9eaf5d4f167e174b377c6c35cdf3cddb306f2 100644
+index 6785d2c68123f0746e3b332f39f96153b1e08ffb..256d0a3518c64556ef88788ac829924cb6686870 100644
 --- a/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp
 +++ b/nitrogen/generated/apple/c++/include/NitroUIRenderer/private/HybridListViewSpecSwift.hpp
-@@ -65,6 +65,7 @@ namespace margelo::nitro::renderer {
+@@ -56,6 +56,8 @@ namespace margelo::nitro::renderer {
+     std::string toString() override;
+ 
+     // Properties
++    double getReorderCornerRadius();
++    void setReorderCornerRadius(double reorderCornerRadius);
+     bool getShowsVerticalScrollIndicator();
+     void setShowsVerticalScrollIndicator(bool showsVerticalScrollIndicator);
+     bool getShowsHorizontalScrollIndicator();
+@@ -65,6 +67,7 @@ namespace margelo::nitro::renderer {
      void setHorizontal(bool horizontal);
      void setRefreshControl(const Callback<void()>& onRefresh, bool refreshing, double offset, const swift::Optional<double>& tint);
      void clearRefreshControl();
@@ -5364,10 +5521,18 @@ index 0000000000000000000000000000000000000000..eb4cc3d9ee32e5330d0df70fa3b20aaf
 +  }
 +}
 diff --git a/nitrogen/generated/apple/swift/HybridListViewSpec.swift b/nitrogen/generated/apple/swift/HybridListViewSpec.swift
-index 3933c533fa2a9dcac41b19add7b04883a925cc9a..9fea40097e478faf85362c43c3b43ff92b78d6e3 100644
+index 3933c533fa2a9dcac41b19add7b04883a925cc9a..b7d8d43129faab4a55971d7b6aa0cf60fcfa9775 100644
 --- a/nitrogen/generated/apple/swift/HybridListViewSpec.swift
 +++ b/nitrogen/generated/apple/swift/HybridListViewSpec.swift
-@@ -21,6 +21,7 @@ public protocol HybridListViewSpec_protocol: HybridListViewSpec_base, HybridObje
+@@ -13,6 +13,7 @@ public protocol HybridListViewSpec_protocol: HybridListViewSpec_base, HybridObje
+   init(queueMicrotask: any Callback<(/* apply */ any Callback<(), Void>), Void>) throws
+ 
+   // Properties
++  var reorderCornerRadius: Double { get set }
+   var showsVerticalScrollIndicator: Bool { get set }
+   var showsHorizontalScrollIndicator: Bool { get set }
+ 
+@@ -21,6 +22,7 @@ public protocol HybridListViewSpec_protocol: HybridListViewSpec_base, HybridObje
    func setHorizontal(horizontal: Bool) throws -> Void
    func setRefreshControl(onRefresh: any Callback<(), Void>, refreshing: Bool, offset: Double, tint: Double?) throws -> Void
    func clearRefreshControl() throws -> Void
@@ -5376,10 +5541,26 @@ index 3933c533fa2a9dcac41b19add7b04883a925cc9a..9fea40097e478faf85362c43c3b43ff9
    func setAnchorItemId(id: String?, alignment: Double?) throws -> Void
    func setContentPadding(padding: EdgeInsets) throws -> Void
 diff --git a/nitrogen/generated/apple/swift/HybridListViewSpec_cxx.swift b/nitrogen/generated/apple/swift/HybridListViewSpec_cxx.swift
-index 544162e378a64bc08b72984b1e3a916e15048950..63c3e1942b29fa73d08a3eb7e8c7d241cc89300b 100644
+index 544162e378a64bc08b72984b1e3a916e15048950..4710ed74d47540c02bd0190d5c29072964fc4430 100644
 --- a/nitrogen/generated/apple/swift/HybridListViewSpec_cxx.swift
 +++ b/nitrogen/generated/apple/swift/HybridListViewSpec_cxx.swift
-@@ -189,6 +189,15 @@ public final class HybridListViewSpec_cxx: HybridViewSpec_cxx {
+@@ -133,6 +133,15 @@ public final class HybridListViewSpec_cxx: HybridViewSpec_cxx {
+ 
+   // Properties
+ 
++  public final func getReorderCornerRadius() -> Double {
++    let value = __implementation.reorderCornerRadius
++    return value
++  }
++
++  public final func setReorderCornerRadius(reorderCornerRadius: Double) -> Void {
++    __implementation.reorderCornerRadius = reorderCornerRadius
++  }
++
+   public final func getShowsVerticalScrollIndicator() -> Bool {
+     let value = __implementation.showsVerticalScrollIndicator
+     return value
+@@ -189,6 +198,15 @@ public final class HybridListViewSpec_cxx: HybridViewSpec_cxx {
      }
    }
  
@@ -6699,7 +6880,7 @@ index de99141abd689a65371537dc988909a8810b18a1..004d8a5e7e2a8cd40d684ee265f97719
    style(view, style, previousStyle) {
      applyStyleProps(view, style, previousStyle, imageStylePropSetters);
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228d3e1a7d9 100644
+index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..2f71255a4fc3f6a489916569e39c147e5f290026 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -6759,7 +6940,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
  /** Props for a self-sizing native {@linkcode List}. */
  export interface ListProps<Types> extends Omit<SharedViewProps, 'children'> {
    /**
-@@ -59,6 +88,12 @@ export interface ListProps<Types> extends Omit<SharedViewProps, 'children'> {
+@@ -59,6 +88,14 @@ export interface ListProps<Types> extends Omit<SharedViewProps, 'children'> {
    contentPadding?: Partial<EdgeInsets>
    /** Called when the native content offset changes. */
    onScroll?: (event: ScrollEvent) => void
@@ -6769,10 +6950,12 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
 +   * then goes back to the order the source has. A snapshot published during a drag waits for the drop.
 +   */
 +  onReorder?: (event: ListReorderEvent<Types>) => void
++  /** Rounds the corners of a row while the user drags it, in points. Defaults to 0. */
++  reorderCornerRadius?: number
    /** Enables native pull-to-refresh on vertical lists. Removing it disables the gesture. */
    refreshControl?: RefreshControl
    /** Shows the vertical scroll indicator. Defaults to true; removing the prop restores it. */
-@@ -76,14 +111,18 @@ function renderItem<Types, Type extends keyof Types & string>(
+@@ -76,14 +113,18 @@ function renderItem<Types, Type extends keyof Types & string>(
    return render({ item: item, index: index })
  }
  
@@ -6796,7 +6979,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -101,8 +140,20 @@ export function List<Types>(props: ListProps<Types>) {
+@@ -101,8 +142,20 @@ export function List<Types>(props: ListProps<Types>) {
  function ListInstance<Types>(props: ListProps<Types>) {
    // The React Compiler skips this component, because it changes the slots Map in place.
    'use no memo'
@@ -6818,7 +7001,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
    const contextRenderer = useContext(RendererContext)
    if (contextRenderer === undefined) {
      throw new Error('List must be used inside a NitroUI root.')
-@@ -113,6 +164,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -113,6 +166,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
    })
    const [, setRevision] = useState(0)
  
@@ -6835,7 +7018,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
    const attachList = useCallback((view: ListView | null) => {
      listRef.current = view
      if (view === null) {
-@@ -126,6 +187,8 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -126,6 +189,8 @@ function ListInstance<Types>(props: ListProps<Types>) {
      let pending: ListDataSourceSnapshot<Types> | undefined
      // Payloads from an equivalent replacement that native never received.
      let refreshedEntries: readonly ListDataSourceEntry<Types>[] | undefined
@@ -6844,7 +7027,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
  
      function apply(snapshot: ListDataSourceSnapshot<Types>) {
        if (applying) {
-@@ -134,7 +197,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -134,7 +199,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
        }
        const previous = appliedEntries
        const incoming = snapshot.entries
@@ -6853,7 +7036,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
          // This runs for every replacement. An indexed loop avoids a callback per row.
          let equivalent = true
          for (let index = 0; index < incoming.length; index++) {
-@@ -155,6 +218,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -155,6 +220,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
        }
  
        applying = true
@@ -6861,7 +7044,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
        refreshedEntries = undefined
        const entries = new Map<string, ListDataSourceEntry<Types>>()
        // UIKit can ask for outgoing cells while an animated snapshot is applying.
-@@ -187,6 +251,8 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -187,6 +253,8 @@ function ListInstance<Types>(props: ListProps<Types>) {
            version: entry.version,
            width: entry.item.width,
            height: entry.item.height,
@@ -6870,7 +7053,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
          })
        }
        list.applySnapshot(descriptors, snapshot.animated, (cellId, content, itemId, index) => {
-@@ -197,24 +263,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -197,24 +265,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
@@ -6906,7 +7089,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
          if (__DEV__ && warnedTypes !== undefined) {
            const elapsed = performance.now() - start
            const type = entry.item.type
-@@ -237,7 +302,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -237,7 +304,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
          outgoing = undefined
          let removedSlot = false
          for (const [cellId, slot] of slots) {
@@ -6915,7 +7098,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
              slots.delete(cellId)
              removedSlot = true
            }
-@@ -254,11 +319,21 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -254,11 +321,21 @@ function ListInstance<Types>(props: ListProps<Types>) {
        })
      }
  
@@ -6937,7 +7120,7 @@ index 3956d4e77d583c65864e99f4451dbbb7b3c1e4cf..7b038b790f4cdc85ca17f7809ed06228
        connected = false
        unsubscribe()
        pending = undefined
-@@ -270,10 +345,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -270,10 +347,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals: ReactNode[] = []
    for (const slot of slots.values()) {
@@ -6981,6 +7164,32 @@ index c0210c41232c4b871de2790962d33c992b029f58..9eaa2f0b43dc355d6b2aa41d4d57016b
      const compare = this.config.isContentEqualByType?.[newItem.type]
      if (compare === undefined) {
        return false
+diff --git a/src/components/List/ListHost.ts b/src/components/List/ListHost.ts
+index 0cae7921eced687f01cbddd2bde492b88af52779..046dce9353f8097ba82f065f895486d012ce900a 100644
+--- a/src/components/List/ListHost.ts
++++ b/src/components/List/ListHost.ts
+@@ -13,6 +13,7 @@ export type ListHostProps = Omit<SharedViewProps, 'children'> & {
+   refreshControl?: RefreshControl
+   estimatedItemSize?: number
+   contentPadding?: Partial<EdgeInsets>
++  reorderCornerRadius?: number
+   showsVerticalScrollIndicator?: boolean
+   showsHorizontalScrollIndicator?: boolean
+ }
+@@ -63,6 +64,13 @@ export const ListHost = registerView('ListView', (props) => {
+     const padding: EdgeInsets = { top: top, right: right, bottom: bottom, left: left }
+     list.setContentPadding(padding)
+   },
++  reorderCornerRadius(list, value) {
++    const radius = value ?? 0
++    if (Number.isFinite(radius) === false || radius < 0) {
++      throw new RangeError('List reorderCornerRadius must be finite and non-negative.')
++    }
++    list.reorderCornerRadius = radius
++  },
+   showsVerticalScrollIndicator(list, value) {
+     list.showsVerticalScrollIndicator = value ?? true
+   },
 diff --git a/src/components/Text.tsx b/src/components/Text.tsx
 index eac6310ec57b774519cf38bb7acdbaae6f9bd342..3503613cbd48d10dd5c0cada90c5b248440e089a 100644
 --- a/src/components/Text.tsx
@@ -7275,7 +7484,7 @@ index 3447d5a31fd4697b7b9af81f14036bd85223a5d5..2c2285b042cb699d19f51bfc60db916b
    ListDataSource,
    type ListDataSourceConfig,
 diff --git a/src/specs/ListView.nitro.ts b/src/specs/ListView.nitro.ts
-index 0fbe8682a74ac1b2aa90807dd65cbaacaf3426b9..42e59f9b7a8d5535c5abf5b24ef8262c782e08d1 100644
+index 0fbe8682a74ac1b2aa90807dd65cbaacaf3426b9..2a6c13955c644c3598f3e362b88077317a067c88 100644
 --- a/src/specs/ListView.nitro.ts
 +++ b/src/specs/ListView.nitro.ts
 @@ -12,6 +12,8 @@ export interface ListItemDescriptor {
@@ -7287,7 +7496,7 @@ index 0fbe8682a74ac1b2aa90807dd65cbaacaf3426b9..42e59f9b7a8d5535c5abf5b24ef8262c
  }
  
  @Android({
-@@ -35,6 +37,13 @@ export declare class ListView extends View {
+@@ -35,6 +37,16 @@ export declare class ListView extends View {
    setRefreshControl(onRefresh: () => void, refreshing: boolean, offset: number, tint: number | undefined): void
    clearRefreshControl(): void
  
@@ -7297,6 +7506,9 @@ index 0fbe8682a74ac1b2aa90807dd65cbaacaf3426b9..42e59f9b7a8d5535c5abf5b24ef8262c
 +   * during a drag waits until the row has settled.
 +   */
 +  setOnReorder(callback: ((itemId: string, index: number) => void) | undefined): void
++
++  /** Rounds the corners of a row while it is lifted, in points. Defaults to 0. */
++  reorderCornerRadius: number
 +
    setEstimatedItemSize(size: number | undefined): void
  

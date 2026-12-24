@@ -31,6 +31,7 @@ import { Note } from "./controls.tsx";
 type Place = RowPlace<ListedModel>;
 
 const IOS = Platform.OS === "ios";
+const CARD_RADIUS = IOS ? 24 : 28;
 
 type Rows = { header: ReactNode; title: string; empty: string; model: Place };
 
@@ -126,6 +127,7 @@ export function ProviderModelList(props: ModelListProps) {
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={rowHeight}
+          reorderCornerRadius={CARD_RADIUS}
           contentPadding={{
             top: IOS ? rem(1) : 16,
             bottom: 24,
@@ -253,7 +255,7 @@ function ModelRowContent(props: ModelListProps & { readonly place: Place }) {
         background: theme.groupedCard,
         ...(first || last
           ? {
-              cornerRadius: IOS ? 24 : 28,
+              cornerRadius: CARD_RADIUS,
               maskedCorners: [
                 ...(first ? (["topLeft", "topRight"] as const) : []),
                 ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
