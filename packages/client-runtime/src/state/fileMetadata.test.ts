@@ -146,8 +146,17 @@ describe("file metadata", () => {
         environmentId: ENVIRONMENT_ID,
         cwd: "/workspace",
         homeDirectory: "/home/me",
+        windowsDrivePaths: false,
         // A click searches other folders for `src/a.ts`, so its absence here proves nothing.
-        spans: ["~/real.md", "~/planned.md:12", "/tmp/gone.md", "src/a.ts", "//host/share/a.md"],
+        spans: [
+          "~/real.md",
+          "~/planned.md:12",
+          "/tmp/gone.md",
+          "src/a.ts",
+          "//host/share/a.md",
+          "/tmp/notes\\day.md",
+          "C:\\repo\\a.ts",
+        ],
       });
       h.registry.mount(missing);
       expect([...h.registry.get(missing)]).toEqual([]);

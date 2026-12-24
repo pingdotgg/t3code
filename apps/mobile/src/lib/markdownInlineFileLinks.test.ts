@@ -52,16 +52,18 @@ describe("absolute paths in prose", () => {
 
 describe("inline code that names a file", () => {
   it("leaves files the host does not have as code", () => {
-    const missing = new Set(["/tmp/gone (1).md", "~/.config/planned.md"]);
+    const markdown = "See `/tmp/my notes/gone.md`, `~/planned.md` and `~/planned.md.bak`.";
+    const missing = new Set(["/tmp/my notes/gone.md", "~/planned.md"]);
     for (const windowsDrivePaths of [true, false]) {
-      expect(
-        markdownWithInlineFileLinks(
-          "See `/tmp/gone (1).md`, `~/.config/planned.md` and `~/.config/planned.md.bak`.",
-          inlineCodeFileLinkRegexFor(windowsDrivePaths, missing),
-        ),
-      ).toBe(
-        "See `/tmp/gone (1).md`, `~/.config/planned.md` and [~/.config/planned.md.bak](<~/.config/planned.md.bak>).",
-      );
+      const linked = (files?: ReadonlySet<string>) =>
+        [
+          ...markdownWithInlineFileLinks(
+            markdown,
+            inlineCodeFileLinkRegexFor(windowsDrivePaths, files),
+          ).matchAll(/\]\(<([^>]+)>\)/g),
+        ].map((match) => match[1]);
+      expect(linked()).toEqual(["/tmp/my notes/gone.md", "~/planned.md", "~/planned.md.bak"]);
+      expect(linked(missing)).toEqual(["~/planned.md.bak"]);
     }
   });
 

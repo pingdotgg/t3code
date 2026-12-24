@@ -1049,6 +1049,7 @@ function useChatMarkdownState(
                 : undefined,
             cwd,
             homeDirectory,
+            windowsDrivePaths,
             spans: [...inlineCodeFileLinkMetaByText.keys()],
           }
         : null,

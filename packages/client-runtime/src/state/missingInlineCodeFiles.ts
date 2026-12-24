@@ -9,7 +9,7 @@ import {
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
-import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
+import { isAbsolutePath, isNetworkPath, isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -19,6 +19,8 @@ export interface MissingInlineCodeFilesTarget {
   readonly threadId?: ThreadId | undefined;
   readonly cwd?: string | undefined;
   readonly homeDirectory: string | undefined;
+  /** The host's capability; on `false` a drive path is code already, so it is not checked. */
+  readonly windowsDrivePaths: boolean | undefined;
   /** The inline code spans of the text, as written. */
   readonly spans: ReadonlyArray<string>;
 }
@@ -40,11 +42,13 @@ const NONE_ATOM = Atom.make(NONE).pipe(
  */
 function inlineCodeHostPath(
   span: string,
-  cwd: string | undefined,
-  homeDirectory: string | undefined,
+  { cwd, homeDirectory, windowsDrivePaths }: MissingInlineCodeFilesTarget,
 ): string | null {
   const candidate = inlineCodeFilePathCandidate(span);
   if (candidate === null || !(isAbsolutePath(candidate) || candidate.startsWith("~/"))) return null;
+  // A backslash the candidate turned into `/` can be part of a POSIX name, which a click opens.
+  if (span.includes("\\") && !candidate.includes("\\")) return null;
+  if (windowsDrivePaths === false && isWindowsDrivePath(candidate)) return null;
   const path = resolveMarkdownFileLink(candidate, cwd, cwd ?? homeDirectory, homeDirectory)
     ?.position.path;
   // Checking a network path makes a Windows host send its user's credentials there.
@@ -92,7 +96,7 @@ export function createMissingInlineCodeFilesAtom<E>(
   return (target: MissingInlineCodeFilesTarget | null): Atom.Atom<ReadonlySet<string>> => {
     if (target === null) return NONE_ATOM;
     const files = [...new Set(target.spans.map((span) => span.trim()))].flatMap((span) => {
-      const path = inlineCodeHostPath(span, target.cwd, target.homeDirectory);
+      const path = inlineCodeHostPath(span, target);
       return path === null ? [] : [{ span, path } satisfies HostPathSpan];
     });
     return files.length === 0

@@ -18,9 +18,15 @@ export function useMissingInlineCodeFiles(
     serverEnvironment.configValueAtom(target),
     (config) => config?.homeDirectory,
   );
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(target),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   return useAtomValue(
     projectEnvironment.missingInlineCodeFiles(
-      target !== null && canRead ? { environmentId: target, homeDirectory, spans } : null,
+      target !== null && canRead
+        ? { environmentId: target, homeDirectory, windowsDrivePaths, spans }
+        : null,
     ),
   );
 }
