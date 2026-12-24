@@ -1,10 +1,10 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isPlacementPick,
   isPlacementProfileEntry,
-  type ModelSelection,
   PLACEMENT_INSTANCE_ID,
   type PlacementProfiles,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";

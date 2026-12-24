@@ -1,10 +1,7 @@
-import {
-  EnvironmentId,
-  PeerLinkClientPairingResult,
-  PeerLinkSummary,
-  WS_METHODS,
-  type DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import { PeerLinkClientPairingResult, PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";

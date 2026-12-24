@@ -1,9 +1,7 @@
-import type {
-  EnvironmentId,
-  HostResourcesSnapshot,
-  ScopedThreadRef,
-  ThreadHandoffOption,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
 
 import {
   type MigrationThreadShell,

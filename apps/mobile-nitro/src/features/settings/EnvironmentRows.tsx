@@ -13,11 +13,9 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";

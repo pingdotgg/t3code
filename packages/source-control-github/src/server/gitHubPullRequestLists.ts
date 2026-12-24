@@ -3,7 +3,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type GraphQL, GraphQLClient, GraphQLGroup } from "effect/graphql";
+import type * as GraphQL from "effect/graphql/GraphQL";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
 
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import {

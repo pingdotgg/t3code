@@ -1,6 +1,9 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -11,7 +14,7 @@ import {
   checkMigrationHistory,
   LATEST_DEADLINE_BREAKING_MIGRATION_ID,
 } from "../persistence/Migrations.ts";
-import type * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { bootServiceUnitPath } from "./bootService.ts";
 import {
   pinnedRuntimeCommand,
@@ -36,6 +39,15 @@ const PREFLIGHT_TIMEOUT = Duration.minutes(3);
 // Protocol-3 launchers from before this release roll back a trial that is not prepared
 // within 2 minutes; later ones allow 30.
 const FIRST_LAUNCHER_WITH_LONG_TRIAL_DEADLINE = "0.0.46-nightly.20261014.3105";
+// The first nightly whose rollback both snapshots the WAL and restores under a lock.
+const FIRST_LAUNCHER_WITH_SAFE_ROLLBACK = "0.1.17-nightly.20261217.6373";
+// Previews share the nightlies' date and run number, but sort after every nightly.
+const rollsBackSafely = (version: string) =>
+  isExactServiceVersion(version) &&
+  compareExactServiceVersions(
+    version.replace("-preview.", "-nightly."),
+    FIRST_LAUNCHER_WITH_SAFE_ROLLBACK,
+  ) >= 0;
 const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export type ServicePreflightResult =
@@ -56,6 +68,12 @@ export type ServicePreflightResult =
 export interface ServicePreflightTrial {
   /** Updates the same T3 home from a shell on the host. */
   readonly updateCommand: string;
+  readonly platform?: NodeJS.Platform | undefined;
+  /** The Task Scheduler name of this account's service on Windows. */
+  readonly windowsTask?: string | undefined;
+  /** The launcher process that would run the trial: null when it cannot be identified, undefined
+      when no server asked, as for a local update from a shell with a server's context. */
+  readonly runningLauncherVersion?: string | null | undefined;
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
   /** The outcome of this launcher's last update, from its context. */
@@ -95,6 +113,35 @@ export function runServicePreflight(input: {
     };
   }
 
+  const { trial } = input;
+  const running = trial?.runningLauncherVersion;
+  if (
+    trial !== undefined &&
+    running !== undefined &&
+    (running === null || !rollsBackSafely(running))
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: [
+        running === null
+          ? "Could not verify that the running service launcher can safely roll back this update."
+          : `The running t3@${running} service launcher can damage the database if an update rolls back.`,
+        "Nothing was stopped or changed.",
+        "Before stopping the service, disconnect all T3 Code SSH environments for this home. Keep them disconnected on every desktop until recovery is complete. Regular SSH terminals can stay open.",
+        "On the server, if you started `__service-launcher` in the foreground, press Ctrl-C in its terminal. Otherwise,",
+        trial.platform === "darwin"
+          ? "run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
+          : trial.platform === "win32"
+            ? `disable the \`${trial.windowsTask}\` task in Task Scheduler, then end it. Keep the task.`
+            : "run `systemctl --user stop t3code.service`. Keep the unit installed.",
+        `Wait for the launcher and server to exit, then copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup).`,
+        `In a fresh ${trial.platform === "win32" ? "PowerShell window" : "terminal"} outside T3 Code, run \`${trial.updateCommand}\`.`,
+        "With the updated CLI and the same `--base-dir`, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
+      ].join(" "),
+    };
+  }
+
   const recorded = recordedMigrations(input.databasePath);
   if (recorded === null) {
     return {
@@ -107,7 +154,6 @@ export function runServicePreflight(input: {
   const { reason, latest = 0 } = checkMigrationHistory(recorded);
   if (reason) return { status: "blocked", version, reason };
 
-  const { trial } = input;
   if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
     return { status: "ready", version, launcherProtocol };
   }
@@ -164,6 +210,110 @@ export function runServicePreflight(input: {
 
   return { status: "ready", version, launcherProtocol };
 }
+
+/** The version of the launcher process whose server runs this command: undefined when the caller is
+    not a server, as for a local `t3 update`, and null when it is one whose launcher cannot be told.
+    A committed update repoints the unit while the old launcher keeps running. */
+export const runningLauncherVersion = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const platform = yield* HostProcess.Platform;
+  const fs = yield* FileSystem.FileSystem;
+  const versionOf = (program: string | undefined) =>
+    program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?(?: \(deleted\))?$/i)?.[1] ?? null;
+  const parentPid = process.ppid;
+  if (platform === "linux") {
+    // Linux servers can spawn preflight through their long-lived process launcher.
+    let pid = String(parentPid);
+    for (let fromServer = false; ; fromServer = true) {
+      const command = (yield* fs.readFileString(`/proc/${pid}/cmdline`)).split("\0")[1];
+      if (command === "__service-launcher") {
+        return versionOf(yield* fs.readLink(`/proc/${pid}/exe`));
+      }
+      if (command !== "__process-launcher" && command !== "serve") {
+        return fromServer ? null : undefined;
+      }
+      const status = yield* fs.readFileString(`/proc/${pid}/status`);
+      const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
+      if (!parent) return null;
+      pid = parent;
+    }
+  }
+  const runner = yield* ProcessRunner.make();
+  if (platform === "win32") {
+    const result = yield* runner.run({
+      command: windowsPowerShellPath(env),
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `$s = Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}'; if ($s.CommandLine -match '\\sserve\\s*$') { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $s.ParentProcessId); if ($p.CommandLine -match '\\s\\W?__service-launcher\\b') { $p.ExecutablePath } } elseif ($s.CommandLine) { 'other' }`,
+      ],
+      // A cold PowerShell start on a busy machine takes several seconds.
+      timeout: Duration.seconds(20),
+    });
+    const program = result.stdout.trim();
+    return program === "other" ? undefined : versionOf(program);
+  }
+  const ps = (...args: ReadonlyArray<string>) =>
+    runner
+      .run({ command: "/bin/ps", args, timeout: Duration.seconds(5) })
+      .pipe(Effect.map(({ stdout }) => stdout.trim()));
+  const caller = yield* ps("-ww", "-o", "command=", "-p", String(parentPid));
+  if (caller === "") return null;
+  if (!caller.endsWith(" serve")) return undefined;
+  const pid = yield* ps("-o", "ppid=", "-p", String(parentPid));
+  if (!/^\d+$/.test(pid)) return null;
+  const command = yield* ps("-ww", "-o", "command=", "-p", pid);
+  const launchedAs = /^(.*?) __service-launcher(?: |$)/.exec(command)?.[1];
+  if (launchedAs === undefined) return null;
+
+  // The path it was started by can be a link, so ask which files the process maps.
+  const images = yield* runner.run({
+    command: "/usr/sbin/lsof",
+    args: ["-a", "-p", pid, "-d", "txt", "-Fin"],
+    timeout: Duration.seconds(5),
+  });
+  const image = images.stdout
+    .split(/^f/m)
+    .map((file) => ({ ino: /^i(\d+)$/m.exec(file)?.[1], name: /^n(.*)$/m.exec(file)?.[1] }))
+    .find(({ name }) => name && /\/runtime\/(?:versions\/[^/]+|launcher)\/t3$/.test(name));
+  const program = image?.name ?? launchedAs;
+  if (!program.endsWith("/runtime/launcher/t3")) return versionOf(program);
+
+  const probe = yield* runner.run({
+    command: program,
+    args: ["--version"],
+    env: { FORCE_COLOR: "0" },
+    timeout: Duration.seconds(5),
+  });
+  const { ino } = yield* fs.stat(program);
+  if (probe.code === 0 && Option.isSome(ino) && image?.ino === String(ino.value)) {
+    return probe.stdout.trim().replace(/^t3 v/, "");
+  }
+  // An update replaced the file under the running launcher, as every remote update does. Its own
+  // PATH normally names the runtime it was installed from, and remote updates only move forward.
+  // That can be too new after a downgrade without a restart, or for a launcher started by hand,
+  // but refusing here would also refuse the next remote update of a normal service.
+  const launched = yield* ps("-E", "-ww", "-o", "command=", "-p", pid);
+  const path = / PATH=(.*?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)/.exec(launched)?.[1]?.split(":") ?? [];
+  const versions = yield* fs.realPath(program.replace(/launcher\/t3$/, "versions"));
+  const installed = new Set<string>();
+  for (const directory of path) {
+    const [, parent, version] = /^(.*\/versions)\/([^/]+)\/?$/.exec(directory) ?? [];
+    if (parent === undefined || version === undefined) continue;
+    // The home can be reached through a link, and the runtime itself may be pruned.
+    const real = yield* fs.realPath(parent).pipe(Effect.orElseSucceed(() => parent));
+    if (real === versions) installed.add(version);
+  }
+  const [oldest = ""] = installed.size === 1 ? installed : [];
+  return rollsBackSafely(oldest) ? oldest : null;
+}).pipe(
+  Effect.orElseSucceed(() => null),
+  Effect.map((version) =>
+    typeof version === "string" && !isExactServiceVersion(version) ? null : version,
+  ),
+  Effect.withSpan("cloud.service_preflight.running_launcher_version"),
+);
 
 /** The version of the launcher runtime the installed service definition starts. A remote update
     never replaces it. */

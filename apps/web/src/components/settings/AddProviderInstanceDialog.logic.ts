@@ -52,23 +52,6 @@ export function updateProviderIdentityDraft(
   };
 }
 
-export function isConfiguredAcpRegistryAgent(
-  instances: Readonly<Record<string, { readonly driver: string; readonly config?: unknown }>>,
-  agentId: string,
-): boolean {
-  return Object.values(instances).some((instance) => {
-    if (
-      instance.driver !== "acpRegistry" ||
-      !instance.config ||
-      typeof instance.config !== "object"
-    ) {
-      return false;
-    }
-    const config = instance.config as Record<string, unknown>;
-    return config.source !== "local" && config.agentId === agentId;
-  });
-}
-
 export function resolveWizardNavigation(
   currentStep: number,
   requestedStep: number,

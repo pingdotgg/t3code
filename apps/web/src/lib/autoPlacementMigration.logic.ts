@@ -5,14 +5,11 @@ import {
   threadRuntimeIsActive,
 } from "@t3tools/client-runtime/state/models";
 
-import type {
-  EnvironmentId,
-  HostResourcesSnapshot,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerProvider,
-  ThreadHandoffOption,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** The weight a machine has before anyone sets one: Normal. */
 const DEFAULT_LOAD_BALANCING_WEIGHT = 50;

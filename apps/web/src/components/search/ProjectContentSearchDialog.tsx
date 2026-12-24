@@ -1,5 +1,6 @@
 import { Spinner } from "~/components/ui/spinner";
-import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";

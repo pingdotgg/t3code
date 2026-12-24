@@ -6,14 +6,13 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  WorktreeMcpHandoffInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WorktreeMcpHandoffInput } from "@t3tools/contracts/worktreeMcp";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -420,20 +419,19 @@ describe("t3_worktree_handoff", () => {
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      const result = yield* runHandoff(harness, {
-        branch: "feature/continue",
-        continuationPrompt: "Keep going.",
-      });
-      expect(result.continuation).toEqual({ status: "scheduled", delivery: "queued" });
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const service = yield* WorktreeMcpService.WorktreeMcpService;
+      const caller = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* service.handoff(harness.scope, { branch: "feature/continue" }, caller.id);
       expect(harness.dispatch).toHaveBeenCalledTimes(1);
       expect(harness.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "thread.metadata.update",
           worktreePath: "/worktrees/project/feature/continue",
-          continuation: expect.objectContaining({ text: "Keep going." }),
+          continuation: expect.objectContaining({ resumeRunId: caller.id }),
         }),
       );
-    });
+    }).pipe(Effect.provide(harness.layer));
   });
 
   it.effect("fails when the thread is already attached to a worktree", () => {
@@ -565,12 +563,7 @@ describe("t3_worktree_handoff", () => {
         ),
       });
 
-      const fiber = yield* Effect.forkChild(
-        runHandoff(harness, {
-          branch: "feature/interrupted",
-          continuationPrompt: "Keep going in the worktree.",
-        }),
-      );
+      const fiber = yield* Effect.forkChild(runHandoff(harness, { branch: "feature/interrupted" }));
       yield* Deferred.await(reached);
       const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
       yield* Effect.yieldNow;

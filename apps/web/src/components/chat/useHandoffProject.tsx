@@ -1,11 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  repositoryGroupingKeyOf,
-  type ScopedThreadRef,
-  type ThreadHandoffProjectChoice,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf, type ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

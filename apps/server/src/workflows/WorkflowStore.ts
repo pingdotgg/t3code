@@ -1,15 +1,14 @@
+import { type MilestoneEvent, MilestoneId } from "@t3tools/contracts/milestones";
 import {
-  type MilestoneEvent,
-  MilestoneId,
   type WorkflowCounts,
   type WorkflowRunProgress,
+  type WorkflowRunReference,
+  type WorkflowRunSubject,
   WorkflowReferenceKind,
   WorkflowRun,
-  type WorkflowRunReference,
   WorkflowRunStatus,
-  type WorkflowRunSubject,
   WorkflowStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

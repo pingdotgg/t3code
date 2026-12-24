@@ -21,6 +21,33 @@ query ActorAvatars($ids: [ID!]!) {
   }
 }
 
+fragment DeploymentReviewers on DeploymentRequest {
+  reviewers {
+    totalCount
+  }
+}
+
+# A waiting workflow can have jobs missing from the PR rollup. Read them from its check suite.
+query WaitingWorkflowRuns($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on WorkflowRun {
+      id
+      checkSuite {
+        checkRuns(first: 100, filterBy: { status: WAITING }) {
+          totalCount
+          nodes {
+            name
+            detailsUrl
+            pendingDeploymentRequest {
+              ...DeploymentReviewers
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 # Cloud can report required checks. Legacy documents only reference CheckContextBase.
 fragment CheckContext on StatusCheckRollupContext {
   ...CheckContextBase
@@ -28,6 +55,9 @@ fragment CheckContext on StatusCheckRollupContext {
     isRequired(pullRequestNumber: $number) @include(if: $required)
   }
   ... on CheckRun {
+    pendingDeploymentRequest @include(if: $required) {
+      ...DeploymentReviewers
+    }
     isRequired(pullRequestNumber: $number) @include(if: $required)
   }
 }

@@ -6,12 +6,12 @@ import {
   canResolvePullRequestThread,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestComment,
   PullRequestDetail,
   PullRequestReviewThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import { useMemo } from "react";
 

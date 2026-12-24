@@ -1,12 +1,7 @@
-import {
-  CommandId,
-  isPlacementPick,
-  type ModelSelection,
-  PLACEMENT_TAG_PREFIX,
-  type ProjectId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isPlacementPick, PLACEMENT_TAG_PREFIX } from "@t3tools/contracts/placement";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   placementAdmission,
   placementTag,

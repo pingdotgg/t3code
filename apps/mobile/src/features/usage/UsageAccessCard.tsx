@@ -5,12 +5,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   withProviderUsageAccess,
-  type EnvironmentId,
   type ProviderUsageAccess,
-  type UsageAccessRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { UsageAccessRequest } from "@t3tools/contracts/usage";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";

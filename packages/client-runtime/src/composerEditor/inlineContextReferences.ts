@@ -1,4 +1,4 @@
-import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts";
+import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,

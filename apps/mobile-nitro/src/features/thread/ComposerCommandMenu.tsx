@@ -26,22 +26,22 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ComposerContextRecord,
+  PullRequestContextMetadata,
+} from "@t3tools/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
+import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
 import {
-  AuthFilesystemReadScope,
-  type ComposerContextRecord,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ProjectId,
-  type ProjectSearchEntriesResult,
-  type PullRequestContextMetadata,
-  type PullRequestListResult,
   resolveEnvironmentMachineKind,
-  type ScopedThreadRef,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
@@ -66,7 +66,8 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -89,7 +90,7 @@ import {
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { pullRequests } from "../../state/forge.ts";
+import { formatQueryError, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -514,8 +515,23 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
         })
       : NO_ENTRIES,
   );
-  const sameCheckout = settledCwd === cwd;
-  return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const entries = AsyncResult.getOrElse(result, () => null)?.entries ?? null;
+  // A new query keeps showing the last entries from the same checkout until its answer arrives.
+  const [answered, setAnswered] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly entries: NonNullable<typeof entries>;
+  } | null>(null);
+  if (entries !== null && settledCwd !== undefined && answered?.entries !== entries) {
+    setAnswered({ environmentId, cwd: settledCwd, entries });
+  }
+  if (!canReadFiles || settledCwd !== cwd) return [];
+  if (entries !== null) return entries;
+  return !AsyncResult.isFailure(result) &&
+    answered?.environmentId === environmentId &&
+    answered.cwd === cwd
+    ? answered.entries
+    : [];
 }
 
 /**
@@ -528,6 +544,7 @@ function usePullRequestSearch(input: {
   readonly repository: string | null;
   readonly links: ReadonlyArray<ThreadPullRequestLink>;
   readonly query: string | null;
+  readonly resolve: MessageResolver;
 }) {
   const [settled, setSettled] = useState(input.query);
   useEffect(() => {
@@ -554,11 +571,16 @@ function usePullRequestSearch(input: {
       : NO_PULL_REQUESTS,
   );
   if (input.query === null || input.projectId === null || input.repository === null) {
-    return { entries: [], pending: false };
+    return { entries: [], pending: false, error: null };
   }
   const repository = input.repository.toLowerCase();
   const linked = composerPullRequestsFromLinks(input.links, input.projectId);
-  const listed = ready ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const list = ready ? AsyncResult.getOrElse(result, () => null) : null;
+  const listed = list?.entries ?? [];
+  const error =
+    ready && AsyncResult.isFailure(result)
+      ? formatQueryError(result.cause, input.resolve)
+      : (list?.errors[0]?.message ?? null);
   const pending = !ready || AsyncResult.isInitial(result) || result.waiting;
   if (/^\d*$/.test(input.query)) {
     return {
@@ -572,6 +594,7 @@ function usePullRequestSearch(input: {
         limit: 20,
       }),
       pending,
+      error,
     };
   }
   const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
@@ -601,6 +624,7 @@ function usePullRequestSearch(input: {
       limit: 20,
     }),
     pending,
+    error,
   };
 }
 
@@ -767,6 +791,7 @@ function MenuPopover(props: {
     repository: props.repository,
     links: threadShell?.pullRequests ?? [],
     query: trigger.kind === "pull-request" ? trigger.query : null,
+    resolve: m,
   });
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
@@ -884,7 +909,7 @@ function MenuPopover(props: {
         ? m(msg("Pull requests are unavailable for this project."))
         : pullRequestSearch.pending
           ? m(msg("Loading…"))
-          : m(msg("No matching pull requests."));
+          : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.
@@ -988,7 +1013,7 @@ function MenuPopover(props: {
             {items.map((item, index) => (
               <View key={item.id}>
                 {index === 0 ? null : (
-                  <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
+                  <View layout={{ height: 1 }} style={{ background: theme.border }} />
                 )}
                 <Row
                   item={item}

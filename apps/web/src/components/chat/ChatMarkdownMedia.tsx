@@ -2,10 +2,10 @@ import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/m
 import type {
   AssetImageDimensions,
   AssetResource,
-  EnvironmentId,
-  ScopedThreadRef,
   SOURCE_CONTROL_MEDIA_ASSET,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,

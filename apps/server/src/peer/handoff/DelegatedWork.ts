@@ -1,12 +1,12 @@
 import {
   type EnvironmentId,
   GitRefName,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadHandoffBundle,
   type ProjectId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadHandoffBundle } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

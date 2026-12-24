@@ -1,11 +1,11 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderDriverKind,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-  type UsageLimitSourceConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import type { UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -14,13 +14,11 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
@@ -231,6 +229,9 @@ const decodeConsumeResponse = Schema.decodeUnknownEffect(
 
 const CODEX_BASE = "https://chatgpt.com/backend-api/wham";
 const CREDIT_URL = `${CODEX_BASE}/rate-limit-reset-credits`;
+
+const CREDIT_RATE_LIMIT_DETAIL =
+  "The provider is rate-limiting reset-credit redemptions for this account. Try again later.";
 
 const CREDIT_REDEEM_NAMESPACE = new Uint8Array([
   0x6f, 0x1c, 0x2a, 0x9e, 0x2d, 0x4b, 0x4c, 0x1e, 0x9a, 0x7f, 0x3b, 0x8d, 0x5e, 0x0c, 0x1a, 0x42,
@@ -547,19 +548,31 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return yield* decodeApiResponse(raw);
   });
 
-  const successBody = (response: typeof ApiResponse.Type) => {
+  const successBody = (response: typeof ApiResponse.Type, rateLimitDetail: string) => {
     if (response.status_code < 200 || response.status_code >= 300) {
       return Effect.fail(
         new UsageLimitSourceError({
-          detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
+          detail:
+            response.status_code === 429
+              ? rateLimitDetail
+              : `The provider refused the hub request (HTTP ${response.status_code}).`,
         }),
       );
     }
     return Effect.succeed(response.body);
   };
 
-  const apiCall = (...args: Parameters<typeof apiResponse>) =>
-    apiResponse(...args).pipe(Effect.flatMap(successBody));
+  const apiCall = (
+    hub: CliproxyHub,
+    account: AuthFile,
+    header: Record<string, string>,
+    url: string,
+    rateLimitDetail: string,
+    data?: unknown,
+  ) =>
+    apiResponse(hub, account, header, url, data).pipe(
+      Effect.flatMap((response) => successBody(response, rateLimitDetail)),
+    );
 
   const readAccount = Effect.fn("CliproxyApi.readAccount")(function* (
     hub: CliproxyHub,
@@ -567,7 +580,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const call: HubCall = (url, data) =>
+      apiCall(
+        hub,
+        account,
+        provider.header(account),
+        url,
+        "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh.",
+        data,
+      );
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.catch((error) =>
         Effect.succeed({
@@ -648,13 +669,20 @@ export const makeCliproxyApi = Effect.gen(function* () {
     account: AuthFile,
     creditId: string,
   ) {
-    const body = yield* apiCall(hub, account, CODEX_HUB.header(account), `${CREDIT_URL}/consume`, {
-      redeem_request_id: yield* creditRedeemRequestId(
-        account.id_token?.chatgpt_account_id ?? account.id,
-        creditId,
-      ).pipe(Effect.provideService(Digest.Digest, digest)),
-      credit_id: creditId,
-    });
+    const body = yield* apiCall(
+      hub,
+      account,
+      CODEX_HUB.header(account),
+      `${CREDIT_URL}/consume`,
+      CREDIT_RATE_LIMIT_DETAIL,
+      {
+        redeem_request_id: yield* creditRedeemRequestId(
+          account.id_token?.chatgpt_account_id ?? account.id,
+          creditId,
+        ).pipe(Effect.provideService(Digest.Digest, digest)),
+        credit_id: creditId,
+      },
+    );
     const response = yield* decodeConsumeResponse(body);
     return (
       {
@@ -675,7 +703,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
       return yield* new UsageLimitSourceError({ detail: "Claude reset credit ID is invalid." });
     }
     const header = CLAUDE_HUB.header(account);
-    const organization = yield* claudeOrganization((url) => apiCall(hub, account, header, url));
+    const organization = yield* claudeOrganization((url) =>
+      apiCall(hub, account, header, url, CREDIT_RATE_LIMIT_DETAIL),
+    );
     return yield* resetCreditCoordinator.redeem(
       `${organization}:${grantId}`,
       Effect.fnUntraced(function* (requestId) {
@@ -683,7 +713,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         const response = yield* apiResponse(hub, account, header, claim.url.href, claim.body);
         const statusError = ClaudeResetCredits.claudeResetClaimStatusError(response.status_code);
         if (statusError) return yield* statusError;
-        const body = yield* successBody(response);
+        const body = yield* successBody(response, CREDIT_RATE_LIMIT_DETAIL);
         const result = yield* ClaudeResetCredits.decodeClaudeResetClaim(body);
         return yield* ClaudeResetCredits.claudeResetClaimOutcome(result);
       }),

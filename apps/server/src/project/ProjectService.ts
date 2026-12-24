@@ -1,16 +1,14 @@
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
-  isListedThreadLineage,
-  type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
-  ProjectId,
   type Project,
   type ProjectCreatePayload,
   type ProjectTrackedFolder,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
@@ -840,6 +838,7 @@ export const make = Effect.gen(function* () {
         "runtimeRequests",
         "subagents",
         "providerSessions",
+        "providerThreads",
       ],
       // The plan cancels only active runs' work, so finished runs' history stays unread.
       { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },

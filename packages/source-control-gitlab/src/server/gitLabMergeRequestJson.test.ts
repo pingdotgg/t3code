@@ -574,6 +574,14 @@ describe("decodeMergeRequestGraphqlListJson", () => {
                           username: "julius",
                           mergeRequestInteraction: { reviewState: "REQUESTED_CHANGES" },
                         },
+                        {
+                          username: "theo",
+                          mergeRequestInteraction: { reviewState: "APPROVED" },
+                        },
+                        {
+                          username: "sam",
+                          mergeRequestInteraction: { reviewState: "UNREVIEWED" },
+                        },
                       ],
                     },
                     headPipeline: { status: "FAILED" },
@@ -598,12 +606,19 @@ describe("decodeMergeRequestGraphqlListJson", () => {
         state: "open",
         isDraft: true,
         mergeability: "conflicting",
-        reviewRequestLogins: ["julius"],
+        reviewRequestLogins: ["julius", "theo", "sam"],
         labels: [{ name: "bug", color: "#E24329", description: null }],
       }),
     ]);
     expect([...page.states]).toEqual([
-      [7, { reviewDecision: "changes-requested", checksState: "failing" }],
+      [
+        7,
+        {
+          reviewDecision: "changes-requested",
+          checksState: "failing",
+          reviewedLogins: ["julius", "theo"],
+        },
+      ],
     ]);
     expect(page).toMatchObject({ rawCount: 2, hasNextPage: true, endCursor: "eyJpZCI6IjcifQ" });
   });

@@ -1,10 +1,10 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isCompactionCommandMessage,
-  type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  PLACEMENT_INSTANCE_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { PLACEMENT_INSTANCE_ID } from "@t3tools/contracts/placement";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { placementProfileOfTags } from "@t3tools/shared/placement";

@@ -3,7 +3,7 @@ import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideResult,
   PullRequestReviewGuideStop,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";

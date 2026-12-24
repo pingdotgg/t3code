@@ -203,6 +203,7 @@ final class ComposerTextView: UITextView {
   var submitTitle = "Send Message"
   var alternateSubmitTitle = "Send Message"
   private var bypassTextPasteInterception = false
+  private var isShowingInlinePrediction = false
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
@@ -409,8 +410,38 @@ final class ComposerTextView: UITextView {
     }
   }
 
+  /// iOS shows an inline prediction by adding grey marked text after the caret. Compositions, such
+  /// as Japanese, use marked text too, but the user typed those, so they stay in the draft.
+  override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+    isShowingInlinePrediction =
+      markedText.map {
+        $0.length > 0 && $0.attribute(.foregroundColor, at: 0, effectiveRange: nil) != nil
+      } == true && NSEqualRanges(selectedRange, NSRange(location: 0, length: 0))
+    super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    isShowingInlinePrediction = false
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  fileprivate var inlinePredictionRange: NSRange? {
+    guard isShowingInlinePrediction, let marked = markedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: marked.start),
+      length: offset(from: marked.start, to: marked.end)
+    )
+  }
+
+  /// The draft: everything in the editor except an inline prediction the user has not accepted.
   func serializedText() -> String {
-    serializedText(in: NSRange(location: 0, length: attributedText.length))
+    let length = attributedText.length
+    guard let prediction = inlinePredictionRange else {
+      return serializedText(in: NSRange(location: 0, length: length))
+    }
+    let end = NSMaxRange(prediction)
+    return serializedText(in: NSRange(location: 0, length: prediction.location))
+      + serializedText(in: NSRange(location: end, length: length - end))
   }
 
   func serializedText(in range: NSRange) -> String {
@@ -438,6 +469,9 @@ final class ComposerTextView: UITextView {
       } else {
         offset += attributeRange.length
       }
+    }
+    if let prediction = inlinePredictionRange, prediction.location < bounded {
+      offset -= min(bounded, NSMaxRange(prediction)) - prediction.location
     }
     return offset
   }
@@ -947,16 +981,19 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private func renderedTokensWithOffsets() -> [ChipToken] {
     var result: [ChipToken] = []
     var offset = 0
+    let prediction = textView.inlinePredictionRange
     let storage = textView.textStorage
     storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) {
       value, range, _ in
       if let attachment = value as? ComposerTextAttachment {
         let chip = attachment.token.chip
         let length = (chip.source as NSString).length
+        let predicted = prediction.map { $0.location < range.location ? $0.length : 0 } ?? 0
+        let start = offset - predicted
         result.append(
           ChipToken(
             chip: ComposerChip(
-              source: chip.source, start: Double(offset), end: Double(offset + length),
+              source: chip.source, start: Double(start), end: Double(start + length),
               label: chip.label, detail: chip.detail, systemImage: chip.systemImage,
               iconAsset: chip.iconAsset, tintsIcon: chip.tintsIcon, color: chip.color)))
         offset += length

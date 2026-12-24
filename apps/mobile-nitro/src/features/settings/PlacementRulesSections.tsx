@@ -5,12 +5,10 @@ import {
   type PlacementRuleChange,
   placementRulePatch,
 } from "@t3tools/client-runtime/state/placement-rules";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  MAX_PLACEMENT_MINIMUM_PERCENT,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { MAX_PLACEMENT_MINIMUM_PERCENT } from "@t3tools/contracts/placement";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { View } from "nitro-ui-renderer";
 

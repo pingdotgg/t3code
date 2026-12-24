@@ -1,6 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useMessages, useGT } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { msg, useGT, useMessages } from "gt-react";
+
+import { readHostEnvironmentId } from "~/state/primaryEnvironment";
 
 import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
@@ -13,12 +15,16 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
   if (fileUrl === null) return null;
   return (cwd: string, filePath: string | Promise<string>) => {
     let progressToast: string | undefined;
-    const timer = setTimeout(() => {
+    const showProgress = () => {
       progressToast = toastManager.add({
         type: "loading",
-        title: gt`Preparing file download…`,
+        title: m(msg("Downloading file…")),
       });
-    }, 300);
+    };
+    // A file on this computer is usually done before a toast could be read.
+    const isLocal = environmentId !== null && environmentId === readHostEnvironmentId();
+    const timer = isLocal ? setTimeout(showProgress, 300) : undefined;
+    if (!isLocal) showProgress();
     void (async () => {
       const path = await filePath;
       await downloadMedia(await fileUrl(cwd, path), path.split(/[\\/]/).at(-1) || path);

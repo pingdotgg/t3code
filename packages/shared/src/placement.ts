@@ -1,8 +1,8 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS,
   isPlacementProfileEntry,
-  isProviderAvailable,
-  type ModelSelection,
   PLACEMENT_DRIVER_KIND,
   PLACEMENT_INSTANCE_ID,
   PLACEMENT_TAG_PREFIX,
@@ -11,16 +11,19 @@ import {
   type PlacementPolicy,
   type PlacementProfileId,
   type PlacementRule,
-  type ProjectId,
-  type ProviderConsumeResetCreditInput,
   type ResolvedPlacementProfile,
+} from "@t3tools/contracts/placement";
+import type {
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import {
   resolveProjectProviderInstanceEnabled,
-  type ServerProvider,
-  type ServerProviderResetCredits,
-  type ServerProviderUsageWindow,
   type ServerSettings,
-  type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 import * as DateTime from "effect/DateTime";
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { make as makeJsonSchemaGenerator } from "@effect/openapi-generator/JsonSchemaGenerator";
@@ -10,8 +10,12 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const UPSTREAM_REF = "687a119f0fcaace47e1f1abcc77cec6c813fd6da";
 const USER_AGENT = "effect-codex-app-server-generator";
@@ -633,7 +637,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(([name, schema]) => [
         name,
-        pipe(schema, normalizeNullableTypes, stripNullDefaults, adaptSchemaForEffect),
+        Function.pipe(schema, normalizeNullableTypes, stripNullDefaults, adaptSchemaForEffect),
       ]),
   );
   const generatedEntries = collectSchemaEntries(

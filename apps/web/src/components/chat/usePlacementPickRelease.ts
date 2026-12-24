@@ -1,10 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  isPlacementPick,
-  type ModelSelection,
-  type ScopedThreadRef,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isPlacementPick } from "@t3tools/contracts/placement";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolvePlacementProfile, sameEntry } from "@t3tools/shared/placement";
 import { useEffect } from "react";
 

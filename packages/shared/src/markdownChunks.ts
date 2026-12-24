@@ -67,6 +67,9 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+// Quoted lines after which a line scan cannot tell code from text: indented code, raw HTML,
+// display math and footnote definitions.
+const QUOTED_UNSURE = /^(?: {4}| *\t| {0,3}(?:<|\$\$|\\\[|\[\^[^\]]+\]:))/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
@@ -497,6 +500,40 @@ const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
 const escapeDefinitionLiteral = (value: string) =>
   value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
+
+/**
+ * Clears the body-line marks of closed fences written directly in a quote, in the block around
+ * `fenceLine`. Leaves every mark alone when a fence there has unclear limits. Returns the block's end.
+ */
+function clearQuotedFences(lines: readonly string[], fenceLine: number, isBodyLine: Uint8Array) {
+  let line = fenceLine;
+  while (line > 0 && !BLANK_LINE.test(lines[line - 1]!)) line--;
+  const fences: Array<readonly [start: number, end: number]> = [];
+  let marker = "";
+  let opener = 0;
+  let unsure = false;
+  for (; line < lines.length && !BLANK_LINE.test(lines[line]!); line++) {
+    const quoted = lines[line]!.startsWith(">");
+    const content = lines[line]!.replace(/^> ?/, "");
+    if (marker) {
+      const closer = QUOTED_FENCE_CLOSE.exec(content)?.[1];
+      // Leaving the quote ends its fence, and a tab's width decides whether a line closes one.
+      unsure ||= !quoted || /^ *\t[ \t]*(?:```|~~~)/.test(content);
+      if (closer?.startsWith(marker)) {
+        fences.push([opener, line + 1]);
+        marker = "";
+      }
+    } else {
+      // At the quote's own margin a fence ends any list or inner quote before it.
+      marker = (quoted && /^[`~]/.test(content) && FENCE_OPEN.exec(content)?.[1]) || "";
+      opener = line;
+      unsure ||=
+        !marker && (/```|~~~/.test(content) || (quoted ? QUOTED_UNSURE : /^ +>/).test(content));
+    }
+  }
+  if (!unsure && !marker) for (const [from, to] of fences) isBodyLine.fill(0, from, to);
+  return line;
+}
 
 /** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
 function readContainedLinks(lines: readonly string[], start: number) {
@@ -1149,6 +1186,7 @@ function splitMarkdownBlocks(
   let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
+  const quotedFenceLines: number[] = [];
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
@@ -1906,6 +1944,7 @@ function splitMarkdownBlocks(
           } else {
             const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
+            if (quotedFence && isBodyLine && whitespaceEnd === 0) quotedFenceLines.push(lineIndex);
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
@@ -2026,6 +2065,10 @@ function splitMarkdownBlocks(
     chunks.length > 1 &&
     capturedFootnoteKeys.size > 0
   ) {
+    let clearedThrough = 0;
+    for (const line of quotedFenceLines) {
+      if (line >= clearedThrough) clearedThrough = clearQuotedFences(sourceLines, line, isBodyLine);
+    }
     let anyRef = false;
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
       // Oversized chunks display as source, so their references have no anchors.

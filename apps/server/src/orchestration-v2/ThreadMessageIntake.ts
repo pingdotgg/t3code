@@ -1,20 +1,22 @@
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import {
-  AuthProvidersManageScope,
-  type ChatAttachment,
   CommandId,
-  IDLE_COMPACTION_TEXT,
-  isCompactionCommandMessage,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2Run,
   type ProjectId,
   type ProviderThreadId,
-  resolveIdleCompaction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  IDLE_COMPACTION_TEXT,
+  isCompactionCommandMessage,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { COMPACTION_ACCOUNT_SWITCH_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -500,7 +502,8 @@ const dispatchPrepared = Effect.fn("ThreadMessageIntake.dispatchPrepared")(funct
     yield* AttachmentClaims.validateAttachmentLimits(Object.values(incomingByQuestionId).flat());
     const claimedPaths: string[] = [];
     const prepared = yield* Effect.gen(function* () {
-      const attachmentsByQuestionId: import("@t3tools/contracts").UserInputAttachments = {};
+      const attachmentsByQuestionId: import("@t3tools/contracts/providerPolicy").UserInputAttachments =
+        {};
       for (const [questionId, attachments] of Object.entries(incomingByQuestionId)) {
         const claimed = yield* AttachmentClaims.claimPendingAttachments({
           threadId: command.threadId,

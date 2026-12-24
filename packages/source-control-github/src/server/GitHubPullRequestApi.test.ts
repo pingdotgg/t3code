@@ -11,7 +11,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Redacted from "effect/Redacted";
 
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -2895,6 +2896,79 @@ layer("GitHubPullRequestApi.layer", (it) => {
         assert.strictEqual(detailReads, 2);
         expect(restCallsTo("/approve")).toEqual([]);
       }),
+  );
+
+  it.effect("distinguishes unfinished runs that need environment reviewers from timer holds", () =>
+    Effect.gen(function* () {
+      const statuses = [
+        "queued",
+        "in_progress",
+        "waiting",
+        "waiting",
+        "completed",
+        "action_required",
+        null,
+      ];
+      route(
+        [
+          "actions/runs?",
+          {
+            workflow_runs: statuses.map((status, id) => ({
+              id,
+              node_id: `run-${id}`,
+              name: `${status}`,
+              html_url: null,
+              status,
+            })),
+          },
+        ],
+        [
+          "WaitingWorkflowRuns",
+          {
+            data: {
+              nodes: [[1], [1, 0]].map((reviewers, index) => ({
+                __typename: "WorkflowRun",
+                id: `run-${index + 2}`,
+                checkSuite: {
+                  checkRuns: {
+                    totalCount: reviewers.length,
+                    nodes: reviewers.map((totalCount, job) => ({
+                      name: `deploy-${job}`,
+                      detailsUrl: `https://github.com/acme/web/actions/runs/${index + 2}/job/${job}`,
+                      pendingDeploymentRequest: { reviewers: { totalCount } },
+                    })),
+                  },
+                },
+              })),
+            },
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const runs = yield* cli.listUnfinishedWorkflowRuns({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        headSha: "abc123",
+      });
+
+      expect(restCallsTo("actions/runs?")[0]?.path).toBe(
+        "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
+      );
+      expect(runs).toEqual([
+        { pullRequestNumbers: [], id: 0, name: "queued", url: null, status: "pending" },
+        { pullRequestNumbers: [], id: 1, name: "in_progress", url: null, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 2,
+          name: "deploy-0",
+          url: "https://github.com/acme/web/actions/runs/2/job/0",
+          status: "action-required",
+        },
+        { pullRequestNumbers: [], id: 3, name: "waiting", url: null, status: "pending" },
+      ]);
+    }),
   );
 
   it.effect("refuses a waiting workflow on an ambiguous fork head", () =>

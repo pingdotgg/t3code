@@ -1,19 +1,20 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_PLACEMENT_POLICY,
-  DEFAULT_SERVER_SETTINGS,
   PLACEMENT_INSTANCE_ID,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ModelSelection,
   type PlacementEntry,
   type PlacementProfile,
   type PlacementRule,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type UsageLimitSourceAccount,
-  type UsageLimitSourceSnapshot,
-  UsageLimitSourceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitSourceAccount,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

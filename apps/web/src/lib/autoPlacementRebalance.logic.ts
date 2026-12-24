@@ -1,10 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
-import {
-  type EnvironmentId,
-  type HostResourcesSnapshot,
-  isMovedThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isMovedThreadId } from "@t3tools/contracts/orchestrationV2";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 
 import { isAvailableForAuto, type MigrationThreadShell } from "./autoPlacementMigration.logic";
 

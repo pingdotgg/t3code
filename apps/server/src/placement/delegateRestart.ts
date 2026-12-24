@@ -1,11 +1,13 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS,
   isDelegatedAppThread,
   isProviderNativeSubagentThread,
-  type ModelSelection,
   type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  DEFAULT_WEEKLY_MOVE_SLACK_SESSIONS,
   type PlacementPolicy,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/placement";
 import {
   PLACEMENT_LIMIT_WAIT_MS,
   placementAcceptsNewWork,

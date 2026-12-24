@@ -44,7 +44,7 @@ export function SecretInput({
       <DraftInput
         {...shared}
         onCommit={(next) => {
-          if (configured && next === "") return;
+          if (configured && next.trim() === "") return;
           onCommit(next);
         }}
       />

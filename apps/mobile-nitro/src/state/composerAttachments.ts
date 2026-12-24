@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -18,30 +20,32 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
   m4aRecordingName,
   type SelectableAudioModel,
   voiceMessageDuration,
 } from "@t3tools/shared/speech";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   type ChatFileAttachment,
   type ChatImageAttachment,
-  type EnvironmentId,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -329,7 +333,7 @@ function createRegistry() {
     environmentId: (request) => request.environmentId,
     // Android's uploader waits only 10 seconds for an answer. On a slow line, several photos at
     // once take longer than that, and none of them ever counts as uploaded.
-    concurrencyPerEnvironment: 1,
+    concurrencyPerEnvironment: Platform.OS === "ios" ? ATTACHMENT_UPLOADS_PER_ENVIRONMENT : 1,
     address: ({ environmentId }) =>
       Option.getOrUndefined(
         appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
@@ -817,14 +821,46 @@ async function importPastedText(
   return true;
 }
 
+const HTML_PREVIEW_COPIES = "attachment-previews/draft-html";
+
+/** Quick Look reads undeclared UTF-8 HTML as Windows-1252 unless it starts with a byte order mark. */
+async function draftPreviewPaths(
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<Array<string>> {
+  const isHtml = (attachment: DraftAttachment) => filePreviewKind(attachment) === "html";
+  if (Platform.OS !== "ios" || !attachments.some(isHtml)) {
+    return attachments.map((attachment) => attachment.path);
+  }
+  // Quick Look reports no dismissal, so the copies stay until the next HTML preview.
+  await t3Platform()
+    .removeCacheFiles(HTML_PREVIEW_COPIES)
+    .catch(() => undefined);
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      if (!isHtml(attachment)) return attachment.path;
+      try {
+        const bytes = await t3Platform().readCacheFileBytes(attachment.path);
+        const html = decodeUndeclaredUtf8Html(bytes);
+        if (html === null) return attachment.path;
+        const copy = `${HTML_PREVIEW_COPIES}/${attachment.id}.html`;
+        await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
+        return copy;
+      } catch {
+        return attachment.path;
+      }
+    }),
+  );
+}
+
 /** apps/mobile's draft attachment preview: Quick Look over the draft's files, from `id`. */
-export function previewDraftAttachments(
+export async function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
-): void {
+): Promise<void> {
+  const paths = await draftPreviewPaths(attachments);
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
-    attachments.map((attachment) => attachment.path),
+    paths,
     attachments.map((attachment) =>
       voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
     ),

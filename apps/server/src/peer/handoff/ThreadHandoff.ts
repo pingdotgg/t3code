@@ -1,14 +1,18 @@
+import { AttachmentCreateUploadUrlInput } from "@t3tools/contracts/assets";
 import {
-  AttachmentCreateUploadUrlInput,
-  type ChatAttachment,
   CommandId,
-  type EnvironmentId,
-  isMovedThreadId,
-  isThreadMoveMessage,
-  linkOriginIsFenced,
   MessageId,
-  OrchestratorMcpFailure,
-  ThreadHandoffError,
+  TurnItemId,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { repositoryGroupingKeyOf, type RepositoryIdentity } from "@t3tools/contracts/environment";
+import {
+  isMovedThreadId,
+  linkOriginIsFenced,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   RUN_STOPPED_TO_MOVE_REASON,
@@ -16,20 +20,18 @@ import {
   type OrchestrationV2PendingThreadHandoff,
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadHandoffScratchFolder,
+  type ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  isThreadMoveMessage,
+  OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
-  type ProjectId,
-  repositoryGroupingKeyOf,
-  type RepositoryIdentity,
-  type RuntimeMode,
-  type ThreadGroup,
-  type ThreadHandoffOption,
-  type ThreadHandoffProjectChoice,
-  type ThreadId,
-  type ThreadPullRequestLink,
-  TurnItemId,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -161,8 +163,10 @@ export class ThreadHandoff extends Context.Service<
   }
 >()("t3/peer/handoff/ThreadHandoff") {}
 
-const STILL_FENCED =
-  "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
+const stillFenced = (threadId: ThreadId) =>
+  isMovedThreadId(threadId)
+    ? "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on."
+    : "This thread was started over a limited link, so it cannot move to another machine.";
 
 type ImportedPullRequest = NonNullable<OrchestratorMcpThreadImportInput["pullRequests"]>[number];
 
@@ -1677,7 +1681,10 @@ const make = Effect.gen(function* () {
       }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: stillFenced(thread.id),
+        });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {
@@ -1818,7 +1825,10 @@ const make = Effect.gen(function* () {
       }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
-        return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: stillFenced(thread.id),
+        });
       }
       const current = thread.handoff?.state ?? null;
       if (current === "pending" || current === "departing" || current === "departed") {

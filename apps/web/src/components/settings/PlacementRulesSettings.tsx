@@ -4,7 +4,7 @@ import {
   type PlacementRuleChange,
   placementRulePatch,
 } from "@t3tools/client-runtime/state/placement-rules";
-import { MAX_PLACEMENT_MINIMUM_PERCENT } from "@t3tools/contracts";
+import { MAX_PLACEMENT_MINIMUM_PERCENT } from "@t3tools/contracts/placement";
 import { useState } from "react";
 import { useGT } from "gt-react";
 

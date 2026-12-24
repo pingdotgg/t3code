@@ -1,9 +1,9 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   PreviewCloseInput,
   PreviewOpenInput,
   PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 

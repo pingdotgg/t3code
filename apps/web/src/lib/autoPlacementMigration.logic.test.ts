@@ -1,11 +1,7 @@
-import {
-  EnvironmentId,
-  type HostResourcesSnapshot,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type ThreadHandoffOption,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
