@@ -79,14 +79,15 @@ import {
   deferredWorkRequiresDeferredTurnPage,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
+  heldRowsAbovePage,
   holdsHistoryCursor,
+  keepHeldRowsAbovePage,
   mergeOlderHistoryIntoProjection,
   mergeOlderMessagesIntoProjection,
   mergeOlderSubagentsIntoProjection,
   mergeRestoredHistoryMessagesIntoProjection,
   nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
-  pageReachesHeldRows,
   type ThreadHistoryGap,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
@@ -316,6 +317,23 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
+/** Whether a replayed item changes one of the records in `ids`. */
+function changesRecord(
+  item: OrchestrationV2ThreadStreamItem,
+  ids: ReadonlySet<string> | undefined,
+): boolean {
+  if (ids === undefined) return false;
+  if (item.kind === "text-delta") return ids.has(item.id);
+  if (item.kind !== "event") return false;
+  const { event } = item;
+  return (
+    (event.type === "turn-item.updated" ||
+      event.type === "message.updated" ||
+      event.type === "subagent.updated") &&
+    ids.has(event.payload.id)
+  );
+}
+
 const PAGE_REQUEST_DELAYS_BESIDE_SILENT_SESSION = [0, 300, 600].map((ms) => Duration.millis(ms));
 
 // One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
@@ -450,6 +468,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
   // Read and written with `lastSequence`: the server checks the two together on a resume.
   let eventLogId = retained ? retained.eventLogId : Option.getOrUndefined(cached)?.eventLogId;
+  // Rows kept above a page are still as of the cursor they were read with. Until a resume from
+  // `sequence` has brought what changed in them, the state must not be saved or committed.
+  let heldAbovePage:
+    | { sequence: number; readonly ids: ReadonlySet<string>; resumedBy?: unknown }
+    | undefined;
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
@@ -467,6 +490,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const remember = Effect.fnUntraced(function* (
     items?: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
   ) {
+    if (heldAbovePage !== undefined) return;
     const current = yield* SubscriptionRef.get(state);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Only a synchronized projection from the scope that owns the thread is
@@ -635,6 +659,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     },
   ) {
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
+    if (replacesHistory) heldAbovePage = undefined;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Atomic with concurrent history meta updates: never get-then-set the whole
@@ -690,6 +715,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let httpMisses = 0;
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     yield* Ref.set(awaitingCompletion, false);
+    heldAbovePage = undefined;
     const sequence = yield* SubscriptionRef.get(lastSequence);
     yield* SubscriptionRef.update(state, () => {
       snapshotGeneration += 1;
@@ -716,6 +742,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  const queueSettled = Effect.gen(function* () {
+    const { data, history } = yield* SubscriptionRef.get(state);
+    if (heldAbovePage !== undefined || Option.isNone(data)) return;
+    if (!shouldPersistThread(data.value, history)) return;
+    yield* queuePersist(
+      snapshotToPersist(
+        yield* SubscriptionRef.get(lastSequence),
+        eventLogId,
+        data.value,
+        history,
+        yield* Ref.get(acceptsBoundedSocketSnapshots),
+      ),
+    );
+  });
+
   type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
   type SequencedItem = Extract<
     OrchestrationV2ThreadStreamItem,
@@ -731,8 +772,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const appliedSequence = yield* SubscriptionRef.get(lastSequence);
     let seenSequence = appliedSequence;
     const fresh: SequencedItem[] = [];
+    let heldSequence = heldAbovePage?.sequence ?? appliedSequence;
     for (const item of items) {
-      if (item.sequence <= seenSequence) continue;
+      if (item.sequence <= seenSequence) {
+        // The page holds this change, except in the rows kept above it.
+        if (item.sequence > heldSequence && changesRecord(item, heldAbovePage?.ids)) {
+          heldSequence = item.sequence;
+          fresh.push(item);
+        }
+        continue;
+      }
       seenSequence = item.sequence;
       fresh.push(item);
       if (item.kind === "unknown-event") {
@@ -1009,6 +1058,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             );
           }
         }
+        committedSequence = Math.max(committedSequence, appliedSequence);
         if (mismatch !== null) {
           // Keep failed catch-up or live delta batches out of "live" until snapshot repair completes.
           const nextStatus =
@@ -1050,6 +1100,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (result.sequence > appliedSequence) {
       yield* SubscriptionRef.set(lastSequence, result.sequence);
     }
+    if (heldAbovePage !== undefined) heldAbovePage.sequence = heldSequence;
     if (live && result.sequence > appliedSequence) {
       const receivedAtMs = yield* Clock.currentTimeMillis;
       for (const item of fresh) {
@@ -1104,18 +1155,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return false;
     }
-    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
-      const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
-      yield* queuePersist(
-        snapshotToPersist(
-          snapshotSequence,
-          eventLogId,
-          result.projection,
-          result.history,
-          yield* Ref.get(acceptsBoundedSocketSnapshots),
-        ),
-      );
-    }
+    if (result._tag === "applied") yield* queueSettled;
     return false;
   });
 
@@ -1143,6 +1183,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? Option.some({ ...current, status: "live" as const })
           : Option.none(),
       );
+      if (heldAbovePage !== undefined && heldAbovePage.resumedBy === attempt) {
+        heldAbovePage = undefined;
+        yield* queueSettled;
+      }
       return;
     }
 
@@ -1915,7 +1959,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
             const input = {
               threadId,
-              ...(canResume ? { afterSequence: sequence } : {}),
+              ...(canResume ? { afterSequence: heldAbovePage?.sequence ?? sequence } : {}),
               ...(canResume && eventLogId !== undefined ? { eventLogId } : {}),
               requestCompletionMarker: true as const,
               ...(acceptBoundedSnapshot
@@ -1934,6 +1978,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               acceptCompactItemBodies: true as const,
             };
             attempt = input;
+            if (heldAbovePage !== undefined) heldAbovePage.resumedBy = input;
             return input;
           }),
         );
@@ -2032,44 +2077,54 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ) {
             return;
           }
+          const cursor = yield* SubscriptionRef.get(lastSequence);
+          const held = Option.getOrUndefined(current.data);
           if (
-            Option.isSome(current.data) &&
-            (eventLogId !== snapshot.eventLogId ||
-              snapshot.snapshotSequence <= (yield* SubscriptionRef.get(lastSequence)) ||
-              // The resume from the cursor brings the new rows without dropping these.
-              !pageReachesHeldRows(
-                current.data.value.visibleTurnItems,
-                snapshot.projection.visibleTurnItems,
-                history.gaps,
-              ))
+            held !== undefined &&
+            (eventLogId !== snapshot.eventLogId || snapshot.snapshotSequence <= cursor)
           ) {
             return;
           }
+          const above = heldRowsAbovePage(
+            held?.visibleTurnItems ?? [],
+            snapshot.projection.visibleTurnItems,
+            history.gaps,
+          );
+          // The resume from the cursor brings the new rows without dropping these.
+          if (above === null) return;
+          const page = { data: snapshot.projection, history };
+          const joined =
+            held === undefined || above.length === 0
+              ? undefined
+              : keepHeldRowsAbovePage({ data: held, history: current.history }, above, page);
           yield* SubscriptionRef.set(lastSequence, snapshot.snapshotSequence);
           eventLogId = snapshot.eventLogId;
-          pageInAttempt = { sequence: snapshot.snapshotSequence, eventLogId };
-          // The page is the snapshot that a forced attempt would ask the socket for.
-          yield* Ref.set(forceSnapshot, false);
+          if (joined === undefined) {
+            heldAbovePage = undefined;
+            pageInAttempt = { sequence: snapshot.snapshotSequence, eventLogId };
+            // The page is the snapshot that a forced attempt would ask the socket for.
+            yield* Ref.set(forceSnapshot, false);
+          } else {
+            heldAbovePage = { sequence: heldAbovePage?.sequence ?? cursor, ids: joined.heldIds };
+          }
+          const next = joined ?? page;
           yield* SubscriptionRef.update(state, (latest) => {
             snapshotGeneration += 1;
             return {
               ...latest,
-              data: Option.some(snapshot.projection),
-              history,
+              data: Option.some(next.data),
+              history: next.history,
               sequence: snapshot.snapshotSequence,
             };
           });
           yield* remember();
-          if (shouldPersistThread(snapshot.projection, history)) {
-            yield* queuePersist(
-              snapshotToPersist(
-                snapshot.snapshotSequence,
-                snapshot.eventLogId,
-                snapshot.projection,
-                history,
-                true,
-              ),
-            );
+          yield* queueSettled;
+          // A session that answers after all is not replaced, so it must resume for the rows above.
+          if (
+            joined !== undefined &&
+            Option.isSome(yield* SubscriptionRef.get(supervisor.session))
+          ) {
+            yield* Queue.offer(resubscribes, undefined);
           }
         }).pipe(Effect.uninterruptible),
       );

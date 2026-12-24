@@ -92,7 +92,10 @@ active connections stay manageable without extending the credential's lifetime.
   one round trip and the socket several. The page moves the data and the replay cursor together and
   nothing else: the status stays, since only the socket can say the thread is live, and a replay
   that started from the older cursor skips what the page already holds. The page is a bounded
-  window, so one that starts after the oldest row held is dropped and the resume brings the rest.
+  window, and a timeline that grew live starts above it. Those older rows stay, but they are only
+  as new as the cursor they were read with, so the resume still starts there, applies to them what
+  the page does not hold, and only then is the state saved. A page that does not join the rows
+  held is dropped.
 - A background load writes the saved copy and nothing else. It never installs its page in memory
   and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
