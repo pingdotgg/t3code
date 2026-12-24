@@ -23,35 +23,35 @@ import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
 import { openZipArchive } from "../zipArchive.ts";
 
-// Update the version, sizes and hashes from each chrome-headless-shell zip listed at
+// Update the version, sizes and hashes from each full Chrome zip listed at
 // https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json
-// Never pin below 156.0.8078.70: the shell has no CRLSet and older SPKI blocklists trust
-// compromised eMudhra intermediates (crrev.com/c/8627687).
+// Never pin below 156.0.8078.70: older SPKI blocklists trust compromised eMudhra intermediates
+// (crrev.com/c/8627687). Not chrome-headless-shell: Turnstile rejects it even where full Chrome passes.
 export const VERSION = "159.0.8154.112";
 const ARCHIVES = {
   linux64: {
-    bytes: 131_970_436,
-    sha256: "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
+    bytes: 209_036_698,
+    sha256: "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb",
   },
   "linux-arm64": {
-    bytes: 130_065_932,
-    sha256: "c9133d3f2ab193c266b6b5611e65d30813c8168896e15d00440df4030757bd00",
+    bytes: 207_265_436,
+    sha256: "e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d",
   },
   "mac-arm64": {
-    bytes: 105_866_992,
-    sha256: "8f64b835cbc04ab0a6f6cf014fcf5b1acd97bc386045e96d5e3d8fddc9714a54",
+    bytes: 201_509_367,
+    sha256: "5e17989f49537c43cc79c976d395f59fdae24d3e5c819922fd7ead662d9ad743",
   },
   "mac-x64": {
-    bytes: 112_225_692,
-    sha256: "07deeee4d25bd2e561f7c5c215dd777e0d691f2088956f73d473323a8d3075a8",
+    bytes: 213_195_981,
+    sha256: "01d22a50096e9d46979845ec0b71ae54c2bc13334a474575ef7c7bd3f6c3a2dd",
   },
   win32: {
-    bytes: 119_836_995,
-    sha256: "05114b94562f38218fcf7fc85ff58f88228f123c73680366206074f2b13dad92",
+    bytes: 188_857_715,
+    sha256: "4b85a4c0fec21bafff337ccc9dc79d8d1a1daedc6a7c761ffb5d8fe5b5f9d0f1",
   },
   win64: {
-    bytes: 130_120_919,
-    sha256: "7ad3b156ffc0c19e6cb6ecb2767c00b4d97496425d1792688e1a98bed58e8ccd",
+    bytes: 218_390_088,
+    sha256: "15213afbf51b58d415731ad42d53fac7e2151b534c4325c2b14c5899e9ca9f31",
   },
 } as const;
 
@@ -87,7 +87,7 @@ const previewBrowserRelease = (
     : {
         version: VERSION,
         platform: chrome,
-        url: `https://storage.googleapis.com/chrome-for-testing-public/${VERSION}/${chrome}/chrome-headless-shell-${chrome}.zip`,
+        url: `https://storage.googleapis.com/chrome-for-testing-public/${VERSION}/${chrome}/chrome-${chrome}.zip`,
         ...ARCHIVES[chrome],
       };
 };
@@ -121,7 +121,7 @@ export class PreviewBrowserUnsupportedError extends Schema.TaggedError<PreviewBr
   { platform: Schema.String, arch: Schema.String },
 ) {
   override get message(): string {
-    return `T3's headless browser is not available on ${this.platform}-${this.arch}: Chrome for Testing has no headless shell for it.`;
+    return `T3's headless browser is not available on ${this.platform}-${this.arch}: Chrome for Testing has no build for it.`;
   }
 }
 
@@ -146,6 +146,34 @@ export interface PreviewBrowserOptions {
 
 const DOWNLOAD_TIMEOUT = "15 minutes";
 const STAGING_STALE_AFTER_MS = 60 * 60_000;
+const MAX_SYMLINK_TARGET_BYTES = 4096;
+
+const ArchiveSymlinkTarget = Schema.String.pipe(
+  Schema.check(
+    Schema.isNonEmpty(),
+    Schema.makeFilter(
+      (value) =>
+        !value.includes("\0") &&
+        !value.startsWith("/") &&
+        !value.startsWith("\\") &&
+        !value.split("/").includes(".."),
+    ),
+  ),
+  Schema.brand("ArchiveSymlinkTarget"),
+);
+type ArchiveSymlinkTarget = typeof ArchiveSymlinkTarget.Type;
+const decodeArchiveSymlinkTarget = Schema.decodeUnknownOption(ArchiveSymlinkTarget);
+
+const executableRelativePath = (platform: NodeJS.Platform) => {
+  switch (platform) {
+    case "darwin":
+      return "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+    case "win32":
+      return "chrome.exe";
+    default:
+      return "chrome";
+  }
+};
 
 const wrapFailure = (detail: string) => (cause: unknown) =>
   isInstallError(cause) ? cause : new PreviewBrowserInstallError({ detail, cause });
@@ -175,17 +203,18 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
   const installRoot = path.join(
     options.baseDir,
     "tools",
-    "chrome-headless-shell",
+    "chrome",
     release?.platform ?? `${platform}-${arch}`,
   );
-  const executableName =
-    platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell";
+  const executableName = executableRelativePath(platform);
+  const executablePath = (version: string) =>
+    path.join(installRoot, version, ...executableName.split("/"));
   const gate = yield* Semaphore.make(1);
   let state: InstallState = { _tag: "idle" };
   const progress = { downloadedBytes: 0, unpacking: false };
 
   const installedExecutable = (release: PreviewBrowserRelease) => {
-    const executable = path.join(installRoot, release.version, executableName);
+    const executable = executablePath(release.version);
     return fs.stat(executable).pipe(
       Effect.map((info) =>
         info.type === "File" && (platform === "win32" || (info.mode & 0o111) !== 0)
@@ -253,23 +282,31 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       const unsafe = new PreviewBrowserInstallError({
         detail: "The archive contains an unexpected or unsafe entry.",
       });
-      const root = `chrome-headless-shell-${release.platform}/`;
+      const root = `chrome-${release.platform}/`;
       yield* fs.makeDirectory(destination);
       let foundExecutable = false;
+      // macOS .app bundles contain intra-bundle relative symlinks; create them after all files
+      // so no regular entry can traverse a symlink while unpacking.
+      const symlinks: Array<{
+        readonly target: string;
+        readonly linkTarget: ArchiveSymlinkTarget;
+      }> = [];
       for (;;) {
         const entry = yield* archive.next;
         if (!entry) break;
         const unixMode = entry.externalFileAttributes >>> 16;
         const unixType = unixMode & 0o170000;
         const isDirectory = entry.fileName.endsWith("/");
+        const isSymlink = !isDirectory && platform !== "win32" && unixType === 0o120000;
         const relative = entry.fileName.startsWith(root) ? entry.fileName.slice(root.length) : null;
         const target = relative === null ? null : path.resolve(destination, relative);
         if (
           relative === null ||
           target === null ||
           (relative !== "" && !target.startsWith(`${destination}${path.sep}`)) ||
+          (isSymlink && relative === "") ||
           relative.split("/").includes("..") ||
-          (unixType !== 0 && unixType !== (isDirectory ? 0o040000 : 0o100000)) ||
+          (unixType !== 0 && !isSymlink && unixType !== (isDirectory ? 0o040000 : 0o100000)) ||
           (entry.generalPurposeBitFlag & 1) !== 0 ||
           ![0, 8].includes(entry.compressionMethod)
         ) {
@@ -277,6 +314,41 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
         }
         if (isDirectory) {
           yield* fs.makeDirectory(target, { recursive: true });
+          continue;
+        }
+        if (isSymlink) {
+          const rawLinkTarget = yield* Effect.gen(function* () {
+            const readable = yield* archive.streamEntry(entry);
+            const chunks: Array<Uint8Array> = [];
+            let totalBytes = 0;
+            yield* EffectNodeStream.fromReadable<Uint8Array, PreviewBrowserInstallError>({
+              evaluate: () => readable,
+              onError: wrapFailure("Could not unpack the browser."),
+            }).pipe(
+              Stream.runForEach((chunk) =>
+                Effect.suspend(() => {
+                  totalBytes += chunk.byteLength;
+                  if (totalBytes > MAX_SYMLINK_TARGET_BYTES) return Effect.fail(unsafe);
+                  chunks.push(chunk);
+                  return Effect.void;
+                }),
+              ),
+            );
+            return Buffer.concat(chunks).toString("utf8");
+          }).pipe(Effect.scoped);
+          const decodedLink = decodeArchiveSymlinkTarget(rawLinkTarget);
+          if (Option.isNone(decodedLink) || path.isAbsolute(decodedLink.value)) {
+            return yield* unsafe;
+          }
+          const linkTarget = decodedLink.value;
+          const resolvedLink = path.resolve(path.dirname(target), linkTarget);
+          if (
+            resolvedLink !== destination &&
+            !resolvedLink.startsWith(`${destination}${path.sep}`)
+          ) {
+            return yield* unsafe;
+          }
+          symlinks.push({ target, linkTarget });
           continue;
         }
         yield* fs.makeDirectory(path.dirname(target), { recursive: true });
@@ -295,8 +367,12 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       }
       if (!foundExecutable) {
         return yield* new PreviewBrowserInstallError({
-          detail: "The archive does not contain chrome-headless-shell.",
+          detail: "The archive does not contain Chrome.",
         });
+      }
+      for (const link of symlinks) {
+        yield* fs.makeDirectory(path.dirname(link.target), { recursive: true });
+        yield* fs.symlink(link.linkTarget, link.target);
       }
     },
     Effect.scoped,
@@ -350,7 +426,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
           ),
         { discard: true },
       );
-      return path.join(installRoot, release.version, executableName);
+      return executablePath(release.version);
     },
     Effect.mapError(wrapFailure("Could not save the browser in T3's home directory.")),
   );
