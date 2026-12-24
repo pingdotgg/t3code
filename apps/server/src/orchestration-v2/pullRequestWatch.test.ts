@@ -866,6 +866,26 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
+  // regression: #30342 a bot that kept rewriting one status comment woke the agent on every edit
+  it("does not report a comment it already delivered as new on every edit", () => {
+    const posted = remark("status-bot[bot]", "2026-10-02T12:05:00Z", "Reviewing");
+    const reads = [
+      posted,
+      ...[7, 9, 11].map((minute) => ({
+        ...posted,
+        body: `Reviewing, step ${minute}`,
+        editedAt: `2026-10-02T12:${String(minute).padStart(2, "0")}:00Z`,
+      })),
+    ];
+    let watching = watch({ headSha: "aaaaaaaaaa" });
+    const reportedAsNew = reads.map((read) => {
+      const report = evaluatePullRequestWatch(watching, detail(), [read]);
+      watching = report.next;
+      return report.changes.filter((change) => change.kind === "remarks").length;
+    });
+    assert.deepEqual(reportedAsNew, [1, 0, 0, 0]);
+  });
+
   it("does not treat a failed check read as a rerun", () => {
     const failed = detail({ checks: [check("lint", "failure")] });
     const reported = evaluatePullRequestWatch(watch(), failed, noRemarks);
