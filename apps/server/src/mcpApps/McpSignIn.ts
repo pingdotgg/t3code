@@ -101,6 +101,8 @@ export class McpSignIn extends Context.Service<
       readonly threadId: ThreadId | undefined;
       readonly name: McpServerName;
       readonly config: McpServerConfig | null;
+      /** Whether it starts with every session; undefined leaves that as it is. */
+      readonly eager?: boolean | undefined;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
 >()("t3/mcpApps/McpSignIn") {}
@@ -304,27 +306,40 @@ const make = Effect.gen(function* () {
   const unsupported = (server: string) =>
     fail(server, "This agent can't sign MCP servers in from T3 Code.");
 
-  const resolve = Effect.fn("McpSignIn.resolve")(function* (
+  const findSession = Effect.fn("McpSignIn.findSession")(function* (
     input: ProviderMcpSignInStartInput,
-    released: "reopen" | "leave" = "reopen",
   ) {
     const projection = yield* threadManagement.getThreadRecords(input.threadId, [
       "providerThreads",
       "providerSessions",
     ]);
-    const { thread } = projection;
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
     if (providerThread?.providerSessionId == null) return yield* stopped(input.server);
     const providerSessionId = providerThread.providerSessionId;
     const live = Option.getOrUndefined(yield* providerSessions.get(providerSessionId));
-    if (live !== undefined) {
-      if (live.mcpSignIn === undefined) return yield* unsupported(input.server);
-      return { providerThread, mcpSignIn: live.mcpSignIn };
+    if (live !== undefined && live.mcpSignIn === undefined) {
+      return yield* unsupported(input.server);
     }
-    // The released process held the started sign-in, so a new one could not finish it.
-    if (released === "leave") return yield* startAgain(input.server);
+    return { projection, providerThread, providerSessionId, mcpSignIn: live?.mcpSignIn };
+  });
+
+  /** The released process held the started sign-in, so a reopened one could not finish it. */
+  const resolveLive = Effect.fn("McpSignIn.resolveLive")(function* (
+    input: ProviderMcpSignInStartInput,
+  ) {
+    const { providerThread, mcpSignIn } = yield* findSession(input);
+    if (mcpSignIn === undefined) return yield* startAgain(input.server);
+    return { providerThread, mcpSignIn };
+  });
+
+  const resolveOrReopen = Effect.fn("McpSignIn.resolveOrReopen")(function* (
+    input: ProviderMcpSignInStartInput,
+  ) {
+    const { projection, providerThread, providerSessionId, mcpSignIn } = yield* findSession(input);
+    if (mcpSignIn !== undefined) return { providerThread, mcpSignIn };
+    const { thread } = projection;
     // Only the thread's current agent is reopened, the way a turn would open it.
     if (
       thread.deletedAt !== null ||
@@ -396,10 +411,10 @@ const make = Effect.gen(function* () {
         }
         // T3 can't sign this one in; the agent's own sign-in still can, and then the server
         // stays the agent's rather than the gateway's.
-        const native = yield* resolve(input).pipe(Effect.option);
+        const native = yield* resolveOrReopen(input).pipe(Effect.option);
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }
-      const { providerThread, mcpSignIn } = yield* resolve(input);
+      const { providerThread, mcpSignIn } = yield* resolveOrReopen(input);
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
@@ -412,9 +427,11 @@ const make = Effect.gen(function* () {
       };
     },
     (effect, input) =>
-      startLocks
-        .withLock(ownerKey(input), effect)
-        .pipe(Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`))),
+      startLocks.withLock(ownerKey(input), effect).pipe(
+        // Held until the sign-in starts, so another thread's open keeps the reopened session.
+        Effect.scoped,
+        Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`)),
+      ),
   );
 
   /**
@@ -458,7 +475,7 @@ const make = Effect.gen(function* () {
     if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
     // A released session, or one whose process ended, connects the server itself when the next
     // message opens it.
-    const live = yield* resolve(input, "leave").pipe(Effect.option);
+    const live = yield* resolveLive(input).pipe(Effect.option);
     if (Option.isNone(live)) return;
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);
@@ -492,7 +509,7 @@ const make = Effect.gen(function* () {
         yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
-      const { providerThread, mcpSignIn } = yield* resolve(input, "leave");
+      const { providerThread, mcpSignIn } = yield* resolveLive(input);
       yield* mcpSignIn.complete({
         providerThread,
         server: input.server,
@@ -911,6 +928,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId | undefined;
     readonly name: McpServerName;
     readonly config: McpServerConfig | null;
+    readonly eager?: boolean | undefined;
   }) {
     if (Option.isNone(settings)) {
       return yield* fail(input.name, "This environment's settings aren't available.");
@@ -925,6 +943,9 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       const saved = yield* settings.value.updateSettings({
         mcpServers: { [input.name]: input.config },
+        ...(input.eager === undefined
+          ? {}
+          : { setMcpServerEager: { name: input.name, eager: input.eager } }),
       });
       yield* serverSaved({
         current,
