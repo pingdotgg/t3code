@@ -15738,7 +15738,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const canUseTool: CanUseTool = (toolName, toolInput, callbackOptions) =>
           runPromise(canUseToolEffect(toolName, toolInput, callbackOptions));
 
-        const openAppToolCalls = new Set<{ readonly server: string }>();
+        // A call counts from its first check, and has a server once Claude runs its tool.
+        const openAppToolCalls = new Set<{ server?: string }>();
 
         const onElicitationEffect = Effect.fn("ClaudeAdapter.onElicitation")(function* (
           request: ElicitationRequest,
@@ -16302,6 +16303,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
+              openAppToolCalls.size > 0 ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
@@ -16320,6 +16322,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // Decided before the transcript read: with no pending wakeup then, none can fire during it.
             const keepsWork =
               (yield* liveProcessRunsBackgroundWork(existing)) ||
+              openAppToolCalls.size > 0 ||
               scheduledWakeupsByNativeThread.has(nativeThreadId) ||
               (yield* holdsBufferedWake(
                 nativeThreadId,
@@ -18637,6 +18640,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return (status?.tools ?? []).map((tool) => claudeMcpToolForApps(tool, rules));
             }),
             callTool: Effect.fn("ClaudeAdapter.callMcpTool")(function* (call) {
+              const openCall: { server?: string } = {};
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => openAppToolCalls.delete(openCall)),
+              );
+              openAppToolCalls.add(openCall);
               const { liveQuery, statuses } = yield* mcpAppServerStatuses(
                 call.providerThread,
                 call.server,
@@ -18669,8 +18677,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   detail: `A Claude deny rule may cover ${tool}, so it was not called.`,
                 });
               }
-              const openCall = { server: call.server };
-              openAppToolCalls.add(openCall);
+              openCall.server = call.server;
               return claudeMcpCallToolResult(
                 yield* liveQuery.query
                   .callMcpTool({
@@ -18678,7 +18685,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     arguments: call.arguments,
                   })
                   .pipe(
-                    Effect.ensuring(Effect.sync(() => openAppToolCalls.delete(openCall))),
                     Effect.mapError(
                       (cause) =>
                         new ProviderAdapter.ProviderAdapterProtocolError({
@@ -18689,7 +18695,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                   ),
               );
-            }),
+            }, Effect.scoped),
             readResource: Effect.fn("ClaudeAdapter.readMcpResource")(function* (read) {
               const { liveQuery } = yield* mcpAppServerStatuses(read.providerThread, read.server);
               return yield* liveQuery.query
