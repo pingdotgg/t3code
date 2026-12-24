@@ -1178,6 +1178,7 @@ it.effect.each([
     Effect.gen(function* () {
       const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
       const pinned: Array<string | undefined> = [];
+      const targets: Array<string | undefined> = [];
       const reviewed: Array<string | undefined> = [];
       const service = yield* makeService({
         projects: [
@@ -1188,7 +1189,7 @@ it.effect.each([
             // The other read of the head dies as unused.
             ...(withPermissions
               ? {
-                  getViewerPermissions: () =>
+                  getViewerPermissions: ({ forMerge }) =>
                     Effect.succeed({
                       actions: ["merge"],
                       comment: true,
@@ -1196,6 +1197,15 @@ it.effect.each([
                       verdicts: ["approve"],
                       requestReviewers: true,
                       headSha: head,
+                      ...(forMerge === true
+                        ? {
+                            mergeTarget: {
+                              id: "PR_1",
+                              baseBranch: "main",
+                              capabilities: { merge: true, squash: true, rebase: true },
+                            },
+                          }
+                        : {}),
                     }),
                 }
               : {
@@ -1203,7 +1213,11 @@ it.effect.each([
                     Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
                 }),
             getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
-            runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+            runAction: (input) =>
+              Effect.sync(() => {
+                pinned.push(input.expectedHeadSha);
+                targets.push(input.mergeTarget?.id);
+              }),
             submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
           }),
         ],
@@ -1227,6 +1241,7 @@ it.effect.each([
       yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
       yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
       assert.deepStrictEqual(pinned, [head, head]);
+      assert.deepStrictEqual(targets, withPermissions ? ["PR_1", "PR_1"] : [undefined, undefined]);
     }),
 );
 

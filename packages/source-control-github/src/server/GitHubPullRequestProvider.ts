@@ -716,11 +716,13 @@ export const make = Effect.gen(function* () {
     admitsRead: ({ host, repository }) => policy.admitsRead(host, repository),
 
     getViewerPermissions: (input) => {
-      const lightAccess = cli
-        .getViewerAccess({ ...input, allowReserve: true })
-        .pipe(
-          Effect.map((access) => ({ ...gitHubViewerPermissions(access), headSha: access.headSha })),
-        );
+      const lightAccess = cli.getViewerAccess({ ...input, allowReserve: true }).pipe(
+        Effect.map((access) => ({
+          ...gitHubViewerPermissions(access),
+          headSha: access.headSha,
+          mergeTarget: access.mergeTarget,
+        })),
+      );
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
@@ -814,6 +816,7 @@ export const make = Effect.gen(function* () {
           ...(input.expectedHeadSha === undefined
             ? {}
             : { expectedHeadSha: input.expectedHeadSha }),
+          ...(input.mergeTarget === undefined ? {} : { mergeTarget: input.mergeTarget }),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.updateMethod === undefined ? {} : { updateMethod: input.updateMethod }),
         })

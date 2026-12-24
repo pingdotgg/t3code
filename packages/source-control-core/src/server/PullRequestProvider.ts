@@ -383,6 +383,13 @@ export interface ProviderArtifacts {
   readonly hasNextPage: boolean;
 }
 
+/** What a host needs to merge a change request at once. Absent when a merge would queue instead. */
+export interface ProviderMergeTarget {
+  readonly id: string;
+  readonly baseBranch: string;
+  readonly capabilities: PullRequestMergeCapabilities;
+}
+
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
     /** `repository` lets a host pick the credential that can reach it. */
@@ -578,10 +585,15 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
+      /** Set when a plain merge follows. */
+      readonly forMerge?: boolean;
     },
   ) => Effect.Effect<
     /** `headSha` is the head in this same read, from a host whose answer includes it. */
-    PullRequestViewerPermissions & { readonly headSha?: string | null | undefined },
+    PullRequestViewerPermissions & {
+      readonly headSha?: string | null | undefined;
+      readonly mergeTarget?: ProviderMergeTarget | undefined;
+    },
     PullRequestProviderError
   >;
 
@@ -651,6 +663,8 @@ export interface PullRequestProviderApi {
       /** Hosts that can pin a merge to a head commit do; the caller has already checked it. */
       readonly expectedHeadSha?: string;
       readonly removeAgentCreditsOnMerge?: boolean;
+      /** From the permission read just before this merge, which then needs no read of its own. */
+      readonly mergeTarget?: ProviderMergeTarget;
       readonly mergeMethod?: PullRequestMergeMethod;
       readonly updateMethod?: PullRequestUpdateMethod;
     },

@@ -677,6 +677,37 @@ query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   }
 }
 
+# ViewerPermissions plus what a plain merge sends, so the merge itself needs no read of its own.
+# `mergeStateStatus` and `compare` are left out: they are the slow fields and only a merge queue,
+# auto-merge or a branch update asks for them.
+query MergePermissions($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    viewerPermission
+    pullRequest(number: $number) {
+      id
+      headRefOid
+      baseRefName
+      isMergeQueueEnabled
+      viewerCanUpdate
+      viewerDidAuthor
+      headRepository {
+        viewerPermission
+      }
+      stack {
+        baseRefName
+      }
+      baseRef {
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+        ...PullRequestLinearHistory
+      }
+    }
+  }
+}
+
 # Who a review may be asked of, and who it has already been asked of, in one read.
 #
 # `assignableUsers` is the list GitHub's own reviewer picker is built from (everyone with access to
