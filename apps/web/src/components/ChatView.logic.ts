@@ -41,7 +41,6 @@ import {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
-import { inAddedOrder } from "@t3tools/client-runtime/state/attachments";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
@@ -1522,7 +1521,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
   return {
     images,
     files,
-    attachments: inAddedOrder([...images, ...files]),
+    attachments: [...images, ...files],
     terminalContexts,
     previewAnnotations: [...contents.previewAnnotations],
     reviewComments: [...contents.reviewComments],

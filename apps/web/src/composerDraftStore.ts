@@ -57,7 +57,6 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { rememberAddedOrder } from "@t3tools/client-runtime/state/attachments";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
@@ -3861,7 +3860,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0 || images.length === 0) {
             return [];
           }
-          rememberAddedOrder(images);
           let acceptedIds: string[] = [];
           const capacityRejections: ComposerImageAttachment[] = [];
           set((state) => {
@@ -3995,7 +3993,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0 || files.length === 0) {
             return { addedIds: [], committedIds: [] };
           }
-          rememberAddedOrder(files);
           let acceptedIds: string[] = [];
           let committedIds: string[] = [];
           set((state) => {

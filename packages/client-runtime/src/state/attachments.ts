@@ -48,21 +48,6 @@ export function createAttachmentEnvironmentAtoms<R, E>(
   };
 }
 
-const addedOrder = new Map<string, number>();
-
-/** Call as attachments are added, before preparing them. The first call for an id counts. */
-export function rememberAddedOrder(attachments: ReadonlyArray<{ readonly id: string }>): void {
-  for (const { id } of attachments)
-    if (!addedOrder.has(id)) addedOrder.set(id, addedOrder.size + 1);
-}
-
-/** Orders attachments as they were added. Ones restored after a reload keep their place in front. */
-export function inAddedOrder<T extends { readonly id: string }>(
-  attachments: ReadonlyArray<T>,
-): T[] {
-  return [...attachments].sort((a, b) => (addedOrder.get(a.id) ?? 0) - (addedOrder.get(b.id) ?? 0));
-}
-
 /**
  * Pending uploads expire, so this is the signal to upload the bytes again rather than retry the
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed

@@ -36,17 +36,15 @@ import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 async function convertPastedUris(
   uris: ReadonlyArray<string>,
-  options: { readonly maxBytes: number | undefined; readonly resizeImages: boolean },
+  maxBytes: number | undefined,
+  resizeImages: boolean,
 ) {
   const attachments: DraftComposerAttachment[] = [];
   const problems = new Set<string>();
   for (const uri of uris) {
     const result = isPastedFileUri(uri)
-      ? await convertPastedFilesToAttachments({ uris: [uri], maxBytes: options.maxBytes })
-      : await convertPastedImagesToAttachments({
-          uris: [uri],
-          resizeImages: options.resizeImages,
-        });
+      ? await convertPastedFilesToAttachments({ uris: [uri], maxBytes })
+      : await convertPastedImagesToAttachments({ uris: [uri], resizeImages });
     attachments.push(...result.attachments);
     if (result.error !== null) problems.add(result.error);
   }
@@ -169,10 +167,11 @@ export function useComposerAttachmentActions(props: {
     const maxFileBytes = capabilities?.fileAttachments?.maxUploadBytes;
     return withDraftOperation(key, async (signal) => {
       try {
-        const { attachments, problems } = await convertPastedUris(uris, {
-          maxBytes: maxFileBytes,
-          resizeImages: await loadResizeImageAttachments(),
-        });
+        const { attachments, problems } = await convertPastedUris(
+          uris,
+          maxFileBytes,
+          await loadResizeImageAttachments(),
+        );
         const rejected = await append(key, signal, attachments, insertion);
         report(failureTitle, problems.join("\n\n"), rejected);
         if (signal.aborted) return false;

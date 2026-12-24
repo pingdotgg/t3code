@@ -41,7 +41,6 @@ import {
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
-  rememberAddedOrder,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
@@ -221,7 +220,7 @@ export function useComposerAttachmentIntake(input: {
       | ((file: File, replacesUpload: boolean) => string | null)
       | null
       | undefined;
-    const acceptedImages: { readonly id: string; readonly file: File }[] = [];
+    const acceptedImages: File[] = [];
     const acceptedFiles: ComposerFileAttachment[] = [];
     let error: string | null = null;
     const attachmentLimitError = m(
@@ -319,9 +318,7 @@ export function useComposerAttachmentIntake(input: {
         continue;
       }
       if (normalizedImage !== null) {
-        const image = { id: randomUUID(), file: normalizedImage };
-        rememberAddedOrder([image]);
-        acceptedImages.push(image);
+        acceptedImages.push(normalizedImage);
       } else {
         if (fileStagingLimit === null) {
           error = unstageableError;
@@ -335,9 +332,7 @@ export function useComposerAttachmentIntake(input: {
           error = unstageableError;
           continue;
         }
-        const attachment = fileAttachment(file);
-        rememberAddedOrder([attachment]);
-        acceptedFiles.push(attachment);
+        acceptedFiles.push(fileAttachment(file));
       }
       if (!matchingReattachMarker) {
         reservedCount += 1;
@@ -489,11 +484,11 @@ export function useComposerAttachmentIntake(input: {
     );
     // The draft image reuses its placeholder's id and thumbnail so the strip tile stays exactly
     // as it is when the compressed file replaces it.
-    const preparingImages = acceptedImages.map(({ id, file }) => {
+    const preparingImages = acceptedImages.map((file) => {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
-      return { id, name: file.name.trim() ? file.name : "image", file, hidden };
+      return { id: randomUUID(), name: file.name.trim() ? file.name : "image", file, hidden };
     });
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)

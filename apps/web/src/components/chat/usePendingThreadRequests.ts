@@ -1,7 +1,6 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { inAddedOrder } from "@t3tools/client-runtime/state/attachments";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -450,7 +449,7 @@ export function usePendingThreadRequests(input: {
             answerContextRecords(draft, threadDraft),
           );
         }
-        const attachments = draft ? inAddedOrder([...draft.images, ...draft.files]) : [];
+        const attachments = draft ? [...draft.images, ...draft.files] : [];
         if (attachments.length === 0) continue;
         await refreshExpiredAttachmentUploads({
           environmentId,
