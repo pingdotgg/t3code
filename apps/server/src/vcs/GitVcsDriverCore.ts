@@ -6815,7 +6815,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             `${destination.remoteName}/${destination.branchName}`,
             source,
           )) &&
-          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName))
+          (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
+          !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))
         ) {
           return {
             status: "skipped_up_to_date" as const,
