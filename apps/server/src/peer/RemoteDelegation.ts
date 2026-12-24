@@ -1026,7 +1026,7 @@ const make = Effect.gen(function* () {
           // An older peer ignores this and reports the run alone.
           untilDelegatedWorkSettled: true,
         },
-        canonicalJsonDigest([...questions].toSorted()),
+        { questionCursor: canonicalJsonDigest([...questions].toSorted()) },
       )
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.

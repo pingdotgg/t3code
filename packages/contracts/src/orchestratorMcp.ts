@@ -713,7 +713,12 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
+  /** Questions that ended the wait. */
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+  /** The oldest approval that ended the wait. */
+  pendingApproval: Schema.optional(
+    Schema.Struct({ requestId: RuntimeRequestId, kind: ProviderRequestKind, runId: RunId }),
+  ),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,

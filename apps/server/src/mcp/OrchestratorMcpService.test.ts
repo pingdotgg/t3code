@@ -1860,6 +1860,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const returned = yield* Deferred.make<void>();
       const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
       const threadWaitBudgets = yield* Ref.make<ReadonlyArray<number | undefined>>([]);
+      const waitedThroughRequests = yield* Ref.make(false);
       const task = makeSubagent({
         id: taskId,
         threadId: parentThreadId,
@@ -1919,6 +1920,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             },
             { threadId: parentThreadId, timeoutMs: 50_000 },
           );
+          // They also read an early return as the end of the run.
+          assert.isTrue(yield* Ref.get(waitedThroughRequests));
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
             scenario.budgetMs,
             scenario.budgetMs,
@@ -1959,6 +1962,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ),
                 waitForThread: (input) =>
                   Ref.update(threadWaitBudgets, (budgets) => [...budgets, input.timeoutMs]).pipe(
+                    Effect.andThen(Ref.set(waitedThroughRequests, input.throughRequests === true)),
                     Effect.as({ threadId: parentThreadId, run: null, timedOut: true }),
                   ),
                 dispatch: (command) =>

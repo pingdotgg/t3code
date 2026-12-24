@@ -864,6 +864,24 @@ it.effect("--wait stops when the thread waits for an answer instead of polling f
   }),
 );
 
+it.effect("--wait does not take a wait that an approval ended for the end of the run", () =>
+  Effect.gen(function* () {
+    const blocked = {
+      threadId,
+      runId,
+      status: "running",
+      timedOut: false,
+      pendingApproval: { requestId: "request-1", kind: "command", runId },
+    };
+    const { tools } = scriptedTools({
+      t3_thread_wait: [blocked, blocked],
+      t3_thread_read: [{ thread: { pendingRequestCount: 1 } }],
+    });
+
+    assert.deepStrictEqual(yield* waitForRun(tools, threadId, runId), { type: "needs_input" });
+  }),
+);
+
 it.effect("start sends each --option as a typed model option", () =>
   Effect.gen(function* () {
     const selection = yield* launchModelSelection({

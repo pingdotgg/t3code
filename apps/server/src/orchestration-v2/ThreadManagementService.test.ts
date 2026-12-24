@@ -926,6 +926,29 @@ it.effect.each([
       timedOut: false,
       run: { id: run.id, status: "running" },
     });
+
+    const queued = makeRun(thread.id, RunId.make("behind-blocked"), now, {
+      status: "queued",
+      ordinal: 2,
+    });
+    yield* sink.write({ events: [runEvent("queued", "run.created", queued)] });
+    const requestId = RuntimeRequestId.make("request:blocked");
+    for (const runId of [run.id, queued.id]) {
+      const wait = { threadId: thread.id, projectId: thread.projectId, runId, timeoutMs: 1_000 };
+      // Already pending, so no clock has to move.
+      expect(yield* threads.waitForThread(wait)).toMatchObject({
+        timedOut: false,
+        run: { id: runId },
+        ...(kind === "user_input"
+          ? { pendingQuestionRequestIds: [requestId] }
+          : { pendingApproval: { requestId, kind, runId: run.id } }),
+      });
+      const through = yield* threads
+        .waitForThread({ ...wait, throughRequests: true })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(1_000);
+      expect(yield* Fiber.join(through)).toMatchObject({ timedOut: true });
+    }
   }).pipe(Effect.provide(makeLayer())),
 );
 

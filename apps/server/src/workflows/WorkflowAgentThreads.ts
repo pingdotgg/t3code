@@ -285,6 +285,7 @@ const make = Effect.gen(function* () {
             threadId,
             runId: turn.turnId as RunId,
             timeoutMs: Duration.toMillis(WAIT_SLICE),
+            throughRequests: true,
           })
           .pipe(Effect.mapError(failed("Could not wait for the turn")));
         let run = waited.run;
@@ -304,6 +305,7 @@ const make = Effect.gen(function* () {
               runId: run.id,
               untilOutput: true,
               timeoutMs: Duration.toMillis(quiet),
+              throughRequests: true,
             })
             .pipe(Effect.mapError(failed("Could not wait for the turn's result")));
           if (owed.run === null) break;
@@ -315,6 +317,7 @@ const make = Effect.gen(function* () {
               projectId: shell.projectId,
               threadId,
               timeoutMs: Duration.toMillis(WAIT_SLICE),
+              throughRequests: true,
             })
             .pipe(Effect.mapError(failed("Could not wait for the thread")));
           if (latest.run === null || latest.run.id === run.id) break;

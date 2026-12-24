@@ -44,6 +44,7 @@ import {
   OrchestrationV2ForceStopThreadError,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type {
   ActiveThreadListEntry,
@@ -209,6 +210,8 @@ export interface ThreadManagementSendResult {
   readonly read?: boolean;
 }
 
+const isApprovalRequestKind = Schema.is(ProviderRequestKind);
+
 export interface ThreadManagementWaitInput {
   readonly questionCursor?: string;
   readonly projectId: ProjectId;
@@ -228,10 +231,18 @@ export interface ThreadManagementWaitInput {
   readonly untilOutput?: boolean;
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
+  /** Keep waiting while a live question or approval blocks the thread, which otherwise ends the wait. */
+  readonly throughRequests?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
   readonly pendingQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>;
+  /** The oldest approval that ended the wait. */
+  readonly pendingApproval?: {
+    readonly requestId: RuntimeRequestId;
+    readonly kind: ProviderRequestKind;
+    readonly runId: RunId;
+  };
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -1600,35 +1611,34 @@ const make = Effect.gen(function* () {
         runs: records.runs,
       };
     });
-    const blockingQuestions = Effect.fnUntraced(function* (
-      runs: ReadonlyArray<OrchestrationV2Run>,
-    ) {
+    const endsOnRequest = input.questionCursor === undefined && input.throughRequests !== true;
+    const blockingRequests = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const active = runs.filter(
         (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
       );
-      if (active.length === 0) return [];
+      // A request on the run ahead blocks a queued run too, but is not its caller's to track.
+      const behindQueue = endsOnRequest && runs.some((run) => run.status === "queued");
+      if (active.length === 0 && !behindQueue) return [];
       const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
         runtimeRequestStatuses: ["pending"],
       });
-      const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
-      );
-      const ids: RuntimeRequestId[] = [];
-      if (questions.length > 0) {
-        const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
-          nodeIds: questions.map((question) => question.nodeId),
-        });
-        const activeNodes = new Set(
-          nodes
-            .filter((node) => active.some((run) => run.id === node.runId))
-            .map((node) => node.id),
-        );
-        for (const question of questions) {
-          if (activeNodes.has(question.nodeId)) ids.push(question.id);
-        }
-      }
-      return ids.toSorted();
+      const live = runtimeRequests.filter((request) => request.responseCapability.type === "live");
+      if (live.length === 0) return [];
+      const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
+        nodeIds: live.map((request) => request.nodeId),
+      });
+      const runIds = new Map(nodes.map((node) => [node.id, node.runId]));
+      return live.flatMap((request) => {
+        const runId = runIds.get(request.nodeId);
+        return runId != null && (behindQueue || active.some((run) => run.id === runId))
+          ? [{ request, runId }]
+          : [];
+      });
     });
+    const questionIds = (blocking: Effect.Success<ReturnType<typeof blockingRequests>>) =>
+      blocking
+        .flatMap(({ request }) => (request.kind === "user_input" ? [request.id] : []))
+        .toSorted();
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
@@ -1639,27 +1649,53 @@ const make = Effect.gen(function* () {
           ? yield* delegatedWorkResult(current.run)
           : undefined;
       if (input.questionCursor !== undefined && !current.held) {
-        const pendingQuestionRequestIds = yield* blockingQuestions(
-          delegated?.runs ?? [current.run],
+        const pendingQuestionRequestIds = questionIds(
+          yield* blockingRequests(delegated?.runs ?? [current.run]),
         );
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
-          return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
+          return {
+            ...current,
+            settled: true,
+            resultRun: undefined,
+            blockedOn: { pendingQuestionRequestIds },
+          };
+        }
+      }
+      const settled = delegated ? delegated.resultRun !== undefined : current.settled;
+      if (endsOnRequest && !settled && !current.held) {
+        const blocking = yield* blockingRequests(delegated?.runs ?? [current.run]);
+        const pendingQuestionRequestIds = questionIds(blocking);
+        const [pendingApproval] = blocking
+          .toSorted(
+            (left, right) =>
+              DateTime.toEpochMillis(left.request.createdAt) -
+              DateTime.toEpochMillis(right.request.createdAt),
+          )
+          .flatMap(({ request, runId }) =>
+            isApprovalRequestKind(request.kind)
+              ? [{ requestId: request.id, kind: request.kind, runId }]
+              : [],
+          );
+        if (pendingQuestionRequestIds.length > 0 || pendingApproval !== undefined) {
+          return {
+            ...current,
+            settled: true,
+            resultRun: undefined,
+            blockedOn: {
+              ...(pendingQuestionRequestIds.length === 0 ? {} : { pendingQuestionRequestIds }),
+              ...(pendingApproval === undefined ? {} : { pendingApproval }),
+            },
+          };
         }
       }
       if (!delegated) return { ...current, resultRun: undefined };
-      return {
-        ...current,
-        settled: delegated.resultRun !== undefined,
-        resultRun: delegated.resultRun,
-      };
+      return { ...current, settled, resultRun: delegated.resultRun };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
-      ...("pendingQuestionRequestIds" in current
-        ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
-        : {}),
+      ...("blockedOn" in current ? current.blockedOn : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);
@@ -1696,7 +1732,7 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
-            ...(input.questionCursor === undefined && !untilDelegatedWorkSettled
+            ...(input.questionCursor === undefined && !endsOnRequest && !untilDelegatedWorkSettled
               ? []
               : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
@@ -1757,7 +1793,11 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const requestedAt = yield* DateTime.now;
     const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
-    const { run } = yield* waitForThread({ ...input, timeoutMs: AFTER_RUN_WAIT_MS });
+    const { run } = yield* waitForThread({
+      ...input,
+      timeoutMs: AFTER_RUN_WAIT_MS,
+      throughRequests: true,
+    });
     if (run?.status !== "completed") return;
     // A message steered into this run and read after the request supersedes it.
     const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
