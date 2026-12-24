@@ -503,21 +503,24 @@ function LinkedTask(props: {
   readonly environmentId: EnvironmentId;
   readonly taskId: ScheduledTaskId;
   readonly onFound: (task: ScheduledTask | null) => void;
+  readonly onFailed: (reason: string) => void;
 }) {
-  const { environmentId, taskId, onFound } = props;
+  const { environmentId, taskId, onFound, onFailed } = props;
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
   const found = tasks.data
     ? (tasks.data.tasks.find((entry) => entry.id === taskId) ?? null)
     : undefined;
+  const { error } = tasks;
   const opened = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Navigates once when the server's list arrives.
   useEffect(() => {
-    if (found === undefined || opened.current) return;
+    if (opened.current || (found === undefined && error === null)) return;
     opened.current = true;
-    onFound(found);
-  }, [found, onFound]);
+    if (found !== undefined) onFound(found);
+    else onFailed(error ?? "");
+  }, [found, error, onFound, onFailed]);
   return null;
 }
 
@@ -593,6 +596,10 @@ export function SettingsScheduledTasksRouteScreen({
             navigation.setParams({ environmentId: undefined, taskId: undefined });
             if (task) edit(linkedEnvironment, task);
             else Dialog.alert(gt`This task no longer exists.`);
+          }}
+          onFailed={(reason) => {
+            navigation.setParams({ environmentId: undefined, taskId: undefined });
+            Dialog.alert(gt`Could not load scheduled tasks.`, reason);
           }}
         />
       ) : null}
