@@ -175,6 +175,7 @@ import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
+  seedChippedImageContextIds,
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
@@ -1832,6 +1833,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
+  const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the loaded draft's existing image chips so the first deletion can remove one
+  useEffect(() => {
+    seedChippedImageContextIds(
+      retainedContextPayloads,
+      composerImages,
+      new Set(collectInlineContextIds(prompt)),
+    );
+  }, [retainedContextPayloads, composerImages, prompt]);
   const saveComposerImageEdit = async (imageId: string, file: File) => {
     if (questionAttachmentTarget && activePendingIsResponding) return null;
     const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
@@ -1845,6 +1855,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const stored = getComposerDraft(attachmentDraftTarget)?.images.find(
       (image) => image.id === imageId,
     );
+    const retainedContextId = toKindScopedComposerContextId("image", imageId);
+    if (stored && retainedContextPayloads.images.has(retainedContextId)) {
+      retainedContextPayloads.images.set(retainedContextId, stored);
+    }
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
@@ -2084,8 +2098,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     syncComposerDraftPersistedAttachments,
   ]);
 
-  const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
-
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -2243,12 +2255,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (attachmentChanges.imagesToRestore.length > 0) {
       // Removal revokes the retained image's blob preview URL, so a restore mints a new one.
+      // A restored image keeps its identity even when an identical image sits in the draft.
       addComposerDraftImages(
         attachmentDraftTarget,
         attachmentChanges.imagesToRestore.map((image) => ({
           ...image,
           previewUrl: URL.createObjectURL(image.file),
         })),
+        { allowDuplicates: true },
       );
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {

@@ -92,6 +92,18 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
   );
 }
 
+// A draft loaded with a chipped image has no removal history yet, so mark those chips before an edit can delete one.
+export function seedChippedImageContextIds(
+  retained: RetainedAttachmentContextPayloads,
+  images: ReadonlyArray<ComposerImageAttachment>,
+  referencedContextIds: ReadonlySet<string>,
+): void {
+  for (const image of images) {
+    const contextId = imageContextReference(image).contextId;
+    if (referencedContextIds.has(contextId)) retained.chippedImageContextIds.add(contextId);
+  }
+}
+
 export function reconcileAttachmentContextReferences(input: {
   referencedContextIds: ReadonlySet<string>;
   files: ReadonlyArray<ComposerFileAttachment>;

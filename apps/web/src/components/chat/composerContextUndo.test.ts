@@ -9,6 +9,7 @@ import {
 } from "../../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
+  seedChippedImageContextIds,
   type RetainedAttachmentContextPayloads,
 } from "./composerContextUndo";
 
@@ -141,6 +142,19 @@ describe("reconcileAttachmentContextReferences", () => {
     });
     expect(restored.imagesToRestore).toEqual([pastedImage]);
     expect(restored.imagesToRestore[0]?.file).toBe(pastedBinary);
+  });
+
+  it("removes a loaded draft's image chip when its deletion is the first edit", () => {
+    const retained = retention();
+    seedChippedImageContextIds(retained, [pastedImage], new Set([pastedContextId]));
+    const removed = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set(),
+      files: [],
+      images: [pastedImage],
+      previewAnnotations: [],
+      retained,
+    });
+    expect(removed.imageIdsToRemove).toEqual([pastedImage.id]);
   });
 
   it("keeps an image pasted into a composer with no text, which never gets a chip", () => {
