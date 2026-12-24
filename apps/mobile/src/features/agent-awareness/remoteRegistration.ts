@@ -17,6 +17,11 @@ import {
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
+import {
+  agentActivityProps,
+  agentActivityText,
+  type AgentActivityProps,
+} from "@t3tools/client-runtime/agent-activity";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
@@ -35,12 +40,7 @@ import {
   clearAgentAwarenessRegistrationRecord,
   loadPreferences,
 } from "../../persistence/imperative";
-import type { AgentActivityProps } from "../../widgets/AgentActivity";
-import {
-  agentActivityProps,
-  agentActivityText,
-  type AgentActivityWidgetSource,
-} from "../../widgets/agentActivityWidgetTimeline";
+import type { AgentActivityWidgetSource } from "../../widgets/agentActivityWidgetTimeline";
 import { publishAgentActivityWidget } from "../../widgets/publishAgentActivityWidget";
 import {
   dismissEndedAgentLiveActivities,

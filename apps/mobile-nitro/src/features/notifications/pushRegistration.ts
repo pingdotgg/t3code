@@ -1,3 +1,4 @@
+import { agentActivityProps, agentActivityText } from "@t3tools/client-runtime/agent-activity";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
@@ -23,8 +24,6 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS,
-  agentActivityProps,
-  agentActivityText,
   publishAgentActivityWidget,
 } from "../../widgets/agentActivityWidget.ts";
 

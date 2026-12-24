@@ -1,5 +1,9 @@
 import { HStack, Image, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
-import type { RelayAgentActivityText } from "@t3tools/contracts/relay";
+import type {
+  AgentActivityPhase,
+  AgentActivityProps,
+  AgentActivityRowProps,
+} from "@t3tools/client-runtime/agent-activity";
 import type { ComponentProps } from "react";
 import {
   accessibilityElement,
@@ -23,41 +27,7 @@ import {
 
 type LiveActivityEnvironment = Parameters<LiveActivityComponent<AgentActivityProps>>[1];
 
-export type AgentActivityPhase =
-  | "starting"
-  | "running"
-  | "waiting_for_approval"
-  | "waiting_for_input"
-  | "completed"
-  | "failed"
-  | "stale";
-
-export interface AgentActivityRowProps {
-  readonly environmentId: string;
-  readonly threadId: string;
-  readonly projectTitle: string;
-  readonly threadTitle: string;
-  readonly modelTitle: string;
-  readonly phase: AgentActivityPhase;
-  readonly status: string;
-  readonly updatedAt: string;
-  readonly deepLink: string;
-}
-
-/**
- * Copy for the widget extension, which runs without the app's catalogs. Relay pushes replace the
- * props, so the relay sends its own translation. Pushes from older relays have none: English.
- */
-export type AgentActivityText = RelayAgentActivityText;
-
-export interface AgentActivityProps {
-  readonly text?: AgentActivityText;
-  readonly title: string;
-  readonly subtitle: string;
-  readonly activeCount: number;
-  readonly updatedAt: string;
-  readonly activities: ReadonlyArray<AgentActivityRowProps>;
-}
+export type { AgentActivityPhase, AgentActivityProps, AgentActivityRowProps };
 
 // Widget serialization excludes module helpers; use only imported view/modifier factories.
 function AgentActivity(
