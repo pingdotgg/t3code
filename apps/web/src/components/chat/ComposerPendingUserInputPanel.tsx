@@ -38,6 +38,7 @@ interface PendingUserInputPanelProps {
   questionIndex: number;
   /** False when the option could not be taken; the panel then neither selects nor advances. */
   onToggleOption: (questionId: string, optionValue: string) => boolean;
+  onFocusNote?: () => void;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
@@ -51,6 +52,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   answers,
   questionIndex,
   onToggleOption,
+  onFocusNote,
   onAdvance,
   onDismiss,
 }: PendingUserInputPanelProps) {
@@ -69,6 +71,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       answers={answers}
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
+      onFocusNote={onFocusNote}
       onAdvance={onAdvance}
       onDismiss={onDismiss}
     />
@@ -84,6 +87,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   answers,
   questionIndex,
   onToggleOption,
+  onFocusNote,
   onAdvance,
   onDismiss,
 }: {
@@ -95,6 +99,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => boolean;
+  onFocusNote: (() => void) | undefined;
   onAdvance: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
@@ -114,7 +119,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   // Keep question identity stable for its shortcut listener.
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
-  const customAnswerActive = progress.customAnswer.trim().length > 0;
+  const customAnswerActive =
+    !activeQuestion?.supportsNote && progress.customAnswer.trim().length > 0;
   // Read before later hooks to preserve the question's compiler cache.
   const draftSelectedOptions = activeQuestion?.options.map(
     (option) =>
@@ -146,15 +152,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   }, [activeQuestion?.id, disabled]);
 
   // The panel's own window: a thread pop-out has its own keys and focus.
-  const ownerDocument = useOwnerWindow().document;
+  const ownerWindow = useOwnerWindow();
+  const ownerDocument = ownerWindow.document;
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
-    if (disabled || isResponding) return;
-    if (activeQuestion?.multiSelect) {
-      onToggleOption(questionId, optionValue);
-      return;
-    }
-    if (!onToggleOption(questionId, optionValue)) return;
+    if (disabled || isResponding || !onToggleOption(questionId, optionValue)) return false;
+    if (activeQuestion?.supportsNote || activeQuestion?.multiSelect) return true;
     setOptimisticSingleSelect({ questionId, optionValue });
     if (autoAdvanceTimerRef.current !== null) {
       window.clearTimeout(autoAdvanceTimerRef.current);
@@ -171,6 +174,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         options.querySelector<HTMLElement>("button")
       )?.focus();
     }, 200);
+    return true;
   };
 
   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
@@ -381,8 +385,17 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                       type="button"
                       aria-pressed={isSelected}
                       disabled={disabled || isResponding}
-                      onClick={() => {
-                        handleOptionSelection(activeQuestion.id, optionValue);
+                      onClick={(event) => {
+                        if (!handleOptionSelection(activeQuestion.id, optionValue)) return;
+                        if (
+                          event.detail > 0 &&
+                          activeQuestion.supportsNote &&
+                          !isSelected &&
+                          !ownerWindow.matchMedia("(pointer: coarse)").matches &&
+                          !isComposerEditorElement(ownerDocument.activeElement)
+                        ) {
+                          onFocusNote?.();
+                        }
                       }}
                       className={className}
                     >

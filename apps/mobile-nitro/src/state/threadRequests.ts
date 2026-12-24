@@ -1,5 +1,6 @@
 import {
   buildPendingUserInputAnswers,
+  buildPendingUserInputNotes,
   type PendingUserInputDraftAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
@@ -182,13 +183,12 @@ export async function declineForSend(
 }
 
 export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  const answers = buildPendingUserInputAnswers(
-    request.questions,
-    userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
-  );
+  const drafts = userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request);
+  const answers = buildPendingUserInputAnswers(request.questions, drafts);
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
   }
+  const notes = buildPendingUserInputNotes(request.questions, drafts);
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
   const selection = questionAnswerModel(request, thread?.projection.thread.modelSelection, pick);
@@ -199,6 +199,7 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
         threadId: ref.threadId,
         requestId: request.requestId,
         answers,
+        ...(Object.keys(notes).length > 0 ? { notesByQuestionId: notes } : {}),
         ...selection,
       },
     });

@@ -262,6 +262,7 @@ export interface RespondToThreadUserInputInput extends ThreadCommandInput {
   readonly answers: ProviderUserInputAnswers;
   readonly modelSelection?: ModelSelection;
   readonly attachmentsByQuestionId?: import("@t3tools/contracts/providerPolicy").UserInputAttachments;
+  readonly notesByQuestionId?: import("@t3tools/contracts/providerPolicy").UserInputNotes;
 }
 
 export interface DismissThreadUserInputInput extends ThreadCommandInput {
@@ -1159,6 +1160,9 @@ export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondTo
       ...(input.attachmentsByQuestionId === undefined
         ? {}
         : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
+      ...(input.notesByQuestionId === undefined
+        ? {}
+        : { notesByQuestionId: input.notesByQuestionId }),
     });
   },
 );

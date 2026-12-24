@@ -1023,6 +1023,9 @@ function QuestionAnswerHistory({
             {entry.text ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
             ) : null}
+            {entry.note ? (
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.note}</p>
+            ) : null}
             <div className="flex flex-wrap gap-2">
               {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
