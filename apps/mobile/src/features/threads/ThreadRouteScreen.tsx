@@ -1557,11 +1557,8 @@ function ThreadRouteContent(
   ) {
     setActivity(null);
   }
-  // A closing route has no identity but still its thread, so a closed line must not reopen then.
   const failedRunId =
-    canShowBackground && selectedThread && routeThreadIdentity !== null
-      ? failedRunWithBackgroundWork(selectedThread)
-      : null;
+    canShowBackground && selectedThread ? failedRunWithBackgroundWork(selectedThread) : null;
   // Kept while the id is null, so a line the user closed stays closed for that run.
   const [revealed, setRevealed] = useState<{ thread: string | null; runId: RunId | null }>({
     thread: routeThreadIdentity,

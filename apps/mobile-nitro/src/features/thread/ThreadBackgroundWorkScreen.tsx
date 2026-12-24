@@ -802,10 +802,7 @@ function BackgroundWorkLine(props: {
         </Pressable>
       ) : null}
       <Pressable
-        onPress={() => {
-          props.onClose?.();
-          navigation.push("ThreadBackgroundWork", props.threadRef);
-        }}
+        onPress={() => navigation.push("ThreadBackgroundWork", props.threadRef)}
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
         <Icon name={props.icon} size={13} color={theme.foreground} />

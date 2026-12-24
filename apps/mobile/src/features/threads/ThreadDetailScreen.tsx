@@ -918,7 +918,6 @@ function ThreadDetailBody(
               .join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
-        props.onCloseBackground?.();
         navigation.navigate("ThreadBackgroundWork", {
           environmentId: props.environmentId,
           threadId: props.selectedThread.id,
