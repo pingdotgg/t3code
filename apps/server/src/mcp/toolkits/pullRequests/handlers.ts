@@ -1590,8 +1590,10 @@ const make = Effect.gen(function* () {
         const target = yield* resolveTarget({ url: created.url }, project);
         yield* linkToThread(thread, target);
         // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
+        // A PR just opened into the default branch has nothing below it to stack on.
         const stacked =
-          input.stack === false
+          input.stack === false ||
+          (created.status === "created" && created.intoDefaultBranch === true)
             ? null
             : yield* pullRequests
                 .linkStack({
