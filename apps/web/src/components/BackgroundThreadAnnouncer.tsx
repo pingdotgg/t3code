@@ -64,7 +64,11 @@ export function startBackgroundThreadAnnouncements(
       if (requests === undefined) continue;
       // The kind and ids come from one place, so neither can arrive before the other.
       const subagentRequest = requests.get(row.id);
-      const thread = { ...row, pendingSubagentRequest: subagentRequest?.kind ?? null };
+      const kind = subagentRequest?.kind ?? null;
+      const thread =
+        (row.pendingSubagentRequest ?? null) === kind
+          ? row
+          : { ...row, pendingSubagentRequest: kind };
       snapshots.push({
         key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
         title: thread.title,

@@ -80,6 +80,8 @@ interface BackgroundThreadMemoryEntry {
   readonly settledRunId: RunId | null;
 }
 
+const NONE_SEEN: ReadonlySet<string> = new Set();
+
 export type BackgroundThreadMemory = ReadonlyMap<string, BackgroundThreadMemoryEntry>;
 
 /**
@@ -103,7 +105,7 @@ export function nextBackgroundThreadAnnouncement(
     memory.set(thread.key, {
       request: thread.request,
       requestId: thread.requestId,
-      seen: new Set(thread.request === null ? [] : [...(before?.seen ?? []), ...ids]),
+      seen: thread.request === null ? NONE_SEEN : new Set([...(before?.seen ?? []), ...ids]),
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
