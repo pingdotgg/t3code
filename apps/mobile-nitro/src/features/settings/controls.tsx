@@ -198,25 +198,55 @@ export function Switch(props: {
   );
 }
 
-/** A row with a drawn switch. `null` reads as mixed or unknown. */
+/** A row with a drawn switch. `null` is unknown, and cannot be changed unless it is `mixed`. */
 export function ToggleRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
+  /**
+   * The environments differ. As on apps/mobile, a tap sets the value on everywhere, and the next
+   * one flips the value last picked, so a pick that some environments dropped can be undone.
+   */
+  readonly mixed?: boolean;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
-  const on = props.value === true;
-  const disabled = props.disabled === true || props.value === null;
+  const theme = useTheme();
+  const m = useMessages();
+  const [picked, setPicked] = useState(false);
+  const mixed = props.mixed === true;
+  const on = mixed ? picked : props.value === true;
+  const disabled = props.disabled === true || (props.value === null && !mixed);
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
-      trailing={<SwitchGlyph on={on} disabled={disabled} />}
+      trailing={
+        mixed ? (
+          <Text fontSize={14} color={disabled ? theme.tertiary : theme.primaryText}>
+            {picked ? m(msg("Mixed · Set off")) : m(msg("Mixed · Set on"))}
+          </Text>
+        ) : (
+          <SwitchGlyph on={on} disabled={disabled} />
+        )
+      }
     />
   );
-  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+  return disabled ? (
+    body
+  ) : (
+    <Pressable
+      onPress={() => {
+        setPicked(!on);
+        props.onChange(!on);
+      }}
+    >
+      {body}
+    </Pressable>
+  );
 }
 
 /**
@@ -595,8 +625,11 @@ export function TextBlock(props: {
 
 /** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
 export function ValueRow(props: {
+  readonly icon?: string;
   readonly label: string;
   readonly value: string;
+  /** One line under the label, such as why the value has no effect. */
+  readonly line?: string;
   readonly chevron: "down" | "right";
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
@@ -609,16 +642,30 @@ export function ValueRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: props.icon === undefined ? 12 : 14,
         minHeight: 52,
         paddingLeft: 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
+      {props.icon === undefined ? null : (
+        <Icon name={props.icon} size={22} color={theme.iconMuted} />
+      )}
+      {props.line === undefined ? (
+        <Text fontSize={17} color={theme.foreground}>
+          {props.label}
+        </Text>
+      ) : (
+        <View layout={{ flexShrink: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+          <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+            {props.label}
+          </Text>
+          <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+            {props.line}
+          </Text>
+        </View>
+      )}
       <Text
         fontSize={15}
         color={theme.secondary}

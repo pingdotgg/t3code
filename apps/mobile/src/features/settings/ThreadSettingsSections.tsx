@@ -20,6 +20,7 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -161,6 +162,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      sidebarAutoSettleKeepPullRequests?: boolean;
     },
   ) => props.write(patch);
 
@@ -179,43 +181,56 @@ export function AutoSettleSettingsRows(props: {
   );
 
   const disabled = !canWriteSettings || props.pending;
-  const disabledFor = (...keys: string[]) =>
-    disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
+  const managed = (...keys: string[]) => managedSettingReason(displayTargets, keys, m);
+  const disabledFor = (...keys: string[]) => disabled || managed(...keys) !== undefined;
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
+  // An older environment would settle these threads anyway.
+  const offersKeepPullRequests =
+    afterDays !== null &&
+    displayTargets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.threadAutoSettlementScope === true,
+    );
 
   return (
     <View className="gap-6">
       {!projectSelected ? (
-        <SettingsSection title={gt`Usage limits`}>
+        <SettingsSection
+          separated
+          title={gt`Usage limits`}
+          footer={gt`Snoozed threads continue only if resuming is on. You can cancel a resume in its thread.`}
+        >
           <SettingsSwitchRow
             icon="clock"
-            label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
+            label={gt`Resume threads`}
+            subtitle={managed("autoResumeLimitedThreads") ?? gt`When their limits reset`}
             value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
           />
           <SettingsSwitchRow
-            icon="clock"
-            label={gt`Snooze until limits reset`}
-            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
+            icon="alarm"
+            label={gt`Snooze threads`}
+            subtitle={managed("snoozeLimitedThreads") ?? gt`Until their limits reset`}
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
           />
         </SettingsSection>
       ) : null}
-      <SettingsSection title={gt`Auto-settle`}>
+      <SettingsSection separated title={gt`Auto-settle`}>
         <SettingsSwitchRow
-          icon="arrow.triangle.branch"
-          label={gt`Auto-settle merged threads`}
+          icon={PullRequestGlyph.merged}
+          label={gt`Merged threads`}
+          subtitle={managed("sidebarAutoSettleOnMerge") ?? gt`When the pull request merges`}
           value={referenceSettings.sidebarAutoSettleOnMerge}
           disabled={disabledFor("sidebarAutoSettleOnMerge")}
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
         />
         <SettingsSwitchRow
           icon="clock"
-          label={gt`Auto-settle inactive threads`}
+          label={gt`Inactive threads`}
+          subtitle={managed("sidebarAutoSettleAfterDays") ?? gt`After days without activity`}
           value={afterDays !== null}
           disabled={disabledFor("sidebarAutoSettleAfterDays")}
           onValueChange={(value) =>
@@ -223,10 +238,10 @@ export function AutoSettleSettingsRows(props: {
           }
         />
         {afterDays !== null ? (
-          <View className="flex-row items-center gap-4 px-4 py-4 android:min-h-14 android:py-3">
-            <View className="w-[22px] android:w-6" />
-            <Text className="flex-1 text-foreground text-lg android:text-base">
-              <T>Inactive days</T>
+          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+            <View className="size-6" />
+            <Text textRole="body" className="flex-1 text-foreground">
+              {gt`Inactive days`}
             </Text>
             <AutoSettleDaysField
               value={afterDays}
@@ -234,6 +249,16 @@ export function AutoSettleSettingsRows(props: {
               onValueChange={(value) => writeToAll({ sidebarAutoSettleAfterDays: value })}
             />
           </View>
+        ) : null}
+        {offersKeepPullRequests ? (
+          <SettingsSwitchRow
+            icon={PullRequestGlyph.pullRequest}
+            label={gt`Keep threads with a PR`}
+            subtitle={managed("sidebarAutoSettleKeepPullRequests") ?? gt`Until it merges or closes`}
+            value={uniformMobileSetting(displayTargets, "sidebarAutoSettleKeepPullRequests")}
+            disabled={disabledFor("sidebarAutoSettleKeepPullRequests")}
+            onValueChange={(value) => writeToAll({ sidebarAutoSettleKeepPullRequests: value })}
+          />
         ) : null}
       </SettingsSection>
       {!props.pending && mismatches.length > 0 ? (
