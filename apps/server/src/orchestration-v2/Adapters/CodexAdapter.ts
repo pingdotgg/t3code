@@ -2988,7 +2988,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         );
         const heldTurnStarts = new Map<
           string,
-          { readonly threadId: string; readonly turn: CodexSchema.V2TurnStartedNotification__Turn }
+          {
+            readonly threadId: string;
+            readonly turn: CodexSchema.V2TurnStartedNotification__Turn;
+            latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
+          }
         >();
         const turnWaiters = yield* Ref.make(new Map<string, Deferred.Deferred<void, never>>());
         const subagentThreads = yield* Ref.make(new Map<string, CodexSubagentThreadContext>());
@@ -6509,6 +6513,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.turnId,
               payload.tokenUsage,
             );
+            // A turn held for a pending compaction is not registered yet; keep
+            // its usage so the compaction item can report the before count.
+            const held = heldTurnStarts.get(payload.turnId);
+            if (held !== undefined) {
+              held.latestContextUsage = codexProviderTurnTokenUsage(
+                payload.tokenUsage,
+                DateTime.formatIso(yield* DateTime.now),
+              );
+              return;
+            }
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
@@ -6748,11 +6762,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   updated.delete(held.threadId);
                   return updated;
                 });
-                yield* registerRootTurn({
+                const context = yield* registerRootTurn({
                   turnInput: pendingCompaction,
                   nativeTurnId: input.turnId,
                   startedAt: codexTimestamp(held.turn.startedAt),
                 });
+                if (held.latestContextUsage !== undefined) {
+                  context.latestContextUsage = held.latestContextUsage;
+                }
                 return;
               }
             }
