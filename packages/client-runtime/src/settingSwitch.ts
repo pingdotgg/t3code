@@ -5,6 +5,7 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { type M, msg, type Msg } from "gt-i18n";
 
@@ -44,73 +45,101 @@ function targetLabel(
   return folder === undefined ? label : `${folder} · ${label}`;
 }
 
-/**
- * Why a page can't change `key`, or null. A page saves to all of its targets at once, so one that
- * refuses the change holds it back for all.
- */
-export function settingBlockedReason(
-  targets: ReadonlyArray<SettingTarget>,
-  key: keyof ServerSettings,
-  input: {
-    readonly projectSelected: boolean;
-    readonly canWrite: (environmentId: EnvironmentId) => boolean;
-  },
+/** What decides where a settings page may write. */
+export interface SettingAccess {
+  readonly projectSelected: boolean;
+  readonly canWrite: (environmentId: EnvironmentId) => boolean;
+}
+
+/** Why `key` can't be changed on a target, or null when it can. */
+function settingBlockedReason(
+  { environment }: SettingTarget,
+  key: string,
+  access: SettingAccess,
 ): string | Msg | null {
   if (
-    input.projectSelected &&
+    access.projectSelected &&
     !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
   ) {
     return msg("Select All projects to change");
   }
-  const policy = targets
-    .map(({ environment }) => environment.serverConfig.managedPolicy)
-    .find((candidate) => isManagedSettingPath(candidate, key));
-  if (policy !== undefined) return msg`Managed by ${{ organization: policy.organization }}.`;
-  const readOnly = targets.filter(({ environment }) => !input.canWrite(environment.environmentId));
-  if (readOnly.length === 0) return null;
-  return readOnly.length === targets.length
-    ? msg("You don't have permission")
-    : msg`Can't change ${{ environment: readOnly[0]!.environment.label }}`;
+  const policy = environment.serverConfig.managedPolicy;
+  if (policy !== undefined && isManagedSettingPath(policy, key)) {
+    return msg`Managed by ${{ organization: policy.organization }}.`;
+  }
+  return access.canWrite(environment.environmentId) ? null : msg("You don't have permission");
+}
+
+/**
+ * Splits a change by environment, each with only the settings that can be changed there. A server
+ * refuses a whole write for one locked setting, so those are left out.
+ */
+export function allowedSettingChanges<Target extends SettingTarget>(
+  targets: ReadonlyArray<Target>,
+  patch: ServerSettingsPatch,
+  access: SettingAccess,
+): ReadonlyArray<{ readonly targets: ReadonlyArray<Target>; readonly patch: ServerSettingsPatch }> {
+  const groups = new Map<EnvironmentId, Target[]>();
+  for (const target of targets) {
+    const { environmentId } = target.environment;
+    groups.set(environmentId, [...(groups.get(environmentId) ?? []), target]);
+  }
+  return [...groups.values()].flatMap((group) => {
+    const allowed = Object.entries(patch).filter(
+      ([key]) => settingBlockedReason(group[0]!, key, access) === null,
+    );
+    return allowed.length === 0
+      ? []
+      : [{ targets: group, patch: Object.fromEntries(allowed) as ServerSettingsPatch }];
+  });
 }
 
 /** One switch for a setting on every target of a settings page. */
 export function settingSwitch(
   targets: ReadonlyArray<SettingTarget>,
+  key: keyof ServerSettings,
   on: (settings: ServerSettings) => boolean,
-  blocked: string | Msg | null,
+  access: SettingAccess,
   checkouts: SettingCheckouts,
   resolve: M,
 ): ScopedSwitch {
   return scopedSwitch(
-    targets.map((target) => ({
-      environment: { label: targetLabel(target, targets, checkouts) },
-      on: on(target.settings),
-      blocked: { on: blocked, off: blocked },
-    })),
+    targets.map((target) => {
+      const blocked = settingBlockedReason(target, key, access);
+      return {
+        environment: { label: targetLabel(target, targets, checkouts) },
+        on: on(target.settings),
+        blocked: { on: blocked, off: blocked },
+      };
+    }),
     resolve,
   );
 }
 
-/** The day count of auto-settling inactive threads, and which targets use another one. */
+/**
+ * The day counts of auto-settling inactive threads. Like the switch above them, they leave out
+ * targets that can't be changed while others can.
+ */
 export function autoSettleDays(
   targets: ReadonlyArray<SettingTarget>,
-  checkouts: SettingCheckouts,
+  access: SettingAccess,
 ): {
   /** The first count in use, so turning it on for the rest keeps what is already set. */
   readonly days: number;
+  /** Every count in use, lowest first. */
+  readonly inUse: ReadonlyArray<number>;
   readonly onEverywhere: boolean;
-  readonly differing: ReadonlyArray<string>;
+  readonly disabled: boolean;
 } {
-  const counts = targets.map(({ settings }) => settings.sidebarAutoSettleAfterDays);
-  const days =
-    counts.find((count) => count !== null) ??
-    DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ??
-    7;
+  const changeable = targets.filter(
+    (target) => settingBlockedReason(target, "sidebarAutoSettleAfterDays", access) === null,
+  );
+  const shown = changeable.length > 0 ? changeable : targets;
+  const counts = shown.flatMap(({ settings }) => settings.sidebarAutoSettleAfterDays ?? []);
   return {
-    days,
-    onEverywhere: counts.length > 0 && counts.every((count) => count !== null),
-    differing: targets
-      .filter((_, index) => counts[index] !== null && counts[index] !== days)
-      .map((target) => targetLabel(target, targets, checkouts)),
+    days: counts[0] ?? DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
+    inUse: [...new Set(counts)].sort((left, right) => left - right),
+    onEverywhere: shown.length > 0 && counts.length === shown.length,
+    disabled: changeable.length === 0,
   };
 }

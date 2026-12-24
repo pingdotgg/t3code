@@ -1,11 +1,11 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { part, plural, T, useGT, useMessages } from "gt-react-native";
-import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { SettingSwitch, type SettingsPageWrites } from "./components/SettingSwitch";
+import { SettingSwitch, type SettingsPageWrites, usePicked } from "./components/SettingSwitch";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
@@ -14,7 +14,7 @@ import type { ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { autoSettleDays, settingBlockedReason } from "@t3tools/client-runtime/setting-switch";
+import { autoSettleDays } from "@t3tools/client-runtime/setting-switch";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
@@ -130,10 +130,7 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
   );
   if (targets.length === 0) return null;
 
-  const { days, onEverywhere, differing } = autoSettleDays(targets, page.checkouts);
-  const differs = differing.length > 0 && !page.saving;
-  const daysDisabled =
-    page.saving || settingBlockedReason(page.targets, "sidebarAutoSettleAfterDays", page) !== null;
+  const { days, onEverywhere } = autoSettleDays(targets, page);
 
   return (
     <View className="gap-6">
@@ -180,41 +177,54 @@ export function AutoSettleSettingsRows({ page }: { readonly page: SettingsPageWr
           label={gt`Inactive threads`}
           description={gt`After days without activity`}
         />
-        {onEverywhere ? (
-          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
-            <View className="size-6" />
-            <View className="min-w-0 flex-1 gap-1">
-              <Text textRole="body" className="text-foreground">
-                <T>Inactive days</T>
-              </Text>
-              {differs ? (
-                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
-                  {gt`Differs on ${{ environments: differing.join(", ") }}`}
-                </Text>
-              ) : null}
-            </View>
-            <AutoSettleDaysField
-              value={days}
-              disabled={daysDisabled}
-              onValueChange={(value) => page.write({ sidebarAutoSettleAfterDays: value })}
-            />
-          </View>
-        ) : null}
-        {onEverywhere && differs ? (
-          <ListActionRow
-            icon="checkmark.circle"
-            label={gt`${plural(
-              { count: days },
-              {
-                one: part`Use ${{ count: days }} day everywhere`,
-                other: part`Use ${{ count: days }} days everywhere`,
-              },
-            )}`}
-            disabled={daysDisabled}
-            onPress={() => page.write({ sidebarAutoSettleAfterDays: days })}
-          />
-        ) : null}
+        {onEverywhere ? <InactiveDaysRow page={page} targets={targets} /> : null}
       </SettingsSection>
+    </View>
+  );
+}
+
+function InactiveDaysRow({
+  page,
+  targets,
+}: {
+  readonly page: SettingsPageWrites;
+  readonly targets: SettingsPageWrites["targets"];
+}) {
+  const gt = useGT();
+  const { days, inUse, disabled } = autoSettleDays(targets, page);
+  const { picked, pick } = usePicked<number>(page, (value) =>
+    inUse.every((count) => count === value),
+  );
+  const write = (value: number) => pick(value, { sidebarAutoSettleAfterDays: value });
+  const locked = disabled || page.saving;
+  if (picked === null && inUse.length > 1) {
+    return (
+      <SettingsSelectRow
+        indented
+        label={gt`Inactive days`}
+        value={gt`Mixed`}
+        actions={
+          locked
+            ? []
+            : inUse.map((count) => ({
+                id: String(count),
+                title: gt`${plural(
+                  { count },
+                  { one: part`${{ count }} day`, other: part`${{ count }} days` },
+                )}`,
+              }))
+        }
+        onSelect={(id) => write(Number(id))}
+      />
+    );
+  }
+  return (
+    <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+      <View className="size-6" />
+      <Text textRole="body" className="flex-1 text-foreground">
+        {gt`Inactive days`}
+      </Text>
+      <AutoSettleDaysField value={picked ?? days} disabled={locked} onValueChange={write} />
     </View>
   );
 }

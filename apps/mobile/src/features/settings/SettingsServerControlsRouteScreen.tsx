@@ -48,6 +48,7 @@ import {
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
+import { allowedSettingChanges } from "@t3tools/client-runtime/setting-switch";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -246,14 +247,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       };
       return true;
     }
-    if (
-      !hasConnectedSelection ||
-      !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
-      )
-    )
-      return false;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    const writes = allowedSettingChanges(targets, patch, {
+      projectSelected,
+      canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    }).flatMap((change) => planServerSettingsWrites(change.targets, projectSelected, change.patch));
     if (writes.length === 0) return false;
     writeInFlight.current = true;
     setPendingTargets(targets);

@@ -5,7 +5,7 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { autoSettleDays, settingBlockedReason } from "@t3tools/client-runtime/setting-switch";
+import { allowedSettingChanges, autoSettleDays } from "@t3tools/client-runtime/setting-switch";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -42,9 +42,10 @@ import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { ActionRow, ChoiceRow, Note, SettingsPage } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsPage, ValueRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   SettingsFilterBar,
@@ -59,7 +60,7 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
-import { SettingSwitch, type SettingsPageWrites } from "./SettingSwitch.tsx";
+import { SettingSwitch, type SettingsPageWrites, usePicked } from "./SettingSwitch.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -521,15 +522,10 @@ export function ServerSettingsScreen() {
       };
       return true;
     }
-    if (
-      targets.length === 0 ||
-      !targets.every((target) =>
-        readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
-      )
-    ) {
-      return false;
-    }
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
+    const writes = allowedSettingChanges(targets, patch, {
+      projectSelected,
+      canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    }).flatMap((change) => planServerSettingsWrites(change.targets, projectSelected, change.patch));
     if (writes.length === 0) return false;
     executeWrites(writes, () => {
       const queued = queuedPatch.current;
@@ -639,15 +635,18 @@ export function ServerSettingsScreen() {
     write,
   };
   const firstTarget = selectedTargets[0] ?? null;
+  const readOnly = targets.find(
+    ({ environment }) => !readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope),
+  );
 
   return (
     <View layout={{ flex: 1 }}>
       {navBar}
       <SettingsPage lazy>
-        {canWrite ? null : (
+        {readOnly === undefined ? null : (
           <Note>
             {m(
-              msg`This connection can view ${{ environment: reference.environment.label }}'s settings but can't change them.`,
+              msg`This connection can view ${{ environment: readOnly.environment.label }}'s settings but can't change them.`,
             )}
           </Note>
         )}
@@ -871,12 +870,8 @@ function AutoSettleSections({
   readonly targets: SettingsPageWrites["targets"];
 }) {
   const m = useMessages();
-  const theme = useTheme();
   if (targets.length === 0) return null;
-  const { days, onEverywhere, differing } = autoSettleDays(targets, page.checkouts);
-  const differs = differing.length > 0 && !page.saving;
-  const daysDisabled =
-    page.saving || settingBlockedReason(page.targets, "sidebarAutoSettleAfterDays", page) !== null;
+  const { days, onEverywhere } = autoSettleDays(targets, page);
   return (
     <>
       {page.projectSelected ? null : (
@@ -926,54 +921,75 @@ function AutoSettleSections({
           isOn={(settings) => settings.sidebarAutoSettleAfterDays !== null}
           patch={(on) => ({ sidebarAutoSettleAfterDays: on ? days : null })}
         />
-        {onEverywhere ? (
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 12,
-              minHeight: 52,
-              paddingLeft: 54,
-              paddingRight: 18,
-              paddingTop: 8,
-              paddingBottom: 8,
-            }}
-          >
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
-                {m(msg("Inactive days"))}
-              </Text>
-              {differs ? (
-                <Text fontSize={14} color={theme.muted} numberOfLines={1}>
-                  {m(msg`Differs on ${{ environments: differing.join(", ") }}`)}
-                </Text>
-              ) : null}
-            </View>
-            <AutoSettleDaysField
-              value={days}
-              disabled={daysDisabled}
-              onValueChange={(value) => page.write({ sidebarAutoSettleAfterDays: value })}
-            />
-          </View>
-        ) : null}
-        {onEverywhere && differs ? (
-          <ActionRow
-            icon="checkmark.circle"
-            title={m(
-              msg`${plural(
-                { count: days },
-                {
-                  one: part`Use ${{ count: days }} day everywhere`,
-                  other: part`Use ${{ count: days }} days everywhere`,
-                },
-              )}`,
-            )}
-            disabled={daysDisabled}
-            onPress={() => page.write({ sidebarAutoSettleAfterDays: days })}
-          />
-        ) : null}
+        {onEverywhere ? <InactiveDaysRow page={page} targets={targets} /> : null}
       </GroupedSection>
     </>
+  );
+}
+
+function InactiveDaysRow({
+  page,
+  targets,
+}: {
+  readonly page: SettingsPageWrites;
+  readonly targets: SettingsPageWrites["targets"];
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { days, inUse, disabled } = autoSettleDays(targets, page);
+  const { picked, pick } = usePicked<number>(page, (value) =>
+    inUse.every((count) => count === value),
+  );
+  const write = (value: number) => pick(value, { sidebarAutoSettleAfterDays: value });
+  const locked = disabled || page.saving;
+  const title = m(msg("Inactive days"));
+  if (picked === null && inUse.length > 1) {
+    const mixed = m(msg("Mixed"));
+    return (
+      <ValueRow
+        indented
+        label={title}
+        value={mixed}
+        chevron="down"
+        disabled={locked}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={`${title}, ${mixed}`}
+            items={inUse.map((count) => ({
+              id: String(count),
+              title: m(
+                msg`${plural(
+                  { count },
+                  { one: part`${{ count }} day`, other: part`${{ count }} days` },
+                )}`,
+              ),
+              group: "",
+              on: false,
+            }))}
+            onSelect={(id) => write(Number(id))}
+          />
+        }
+      />
+    );
+  }
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 54,
+        paddingRight: 18,
+        paddingTop: 8,
+        paddingBottom: 8,
+      }}
+    >
+      <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+        {title}
+      </Text>
+      <AutoSettleDaysField value={picked ?? days} disabled={locked} onValueChange={write} />
+    </View>
   );
 }
 

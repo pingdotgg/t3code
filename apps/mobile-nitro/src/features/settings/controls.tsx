@@ -674,6 +674,8 @@ export function ValueRow(props: {
   readonly onPress?: () => void;
   readonly menu?: ReactNode;
   readonly disabled?: boolean;
+  /** Lines the label up with the rows above that have an icon. */
+  readonly indented?: boolean;
 }) {
   const theme = useTheme();
   const disabled = props.disabled === true;
@@ -684,7 +686,7 @@ export function ValueRow(props: {
         alignItems: "center",
         gap: 12,
         minHeight: 52,
-        paddingLeft: 18,
+        paddingLeft: props.indented === true ? 54 : 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}

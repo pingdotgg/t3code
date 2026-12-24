@@ -54,7 +54,7 @@ vi.mock("./components/SourceControlProvidersSection", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../state/session", () => ({
-  readEnvironmentScope: () => true,
+  readEnvironmentScope: (environmentId: string) => !mocks.readOnly.has(environmentId),
   useEnvironmentsWithScope: () =>
     new Set(
       mocks.targets
@@ -101,7 +101,7 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
-vi.mock("../../components/ui/ListActionRow", () => ({ ListActionRow: () => null }));
+vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("./components/SettingsSwitchRow", () => ({ SettingsSwitchRow: () => null }));
 vi.mock("../../components/ui/ListRowLayout", () => ({
   ListRowLayout: ({ description, accessory }: { description?: string; accessory: ReactNode }) => (
@@ -251,16 +251,17 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(container.textContent).toContain("Mixed · off on Remote");
   });
 
-  it("disables auto-settle when a selected environment cannot save settings", () => {
-    const remote = environment("remote", "Remote");
-    // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.
-    remote.serverConfig.environment.capabilities.threadAutoSettlement = false;
-    mocks.targets = [environment("local", "Local"), remote];
+  it("saves to the environments that allow it and names the one that doesn't", async () => {
+    mocks.targets = [environment("local", "Local"), environment("remote", "Remote")];
     mocks.readOnly = new Set(["remote"]);
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
-    const autoSettle = settingSwitch("Merged threads");
-    expect(autoSettle.disabled).toBe(true);
+    expect(container.textContent).toContain("Can't change Remote");
+    await act(async () => settingSwitch("Merged threads").click());
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { sidebarAutoSettleOnMerge: true } },
+    });
   });
 
   it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {
