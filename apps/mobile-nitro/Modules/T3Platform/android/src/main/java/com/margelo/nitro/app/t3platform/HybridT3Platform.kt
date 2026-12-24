@@ -95,9 +95,19 @@ import org.json.JSONObject
 @Suppress("DEPRECATION")
 fun canWriteClipboard(context: Context): Boolean {
   val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
-  // Android 8 doesn't know this op by name and throws, so assume the default, which is allowed.
+  val uid = Process.myUid()
   val mode =
-    runCatching { appOps.checkOpNoThrow("android:write_clipboard", Process.myUid(), context.packageName) }
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          appOps.checkOpNoThrow("android:write_clipboard", uid, context.packageName)
+        } else {
+          // Android 8 enforces this op but has no name for it, only the hidden number 30.
+          AppOpsManager::class
+            .java
+            .getMethod("checkOpNoThrow", Int::class.java, Int::class.java, String::class.java)
+            .invoke(appOps, 30, uid, context.packageName) as Int
+        }
+      }
       .getOrDefault(AppOpsManager.MODE_ALLOWED)
   return mode == AppOpsManager.MODE_ALLOWED
 }
