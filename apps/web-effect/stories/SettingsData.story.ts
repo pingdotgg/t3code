@@ -136,6 +136,20 @@ it.effect("removing a project counts its threads and names them to the server", 
   }).pipe(Effect.provide(settingsApp(`/settings/projects?project=${projectKey}`))),
 );
 
+it.effect("a project is removed from the settings project list, once confirmed (#64011)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const remove = HtmlLocator.role("button", { name: "Remove codething-mvp" });
+    yield* play.click(remove);
+    yield* play
+      .expect(Locator.text('Remove project "codething-mvp" and delete its 1 thread?'))
+      .toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+    yield* play.expect(remove).toBeAbsent();
+    assert.isEmpty((yield* PlayServers).primary.shell.current().projects);
+  }).pipe(Effect.provide(settingsApp("/settings/projects"))),
+);
+
 it.effect("a project's worktree reset clears its override instead of pinning the default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

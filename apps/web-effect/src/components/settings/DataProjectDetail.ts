@@ -283,7 +283,10 @@ export function ProjectDetail(
         ? Button(h, {
             variant: "outline",
             size: "sm",
-            onPress: ProjectsSettingsMessage.PressedRemoveMembers({ memberIds: [member.id] }),
+            onPress: ProjectsSettingsMessage.PressedRemoveMembers({
+              memberIds: [member.id],
+              groupKey: null,
+            }),
           })
             .attr("aria-label", m(msg`Remove checkout ${{ path: member.workspaceRoot }}`))
             .children(m(msg({ context: "verb, removes a checkout" })`Remove`))
@@ -369,6 +372,7 @@ export function ProjectDetail(
           disabled: model.busy,
           onPress: ProjectsSettingsMessage.PressedRemoveMembers({
             memberIds: members.map((member) => member.id),
+            groupKey: null,
           }),
         }).children(
           LucideIcon(h, Trash2, { size: 16 }),

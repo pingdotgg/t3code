@@ -128,8 +128,16 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   CancelledFilePicker: {},
   PressedResetIcon: {},
   SelectedGroupingRule: { overrideKey: Schema.String, selection: GroupingSelection },
-  PressedRemoveMembers: { memberIds: Schema.Array(ProjectId) },
-  ReadRemovalShells: { memberIds: Schema.Array(ProjectId), shells: Schema.Array(RemovalShell) },
+  /** `groupKey` names a group from the project list; null is the open project's. */
+  PressedRemoveMembers: {
+    memberIds: Schema.Array(ProjectId),
+    groupKey: Schema.NullOr(Schema.String),
+  },
+  ReadRemovalShells: {
+    memberIds: Schema.Array(ProjectId),
+    groupKey: Schema.NullOr(Schema.String),
+    shells: Schema.Array(RemovalShell),
+  },
   PressedConfirmRemoveMembers: {},
   CancelledRemoveMembers: {},
   SucceededRemoveMembers: { leftGroup: Schema.Boolean },
@@ -199,6 +207,16 @@ export function selectedGroup(
     ) ?? null
   );
 }
+
+/** The group a removal is for: one from the project list by key, or the open project's. */
+export const removalGroup = (
+  model: ProjectsSettingsModel,
+  props: SettingsSectionProps,
+  groupKey: string | null,
+): DataProjectGroup | null =>
+  groupKey === null
+    ? selectedGroup(model, props)
+    : (groupsOf(model, props).find((group) => group.projectKey === groupKey) ?? null);
 
 /** The project defaults the page shows: the scope's first checkout's overrides over the environment. */
 export const projectSettings = (model: ProjectsSettingsModel, props: SettingsSectionProps) =>

@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { ChevronRight, FolderOpen, FolderPlus } from "lucide";
+import { ChevronRight, FolderOpen, FolderPlus, Trash2 } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -32,6 +32,7 @@ import {
   PageEmptyState,
   PlainButton,
   Settings,
+  Tooltip,
 } from "../../ui/index.ts";
 import { ProjectsImportSection } from "./ProjectsImportSection.ts";
 import { DataProjectActions } from "./DataProjectActions.ts";
@@ -61,6 +62,7 @@ import {
   ProjectUpdate,
   regroupedScopeKey,
   type RemovalShell,
+  removalGroup,
   selectedGroup,
 } from "./DataProjectsState.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
@@ -180,6 +182,7 @@ class ReadRemovalShells extends Command.Service<ReadRemovalShells>()(
   {
     args: {
       memberIds: Schema.Array(ProjectId),
+      groupKey: Schema.NullOr(Schema.String),
       environmentIds: Schema.Array(EnvironmentId),
     },
     success: ProjectsSettingsMessage,
@@ -212,9 +215,11 @@ class ReadRemovalShells extends Command.Service<ReadRemovalShells>()(
             };
           }),
         );
-      return ({ memberIds, environmentIds }) =>
+      return ({ memberIds, groupKey, environmentIds }) =>
         Effect.forEach(environmentIds, readShell, { concurrency: "unbounded" }).pipe(
-          Effect.map((shells) => ProjectsSettingsMessage.ReadRemovalShells({ memberIds, shells })),
+          Effect.map((shells) =>
+            ProjectsSettingsMessage.ReadRemovalShells({ memberIds, groupKey, shells }),
+          ),
         );
     }),
   );
@@ -526,8 +531,8 @@ export const ProjectsSettings = Html.component({
           grouping: { ...$.model.grouping, overrides },
         }).run(SaveGroupingOverrides.make({ overrides }));
       },
-      PressedRemoveMembers: ($, { memberIds }) => {
-        const group = selectedGroup($.model, $.props);
+      PressedRemoveMembers: ($, { memberIds, groupKey }) => {
+        const group = removalGroup($.model, $.props, groupKey);
         if (group === null || $.model.busy) return $.model;
         const environmentIds = [
           ...new Set(
@@ -537,11 +542,11 @@ export const ProjectsSettings = Html.component({
           ),
         ];
         return $.evolve({ busy: true, error: null }).run(
-          ReadRemovalShells.make({ memberIds, environmentIds }),
+          ReadRemovalShells.make({ memberIds, groupKey, environmentIds }),
         );
       },
-      ReadRemovalShells: ($, { memberIds, shells }) => {
-        const group = selectedGroup($.model, $.props);
+      ReadRemovalShells: ($, { memberIds, groupKey, shells }) => {
+        const group = removalGroup($.model, $.props, groupKey);
         if (group === null) return $.evolve({ busy: false });
         const members = group.members.filter((member) => memberIds.includes(member.id));
         const keptMember = group.members.find((member) => !memberIds.includes(member.id));
@@ -728,13 +733,23 @@ export const ProjectsSettings = Html.component({
                       .children(
                         shown.map((entry) => {
                           const secondary = groupSecondary(entry, shown, archivedLabel);
-                          return PlainButton(h, {
+                          // apps/web's ProjectList: a picked machine removes only its own checkouts.
+                          const members = entry.members.filter(
+                            (member) => machine === null || member.environmentId === machine,
+                          );
+                          const removeLabel =
+                            members.length < entry.members.length
+                              ? m(msg("Remove checkout"))
+                              : m(msg("Remove project"));
+                          const row = PlainButton(h, {
                             onPress: ProjectsSettingsMessage.PressedProjectGroup({
                               scopeKey: groupScopeKey(entry, h.props),
                             }),
                           })
-                            .key(entry.projectKey)
-                            .class(ITEM_ROW)
+                            .class(
+                              ITEM_ROW,
+                              "first:rounded-[inherit] group-hover/choice:bg-accent/50",
+                            )
                             .children(
                               projectFavicon(
                                 h,
@@ -757,10 +772,44 @@ export const ProjectsSettings = Html.component({
                                     .attr("title", secondary)
                                     .children(secondary),
                                 ),
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class("hidden w-6 shrink-0 sm:block"),
                               LucideIcon(h, ChevronRight, { size: 16 }).attr(
                                 "class",
                                 "size-4 shrink-0 text-muted-foreground",
                               ),
+                            );
+                          return h.div
+                            .key(entry.projectKey)
+                            .class("group/choice relative first:rounded-t-xl last:rounded-b-xl")
+                            .children(
+                              row,
+                              // Shown on hover, on focus and always on touch; phones leave it out.
+                              h.span
+                                .class(
+                                  "absolute inset-y-0 end-11 hidden items-center opacity-0 transition-opacity group-focus-within/choice:opacity-100 group-hover/choice:opacity-100 pointer-coarse:opacity-100 sm:flex",
+                                )
+                                .children(
+                                  Tooltip.Trigger(h, {
+                                    key: `remove:${entry.projectKey}`,
+                                    label: removeLabel,
+                                    control: Button(h, {
+                                      size: "icon-xs",
+                                      variant: "ghost-destructive",
+                                      disabled: model.busy,
+                                      onPress: ProjectsSettingsMessage.PressedRemoveMembers({
+                                        memberIds: members.map((member) => member.id),
+                                        groupKey: entry.projectKey,
+                                      }),
+                                    })
+                                      .attr(
+                                        "aria-label",
+                                        m(msg`Remove ${{ name: entry.displayName }}`),
+                                      )
+                                      .children(LucideIcon(h, Trash2, { size: 14 })),
+                                  }),
+                                ),
                             );
                         }),
                       ),
@@ -773,6 +822,12 @@ export const ProjectsSettings = Html.component({
               props: { members: [], section: h.props, allProjects: true },
             }),
           ),
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.confirming,
+            onConfirm: ProjectsSettingsMessage.PressedConfirmRemoveMembers(),
+            onCancel: ProjectsSettingsMessage.CancelledRemoveMembers(),
+          }),
         );
     },
   })
