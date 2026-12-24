@@ -67,13 +67,10 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
+  /** The start page's project picker button, while it shows one. */
+  heroProjectTrigger?: HTMLButtonElement | null;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
-}
-
-function findHeroProjectTrigger(origin: Element | null): HTMLButtonElement | null {
-  const scope = origin?.closest("[data-chat-column]");
-  return scope?.querySelector<HTMLButtonElement>("[data-draft-project-trigger]") ?? null;
 }
 
 function resolveRenameCommit(input: {
@@ -97,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
+  heroProjectTrigger = null,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
@@ -281,31 +279,12 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
-  const canSwitchDraftProject = !isServerThread && onNewThreadInProject !== undefined;
-  const [hasHeroProjectPicker, setHasHeroProjectPicker] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks whether the sibling draft hero picker trigger is mounted in this chat column
-  useEffect(() => {
-    if (!canSwitchDraftProject) return;
-    const scope = breadcrumbContainerRef.current?.closest("[data-chat-column]");
-    if (!scope) return;
-    const sync = () => setHasHeroProjectPicker(findHeroProjectTrigger(scope) !== null);
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(scope, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [canSwitchDraftProject]);
-  const handleProjectBreadcrumbClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    if (canSwitchDraftProject) {
-      const trigger = findHeroProjectTrigger(event.currentTarget);
-      if (trigger) {
-        trigger.focus();
-        trigger.click();
-        return;
-      }
-    }
-    onNewThreadInProject?.();
+  const draftProjectTrigger = isServerThread ? null : heroProjectTrigger;
+  const handleProjectBreadcrumbClick = () => {
+    if (!draftProjectTrigger) return onNewThreadInProject?.();
+    draftProjectTrigger.focus();
+    draftProjectTrigger.click();
   };
-  const showDraftProjectPickerLabel = canSwitchDraftProject && hasHeroProjectPicker;
   const projectLabel = activeProject ? (
     <>
       <ProjectFavicon
@@ -352,7 +331,7 @@ export const ChatHeader = memo(function ChatHeader({
                     <button
                       type="button"
                       aria-label={
-                        showDraftProjectPickerLabel
+                        draftProjectTrigger
                           ? gt`Choose a project`
                           : gt`New thread in ${{ project: activeProjectName }}`
                       }
@@ -361,7 +340,7 @@ export const ChatHeader = memo(function ChatHeader({
                     />
                   }
                   label={
-                    showDraftProjectPickerLabel ? (
+                    draftProjectTrigger ? (
                       gt`Choose a project`
                     ) : (
                       <T>
