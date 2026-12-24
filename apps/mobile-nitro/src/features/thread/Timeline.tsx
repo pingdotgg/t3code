@@ -103,7 +103,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -2363,6 +2363,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
 }) {
   const { entry } = props;
   const m = useMessages();
+  const locale = useLocale();
   const { threadRef } = useActions();
   const first = entry.activities[0];
   if (first === undefined) return null;
@@ -2399,7 +2400,13 @@ const ActivityGroup = memo(function ActivityGroup(props: {
             ? `${first.summary} · ${failure}`
             : props.row.compactionActive
               ? (props.row.compactionLabels?.compacting ?? m(msg("Compacting context")))
-              : idleCompactionLabel(first.summary, props.row.compactionLabels?.title, item, m)
+              : idleCompactionLabel(
+                  first.summary,
+                  props.row.compactionLabels?.title,
+                  item,
+                  m,
+                  locale,
+                )
         }
         failed={item.status === "failed"}
         active={props.row.compactionActive}
