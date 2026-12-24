@@ -2,6 +2,8 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -648,6 +650,16 @@ it.live.each([
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+        const rewound = yield* a.orchestrator
+          .dispatch({
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("command:rewind:after-move"),
+            threadId,
+            scopeId: CheckpointScopeId.make("scope:after-move"),
+            checkpointId: CheckpointId.make("checkpoint:after-move"),
+          })
+          .pipe(Effect.flip);
+        expect(rewound.message).toBe(refused.message);
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
