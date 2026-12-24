@@ -43,7 +43,6 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
@@ -289,12 +288,16 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+  );
+  if (Option.isNone(runtimeState)) {
+    return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+  }
+  const origin = runtimeState.value.origin;
+  // Loads the database code, which help and a stopped server never need.
+  const EnvironmentAuth = yield* Effect.promise(() => import("../auth/EnvironmentAuth.ts"));
   return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
@@ -1413,6 +1416,9 @@ const threadShowCommand = Command.make("show", {
                       ? "system"
                       : "user",
                 runId: item.runId,
+                createdBy: item.createdBy,
+                creationSource: item.creationSource,
+                senderThreadId: item.senderThreadId ?? null,
                 text,
               })),
             ),
@@ -1501,6 +1507,38 @@ const threadConfigureCommand = Command.make("configure", {
   ),
 );
 
+const ThreadOrganized = Schema.Union([
+  Schema.Struct({ sequence: NonNegativeInt }),
+  Schema.Struct({ settlesWhenTurnEnds: Schema.Literal(true) }),
+]);
+
+const makeSettlementCommand = (action: "settle" | "unsettle") =>
+  Command.make(action, {
+    ...projectLocationFlags,
+    thread: threadArgument,
+    json: jsonFlag,
+  }).pipe(
+    Command.withDescription(
+      action === "settle"
+        ? "Settle a thread so it leaves the active list. A new message brings it back."
+        : "Bring a settled thread back to the active list.",
+    ),
+    Command.withHandler((flags) =>
+      Effect.gen(function* () {
+        const threadId = yield* decodeThreadId(flags.thread);
+        yield* withThreadTools(
+          flags,
+          Effect.fn("cli.thread.organize")(function* (tools) {
+            yield* tools.call("t3_thread_organize", { threadId, action }, ThreadOrganized);
+            yield* flags.json
+              ? printJson({ threadId, settled: action === "settle" })
+              : Console.log(action === "settle" ? "Settled." : "Unsettled.");
+          }),
+        );
+      }).pipe(reportThreadErrors),
+    ),
+  );
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1509,5 +1547,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    makeSettlementCommand("settle"),
+    makeSettlementCommand("unsettle"),
   ]),
 );
