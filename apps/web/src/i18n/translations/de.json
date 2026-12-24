@@ -13185,5 +13185,12 @@
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
   "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
-  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen."
+  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
+  "e56ad0fd25259308": "Server",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " Server aktualisiert."], "other": [["count"], " Server aktualisiert."] }]],
+  "7801e3c6a59955a4": "Verbundene Server sind auf dem neuesten Stand.",
+  "31f40adcb3ad78b5": [["environment"], " wurde nicht aktualisiert"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " Server wurde nicht aktualisiert"], "other": [["count"], " Server wurden nicht aktualisiert"] }]],
+  "0252bf89fc49c890": "Aus",
+  "5c67b776845f6d36": "Keine Verbindung · neuer Versuch"
 }

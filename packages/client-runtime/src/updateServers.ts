@@ -1,0 +1,216 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
+
+import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
+import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import type { ServerUpdateState } from "./state/server.ts";
+
+interface ManagedConfig {
+  readonly managedPolicy?: ServerConfig["managedPolicy"];
+}
+
+export interface UpdatableMachine {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly serverConfig:
+    | ({ readonly environment: ServerConfig["environment"] } & ManagedConfig)
+    | null;
+  readonly connected: boolean;
+  /** Why the connection is down, when it says, in the active language. */
+  readonly connectionError?: string | null;
+  /** The saved connection is switched off in Settings, so it never connects. */
+  readonly turnedOff?: boolean;
+  readonly canMaintain: boolean;
+  readonly updateState: ServerUpdateState;
+}
+
+/** One saved environment as `updateServers` reads it. */
+export function updatableMachine(
+  { entry, connection, serverConfig }: EnvironmentPresentation,
+  state: Pick<UpdatableMachine, "canMaintain" | "updateState">,
+): UpdatableMachine {
+  return {
+    environmentId: entry.target.environmentId,
+    label: entry.target.label,
+    serverConfig,
+    connected: entry.enabled && connection.phase === "connected",
+    turnedOff: !entry.enabled,
+    ...state,
+  };
+}
+
+// Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
+// fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
+export const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
+
+export function machineUnavailableReason(
+  machine: UpdatableMachine,
+  resolve: M = mSource,
+): string | null {
+  if (machine.turnedOff === true) {
+    return resolve(
+      msg({ context: "why a server update was skipped: its saved connection is off" })`turned off`,
+    );
+  }
+  if (!machine.connected) return machine.connectionError ?? resolve(msg("not connected"));
+  if (machine.serverConfig === null)
+    return resolve(
+      msg({
+        context: "why a server update was skipped: its settings have not arrived yet",
+      })`still loading`,
+    );
+  if (!machine.canMaintain) return resolve(msg("no permission"));
+  if (machine.updateState.status === "running") return resolve(msg("already updating"));
+  return null;
+}
+
+/**
+ * The server refuses these with the same message; say so before the run instead of after.
+ * `targetVersion` is undefined when the server picks its own version, as desktop apps do.
+ */
+export function managedMachineUpdateDenial(
+  config: ManagedConfig,
+  targetVersion: string | undefined,
+  resolve: M = mSource,
+): string | undefined {
+  const policy = config.managedPolicy;
+  return (
+    managedUpdatesDenial(policy, resolve) ??
+    (policy !== undefined &&
+    policy.limits?.updates?.allowNightly === false &&
+    targetVersion !== undefined &&
+    cliReleaseChannelOf(targetVersion) !== "stable"
+      ? managedNightlyDeniedMessage(policy.organization, resolve)
+      : undefined)
+  );
+}
+
+/** Why this machine's server can't be moved to `targetVersion` from here, or null. */
+export function serverUpdateSkipReason(
+  machine: UpdatableMachine,
+  targetVersion: string,
+  resolve: M = mSource,
+): string | null {
+  const config = machine.serverConfig;
+  const unavailable = machineUnavailableReason(machine, resolve);
+  if (config === null || unavailable !== null) return unavailable ?? resolve(msg("not connected"));
+  const { serverSelfUpdate, desktopAppUpdate } = config.environment.capabilities;
+  const denial = managedMachineUpdateDenial(
+    config,
+    serverSelfUpdate === "desktop-managed" ? undefined : targetVersion,
+    resolve,
+  );
+  if (denial !== undefined) return denial;
+  if (serverSelfUpdate === undefined) return resolve(msg("needs a manual update"));
+  return serverSelfUpdate === "desktop-managed" && desktopAppUpdate !== true
+    ? resolve(UPDATE_ON_THAT_MACHINE)
+    : null;
+}
+
+export interface ServerUpdatePlanEntry {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly targetVersion: string;
+}
+
+export interface ServerUpdateIssue {
+  readonly label: string;
+  readonly reason: string;
+}
+
+export interface UpdateServersResult {
+  readonly updated: number;
+  readonly issues: ReadonlyArray<ServerUpdateIssue>;
+}
+
+/**
+ * Updates every connected server that has a newer release on its own channel. Machines that are off
+ * or offline are left out: whether they have an update is unknown. Resolves null when declined.
+ */
+export async function updateServers(
+  machines: ReadonlyArray<UpdatableMachine>,
+  steps: {
+    /** The newest release on `version`'s channel, or null when it is current. */
+    readonly findUpdate: (version: string) => Promise<string | null>;
+    readonly confirm: (servers: ReadonlyArray<ServerUpdatePlanEntry>) => Promise<boolean>;
+    /** The version it runs by now: another client may have updated it since the plan was made. */
+    readonly runningVersion: (environmentId: EnvironmentId) => string | undefined;
+    /** Resolves the failure to show, or null once updated. */
+    readonly update: (server: ServerUpdatePlanEntry) => Promise<string | null>;
+    readonly errorText: (error: unknown) => string;
+  },
+  resolve: M = mSource,
+): Promise<UpdateServersResult | null> {
+  const issues: ServerUpdateIssue[] = [];
+  const plan: ServerUpdatePlanEntry[] = [];
+  const lookups = new Map<string, Promise<string | null>>();
+  await Promise.all(
+    machines.map(async (machine) => {
+      const version = machine.serverConfig?.environment.serverVersion;
+      if (!machine.connected || version === undefined) return;
+      const lookup = lookups.get(version) ?? steps.findUpdate(version);
+      lookups.set(version, lookup);
+      const { environmentId, label } = machine;
+      try {
+        const targetVersion = await lookup;
+        if (targetVersion === null) return;
+        const reason = serverUpdateSkipReason(machine, targetVersion, resolve);
+        if (reason === null) plan.push({ environmentId, label, targetVersion });
+        else issues.push({ label, reason });
+      } catch (error) {
+        issues.push({ label, reason: steps.errorText(error) });
+      }
+    }),
+  );
+  if (plan.length === 0) return { updated: 0, issues };
+  if (!(await steps.confirm(plan))) return null;
+  const due = plan.filter(
+    (server) => steps.runningVersion(server.environmentId) !== server.targetVersion,
+  );
+  const failures = await Promise.all(due.map((server) => steps.update(server)));
+  failures.forEach((reason, index) => {
+    if (reason !== null) issues.push({ label: due[index]!.label, reason });
+  });
+  return { updated: failures.filter((reason) => reason === null).length, issues };
+}
+
+/** The line under the list once a run ended, and what a tap on its problem shows. */
+export function updateServersResultText(
+  { updated, issues }: UpdateServersResult,
+  resolve: M = mSource,
+): { readonly summary: string | null; readonly problem: string | null; readonly details: string } {
+  const count = issues.length;
+  return {
+    summary:
+      updated > 0
+        ? resolve(
+            msg`${plural(
+              { count: updated },
+              {
+                one: part`Updated ${{ count: updated }} server.`,
+                other: part`Updated ${{ count: updated }} servers.`,
+              },
+            )}`,
+          )
+        : count === 0
+          ? resolve(msg("Connected servers are up to date."))
+          : null,
+    problem:
+      count === 0
+        ? null
+        : count === 1
+          ? resolve(msg`${{ environment: issues[0]!.label }} was not updated`)
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`${{ count }} server was not updated`,
+                  other: part`${{ count }} servers were not updated`,
+                },
+              )}`,
+            ),
+    details: issues.map(({ label, reason }) => `${label}: ${reason}`).join("\n"),
+  };
+}

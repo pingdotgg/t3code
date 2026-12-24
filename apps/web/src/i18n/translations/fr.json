@@ -12990,5 +12990,12 @@
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
-  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port."
+  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
+  "e56ad0fd25259308": "Serveur",
+  "a2e678c91d964003": [["count", "plural", { "one": [["count"], " serveur mis à jour."], "other": [["count"], " serveurs mis à jour."] }]],
+  "7801e3c6a59955a4": "Les serveurs connectés sont à jour.",
+  "31f40adcb3ad78b5": [["environment"], " n’a pas été mis à jour"],
+  "b1f6f1d936661710": [["count", "plural", { "one": [["count"], " serveur n’a pas été mis à jour"], "other": [["count"], " serveurs n’ont pas été mis à jour"] }]],
+  "0252bf89fc49c890": "Éteint",
+  "5c67b776845f6d36": "Connexion impossible · nouvel essai"
 }

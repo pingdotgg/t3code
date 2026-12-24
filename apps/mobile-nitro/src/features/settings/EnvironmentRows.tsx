@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  connectionListStatus,
   connectionCatalogDisplayUrl,
   connectionDiagnosisText,
   type ConnectionDiagnosis,
@@ -343,6 +344,8 @@ export function ConnectionEnvironmentRow(props: {
   const freeze = status.enabled
     ? hostFreezeNotice(label, presentation.serverConfig?.lastEventLoopStall, m)
     : null;
+  // The last freeze stays known after a machine drops; the drop is what matters then.
+  const listFreeze = connection.phase === "connected" ? freeze : null;
   const machine = resolveEnvironmentMachineKind(presentation.serverConfig);
 
   const save = async () => {
@@ -391,39 +394,64 @@ export function ConnectionEnvironmentRow(props: {
               {label}
             </Text>
           </View>
-          {!relay && displayUrl.trim() !== "" ? (
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-              {displayUrl}
+          {props.opensDetails === true ? (
+            <Text
+              fontSize={12}
+              color={
+                listFreeze !== null
+                  ? theme.warningForeground
+                  : failed
+                    ? theme.danger
+                    : theme.secondary
+              }
+              numberOfLines={1}
+            >
+              {listFreeze?.title ?? connectionListStatus(connection, entry.enabled, m)}
             </Text>
-          ) : null}
-          {status.diagnosis !== null ? (
+          ) : (
             <>
-              <Text fontSize={12} color={theme.danger} numberOfLines={0}>
-                {status.diagnosis.headline}
-              </Text>
-              {status.diagnosis.retryAttempt !== null ? (
-                <Text fontSize={12} color={theme.secondary}>
-                  {m(msg`Retrying · attempt ${{ attempt: status.diagnosis.retryAttempt }}`)}
+              {!relay && displayUrl.trim() !== "" ? (
+                <Text
+                  fontSize={12}
+                  color={theme.secondary}
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                >
+                  {displayUrl}
                 </Text>
               ) : null}
+              {status.diagnosis !== null ? (
+                <>
+                  <Text fontSize={12} color={theme.danger} numberOfLines={0}>
+                    {status.diagnosis.headline}
+                  </Text>
+                  {status.diagnosis.retryAttempt !== null ? (
+                    <Text fontSize={12} color={theme.secondary}>
+                      {m(msg`Retrying · attempt ${{ attempt: status.diagnosis.retryAttempt }}`)}
+                    </Text>
+                  ) : null}
+                </>
+              ) : statusLabel !== "" ? (
+                <Text
+                  fontSize={12}
+                  color={failed ? theme.danger : theme.secondary}
+                  {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
+                >
+                  {traceId === null
+                    ? statusLabel
+                    : `${statusLabel} ${m(msg("Trace ID:"))} ${traceId}`}
+                </Text>
+              ) : null}
+              {freeze === null ? null : (
+                <Text
+                  fontSize={12}
+                  color={theme.warningForeground}
+                  {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
+                >
+                  {`${freeze.title}. ${freeze.description}`}
+                </Text>
+              )}
             </>
-          ) : statusLabel !== "" ? (
-            <Text
-              fontSize={12}
-              color={failed ? theme.danger : theme.secondary}
-              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
-            >
-              {traceId === null ? statusLabel : `${statusLabel} ${m(msg("Trace ID:"))} ${traceId}`}
-            </Text>
-          ) : null}
-          {freeze === null ? null : (
-            <Text
-              fontSize={12}
-              color={theme.warningForeground}
-              {...(props.expanded ? { numberOfLines: 0 } : { numberOfLines: 1 })}
-            >
-              {`${freeze.title}. ${freeze.description}`}
-            </Text>
           )}
         </Pressable>
         <Pressable

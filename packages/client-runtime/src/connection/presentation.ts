@@ -150,6 +150,35 @@ export function connectionStatusTitle(
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
+/** An environment's status in a list: one short line. Its own page says what went wrong. */
+export function connectionListStatus(
+  connection: Pick<EnvironmentConnectionPresentation, "phase"> & {
+    readonly error: string | null;
+    readonly awaitingApproval?: boolean | undefined;
+  },
+  enabled: boolean,
+  resolve: M = mSource,
+): string {
+  if (!enabled && connection.phase !== "unsupported") {
+    return resolve(msg({ context: "environment is switched off" })`Off`);
+  }
+  if (connection.error !== null && connection.awaitingApproval !== true) {
+    if (connection.phase === "connecting" || connection.phase === "reconnecting") {
+      return resolve(msg("Can't connect · retrying"));
+    }
+    if (connection.phase === "error") return resolve(msg("Can't connect"));
+  }
+  return connectionStatusTitle(
+    {
+      phase: connection.phase,
+      error: null,
+      traceId: null,
+      ...(connection.awaitingApproval === true ? { awaitingApproval: true } : {}),
+    },
+    resolve,
+  );
+}
+
 /**
  * The T3 Connect address wins whenever it is known: it works for agents anywhere, while the
  * connected route is often a LAN or loopback address. SSH routes ride a local forward that
