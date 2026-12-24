@@ -110,28 +110,46 @@ jobs:
           path: ~/.cache/electron
           key: ${{ steps.electron_cache.outputs.cache-primary-key }}
 
-      # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
-
-      - name: Check generated GitHub GraphQL operations
-        run: vp run --filter @t3tools/source-control-github generate --check
-
-      - name: Check generated Expo GraphQL operations
-        run: vp run --filter t3 generate --check
-
-      - name: Check generated Linear GraphQL operations
-        run: vp run --filter @t3tools/issue-tracker-linear generate --check
-
-      - name: Check generated HTML preview assets
-        run: vp run html-render:generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
-
-      # Format, lint and type errors in one pass, with the Effect diagnostics.
+      # These only read the checkout and keep separate caches, so they run at once.
+      # A check added here must not write a file another one reads.
       - name: Check
-        run: vpr check
+        run: |
+          log_dir=$(mktemp -d)
+          declare -A names logs
+          # Runs a check in the background, logging to its own file: start <id> <title> <command...>.
+          start() {
+            local id=$1 title=$2
+            shift 2
+            "$@" > "$log_dir/$id" 2>&1 &
+            logs[$!]="$log_dir/$id"
+            names[$!]="$title"
+          }
+
+          # Format, lint and type errors in one pass, with the Effect diagnostics.
+          start check "Format, lint and type check" vpr check
+          # Files/dependencies are repo-wide; export checks cover clean workspaces only.
+          start knip "Check unused code" vp run knip:check
+          start i18n "Check i18n catalogs" vp run i18n:check
+          start graphql-github "Check generated GitHub GraphQL operations" \
+            vp run --filter @t3tools/source-control-github generate --check
+          start graphql-expo "Check generated Expo GraphQL operations" vp run --filter t3 generate --check
+          start graphql-linear "Check generated Linear GraphQL operations" \
+            vp run --filter @t3tools/issue-tracker-linear generate --check
+          start html-render "Check generated HTML preview assets" vp run html-render:generate --check
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status, ${SECONDS}s)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   build:
     permissions:
