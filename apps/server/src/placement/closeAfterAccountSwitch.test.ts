@@ -77,7 +77,10 @@ const profiles = (firstEnabled: boolean) => ({
 
 const threadId = ThreadId.make("thread:switching");
 
-const setup = (firstTurn: Effect.Effect<void> = Effect.never) =>
+const setup = (
+  firstTurn: Effect.Effect<void> = Effect.never,
+  compaction: Effect.Effect<void> = Effect.void,
+) =>
   Effect.gen(function* () {
     const worktreePath = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
       prefix: "t3-account-switch-",
@@ -88,14 +91,14 @@ const setup = (firstTurn: Effect.Effect<void> = Effect.never) =>
     const adapter = makeCapturingCodexAdapter(turns, {
       response: "Done.",
       modelSelection: first,
-      // The first turn runs until something ends it, a `/compact` ends at once, and the turn that
-      // goes on for the first waits for the test.
+      // The first turn runs until something ends it, a `/compact` ends at once unless told
+      // otherwise, and the turn that goes on for the first waits for the test.
       holdTurn: Ref.get(turns).pipe(
         Effect.flatMap((seen) =>
           seen.length === 1
             ? firstTurn
             : seen.at(-1)?.text === "/compact"
-              ? Effect.void
+              ? compaction
               : Deferred.await(release),
         ),
       ),
@@ -287,31 +290,44 @@ it.live.each([
     ),
 );
 
-it.live("a turn that ends before the switch archives its thread after the queued /compact", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const ends = yield* Deferred.make<void>();
-      const thread = yield* setup(Deferred.await(ends));
-      yield* thread.ask("archive");
-      // As the worker queues it when the account finishes this turn but takes no next one.
-      const messageId = placementHandoverCompactionMessageId(threadId, thread.run.id);
-      yield* thread.orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "server",
-        commandId: CommandId.make(messageId),
-        threadId,
-        messageId,
-        text: "/compact",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-      });
-      yield* Deferred.succeed(ends, undefined);
-      expect(yield* thread.closed("archive")).toEqual(["thread.archived"]);
-      const { runs } = yield* thread.orchestrator.getThreadProjection(threadId);
-      expect(runs.map((run) => run.status)).toEqual(["completed", "completed"]);
-    }),
-  ),
+it.live.each(["closes", "stays open"] as const)(
+  "a thread whose turn ended before the switch $0 after its /compact ends or is stopped",
+  (outcome) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ends = yield* Deferred.make<void>();
+        const stopped = outcome === "stays open";
+        const thread = yield* setup(Deferred.await(ends), stopped ? Effect.never : Effect.void);
+        yield* thread.ask("archive");
+        // As the worker queues it when the account finishes this turn but takes no next one.
+        const messageId = placementHandoverCompactionMessageId(threadId, thread.run.id);
+        yield* thread.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "server",
+          commandId: CommandId.make(messageId),
+          threadId,
+          messageId,
+          text: "/compact",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* Deferred.succeed(ends, undefined);
+        if (stopped) {
+          yield* thread.until((projection) => projection.runs[1]?.status === "running");
+          yield* thread.orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("command:stop"),
+            threadId,
+          });
+          yield* thread.until((projection) => projection.runs[1]?.status === "interrupted");
+          return yield* thread.staysOpen;
+        }
+        expect(yield* thread.closed("archive")).toEqual(["thread.archived"]);
+        const { runs } = yield* thread.orchestrator.getThreadProjection(threadId);
+        expect(runs.map((run) => run.status)).toEqual(["completed", "completed"]);
+      }),
+    ),
 );
 
 it.live.each(["a stop", "a message", "an unsettle"] as const)(

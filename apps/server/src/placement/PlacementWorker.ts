@@ -88,6 +88,7 @@ import {
   placementHandoverCompactionMessageId,
   placementHeldMoveMessageId,
   placementMoveMessageId,
+  placementRestartMessageId,
 } from "./placementMessages.ts";
 
 const SWEEP_EVERY_MS = 30_000;
@@ -1035,7 +1036,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       .dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`placement-restart:${failureKey}`),
-        messageId: MessageId.make(`placement-restart:${failureKey}`),
+        messageId: placementRestartMessageId(thread.id, runId),
         threadId: thread.id,
         ...(lifted && sameAccount
           ? { manualContinuationOfRunId: runId, text: "" }

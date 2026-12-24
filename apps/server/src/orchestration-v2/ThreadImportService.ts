@@ -297,7 +297,8 @@ const make = Effect.gen(function* () {
     yield* resumeWatches(threadId, input);
     const runId = yield* startContinuation(threadId, input);
     yield* queueMessages(threadId, input, runId !== null);
-    // A retry finds the first import's wait, or what it did.
+    // Only once: a retry must not repeat what the first import did since. One cut off before this
+    // step loses the request, as a server restart does.
     if (created) yield* closeAfterTurn(threadId, input, runId);
     return { threadId, projectId: input.projectId, created, runId };
   });

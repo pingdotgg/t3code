@@ -11,6 +11,10 @@ export const placementMoveMessageId = (threadId: ThreadId, runId: RunId) =>
 export const placementHeldMoveMessageId = (threadId: ThreadId, runId: RunId) =>
   MessageId.make(`placement-move-held:${threadId}:${runId}`);
 
+/** The message that has a delegate go on after `runId` failed, on its account or another. */
+export const placementRestartMessageId = (threadId: ThreadId, runId: RunId) =>
+  MessageId.make(`placement-restart:${threadId}:${runId}`);
+
 /** The `/compact` after a turn whose account takes no next one. */
 export const placementHandoverCompactionMessageId = (threadId: ThreadId, runId: RunId | null) =>
   MessageId.make(`${HANDOVER_COMPACTION_PREFIX}${threadId}:${runId}`);
