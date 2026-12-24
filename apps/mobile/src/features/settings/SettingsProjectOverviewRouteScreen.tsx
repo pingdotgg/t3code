@@ -5,6 +5,8 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { fileBasename } from "@t3tools/shared/path";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -395,7 +397,7 @@ function ProjectOverviewContent(props: {
 
       <SettingsSection
         title={gt`Checkouts`}
-        footer={gt`The grouping rule decides which project a checkout belongs to on this device. Changing it can move the checkout to another project.`}
+        footer={gt`The grouping rule decides which project a checkout is part of on this device.`}
       >
         {props.members.map((member) => (
           <CheckoutRow
@@ -406,6 +408,7 @@ function ProjectOverviewContent(props: {
                 ?.label ?? gt`Environment`
             }
             groupKey={props.group.key}
+            visibleEnvironmentIds={new Set(props.environments.map((entry) => entry.environmentId))}
             onMoved={props.onMoved}
             {...(props.members.length > 1 || props.hasOtherMembers
               ? { onRemove: () => removeMembers([member]) }
@@ -467,6 +470,8 @@ function CheckoutRow(props: {
   readonly member: EnvironmentProject;
   readonly environmentLabel: string;
   readonly groupKey: string;
+  /** The environments the Settings filter shows. */
+  readonly visibleEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly onMoved: (groupKey: string) => void;
   readonly onRemove?: () => void;
   readonly isRemoving: boolean;
@@ -490,7 +495,12 @@ function CheckoutRow(props: {
         rule,
       ),
     };
-    const movedTo = projectGroupKeyAfterChange(props.groupKey, member, projects, next);
+    const movedTo = projectGroupKeyAfterChange(
+      props.groupKey,
+      member,
+      projects.filter((project) => props.visibleEnvironmentIds.has(project.environmentId)),
+      next,
+    );
     if (movedTo !== props.groupKey) props.onMoved(movedTo);
     const result = await savePreferences({
       transform: (current) => ({
@@ -501,6 +511,7 @@ function CheckoutRow(props: {
         ),
       }),
     });
+    if (result._tag === "Failure" && movedTo !== props.groupKey) props.onMoved(props.groupKey);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
         gt`Could not save grouping rule`,
@@ -521,7 +532,12 @@ function CheckoutRow(props: {
             state: id === selected ? ("on" as const) : undefined,
           })),
         },
-        { id: "copy-path", title: gt`Copy path`, image: "doc.on.doc" },
+        {
+          id: "copy-path",
+          title: gt`Copy path`,
+          subtitle: member.workspaceRoot,
+          image: "doc.on.doc",
+        },
         ...(props.onRemove
           ? [
               {
@@ -554,7 +570,7 @@ function CheckoutRow(props: {
       >
         <ListRowLayout
           label={props.environmentLabel}
-          description={member.workspaceRoot}
+          description={fileBasename(member.workspaceRoot) || member.workspaceRoot}
           detail={ownLabel ?? undefined}
           oneLine
           accessory={
