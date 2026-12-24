@@ -197,8 +197,6 @@ interface ActiveTurn {
       }
     | undefined;
   interrupted: boolean;
-  /** The user pressed Stop; set before `interrupted`, which waits for the subagents to stop. */
-  stopped: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
   unsent: boolean;
@@ -326,8 +324,11 @@ interface ThreadState {
       readonly childId: string;
       readonly report: BackgroundWorkReport;
       readonly text: string;
+      /** Belongs to work the user stopped, so it starts no turn. */
+      stopped: boolean;
     }
   >;
+  /** Stopped work whose report has not arrived yet. */
   readonly stoppedChildren: Set<string>;
   readonly strandedSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
@@ -1908,7 +1909,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       todoPlanId: undefined,
       retry: undefined,
       interrupted: false,
-      stopped: false,
       interruptAttempts: 0,
       interruptConfirmed: false,
       unsent: false,
@@ -2508,8 +2508,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       threads.set(childId, child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
-      // The report of a stopped run can arrive with the next message, which leaves the mark behind.
-      if (!call.turn.stopped) call.state.stoppedChildren.delete(childId);
+      // A reconnect can lose the stopped run's report; its mark must not reach the next run.
+      if (previous !== undefined && !busy.has(childId)) call.state.stoppedChildren.delete(childId);
       yield* emit({ type: "app_thread.created", driver, appThread });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
@@ -3503,10 +3503,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const takeReports = Effect.fnUntraced(function* (state: ThreadState) {
       const delivered = [...state.reports.values()];
       state.reports.clear();
-      const stopped =
-        delivered.length > 0 &&
-        delivered.every((entry) => state.stoppedChildren.has(entry.childId));
-      for (const entry of delivered) state.stoppedChildren.delete(entry.childId);
+      const stopped = delivered.length > 0 && delivered.every((entry) => entry.stopped);
       if (stopped) {
         markUnsettled(state);
         yield* client.session
@@ -3645,6 +3642,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           inboxId,
           childId: id,
           text: payload.text,
+          stopped: state.stoppedChildren.delete(id),
           report: {
             kind: "background_task",
             label: "Code Mode script",
@@ -3661,6 +3659,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           inboxId,
           childId: id ?? inboxId,
           text: payload.text,
+          stopped: id !== undefined && state.stoppedChildren.delete(id),
           report: {
             kind: "command",
             label: shell?.command ?? payload.description,
@@ -3737,10 +3736,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         written !== undefined && candidate.run < written ? [candidate.call] : [],
       );
       const outcome = reportOutcome(stringField(payload.metadata, "state"));
+      const stopped = state.stoppedChildren.delete(childId);
       state.reports.set(inboxId, {
         inboxId,
         childId,
         text: payload.text,
+        stopped,
         report: {
           kind: "subagent",
           label: call?.title ?? stringField(payload.metadata, "description"),
@@ -3748,7 +3749,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           outcome,
         },
       });
-      const status = state.stoppedChildren.has(childId)
+      const status = stopped
         ? "interrupted"
         : outcome === "failed"
           ? "failed"
@@ -5372,9 +5373,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const stopBackground = Effect.fnUntraced(function* (state: ThreadState) {
-      for (const session of sessionsOf(state)) {
-        if (session.active !== undefined) session.active.stopped = true;
-      }
       for (const [id, shell] of shells) {
         if (shell.running && sessionsOf(state).includes(shell.state))
           yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
@@ -5436,9 +5434,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* settleCall(call, "interrupted");
           }
           for (const caller of callers) {
-            for (const report of caller.reports.values()) {
-              caller.stoppedChildren.add(report.childId);
-            }
+            for (const report of caller.reports.values()) report.stopped = true;
           }
           const running = state.wakes.some((wake) => wake.running);
           discardWakes(state, state.wakes.splice(0));
@@ -6102,7 +6098,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             turn.interruptAttempts -= 1;
             if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
               turn.interrupted = false;
-              turn.stopped = false;
             }
           };
           const reply = yield* client.session
