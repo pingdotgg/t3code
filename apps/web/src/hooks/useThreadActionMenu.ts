@@ -439,7 +439,7 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    // Without either, the host has not yet said what this connection may do.
+    // Neither granted nor denied: the host has not yet said what this connection may do.
     return { items, run, isLoaded: configLoaded && (canOperate || !canTriage) };
   };
 
