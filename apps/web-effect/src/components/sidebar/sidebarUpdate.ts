@@ -7,6 +7,7 @@ import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import * as Predicate from "effect/Predicate";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -100,7 +101,11 @@ import {
   scopeRefsOf,
 } from "./appsWebSidebar.ts";
 import { findForMessageMatch } from "./messageFind.ts";
-import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
+import {
+  makeOperationRunner,
+  type OperationError,
+  operationErrorText,
+} from "./sidebarOperations.ts";
 import {
   draftIdOfComposerKey,
   readDraftSession,
@@ -174,6 +179,15 @@ export class RunSidebarOperations extends Command.Service<RunSidebarOperations>(
   );
 }
 
+const isGroupConflict = (error: OperationError) =>
+  operationErrorText(error).includes("The thread group changed.");
+
+/** The server's own words, without the operation's "Some threads could not be updated" lead. */
+const failureDetail = (error: OperationError) =>
+  error._tag === "SidebarRequestError" && Predicate.hasProperty(error.cause, "message")
+    ? String(error.cause.message)
+    : operationErrorText(error);
+
 /**
  * apps/web's useSetThreadGroups: each thread moves on its own environment, and the reply names
  * the threads that failed so the group dialog can stay open for them.
@@ -213,10 +227,17 @@ export class SaveThreadGroups extends Command.Service<SaveThreadGroups>()(
               ),
             { concurrency: "unbounded" },
           ).pipe(Effect.map((outcomes) => outcomes.flat()));
-          const first = failures[0];
+          // apps/web names a move made in another client and the first other failure together.
+          const conflict = failures.find(({ error }) => isGroupConflict(error));
+          const other = failures.find(({ error }) => !isGroupConflict(error));
           return SidebarMessage.SavedGroupDialog({
             failed: failures.map(({ thread }) => thread),
-            message: first === undefined ? null : operationErrorText(first.error),
+            message:
+              conflict !== undefined && other !== undefined
+                ? `${operationErrorText(conflict.error)} ${failureDetail(other.error)}`
+                : failures[0] === undefined
+                  ? null
+                  : operationErrorText(failures[0].error),
           });
         });
     }),
