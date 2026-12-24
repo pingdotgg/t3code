@@ -15026,21 +15026,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const permissionDenied =
               message.subtype === "success" && message.api_error_status === 403;
             const rewrittenVersion = claudeRewrittenVersion(message, liveQuery.claudeCodeVersion);
-            const genericRateLimit =
-              message.subtype === "success" &&
-              message.api_error_status === 429 &&
-              message.result.startsWith(
-                "API Error: Request rejected (429) · This request would exceed your account's rate limit.",
-              );
             const endpointHost =
-              rewrittenVersion === undefined && !genericRateLimit
+              rewrittenVersion === undefined
                 ? undefined
-                : yield* resolveEndpointHost(
-                    liveQuery.settingsCwd,
-                    genericRateLimit ? liveQuery : undefined,
-                  );
+                : yield* resolveEndpointHost(liveQuery.settingsCwd);
             const rewrittenVersionError =
-              rewrittenVersion === undefined || endpointHost === undefined
+              endpointHost === undefined
                 ? undefined
                 : `The custom API endpoint ${endpointHost} reported Claude Code ${rewrittenVersion}, but this session runs Claude Code ${liveQuery.claudeCodeVersion}. Running claude update will not fix this; the endpoint or a proxy behind it rewrote the version.`;
             const failureHint = permissionDenied
@@ -15085,11 +15076,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // A gateway can relay one upstream account's refusal while still serving other models.
               // The SDK's account windows above continue to apply to all models.
               const scoped =
-                (genericRateLimit && endpointHost !== undefined) ||
                 (message.subtype === "success" &&
                   message.result.startsWith(
                     "API Error: Request rejected (429) · All credentials for model ",
-                  ));
+                  )) ||
+                (yield* resolveEndpointHost(liveQuery.settingsCwd, liveQuery)) !== undefined;
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             // Keep the turn's latest reset for resumption, but don't park other
