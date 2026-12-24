@@ -50,6 +50,7 @@ import {
 } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ListDirectory } from "../../queries/ListDirectory.ts";
@@ -197,7 +198,14 @@ export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
 const DOWNLOAD_TOAST = "file-tree-download";
 
-// apps/web: a quick download finishes without flashing the progress toast.
+const downloadToast = (locale: string) =>
+  Toast.add({
+    id: DOWNLOAD_TOAST,
+    variant: "loading",
+    title: messagesFor(locale)(msg("Downloading file…")),
+  });
+
+// apps/web: a quick local download finishes without flashing the progress toast.
 const WaitBeforeDownloadToast = Command.make("t3/files/WaitBeforeDownloadToast", {}, () =>
   Effect.sleep("300 millis").pipe(Effect.as(FileBrowserMessage.ElapsedDownloadWait())),
 );
@@ -583,6 +591,10 @@ export const FileBrowserNoDeps = Html.component({
           : FileBrowserMessage.ChangedListings({ listed, failed });
       },
     },
+    clientHost: {
+      query: LiveClientHostEnvironment,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
     search: {
       query: SearchEntries,
       debounce: "200 millis",
@@ -768,16 +780,7 @@ export const FileBrowserNoDeps = Html.component({
         ? $.evolve({ search: "" })
         : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
     ElapsedDownloadWait: ($) =>
-      $.model.downloads === 0
-        ? $
-        : $.send(
-            Toast.Owner,
-            Toast.add({
-              id: DOWNLOAD_TOAST,
-              variant: "loading",
-              title: messagesFor($.reads.i18n.locale)(msg("Preparing file download…")),
-            }),
-          ),
+      $.model.downloads === 0 ? $ : $.send(Toast.Owner, downloadToast($.reads.i18n.locale)),
     SucceededDownload: ($) =>
       $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
         Toast.Owner,
@@ -857,9 +860,16 @@ export const FileBrowserNoDeps = Html.component({
           FileBrowserEvents.RequestedOpenPreview({ path: projectPanelPath(menu.path) }),
         );
       if (value === "download") {
-        // apps/web: the whole file is read into memory before the browser saves it.
-        return step.evolve({ downloads: (downloads) => downloads + 1 }).run(
-          WaitBeforeDownloadToast.make({}),
+        // apps/web: the whole file is read into memory before the browser saves it. A file on
+        // this computer is usually done before a toast could be read, so only it waits; one from
+        // another machine shows the toast as soon as it is clicked.
+        const local = AsyncResult.isSuccess($.queries.clientHost) && $.queries.clientHost.value;
+        const counted = step.evolve({ downloads: (downloads) => downloads + 1 });
+        return (
+          local
+            ? counted.run(WaitBeforeDownloadToast.make({}))
+            : counted.send(Toast.Owner, downloadToast($.reads.i18n.locale))
+        ).run(
           DownloadWorkspaceFile.make({
             cwd: $.props.cwd,
             relativePath: projectPanelPath(menu.path),
@@ -1398,4 +1408,5 @@ export const FileBrowser = FileBrowserNoDeps.pipe(
   Component.provide(ShowNativeMenu.layer),
   Component.provide(Layer.mergeAll(ListDirectory.layer, SearchEntries.layer, RefreshFiles.layer)),
   Component.provide(Layer.mergeAll(OpenFileInEditor.layer, DownloadWorkspaceFile.layer)),
+  Component.provide(LiveClientHostEnvironment.layer),
 );

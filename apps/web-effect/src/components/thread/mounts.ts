@@ -32,7 +32,7 @@ import {
 } from "./chatCanvasLane.ts";
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
-import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
+import { findRangesIn, revealFolded, splitMathRange } from "../../lib/findRuns.ts";
 import { focusedSelection, isElementOfAnyWindow } from "../../lib/ownerWindow.ts";
 import {
   captureAssistantTextSelection,
@@ -92,7 +92,7 @@ function rowRanges(row: Element, query: string): Array<Range> {
   const ranges: Array<Range> = [];
   for (const scope of row.querySelectorAll("[data-thread-find-text]")) {
     if (scope.parentElement?.closest("[data-thread-find-text]")) continue;
-    ranges.push(...findRangesIn(scope, query));
+    ranges.push(...findRangesIn(scope, query, true));
   }
   return ranges;
 }
@@ -127,10 +127,22 @@ export const HighlightFindMatches = Mount.make(
       let revealFrame = 0;
       let revealed = "";
       const cache = new Map<Element, ReadonlyArray<Range>>();
+      // Formulas a match covers carry `data-thread-find-match`, which tints them whole.
+      let tinted = new Map<HTMLElement, "match" | "active">();
+      const tint = (next: Map<HTMLElement, "match" | "active">) => {
+        for (const element of tinted.keys()) {
+          if (!next.has(element)) delete element.dataset.threadFindMatch;
+        }
+        for (const [element, state] of next) {
+          if (element.dataset.threadFindMatch !== state) element.dataset.threadFindMatch = state;
+        }
+        tinted = next;
+      };
       const clear = () => {
         api.registry.delete(FIND_HIGHLIGHT);
         api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
         node.removeAttribute(FIND_HIGHLIGHT_MARKER);
+        tint(new Map());
       };
       const reveal = (range: Range) => {
         const viewport = node.closest<HTMLElement>("[data-thread-timeline]");
@@ -179,10 +191,21 @@ export const HighlightFindMatches = Mount.make(
           clear();
           return;
         }
-        api.registry.set(FIND_HIGHLIGHT, api.make(ranges));
+        const textRanges: Array<Range> = [];
+        const math = new Map<HTMLElement, "match" | "active">();
+        for (const range of ranges) {
+          if (range === active) continue;
+          const parts = splitMathRange(range);
+          textRanges.push(...parts.text);
+          for (const element of parts.math) math.set(element, "match");
+        }
+        const activeParts = active === null ? null : splitMathRange(active);
+        for (const element of activeParts?.math ?? []) math.set(element, "active");
+        api.registry.set(FIND_HIGHLIGHT, api.make(textRanges));
         node.setAttribute(FIND_HIGHLIGHT_MARKER, "");
-        if (active === null) api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
-        else api.registry.set(FIND_ACTIVE_HIGHLIGHT, api.make([active]));
+        tint(math);
+        if (activeParts === null) api.registry.delete(FIND_ACTIVE_HIGHLIGHT);
+        else api.registry.set(FIND_ACTIVE_HIGHLIGHT, api.make([...activeParts.text]));
         // The list's own jump to the row lands first; the match is placed a frame later.
         if (active !== null && revealed !== args.navigation) {
           // A fold that hides the match opens for it; its growth re-applies, and then reveals.

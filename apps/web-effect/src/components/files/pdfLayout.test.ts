@@ -23,6 +23,12 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("Wi\u2011Fi only", "wi-fi")).toBe(true);
   });
 
+  it("finds Wi-Fi across a line break, as apps/web (#63965)", () => {
+    expect(pdfFindIncludes("Wi-\nFi", "wi-fi")).toBe(true);
+    expect(pdfFindMatchRuns(["Wi-", "\n", "Fi"], "Wi-Fi")).toEqual([true, false, true]);
+    expect(pdfFindIncludes("quar-\nterly", "quarterly")).toBe(true);
+  });
+
   it("finds a Turkish dotted capital I typed as a plain i and highlights its separate dot runs, as apps/web (#61963)", () => {
     expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
     expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);

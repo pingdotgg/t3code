@@ -37,8 +37,9 @@ it("attaches a JFIF photo with a generic type as an image, as apps/web (#54293)"
   );
 });
 
-it("attaches images with any generic MIME type as images typed by their extension, as apps/web (#61099)", () => {
+it("attaches images, HEIC photos too, with any generic MIME type as images typed by their extension, as apps/web (#61099, #64010)", () => {
   for (const type of ["binary/octet-stream", "application/unknown"]) {
+    assert.strictEqual(classifyComposerAttachmentFile({ name: "photo.HEIC", type }), "image");
     const file = new File(["png"], "screenshot.png", { type });
     assert.strictEqual(classifyComposerAttachmentFile(file), "image");
     assert.strictEqual(composerImageFile(file)?.type, "image/png");

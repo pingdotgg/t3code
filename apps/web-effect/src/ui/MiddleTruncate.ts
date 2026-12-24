@@ -3,6 +3,7 @@ import type * as Html from "effect/ui/html/Html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 import { textDirection } from "@t3tools/shared/textDirection";
 
 /**
@@ -161,7 +162,6 @@ const DEFAULT_TAIL = 10;
 const MAX_SEGMENT_TAIL = 16;
 const MIN_WORD_TAIL = 4;
 const WORD_BREAK = /[-_./]/;
-let graphemes: Intl.Segmenter | undefined;
 
 /** apps/web's splitForMiddleTruncate: where `value` is cut, or null when it is short enough. */
 export function splitForMiddleTruncate(
@@ -208,13 +208,6 @@ export function splitForMiddleTruncate(
 
 function snapToGraphemeStart(text: string, index: number) {
   // Printable ASCII has no multi-character clusters, so skip the segmenter for it.
-  if (!/[^\x20-\x7E]/.test(text)) return index;
-  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const segments = graphemes.segment(text);
-  let boundary = segments.containing(index)?.index ?? index;
-  // Segmenter splits some dependent vowel signs (Myanmar ာ) off their letter; move before the letter.
-  while (boundary > 0 && /^\p{M}/u.test(text.slice(boundary, boundary + 2))) {
-    boundary = segments.containing(boundary - 1)?.index ?? 0;
-  }
-  return boundary;
+  if (!/[^\x20-\x7E]/.test(text) || index >= text.length) return index;
+  return graphemeBounds(text, index).start;
 }

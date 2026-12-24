@@ -175,7 +175,8 @@
 /* Code blocks (every markdown surface): a language header with icon actions, then the code. */
 .t3-chat-codeblock {
   margin: 0.65rem 0;
-  overflow: hidden;
+  /* clip, not hidden: a hidden overflow would hold the sticky header inside the block. */
+  overflow: clip;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--t3-border) 70%, transparent);
   background: var(--t3-secondary);
@@ -193,6 +194,13 @@
   padding: 6px 6px 0 12px;
   user-select: none;
   color: var(--t3-text-muted);
+}
+/* apps/web: Copy stays in view while a long block scrolls past. */
+.t3-chat-codeblock-header-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--code-background);
 }
 .t3-words-markdown.t3-chat-markdown .t3-chat-codeblock-header {
   color: color-mix(in srgb, var(--t3-text) 72%, transparent);
@@ -288,8 +296,9 @@
 .t3-words-markdown.t3-chat-markdown :is(th, td):first-child {
   padding-inline-start: 0;
 }
+/* Keep small end padding so overhanging or italic glyphs are not clipped by the scroll viewport. */
 .t3-words-markdown.t3-chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
+  padding-inline-end: 0.4em;
 }
 .t3-words-markdown.t3-chat-markdown thead th {
   padding-block: 0.55rem;

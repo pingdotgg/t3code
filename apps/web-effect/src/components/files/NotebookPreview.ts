@@ -256,7 +256,7 @@ export const NotebookPreview = Html.component({
                 h.section
                   .key(`cell${index}`)
                   .attr("aria-label", cellLabel(index))
-                  .class("min-w-0 overflow-hidden rounded-md border border-border/60")
+                  .class("min-w-0 overflow-clip rounded-md border border-border/60")
                   .children(
                     h.div
                       .class(

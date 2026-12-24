@@ -14,6 +14,8 @@ import { FileContextRecord, ImageContextRecord } from "@t3tools/contracts/compos
 import { type OrchestrationV2ThreadTranscript } from "@t3tools/contracts/orchestrationV2";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -41,16 +43,24 @@ import { ThreadMention } from "../../domain/composer/composerSchemas.ts";
 
 /**
  * apps/web's localFileUrl: a staged SVG previews from a data: URL, whose origin is opaque, and any
- * other file from an object URL. None when the file can't be read.
+ * other file from an object URL. None when the file can't be read. Browsers read a page that
+ * declares no encoding as Windows-1252, so undeclared UTF-8 HTML is labeled.
  */
 export const localPreviewUrl = (file: File) =>
   isSvgAttachment({ name: file.name, mimeType: file.type })
     ? HtmlFiles.readAsDataUrl(new Blob([file], { type: "image/svg+xml" })).pipe(Effect.option)
-    : Effect.sync(() =>
-        typeof URL.createObjectURL === "function"
-          ? Option.some(URL.createObjectURL(file))
-          : Option.none(),
-      );
+    : Effect.gen(function* () {
+        if (typeof URL.createObjectURL !== "function") return Option.none<string>();
+        const utf8 =
+          filePreviewKind({ name: file.name, mimeType: file.type }) === "html" &&
+          (yield* HtmlFiles.readAsBytes(file).pipe(
+            Effect.map((bytes) => decodeUndeclaredUtf8Html(new Uint8Array(bytes)) !== null),
+            Effect.orElseSucceed(() => false),
+          ));
+        return Option.some(
+          URL.createObjectURL(utf8 ? file.slice(0, file.size, "text/html;charset=utf-8") : file),
+        );
+      });
 
 /** A URL for a staged file, to preview or play it before it is sent. */
 export const MakeLocalPreview = Command.make(

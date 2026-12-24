@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_INERT_LINKS_FRAGMENT,
   htmlRenderFileName,
   htmlRenderResult,
   htmlRenderShortcutsMessage,
@@ -42,6 +43,7 @@ import {
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -113,6 +115,8 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
   if (post === undefined) target.postMessage(message, "*");
   else post(target, message);
 }
+
+const HTML_RENDER_REVEAL_TIMEOUT = "5 seconds";
 
 export const HtmlRenderEvent = UiSchema.TaggedEnum({
   /** The full-screen page left an Escape unhandled, so the viewer closes. */
@@ -192,8 +196,43 @@ export const MountHtmlRender = Mount.makeStream(
         frame.setAttribute("allow", "fullscreen");
         frame.loading = fullscreen ? "eager" : "lazy";
         frame.className = mergeClasses("block size-full border-0", fullscreen && "outline-none");
+        // apps/web's useHtmlRenderReveal: a page at an estimated height stays hidden until it
+        // reports its own or loads, so it never paints clipped first.
+        let revealed = remembered !== undefined;
+        let revealTimer: Fiber.Fiber<void> | undefined;
+        const reveal = () => {
+          if (revealed) return;
+          revealed = true;
+          if (revealTimer !== undefined) runFork(Fiber.interrupt(revealTimer));
+          frame.classList.remove("opacity-0");
+          frame.classList.add("transition-opacity", "delay-50", "duration-0");
+        };
+        if (!revealed) {
+          frame.classList.add("opacity-0");
+          // A page can report no height and never load, so it shows after its time on screen.
+          if (typeof IntersectionObserver !== "undefined") {
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const observer = new IntersectionObserver((entries) => {
+                  if (revealed) return;
+                  if (revealTimer !== undefined) runFork(Fiber.interrupt(revealTimer));
+                  revealTimer = entries.at(-1)?.isIntersecting
+                    ? runFork(
+                        Effect.sleep(HTML_RENDER_REVEAL_TIMEOUT).pipe(
+                          Effect.andThen(Effect.sync(reveal)),
+                        ),
+                      )
+                    : undefined;
+                });
+                observer.observe(frame);
+                return observer;
+              }),
+              (observer) => Effect.sync(() => observer.disconnect()),
+            );
+          }
+        }
         let theme = renderTheme(initial.theme);
-        frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
+        frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
         const postTheme = () =>
           frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
         // apps/web forwards app shortcuts the focused page would otherwise keep.
@@ -209,6 +248,7 @@ export const MountHtmlRender = Mount.makeStream(
           }
         };
         frame.addEventListener("load", () => {
+          reveal();
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (fullscreen && view.document.activeElement === frame) frame.contentWindow?.focus();
           postTheme();
@@ -223,6 +263,7 @@ export const MountHtmlRender = Mount.makeStream(
             const key = heightKey(size.width ?? node.getBoundingClientRect().width);
             if (key !== undefined) rememberRenderHeight(key, size.height);
             node.style.height = `${followHeight(size.height, event.timeStamp)}px`;
+            reveal();
             return;
           }
           if (view.document.activeElement !== frame) return;

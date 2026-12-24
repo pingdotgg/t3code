@@ -4,7 +4,7 @@ import {
 } from "@t3tools/shared/threadSearch";
 import { expect, it } from "vite-plus/test";
 
-import { collectFindRuns, findRangesIn, findRunRange } from "./findRuns.ts";
+import { collectFindRuns, findRangesIn, findRunRange, splitMathRange } from "./findRuns.ts";
 import { markdownFindText } from "./wordsMarkdown.ts";
 
 const scope = (html: string) => {
@@ -78,4 +78,21 @@ it("finds a descriptive file link by its label, not its hidden filename, as apps
   expect(countThreadSearchOccurrences(text, "packet")).toBe(1);
   expect(countThreadSearchOccurrences(text, "cases.zip")).toBe(0);
   expect(countThreadSearchOccurrences(text, "notes.ts")).toBe(2);
+});
+
+it("finds a typeset formula by its TeX and tints it whole instead of its glyphs, as apps/web (#62421)", () => {
+  const element = scope(
+    '<p>Energy is <span data-markdown-math="inline"><svg aria-label="E=mc^2"><text>E</text></svg></span> here.</p>',
+  );
+  const math = element.querySelector<HTMLElement>("[data-markdown-math]")!;
+  // Thread find reads the formula; file find and copy-free runs leave it out as before.
+  expect(findRangesIn(element, "mc^2")).toEqual([]);
+  const [inside] = findRangesIn(element, "mc^2", true);
+  expect(splitMathRange(inside!)).toEqual({ text: [], math: [math] });
+  // A phrase from the prose into the formula paints the prose and tints the formula.
+  const [across] = findRangesIn(element, "is E=mc", true);
+  const parts = splitMathRange(across!);
+  expect(parts.text.map(String)).toEqual(["is "]);
+  expect(parts.math).toEqual([math]);
+  element.remove();
 });
