@@ -1331,9 +1331,54 @@ const make = Effect.gen(function* () {
     function* (input) {
       const taskPlan = input.plan;
       const listFailed = fail("create", "Could not list branches");
-      const names = yield* branchNames(
-        taskPlan.repositories.map((repository) => repository.path),
-      ).pipe(Effect.mapError(listFailed));
+      const optional = new Set(taskPlan.optionalRepositories ?? []);
+      const leftOut: Array<{ name: string; path: string; detail: string }> = [];
+      let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
+      const listings = yield* Effect.forEach(
+        taskPlan.repositories,
+        (repository) =>
+          git
+            .listLocalBranchNames(repository.path)
+            .pipe(
+              Effect.mapError(fail("create", `Could not list branches in ${repository.name}`)),
+              Effect.exit,
+            ),
+        { concurrency: REPOSITORY_CONCURRENCY },
+      );
+      const repositories: ProjectTrackedFolder[] = [];
+      const names: ReadonlyArray<string>[] = [];
+      for (const [index, listing] of listings.entries()) {
+        const repository = taskPlan.repositories[index]!;
+        if (Exit.isSuccess(listing)) {
+          repositories.push(repository);
+          names.push(listing.value);
+          continue;
+        }
+        // A folder holding only a bare repository and its worktrees passes for one until Git runs.
+        // A layout command checks out every repository itself, so it can leave none out.
+        if (
+          taskPlan.laysOutFolder ||
+          !optional.has(repository.path) ||
+          listing.cause.reasons.length === 0 ||
+          !listing.cause.reasons.every(Cause.isFailReason)
+        )
+          return yield* Effect.failCause(listing.cause);
+        const detail = failureDetail(Cause.squash(listing.cause));
+        leftOut.push({ name: repository.name, path: repository.path, detail });
+        firstLeftOutCause ??= listing.cause;
+      }
+      if (
+        !taskPlan.projectIsRepository &&
+        repositories.length === 0 &&
+        firstLeftOutCause !== undefined
+      )
+        return yield* Effect.failCause(firstLeftOutCause);
+      for (const { path: repository, detail } of leftOut) {
+        yield* Effect.logWarning("Left a found repository out of a task folder", {
+          repository,
+          detail,
+        });
+      }
       const projectNames = taskPlan.projectIsRepository
         ? yield* git.listLocalBranchNames(taskPlan.projectRoot).pipe(Effect.mapError(listFailed))
         : [];
@@ -1373,7 +1418,7 @@ const make = Effect.gen(function* () {
       let layoutStarted = false;
       // Where this attempt may make the branch: none of them had it when listed.
       const branchMissingIn = new Set([
-        ...taskPlan.repositories
+        ...repositories
           .filter((_, index) => !names[index]!.includes(branch))
           .map((repository) => repository.path),
         ...(taskPlan.projectIsRepository && !projectNames.includes(branch)
@@ -1500,14 +1545,11 @@ const make = Effect.gen(function* () {
         let finished = 0;
         // Whatever the project put at a skipped path also stands for the repositories inside it.
         const skipped: string[] = [];
-        const optional = new Set(taskPlan.optionalRepositories ?? []);
-        const leftOut: Array<{ name: string; path: string; detail: string }> = [];
-        let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
         // A repository inside another waits for the one that holds it.
         const levels = Map.groupBy(
-          taskPlan.repositories,
+          repositories,
           (repository) =>
-            taskPlan.repositories.filter(
+            repositories.filter(
               (other) =>
                 other.path !== repository.path && isWithinRoot(path, repository.path, other.path),
             ).length,
@@ -1554,7 +1596,7 @@ const make = Effect.gen(function* () {
                       input.onRepository?.({
                         name: repository.name,
                         done: finished,
-                        total: taskPlan.repositories.length,
+                        total: repositories.length,
                       }) ?? Effect.void
                     );
                   }),
