@@ -52,7 +52,18 @@ import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
+import {
+  makeDynamicToolItem,
+  makeNode,
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  nodeUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -3377,6 +3388,157 @@ it.effect("awareness snapshots leave a linked environment's finished task to its
         project: { title: "Test" },
         thread: thread!,
       }),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lists as idle only the delegated children Stop has nothing to do for", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const parentId = ThreadId.make("thread:idle-children");
+    const childId = (state: string) => ThreadId.make(`thread:idle-children:${state}`);
+    const delegate = (parentId: ThreadId, childId: ThreadId) => {
+      const taskId = NodeId.make(`task:${childId}`);
+      return [
+        threadCreatedEvent(`created:${childId}`, makeThread(childId, now)),
+        runEvent(
+          `run:${childId}`,
+          "run.created",
+          makeRun(childId, RunId.make(`run:${childId}`), now),
+        ),
+        {
+          id: EventId.make(taskId),
+          type: "subagent.updated",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parentId,
+            runId: null,
+            parentNodeId: NodeId.make("parent-node"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: childId,
+            nativeTaskRef: null,
+            prompt: "Do child work",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Done",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
+    };
+    const laterRun = (threadId: ThreadId, overrides: Parameters<typeof makeRun>[3]) =>
+      runEvent(
+        `later:${threadId}`,
+        "run.created",
+        makeRun(threadId, RunId.make(`later:${threadId}`), now, { ordinal: 2, ...overrides }),
+      );
+    const changed = (id: ThreadId, overrides: Parameters<typeof makeThread>[2]) => [
+      threadCreatedEvent(`changed:${id}`, makeThread(id, now, overrides)),
+    ];
+    const backgroundTask = (id: ThreadId, overrides: Parameters<typeof makeProviderThread>[3]) =>
+      providerThreadUpdatedEvent(
+        `provider:${id}`,
+        makeProviderThread(id, ProviderThreadId.make(`provider:${id}`), now, {
+          pendingBackgroundTasks: [{ taskId: "shell", kind: "command" }],
+          ...overrides,
+        }),
+        now,
+        id,
+      );
+    const states: Record<string, (id: ThreadId) => ReadonlyArray<OrchestrationV2DomainEvent>> = {
+      finished: () => [],
+      unreadable: () => [],
+      "unreadable-link": () => [],
+      running: (id) => [laterRun(id, { status: "running" })],
+      queued: (id) => [laterRun(id, { status: "queued" })],
+      failed: (id) => [laterRun(id, { status: "failed" })],
+      cancelled: (id) => [laterRun(id, { status: "cancelled" })],
+      "owed-wake": (id) => [
+        laterRun(id, {
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: { generation: 1, messageId: MessageId.make("wake"), taskIds: [] },
+          },
+        }),
+      ],
+      "open-item": (id) => [
+        turnItemUpdatedEvent(
+          `item:${id}`,
+          makeDynamicToolItem(id, TurnItemId.make(`item:${id}`), now, { status: "running" }),
+        ),
+      ],
+      "background-task": (id) => [backgroundTask(id, {})],
+      "node-background-task": (id) => {
+        const node = makeNode(id, NodeId.make(`node:${id}`), now, { status: "completed" });
+        return [
+          nodeUpdatedEvent(`node:${id}`, node),
+          backgroundTask(id, { appThreadId: null, ownerNodeId: node.id }),
+        ];
+      },
+      "limit-recovery": (id) =>
+        changed(id, {
+          limitRecovery: { runId: RunId.make(`run:${id}`), resetAt: nowIso, autoResume: true },
+        }),
+      "watched-pull-request": (id) =>
+        changed(id, {
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "acme/app",
+              number: 1,
+              url: "https://github.com/acme/app/pull/1",
+              source: "agent",
+              linkedAt: nowIso,
+              snapshot: null,
+              stack: null,
+              watch: {
+                startedAt: nowIso,
+                headSha: null,
+                failedChecks: [],
+                passed: false,
+                passedChecks: [],
+                remarksThrough: nowIso,
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+              },
+            },
+          ],
+        }),
+      // Its own delegate may still be running.
+      nested: (id) => delegate(id, ThreadId.make("thread:idle-children:grandchild")),
+    };
+    for (const event of [
+      threadCreatedEvent("parent", makeThread(parentId, now)),
+      ...Object.entries(states).flatMap(([state, events]) => [
+        ...delegate(parentId, childId(state)),
+        ...events(childId(state)),
+      ]),
+    ]) {
+      yield* store.apply(event);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${childId("unreadable")}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.pullRequests', json('["bad"]'))
+      WHERE thread_id = ${childId("unreadable-link")}`;
+
+    assert.deepEqual(
+      [...(yield* store.listIdleAppOwnedChildThreadIds(parentId))],
+      [childId("finished")],
     );
   }).pipe(Effect.provide(layerTest)),
 );

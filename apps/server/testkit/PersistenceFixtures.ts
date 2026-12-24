@@ -2,6 +2,7 @@ import {
   EventId,
   MessageId,
   type ModelSelection,
+  type NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderSession,
@@ -18,7 +19,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 
 import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 
@@ -138,6 +139,33 @@ export function makeProviderThread(
   };
 }
 
+export function makeNode(
+  threadId: ThreadId,
+  nodeId: NodeId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2ThreadProjection["nodes"][number]> = {},
+): OrchestrationV2ThreadProjection["nodes"][number] {
+  const status = overrides.status ?? "running";
+  return {
+    id: nodeId,
+    threadId,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: nodeId,
+    kind: "assistant_message",
+    status,
+    countsForRun: false,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: now,
+    completedAt: status === "running" ? null : now,
+    ...overrides,
+  };
+}
+
 export function makeMessage(
   threadId: ThreadId,
   messageId: MessageId,
@@ -202,6 +230,21 @@ export function makeTurnItem(
   };
 }
 
+export function makeDynamicToolItem(
+  threadId: ThreadId,
+  itemId: TurnItemId,
+  now: DateTime.Utc,
+  overrides: Partial<TurnItemOf<"dynamic_tool">> = {},
+) {
+  return makeTurnItem(threadId, itemId, now, {
+    type: "dynamic_tool",
+    toolName: "mcp__test_tool",
+    input: {},
+    output: { ok: true },
+    ...overrides,
+  });
+}
+
 export function threadCreatedEvent(
   eventId: string,
   thread: OrchestrationV2AppThread,
@@ -255,6 +298,22 @@ export function providerThreadUpdatedEvent(
     providerInstanceId: providerThread.providerInstanceId,
     occurredAt,
     payload: providerThread,
+  };
+}
+
+export function nodeUpdatedEvent(
+  eventId: string,
+  node: OrchestrationV2ThreadProjection["nodes"][number],
+  occurredAt: DateTime.Utc = node.startedAt ?? DateTime.makeUnsafe(0),
+): Extract<OrchestrationV2DomainEvent, { readonly type: "node.updated" }> {
+  return {
+    id: EventId.make(eventId),
+    type: "node.updated",
+    threadId: node.threadId,
+    ...(node.runId === null ? {} : { runId: node.runId }),
+    nodeId: node.id,
+    occurredAt,
+    payload: node,
   };
 }
 
