@@ -10132,20 +10132,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     it.effect("prepares and commits selected ignored files that git rm --cached untracked", () =>
       Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
+        const root = yield* makeTmpDir();
+        const cwd = NodePath.join(root, "app");
+        yield* initRepoWithCommit(root);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* writeTextFile(cwd, ".env", "KEY=old\n");
         yield* writeTextFile(cwd, "dist/out.js", "old\n");
+        yield* writeTextFile(cwd, "dist/kept.js", "old\n");
         yield* git(cwd, ["add", "-A"]);
         yield* git(cwd, ["commit", "-m", "Track too much"]);
-        yield* writeTextFile(cwd, ".gitignore", ".env\ndist\n");
+        yield* writeTextFile(cwd, ".gitignore", "/.env\n/dist\n");
         yield* git(cwd, ["rm", "-r", "--cached", ".env", "dist"]);
         yield* writeTextFile(cwd, ".env", "KEY=new-secret\n");
-        yield* writeTextFile(cwd, "README.md", "staged for later\n");
-        yield* git(cwd, ["add", "README.md"]);
-        const filePaths = [".env", ".gitignore", "dist/out.js"];
-        const removed = "D\t.env\nA\t.gitignore\nD\tdist/out.js";
+        yield* writeTextFile(root, "README.md", "staged for later\n");
+        yield* git(root, ["add", "README.md"]);
+        const filePaths = ["app/.env", "app/.gitignore", "app/dist/out.js"];
+        const removed = "D\tapp/.env\nA\tapp/.gitignore\nD\tapp/dist/out.js";
 
         const context = yield* driver.prepareCommitContext(cwd, filePaths);
         assert.equal(context?.stagedSummary, removed);
@@ -10153,7 +10155,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         yield* driver.commit(cwd, "Stop tracking", "", { stage: { filePaths } });
         assert.equal(yield* git(cwd, ["show", "--format=", "--name-status", "HEAD"]), removed);
-        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "M  README.md");
+        assert.equal(
+          yield* git(cwd, ["status", "--porcelain"]),
+          "M  README.md\nD  app/dist/kept.js",
+        );
       }),
     );
 
