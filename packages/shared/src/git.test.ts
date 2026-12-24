@@ -622,6 +622,7 @@ describe("branchNameFromTitle", () => {
 describe("formatGeneratedBranchName", () => {
   it.each([
     [" Team / Jules.lock/", "Team/Jules-lock/add-search"],
+    ["Équipe/ışık", "Equipe/isik/add-search"],
     ["-team//feature@{new}", "team/feature-new/add-search"],
     [" /?. / ", "add-search"],
   ])("normalizes invalid static prefix %s", (prefix, expected) => {
