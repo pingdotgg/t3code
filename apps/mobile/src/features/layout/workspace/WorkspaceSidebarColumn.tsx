@@ -1,11 +1,9 @@
 import { useMessages } from "gt-react-native";
-import { use, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useDeviceType } from "../../../native/native-layout-metrics";
-import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { StandaloneStack } from "../nested-stacks";
 import { pageRoute } from "../route-options";
 import { getCompactBrandHeaderOptions } from "./brand-header-options";
@@ -18,44 +16,29 @@ export function WorkspaceSidebarColumn(props: {
   readonly width: number;
   readonly children: ReactNode;
 }) {
-  const deviceType = useDeviceType();
-  const workspace = useWorkspaceTabControls();
-  const insets = useSafeAreaInsets();
-  const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
   const m = useMessages();
+  const workspace = useWorkspaceTabControls()!;
+  const { bottom } = useSafeAreaInsets();
+  const showsDock = useDeviceType() === "pad";
+  const bottomClearance = showsDock
+    ? workspaceDockBottomClearance({ bottomInset: bottom, keyboardHeight: 0 })
+    : workspace.bottomClearance;
   const options = {
     ...pageRoute(),
     ...getCompactBrandHeaderOptions({ fontSize: 18, fontWeight: "800" }, m),
   };
-  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
-  const showDock = deviceType === "pad" && workspace !== null;
-  const stack = (
-    <StandaloneStack surface="sidebar" options={options}>
-      {props.children}
-    </StandaloneStack>
-  );
   return (
     <View
       testID="thread-navigation-sidebar"
       className="flex-1 border-border bg-drawer"
       style={{ borderRightWidth: StyleSheet.hairlineWidth, width: props.width }}
     >
-      {showDock ? (
-        <WorkspaceTabsContext
-          value={{
-            ...workspace,
-            bottomClearance: workspaceDockBottomClearance({
-              bottomInset: insets.bottom,
-              keyboardHeight,
-            }),
-          }}
-        >
-          {stack}
-          {tabActive ? <WorkspaceTabDock placement="column" /> : null}
-        </WorkspaceTabsContext>
-      ) : (
-        stack
-      )}
+      <WorkspaceTabsContext value={{ ...workspace, bottomClearance }}>
+        <StandaloneStack surface="sidebar" options={options}>
+          {props.children}
+        </StandaloneStack>
+        {showsDock ? <WorkspaceTabDock placement="column" /> : null}
+      </WorkspaceTabsContext>
     </View>
   );
 }

@@ -39,7 +39,7 @@ vi.mock("../../native/native-layout-metrics", () => ({ useDeviceType: () => "pho
 vi.mock("../../native/use-native-mail-search-toolbar", () => ({
   useNativeMailSearchToolbar: () => false,
 }));
-vi.mock("../../features/layout/adaptive-workspace-context", () => ({
+vi.mock("../../features/layout/AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
 }));
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));

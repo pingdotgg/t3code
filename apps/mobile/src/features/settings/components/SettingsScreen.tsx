@@ -55,10 +55,8 @@ export function SettingsScreen(
         trailing={props.trailing}
         menus={props.menus}
         confirm={props.confirm}
-        // The column's first page also blocks system Back, which would reveal a second list.
-        onBack={workspaceRoot || back.columnRoot ? undefined : back.onBack}
-        onBackToList={!workspaceRoot && back.columnRoot ? back.onBack : undefined}
-        guardBack={props.guardBack || back.columnRoot}
+        onBack={workspaceRoot ? undefined : back}
+        guardBack={props.guardBack}
         hideBottomBorder
       />
       <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>

@@ -38,7 +38,7 @@ import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTa
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
 import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
-import { padTabsInSidebarColumn, workspaceUsesColumns } from "./workspace/workspace-tabs-state";
+import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
@@ -544,12 +544,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const descriptors = props.descriptors;
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const visibleRoute = projection.detail.at(-1) ?? primaryRoute;
-  const workspacePage = !workspaceUsesColumns(
-    workspace.state.selectedTab,
-    workspace.settingsOpen,
-    props.nativeColumns,
-    layout.usesSplitView,
-  );
+  const workspacePage = !workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
   const baseDescriptor: Descriptor = {
     ...primaryDescriptor,
     navigation: props.descriptors[visibleRoute.key]!.navigation,
@@ -559,12 +554,10 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     options: { headerShown: false, statusBarStyle: primaryDescriptor.options.statusBarStyle },
     render: () => (
       <WorkspaceNativeTabs
-        tabsInSidebarColumn={padTabsInSidebarColumn({
-          deviceType,
-          workspacePage,
-          nativeColumns: props.nativeColumns,
-          usesSplitView: layout.usesSplitView,
-        })}
+        // Before iOS 26 the sidebar stays beside every tab, so it always holds the bar.
+        tabsInSidebarColumn={
+          deviceType === "pad" && (props.nativeColumns ? !workspacePage : layout.usesSplitView)
+        }
         hidden={
           projection.detail.length > 0 &&
           !primaryVisible &&
