@@ -322,6 +322,16 @@ it.each([true, false])(
   },
 );
 
+it("expands a typed :smile: after a code block that contains a fence", async () => {
+  const value = "````\n```\n````\nok ";
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => void editor.commands.focus("end"));
+  await expect.poll(() => editor.view.hasFocus()).toBe(true);
+  await userEvent.keyboard(":smile:");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(`${value}😄`);
+});
+
 it("keeps a typed :smile: in a literal answer and in a plain-text fence", async () => {
   for (const { value, literalText } of [
     { value: "", literalText: true },

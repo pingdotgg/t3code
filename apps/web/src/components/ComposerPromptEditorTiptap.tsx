@@ -1254,8 +1254,13 @@ const ComposerEmojiExtension = Extension.create({
           const typed = doc.textBetween(start, range.from, "\n", "\uFFFC") + match[0];
           const closed = closedEmojiAlias(typed);
           if (closed === null) return null;
-          // Plain text mode has no code nodes, so read the fences from the text.
-          const before = doc.textBetween(0, range.to, "\n", "\uFFFC");
+          // Fences can also be plain text. Backticks inside an earlier code block open none.
+          let proseStart = 0;
+          doc.forEach((node, offset) => {
+            const end = offset + node.nodeSize;
+            if (node.type.spec.code && end <= range.from) proseStart = end;
+          });
+          const before = doc.textBetween(proseStart, range.to, "\n", "\uFFFC");
           const after = doc.textBetween(range.to, doc.content.size, "\n", "\uFFFC");
           if (isInsideMarkdownCode(before + after, before.length)) return null;
           tr.insertText(closed.emoji, range.from, range.to);
