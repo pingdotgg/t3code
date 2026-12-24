@@ -344,9 +344,28 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
+  /** The step agy records for a `run_workflow` call; `task-<index>.log` belongs to it. */
+  const writeWorkflowStep = (index: number, toolCallId: string) =>
+    Effect.sync(() => {
+      const field = (n: number, body: Uint8Array) =>
+        Buffer.concat([Buffer.from([(n << 3) | 2, body.length]), body]);
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+        );
+        db.prepare("INSERT INTO steps VALUES (?, 132, 2, 0, ?)").run(
+          index,
+          field(5, field(4, field(1, Buffer.from(toolCallId)))),
+        );
+      } finally {
+        db.close();
+      }
+    });
   return {
     dir,
     dbPath,
+    writeWorkflowStep,
     brainDir,
     writeFile,
     writeJson,
@@ -2839,6 +2858,90 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* TestClock.adjust("5 seconds");
         assert.isFalse(yield* runKeepsIngesting);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("shows a workflow's agents and stays active until the workflow ends [#64405]", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-workflow-");
+      const scout = "f09672b5-9b80-4e47-9986-63430e5eb125";
+      const reviewer = "c9ee66fc-274a-409f-b662-d15c26914436";
+      const workflow = (id: string) => u.tc(id, "Run run_workflow", "other", "in_progress");
+      // Two calls of one step differ only by the id in agy's session record.
+      yield* profile.writeWorkflowStep(2, "call_workflow");
+      yield* profile.writeWorkflowStep(3, "call_other");
+      const writeLog = (...lines: ReadonlyArray<string>) =>
+        profile.writeFile(SESSION_ID, "tasks", "task-2.log", `${lines.join("\n")}\n`);
+      for (const id of [scout, reviewer]) {
+        yield* profile.writeTranscript(id, [
+          tStep(0, "USER_INPUT", `<USER_REQUEST>\nCheck ${id}\n</USER_REQUEST>\n<META>x</META>`),
+          tStep(1, "PLANNER_RESPONSE", "Looking."),
+        ]);
+      }
+      yield* writeLog(
+        "- [phase] Find: all",
+        `- [agent:self] Scout: a (b): running (${scout})`,
+        `- [agent:self] Reviewer: running, turn 1 (${reviewer})`,
+      );
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          initialToolCalls: [workflow("call_workflow"), workflow("call_other")],
+        },
+      );
+      const agent = (id: string) =>
+        agy.harness
+          .subagents()
+          .find((s) => s.nativeTaskRef?.nativeId?.startsWith(`${id}:`) === true);
+      const awaitAgent = (id: string, status: string) =>
+        agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) =>
+            e.subagent.nativeTaskRef?.nativeId?.startsWith(`${id}:`) === true &&
+            e.subagent.status === status,
+        );
+      const turn = yield* agy.thread.startTurn("start the workflow");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("2 seconds");
+      yield* awaitAgent(reviewer, "running");
+      assert.deepEqual(
+        [agent(scout)?.title, agent(scout)?.prompt, agent(scout)?.status],
+        ["Scout: a (b)", `Check ${scout}`, "running"],
+      );
+
+      yield* writeLog(
+        "- [phase] Find: all",
+        `- [agent:self] Scout: a (b): done (${scout}): "found it"`,
+        `- [agent:self] Reviewer: done, turn 1 (${reviewer}): "one"`,
+      );
+      yield* TestClock.adjust("2 seconds");
+      yield* awaitAgent(scout, "completed");
+      assert.equal(agent(scout)?.result, "found it");
+      // Between turns an agent is still part of the workflow.
+      assert.equal(agent(reviewer)?.status, "running");
+      yield* TestClock.adjust("40 minutes");
+      assert.isUndefined(agy.harness.eventsOf("turn.terminal")[0]);
+
+      yield* writeLog(
+        `- [agent:self] Scout: a (b): done (${scout}): "found it"`,
+        `- [agent:self] Reviewer: error, turn 2 (${reviewer}): stopped`,
+        "Output:",
+        "- [agent:self] Printed: running (aa672db3-6aa4-4bed-9431-790985243fc1)",
+      );
+      yield* agy.send(u.tcu("call_other", "completed"));
+      yield* agy.send(u.tcu("call_workflow", "completed"));
+      yield* agy.send(u.msg("The workflow ended."));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual([agent(reviewer)?.status, agent(reviewer)?.result], ["failed", "stopped"]);
+      assert.lengthOf(new Set(agy.harness.subagents().map((s) => s.id)), 2);
+      const scoutPrompts = agy.harness
+        .turnItems()
+        .filter((i) => i.threadId === agent(scout)?.childThreadId && i.type === "user_message");
+      assert.lengthOf(scoutPrompts, 1);
+      assert.lengthOf(agy.offers, 0);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   const swarmAddTool = (

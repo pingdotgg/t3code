@@ -27,6 +27,7 @@ import {
   boundAntigravityToolText,
   isCutAntigravityToolText,
   sanitizeAntigravityToolPayload,
+  type AntigravityWorkflowAgent,
 } from "./AntigravityProtocol.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
@@ -38,6 +39,7 @@ const STEP_INVOKE_SUBAGENT = 143;
 const INVOKE_SPECS = 9;
 const INVOKE_RESULTS = 10;
 const INVOKE_SUBAGENT_STEP_TYPE = 127;
+const GENERIC_STEP_TYPE = 132;
 
 // One open reads at most this much; past any bound the batch view stays as it was.
 const MAX_STEP_BYTES = 1024 * 1024;
@@ -52,6 +54,9 @@ const MAX_MESSAGE_FILES = 8_192;
 const MAX_INBOX_DIRECTORY_FILES = 16_384;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
+const MAX_WORKFLOW_STEP_ROWS = 50;
+const MAX_WORKFLOW_AGENTS = 64;
+const WORKFLOW_HEAD_BYTES = 256 * 1024;
 
 /** T3's title for a batch whose launch text it never saw. */
 export const ANTIGRAVITY_SUBAGENT_BATCH_TITLE = "Antigravity subagent batch";
@@ -746,6 +751,20 @@ function isCutLaunchEnvelope(step: TranscriptStep, launchPrompt: string): boolea
   );
 }
 
+const USER_REQUEST_OPEN = "<USER_REQUEST>\n";
+
+/** A workflow agent is a main agent, so its prompt arrives as a wrapped user message. */
+function workflowAgentPrompt(step: TranscriptStep): string | undefined {
+  const content = step.content;
+  if (step.type !== "USER_INPUT" || content === undefined) return undefined;
+  const end = content.lastIndexOf("\n</USER_REQUEST>");
+  const prompt =
+    content.startsWith(USER_REQUEST_OPEN) && end >= USER_REQUEST_OPEN.length
+      ? content.slice(USER_REQUEST_OPEN.length, end)
+      : content;
+  return boundAntigravityToolText(prompt.trim()).trim() || undefined;
+}
+
 /**
  * Index of the last step of the runtime's opening system messages that end with the launch prompt
  * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice, and the
@@ -753,6 +772,9 @@ function isCutLaunchEnvelope(step: TranscriptStep, launchPrompt: string): boolea
  */
 function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: string): number {
   if (steps[0]?.step_index !== 0) return -1;
+  if (steps[0].type === "USER_INPUT") {
+    return launchPrompt !== "" && workflowAgentPrompt(steps[0]) === launchPrompt ? 0 : -1;
+  }
   if (launchPrompt === "") return steps[0].type === "SYSTEM_MESSAGE" ? 0 : -1;
   const parts = launchPrompt
     .split("\n\n")
@@ -822,7 +844,7 @@ export function transcriptToSubagentEntries(
     }
 
     if (step.type === "USER_INPUT") {
-      const text = step.content?.trim();
+      const text = workflowAgentPrompt(step);
       if (text) {
         entries.push({
           kind: "user_message",
@@ -2236,6 +2258,180 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => []));
 });
+
+async function readManagedHead(
+  profileRoot: string,
+  segments: ReadonlyArray<string>,
+): Promise<string | undefined> {
+  const file = await antigravityManagedPath(profileRoot, segments, "file");
+  if (file === undefined) return undefined;
+  const handle = await NodeFSP.open(
+    file.path,
+    NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const buffer = Buffer.alloc(Math.min(file.info.size, WORKFLOW_HEAD_BYTES));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+const stepToolCallId = safely((payload) =>
+  text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 1),
+);
+
+/** agy names a background task's log after the step of the tool call that started it. */
+async function findWorkflowStep(profileRoot: string, rootSessionId: string, toolCallId: string) {
+  const file = await antigravityManagedPath(
+    profileRoot,
+    ["antigravity-acp", "conversations", `${rootSessionId}.db`],
+    "file",
+  );
+  if (file === undefined) return undefined;
+  const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+  try {
+    for (const row of database
+      .prepare(
+        "SELECT idx, step_payload FROM steps WHERE step_type = ? AND step_format = 0 AND length(step_payload) <= ? ORDER BY idx DESC LIMIT ?",
+      )
+      .iterate(GENERIC_STEP_TYPE, MAX_STEP_BYTES, MAX_WORKFLOW_STEP_ROWS)) {
+      const payload = payloadOf(row);
+      if (payload !== undefined && stepToolCallId(payload) === toolCallId) return Number(row.idx);
+    }
+    return undefined;
+  } finally {
+    database.close();
+  }
+}
+
+const WORKFLOW_AGENT_LINE =
+  /^- \[agent:[^\]]*\] (.*?): ([a-z]+)(, turn \d+)? \(([0-9a-f-]{36})\)(?:: (.*))?$/u;
+
+interface WorkflowLogAgent {
+  readonly conversationId: string;
+  readonly role: string;
+  /** How the agent's last turn ended; undefined while it works. */
+  readonly outcome: "completed" | "failed" | undefined;
+  /** An agent with turns stays usable between them, so only the workflow's end settles it. */
+  readonly reusable: boolean;
+  readonly result: string | null;
+}
+
+/** agy renders the agents first, then `Output:` with text the script can choose freely. */
+function parseWorkflowLog(contents: string): ReadonlyArray<WorkflowLogAgent> {
+  const agents: Array<WorkflowLogAgent> = [];
+  for (const line of contents.split("\n")) {
+    if (line === "Output:" || agents.length >= MAX_WORKFLOW_AGENTS) break;
+    const [, role, state, turn, conversationId, preview] = WORKFLOW_AGENT_LINE.exec(line) ?? [];
+    if (role === undefined || conversationId === undefined) continue;
+    const outcome = state === "done" ? "completed" : state === "error" ? "failed" : undefined;
+    const value =
+      preview === undefined ? undefined : Option.getOrUndefined(decodeArgument(preview));
+    agents.push({
+      conversationId,
+      role,
+      outcome,
+      reusable: turn !== undefined,
+      result: outcome === undefined ? null : typeof value === "string" ? value : (preview ?? null),
+    });
+  }
+  return agents;
+}
+
+const workflowAgentState = (
+  {
+    conversationId,
+    role,
+    prompt,
+    outcome,
+    reusable,
+    result,
+  }: WorkflowLogAgent & {
+    readonly prompt: string;
+  },
+  unsettled: AntigravityWorkflowAgent["status"],
+): AntigravityWorkflowAgent => ({
+  conversationId,
+  role,
+  prompt,
+  status: (reusable ? undefined : outcome) ?? unsettled,
+  result,
+});
+
+/**
+ * Follows the agents of one `run_workflow` call. agy reports them only in the task's log. Each read
+ * returns the agents that changed since the last one; `ended` returns all of them, settled.
+ */
+export function makeAntigravityWorkflowReader(input: {
+  readonly profileDirectory: string;
+  readonly rootSessionId: string;
+  readonly toolCallId: string;
+}) {
+  const reported = new Map<string, WorkflowLogAgent & { readonly prompt: string }>();
+  const awaitingPrompt = new Set<string>();
+  let stepIndex: number | undefined;
+
+  const readPrompt = async (profileRoot: string, conversationId: string) => {
+    const segments = ["antigravity-acp", "brain", conversationId, ".system_generated", "logs"];
+    const head = await readManagedHead(profileRoot, [...segments, "transcript.jsonl"]).catch(
+      () => undefined,
+    );
+    const step = Option.getOrUndefined(decodeTranscriptLine(head?.split("\n", 1)[0] ?? ""));
+    return step === undefined ? undefined : workflowAgentPrompt(step);
+  };
+
+  const readChanged = async (final: boolean) => {
+    if (!NATIVE_ID.test(input.rootSessionId)) return [];
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return [];
+    stepIndex ??= await findWorkflowStep(profileRoot, input.rootSessionId, input.toolCallId);
+    if (stepIndex === undefined) return [];
+    const log = await readManagedHead(profileRoot, [
+      "antigravity-acp",
+      "brain",
+      input.rootSessionId,
+      ".system_generated",
+      "tasks",
+      `task-${stepIndex}.log`,
+    ]);
+    const changed: Array<AntigravityWorkflowAgent> = [];
+    for (const agent of parseWorkflowLog(log ?? "")) {
+      const previous = reported.get(agent.conversationId);
+      if (
+        previous !== undefined &&
+        previous.outcome === agent.outcome &&
+        previous.result === agent.result
+      )
+        continue;
+      const prompt = previous?.prompt ?? (await readPrompt(profileRoot, agent.conversationId));
+      // The card keeps its first prompt, so give a new agent one more read to write its own.
+      if (prompt === undefined && !final && !awaitingPrompt.has(agent.conversationId)) {
+        awaitingPrompt.add(agent.conversationId);
+        continue;
+      }
+      const next = { ...agent, prompt: prompt ?? agent.role };
+      reported.set(agent.conversationId, next);
+      changed.push(workflowAgentState(next, "running"));
+    }
+    return changed;
+  };
+
+  // Polled for as long as the workflow runs, so a read gets no span of its own.
+  return Effect.fnUntraced(function* (
+    ended?: "completed" | "failed",
+  ): Effect.fn.Return<ReadonlyArray<AntigravityWorkflowAgent>> {
+    const changed = yield* Effect.tryPromise({
+      try: () => readChanged(ended !== undefined),
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed((): ReadonlyArray<AntigravityWorkflowAgent> => []));
+    if (ended === undefined) return changed;
+    return [...reported.values()].map((agent) =>
+      workflowAgentState({ ...agent, reusable: false }, ended),
+    );
+  });
+}
 
 interface WorkerTranscriptProgress {
   readonly bytes: number;

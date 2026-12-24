@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -35,6 +36,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  makeAntigravityWorkflowReader,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
@@ -55,11 +57,14 @@ import {
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
+  antigravityWorkflowAgent,
+  antigravityWorkflowAgentUpdate,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   isAntigravityForwardedChildToolUpdate,
+  isAntigravityWorkflowTitle,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -79,6 +84,7 @@ import {
 import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
+const ANTIGRAVITY_WORKFLOW_POLL = "2 seconds";
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 // Updates agy sends only once it works on a prompt, unlike session metadata.
 const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
@@ -156,6 +162,18 @@ export interface AntigravityAdapterOptions {
 const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSubagentUpdate"]> = (
   toolCall,
 ) => {
+  const workflowAgent = antigravityWorkflowAgent(toolCall);
+  if (workflowAgent !== undefined) {
+    return {
+      nativeTaskId: toolCall.toolCallId,
+      prompt: workflowAgent.prompt,
+      title: workflowAgent.role,
+      model: null,
+      status: workflowAgent.status,
+      childSessionId: workflowAgent.conversationId,
+      result: workflowAgent.result,
+    };
+  }
   if (classifyAntigravitySubagentToolCall(toolCall) !== "subagent") {
     return undefined;
   }
@@ -239,7 +257,76 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupActivity: Deferred.Deferred<void> | undefined;
       let startupDone = false;
       let cancels = 0;
-      let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      type SessionUpdateHandler = Parameters<typeof runtime.handleSessionUpdate>[0];
+      let projectUpdate: SessionUpdateHandler | undefined;
+      const openWorkflows = new Map<string, ReturnType<typeof makeAntigravityWorkflowReader>>();
+      const followWorkflowAgents = Effect.fn("AntigravityAdapter.followWorkflowAgents")(function* (
+        sessionId: string,
+        toolCallId: string,
+        handler: SessionUpdateHandler,
+      ) {
+        const read = openWorkflows.get(toolCallId);
+        while (read !== undefined) {
+          yield* Effect.sleep(ANTIGRAVITY_WORKFLOW_POLL);
+          const agents = yield* read();
+          if (!openWorkflows.has(toolCallId)) return;
+          yield* Effect.forEach(
+            agents,
+            (agent) =>
+              updates.withPermit(
+                Effect.suspend(() =>
+                  openWorkflows.has(toolCallId)
+                    ? handler(antigravityWorkflowAgentUpdate(sessionId, agent, false))
+                    : Effect.void,
+                ),
+              ),
+            { discard: true },
+          );
+        }
+      });
+      /** Starts following a new workflow's agents, and settles them just before the workflow ends. */
+      // Runs for every session update, so it gets no span.
+      const projectWorkflow = Effect.fnUntraced(function* (
+        notification: EffectAcpSchema.SessionNotification,
+        handler: SessionUpdateHandler,
+      ) {
+        const { sessionId, update } = notification;
+        const project = updates.withPermit(handler(notification));
+        if (
+          profileDirectory === undefined ||
+          (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
+        ) {
+          return yield* project;
+        }
+        const { toolCallId, status } = update;
+        const read = openWorkflows.get(toolCallId);
+        if (read !== undefined && (status === "completed" || status === "failed")) {
+          openWorkflows.delete(toolCallId);
+          for (const agent of yield* read(status)) {
+            yield* updates.withPermit(
+              handler(antigravityWorkflowAgentUpdate(sessionId, agent, true)),
+            );
+          }
+          return yield* project;
+        }
+        yield* project;
+        if (
+          read !== undefined ||
+          status === "completed" ||
+          status === "failed" ||
+          !isAntigravityWorkflowTitle(update.title)
+        ) {
+          return;
+        }
+        openWorkflows.set(
+          toolCallId,
+          makeAntigravityWorkflowReader({ profileDirectory, rootSessionId: sessionId, toolCallId }),
+        );
+        yield* followWorkflowAgents(sessionId, toolCallId, handler).pipe(
+          Effect.ignoreCause,
+          Effect.forkIn(scope),
+        );
+      });
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -348,9 +435,7 @@ export function makeAntigravityAcpAdapterFlavor(
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
             const update = plans(repaired);
             return started.pipe(
-              Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
-              ),
+              Effect.andThen(update === undefined ? Effect.void : projectWorkflow(update, handler)),
             );
           });
         },

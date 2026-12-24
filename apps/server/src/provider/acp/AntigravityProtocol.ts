@@ -68,13 +68,19 @@ const decodeToolCallContent = Schema.decodeUnknownOption(AcpWireSchema.ToolCallC
 
 // agy keeps its own `schedule` call in progress until the wake fires, then replies by itself.
 const ANTIGRAVITY_SCHEDULE_TITLES = new Set(["Run schedule", "Running schedule"]);
+const ANTIGRAVITY_WORKFLOW_TITLES = new Set(["Run run_workflow", "Running run_workflow"]);
+
+/** agy's own workflow call; like `schedule`, it stays in progress until the workflow ends. */
+export const isAntigravityWorkflowTitle = (title: string | null | undefined): boolean =>
+  title != null && ANTIGRAVITY_WORKFLOW_TITLES.has(title);
 
 /**
- * The agent goes on running a command or a scheduled wake after its prompt ends, and replies by
- * itself when it finishes. A daemon may never finish.
+ * The agent goes on running a command, a workflow or a scheduled wake after its prompt ends, and
+ * replies by itself when it finishes. A daemon may never finish.
  */
 export function antigravityToolOutlivesPrompt(toolCall: AcpToolCallState): boolean {
   if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) return true;
+  if (isAntigravityWorkflowTitle(toolCall.title)) return true;
   return antigravityCommandOutlivesPrompt(toolCall);
 }
 
@@ -911,6 +917,53 @@ export function isAntigravityForwardedChildToolUpdate(
   }
   return antigravityChildToolSessionId(update.toolCallId, notification.sessionId) !== undefined;
 }
+
+export interface AntigravityWorkflowAgent {
+  readonly conversationId: string;
+  readonly role: string;
+  readonly prompt: string;
+  readonly status: "running" | "completed" | "failed";
+  readonly result: string | null;
+}
+
+const WORKFLOW_AGENT_CALL_SUFFIX = ":t3-workflow-agent";
+const decodeWorkflowAgent = Schema.decodeUnknownOption(
+  Schema.Struct({
+    conversationId: Schema.String,
+    role: Schema.String,
+    prompt: Schema.String,
+    status: Schema.Literals(["running", "completed", "failed"]),
+    result: Schema.NullOr(Schema.String),
+  }),
+);
+
+/**
+ * T3's own tool call for an agent of a running workflow, which agy never reports over ACP. The call
+ * stays in progress until the workflow ends: a completed one would wake a settled thread early.
+ */
+export const antigravityWorkflowAgentUpdate = (
+  sessionId: string,
+  agent: AntigravityWorkflowAgent,
+  workflowEnded: boolean,
+): EffectAcpSchema.SessionNotification => ({
+  sessionId,
+  update: {
+    sessionUpdate: "tool_call_update",
+    toolCallId: `${agent.conversationId}${WORKFLOW_AGENT_CALL_SUFFIX}`,
+    kind: "other",
+    title: agent.role,
+    status: !workflowEnded ? "in_progress" : agent.status === "failed" ? "failed" : "completed",
+    rawInput: agent,
+  },
+});
+
+/** agy's forwarded child calls never reach the adapter, so an agent cannot report this id itself. */
+export const antigravityWorkflowAgent = (
+  toolCall: AcpToolCallState,
+): AntigravityWorkflowAgent | undefined =>
+  toolCall.toolCallId.endsWith(WORKFLOW_AGENT_CALL_SUFFIX)
+    ? Option.getOrUndefined(decodeWorkflowAgent(toolCall.data.rawInput))
+    : undefined;
 
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
