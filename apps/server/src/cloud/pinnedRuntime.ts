@@ -33,6 +33,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import {
   compareExactServiceVersions,
@@ -480,6 +481,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
   const writeFailed = (cause: unknown) =>
     new PinnedRuntimeInstallError({ step: "writing the t3 release archive", cause });
+  let hash = NodeCrypto.createHash("sha256");
   yield* fs.open(archivePath, { flag: "wx", mode: 0o600 }).pipe(
     Effect.mapError(writeFailed),
     Effect.flatMap((file) =>
@@ -491,8 +493,22 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
         // Node cannot cancel a pending write, so interruption waits for it before the file closes.
         {
           write: (chunk) =>
-            file.writeAll(chunk).pipe(Effect.mapError(writeFailed), Effect.uninterruptible),
-          restart: file.truncate(0).pipe(Effect.mapError(writeFailed), Effect.uninterruptible),
+            file
+              .writeAll(chunk)
+              .pipe(
+                Effect.andThen(Effect.sync(() => void hash.update(chunk))),
+                Effect.mapError(writeFailed),
+                Effect.uninterruptible,
+              ),
+          restart: file.truncate(0).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                hash = NodeCrypto.createHash("sha256");
+              }),
+            ),
+            Effect.mapError(writeFailed),
+            Effect.uninterruptible,
+          ),
         },
         releaseAssets,
         input.onProgress,
@@ -501,13 +517,6 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     Effect.scoped,
   );
   input.onProgress?.({ stage: "verify" });
-  const hash = NodeCrypto.createHash("sha256");
-  yield* fs.stream(archivePath).pipe(
-    Stream.runForEach((chunk) => Effect.sync(() => void hash.update(chunk))),
-    Effect.mapError(
-      (cause) => new PinnedRuntimeInstallError({ step: "verifying the t3 release archive", cause }),
-    ),
-  );
   if (hash.digest("hex") !== expected) {
     return yield* new PinnedRuntimeInstallError({
       step: "verifying the t3 release archive checksum",
@@ -653,12 +662,12 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         }),
     ),
   );
-  // Writes refresh this file's mtime, so prunes in other processes keep it while it grows. If the
-  // machine sleeps for an hour mid-download, a prune can win and the install has to be retried.
-  // A directory's mtime does not follow its files, so staging waits for the download.
+  // A download can pause for hours, so its name carries the process for prunes to check. Not a
+  // staging name: older versions prune those by age alone. Staging waits for the download because
+  // they would prune its directory too.
   const archivePath = input.path.join(
     versionsDir,
-    `${PINNED_RUNTIME_STAGING_PREFIX}archive-${NodeCrypto.randomUUID()}`,
+    `${PINNED_RUNTIME_DOWNLOAD_PREFIX}${process.pid}-${NodeCrypto.randomUUID()}`,
   );
   yield* Effect.addFinalizer(() => fs.remove(archivePath, { force: true }).pipe(Effect.ignore));
   yield* downloadArchive(input, archivePath);
@@ -735,6 +744,7 @@ export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =
   pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input));
 
 const PINNED_RUNTIME_STAGING_PREFIX = ".staging-";
+const PINNED_RUNTIME_DOWNLOAD_PREFIX = ".download-";
 const PINNED_RUNTIME_PRUNED_PREFIX = ".pruned-";
 /**
  * Another process may have just published a runtime it has not yet pointed anything at: an
@@ -1130,14 +1140,20 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
   // A staged update has no launcher record until the user requests installation.
   let newest = input.preserveUpdateFor;
   for (const version of entries) {
-    if (version.startsWith(PINNED_RUNTIME_STAGING_PREFIX)) {
-      // A crashed or interrupted install leaves its staging directory behind.
-      const stagingDir = path.join(versionsDir, version);
-      const modifiedAt = yield* fs.stat(stagingDir).pipe(
+    const isDownload = version.startsWith(PINNED_RUNTIME_DOWNLOAD_PREFIX);
+    if (isDownload || version.startsWith(PINNED_RUNTIME_STAGING_PREFIX)) {
+      if (isDownload) {
+        const pid = Number.parseInt(version.slice(PINNED_RUNTIME_DOWNLOAD_PREFIX.length), 10);
+        // The install lock is held, so a download under this pid is from an earlier process.
+        if (pid !== process.pid && isProcessAlive(pid)) continue;
+      }
+      // A crashed or interrupted install leaves its download or staging directory behind.
+      const leftover = path.join(versionsDir, version);
+      const modifiedAt = yield* fs.stat(leftover).pipe(
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
-      if (modifiedAt !== undefined && modifiedAt < settledBefore) pruned.add(stagingDir);
+      if (modifiedAt !== undefined && modifiedAt < settledBefore) pruned.add(leftover);
       continue;
     }
     if (!isExactServiceVersion(version)) continue;
@@ -1232,8 +1248,9 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
 
 /**
  * Keep runtimes named by callers, service state, running processes, launchers, or references,
- * and anything published within an hour. Only prune completed runtimes and staging directories
- * untouched for an hour; leave symlinks and unexpected entries untouched.
+ * and anything published within an hour. Only prune completed runtimes, staging directories, and
+ * downloads of ended processes untouched for an hour; leave symlinks and unexpected entries
+ * untouched.
  */
 export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(function* (input: {
   readonly baseDir: string;
