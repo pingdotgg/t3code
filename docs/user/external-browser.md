@@ -13,10 +13,12 @@ Open **Settings → Browser**. **Your browsers** offers **Install extension** ne
 
 Then load it:
 
-- **Chromium**: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick the folder. After an update, press the extension's reload button.
+- **Chromium**: open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and pick the folder.
 - **Firefox**: open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and pick `manifest.json` in the folder. Firefox forgets a temporary add-on when it quits, so load it again after a restart.
 - **Safari**: the T3 Code desktop app for Mac carries the extension. Open Safari's **Settings → Extensions** and turn on **T3 Code**. If it is not listed, quit and reopen T3 Code once.
   - On a Mac without the desktop app, Safari runs the extension only from inside an app, which Xcode builds. Run `xcrun safari-web-extension-converter <folder> --macos-only --app-name "T3 Code for Safari"`, run the Xcode project it opens, allow unsigned extensions in Safari's **Develop** menu, and turn the extension on in **Settings → Extensions**.
+
+On the same computer as the environment, the extension updates itself after T3 Code updates: T3 Code keeps the folder current and the extension reloads from it the next time it connects. The desktop app's Safari extension updates with the app. For a browser on another computer, run the install again after an update, then press the extension's reload button.
 
 ## Pair it with an environment
 
@@ -43,6 +45,10 @@ Every agent tab shows a small **T3 Code agent** badge in the bottom corner of th
 ## When the agent needs you
 
 An agent that reaches a sign-in, a CAPTCHA, a two-factor prompt or a payment can hand the tab to you. The badge changes to **The agent needs you** with what it asks for, the thread shows **Waiting for you**, and the agent does nothing in that tab, and reads nothing of it, until you choose **Hand back** on the badge. **Take back** is still there if you would rather keep the tab.
+
+## Watch from T3 Code
+
+While a thread uses your browser, its Browser panel in T3 Code shows the agent's tab as it is now. It is for watching only: nothing you click or type there reaches the tab. Your browser captures the tab only while that panel is open and visible, or while an agent records it, and sends nothing while the agent has handed the tab to you. The picture stops while another tab of that window is in front. In Chrome and other Chromium browsers, watching keeps the browser's "started debugging" bar on the tab.
 
 ## Hand one of your tabs to an agent
 
@@ -82,8 +88,13 @@ Safari has neither protection, so it serves an environment only while the switch
 
 ## Good to know
 
+- A paired browser that is closed shows as **Paired · not running**. Agents asked to use it tell you to open it rather than start it themselves.
+- Safari support is in beta. Safari puts the extension to sleep when it is idle, and it reconnects about once a minute, so an agent's first step in Safari can wait up to a minute.
 - Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
+- An agent can record a proof video of its tab, as in the built-in browser. In Firefox and Safari the video has about two frames a second, and Safari records nothing while another tab is in front.
 - In Safari a snapshot has no picture: Safari can capture only whatever tab is in front, which may be one of yours. The agent still gets the page's text and structure.
+- In Firefox and Safari, an agent tab shows no `alert`, `confirm` or `prompt` dialog: the page gets the agent's answer, or a dismissal, at once, and the agent sees what was asked. While the agent has handed you the tab, dialogs appear as usual.
+- In Chromium browsers, a page size or color scheme the agent sets keeps the "started debugging" bar on the tab until the agent resets it. Your window keeps its size.
 - Pairing an environment again from a different address is refused while the old pairing exists. Remove the environment in the popup first.
 
 ## Disconnect

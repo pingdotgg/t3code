@@ -6,37 +6,37 @@ import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@t3tools/contracts/assets";
 import {
-  type RunAttemptId,
   type CommandId,
   type EnvironmentId,
   type MessageId,
-  type ProviderThreadId,
-  type ThreadId,
-  type RunId,
   ProjectId,
+  type ProviderThreadId,
+  type RunAttemptId,
+  type RunId,
+  type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatFileAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts/chatAttachment";
 import type {
+  MachineMentionRecord,
   OrchestrationMessageContext,
-  ThreadContextRecord,
-  EnvironmentContextRecord,
   ResponseContextRecord,
+  ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
+  findProviderHandoffAtRewindBoundary,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  isProviderDriverKind,
   ProviderDriverKind,
   type ProviderInstanceId,
+  isProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
@@ -180,6 +180,7 @@ export function shouldRenderPreviewMiniPlayer(
   renderedRightPanelSurface: RightPanelSurface | null,
 ): boolean {
   if (source === null) return false;
+  if (source.kind === "computer") return renderedRightPanelSurface?.kind !== "computer";
   if (source.kind === "browser") {
     return !(
       renderedRightPanelSurface?.kind === "preview" &&
@@ -1495,7 +1496,7 @@ export interface ComposerSendContents {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly environmentContexts: ReadonlyArray<MachineMentionRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
 }

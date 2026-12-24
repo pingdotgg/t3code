@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { RecordingProofCard } from "./RecordingProofCard";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -458,6 +459,27 @@ export function HtmlRenderTimelineRow({
           active &&
             "outline-2 outline-(color:--app-theme-search-match-active-background,oklch(0.774202_0.151946_74.331))",
         )}
+      />
+    </div>
+  );
+}
+
+export function RecordingProofTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "recording-proof" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const { onAppFullscreenChange } = ctx;
+  const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+
+  return (
+    <div className="min-w-0 px-1">
+      <RecordingProofCard
+        key={row.recordingProof.attachmentId}
+        environmentId={ctx.activeThreadEnvironmentId}
+        recordingProof={row.recordingProof}
+        onFullscreenChange={onFullscreenChange}
       />
     </div>
   );

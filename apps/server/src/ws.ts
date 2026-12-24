@@ -1,7 +1,7 @@
 import {
-  AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
+  AcpRegistryOperationError,
   type AcpRegistrySetProviderInput,
 } from "@t3tools/contracts/acpRegistry";
 import { AgentToolsListError } from "@t3tools/contracts/agentTools";
@@ -12,50 +12,51 @@ import {
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts/assets";
 import {
-  authScopeResponse,
   AuthAccessStreamError,
-  AuthOrchestrationOperateScope,
-  AuthTerminalOperateScope,
-  AuthProvidersManageScope,
-  AuthSettingsWriteScope,
-  EnvironmentAuthorizationError,
   type AuthAccessStreamEvent,
   type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  AuthTerminalOperateScope,
+  EnvironmentAuthorizationError,
+  authScopeResponse,
 } from "@t3tools/contracts/auth";
 import {
-  CommandId,
   AuthSessionId,
   ClientConnectionMethod,
   ClientDeviceType,
   ClientOs,
   ClientSurface,
   ClientWebDeployment,
+  CommandId,
+  type MessageId,
   RpcClientId,
   ThreadId,
-  type MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import {
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PersistChatAttachmentsError,
 } from "@t3tools/contracts/chatAttachment";
 import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationGetTurnDiffError,
 } from "@t3tools/contracts/checkpointDiff";
+import { ComputerControlError } from "@t3tools/contracts/computer";
 import type { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
 import {
-  type ExecutionEnvironmentCapabilities,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  type ExecutionEnvironmentCapabilities,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  SETTINGS_SECRET_REFERENCES_CAPABILITY,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+  SETTINGS_SECRET_REFERENCES_CAPABILITY,
 } from "@t3tools/contracts/environment";
-import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import { FilesystemBrowseError, type FilesystemBrowseFailure } from "@t3tools/contracts/filesystem";
 import {
-  GitCommandError,
   type GitActionProgressEvent,
+  GitCommandError,
   type GitManagerServiceError,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
@@ -64,32 +65,32 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
-  type OrchestrationV2Command,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2GetArchivedShellSnapshotInput,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadStreamItem,
-  OrchestrationV2SearchThreadError,
   ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
   OrchestrationV2DispatchCommandError,
+  type OrchestrationV2GetArchivedShellSnapshotInput,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2SearchThreadError,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadLaunchError,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
 import {
   type ProjectEntriesFailure,
   type ProjectFileFailure,
   type ProjectFileOperation,
-  type ProjectMutation,
   ProjectListEntriesError,
+  type ProjectMutation,
+  ProjectMutationError,
   ProjectReadFileError,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
-  ProjectMutationError,
 } from "@t3tools/contracts/project";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -107,9 +108,9 @@ import {
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
-  type ServerTelemetryStatus,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
+  type ServerTelemetryStatus,
   compactProviderModelCapabilities,
   serverConfigSnapshotDigest,
   serverConfigSnapshotUnchangedEvent,
@@ -120,10 +121,11 @@ import {
 import {
   CLIENT_LABS_SETTING_KEYS,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
+  type ServerSettings as ContractServerSettings,
   diffServerSettingsWire,
   encodeSparseServerSettings,
-  type ServerSettings as ContractServerSettings,
 } from "@t3tools/contracts/settings";
+import { SurfaceError } from "@t3tools/contracts/surface";
 import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
 import { WorkflowRequestError } from "@t3tools/contracts/workflow";
@@ -284,6 +286,8 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
 import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
+import * as ComputerControlService from "./computer/ComputerControlService.ts";
+import * as SurfacePolicy from "./surface/SurfacePolicy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
@@ -3540,6 +3544,23 @@ const layerWsRpc = (
         const previewManager = yield* PreviewManager.PreviewManager;
         const externalBrowserGateway = yield* ExternalBrowserGateway.ExternalBrowserGateway;
         const externalBrowserInstaller = yield* ExternalBrowserInstaller.ExternalBrowserInstaller;
+        const computerControlOption = yield* Effect.serviceOption(
+          ComputerControlService.ComputerControlService,
+        );
+        const surfacePolicyOption = yield* Effect.serviceOption(SurfacePolicy.SurfacePolicyService);
+        const requireComputerControl = Effect.fromOption(
+          computerControlOption,
+          () =>
+            new ComputerControlError({
+              code: "unavailable",
+              detail: "Computer Control service is unavailable on this server.",
+            }),
+        );
+        const requireSurfacePolicy = Effect.fromOption(
+          surfacePolicyOption,
+          () =>
+            new SurfaceError({ detail: "Surface Policy service is unavailable on this server." }),
+        );
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -5101,6 +5122,53 @@ const layerWsRpc = (
             externalBrowserInstaller.install(input.target),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
           [WS_METHODS.subscribeExternalBrowserEvents]: (_input) => externalBrowserGateway.events,
+          [WS_METHODS.computerStatus]: (_input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.snapshotState)),
+          [WS_METHODS.computerInstall]: (input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.installDriver(input))),
+          [WS_METHODS.computerListApps]: (_input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.listApps)),
+          [WS_METHODS.computerControl]: (input) =>
+            requireComputerControl.pipe(Effect.flatMap((service) => service.control(input))),
+          [WS_METHODS.computerResolveApproval]: (input) =>
+            requireComputerControl.pipe(
+              Effect.flatMap((service) => service.resolveApproval(input)),
+            ),
+          [WS_METHODS.subscribeComputerEvents]: (_input) =>
+            Option.match(computerControlOption, {
+              onNone: () => Stream.empty,
+              onSome: (service) => service.events,
+            }),
+          [WS_METHODS.surfaceGrant]: (input) =>
+            requireSurfacePolicy.pipe(
+              Effect.flatMap((service) =>
+                Effect.gen(function* () {
+                  const denied =
+                    input.surface === "browser"
+                      ? yield* service.checkHardDenyUrl(input.target)
+                      : SurfacePolicy.checkHardDeny({
+                          surface: input.surface,
+                          target: input.target,
+                          targetLabel: input.targetLabel,
+                        });
+                  if (denied !== null) {
+                    return yield* new SurfaceError({ detail: denied });
+                  }
+                  return yield* service.grant({
+                    surface: input.surface,
+                    target: input.target,
+                    ...(input.targetLabel !== undefined ? { targetLabel: input.targetLabel } : {}),
+                    tier: input.tier,
+                    scope: "always",
+                  });
+                }),
+              ),
+            ),
+          [WS_METHODS.surfaceRevokeGrant]: (input) =>
+            requireSurfacePolicy.pipe(
+              Effect.flatMap((service) => service.revoke(input.grantId)),
+              Effect.asVoid,
+            ),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),

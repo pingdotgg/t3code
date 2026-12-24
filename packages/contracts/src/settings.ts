@@ -1514,6 +1514,8 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+export const ComputerDefaultPreset = Schema.Literals(["ask", "view", "act", "full"]);
+export type ComputerDefaultPreset = typeof ComputerDefaultPreset.Type;
 export const CodexMcpToolApproval = Schema.Struct({
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
@@ -1589,6 +1591,16 @@ export const ServerSettings = Schema.Struct({
   // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Environment-owned opt-in for managed agent access to Cua Driver. */
+  enableCua: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Opt-in allowing linked peer environments to drive this computer via Computer Use. */
+  allowRemoteComputerControl: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** System-wide default permission profile for Computer Use across non-protected apps. */
+  computerDefaultPreset: ComputerDefaultPreset.pipe(
+    Schema.withDecodingDefault(Effect.succeed("ask" as const)),
   ),
   projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2399,6 +2411,9 @@ export const ServerSettingsPatch = Schema.Struct({
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  enableCua: Schema.optionalKey(Schema.Boolean),
+  allowRemoteComputerControl: Schema.optionalKey(Schema.Boolean),
+  computerDefaultPreset: Schema.optionalKey(ComputerDefaultPreset),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
@@ -2595,7 +2610,12 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "allowRemoteComputerControl" ||
+      key === "computerDefaultPreset"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

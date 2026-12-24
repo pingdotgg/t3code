@@ -118,6 +118,14 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     label: "vps",
     environmentId: "environment-vps",
   },
+  app: {
+    ...base,
+    kind: "app",
+    label: "Spotify",
+    environmentId: "environment-vps",
+    name: "Spotify",
+    bundleId: "com.spotify.client",
+  },
   response: {
     ...base,
     kind: "response",

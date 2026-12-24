@@ -198,6 +198,13 @@ export const actsAsCaller = <P, A, E, R>(
     undefined,
   );
 
+/** Operates a computer surface locally or on a linked environment (destination enforces SurfacePolicy). */
+export const operatesComputer = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare(
+    (params: P) => writingCaller.pipe(Effect.flatMap(() => handle(params))),
+    () => writingCaller,
+  );
+
 /**
  * Changes something that belongs to no thread, such as a pending upload or a
  * scheduled task. Work a linked environment started may not: none of it
@@ -474,6 +481,7 @@ const linksUnavailable = new OrchestratorMcpFailure({
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
+  McpInvocationContext.localComputerToolsEnabled,
 ]);
 
 /**

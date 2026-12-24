@@ -59,6 +59,11 @@ export interface WebExtensionApi {
     remove(tabId: number): Promise<void>;
     /** Firefox's capture of one tab, whatever its window shows. */
     captureTab?(tabId: number, options: { format: "png" }): Promise<string>;
+    /** What a window shows, whichever tab that is by the time it is taken. */
+    captureVisibleTab?(
+      windowId: number,
+      options: { format: "png" } | { format: "jpeg"; quality: number },
+    ): Promise<string>;
     readonly onUpdated: BrowserEvent<
       [
         tabId: number,
@@ -75,12 +80,18 @@ export interface WebExtensionApi {
   readonly runtime: {
     readonly id: string;
     getURL(path: string): string;
-    getManifest(): { readonly version: string };
+    getManifest(): { readonly version: string; readonly version_name?: string };
     getPlatformInfo(): Promise<{ readonly os: string }>;
+    /** Restarts the extension from where it was loaded. */
+    reload(): void;
+  };
+  /** Only `getSelf`, which needs no `management` permission. */
+  readonly management?: {
+    getSelf(): Promise<{ readonly installType?: string }>;
   };
   readonly scripting: {
     executeScript(injection: {
-      target: { tabId: number };
+      target: { tabId: number; allFrames?: boolean };
       func: (...args: Array<never>) => unknown;
       args: ReadonlyArray<unknown>;
       world?: "MAIN" | "ISOLATED";

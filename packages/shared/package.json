@@ -213,7 +213,11 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
+    "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./recordingProof": "./src/recordingProof.ts",
+    "./nativeAppMentions": "./src/nativeAppMentions.ts",
+    "./cuaDriverRelease": "./src/cuaDriverRelease.ts",
+    "./cuaDriverHostOptions": "./src/cuaDriverHostOptions.ts"
   },
   "dependencies": {
     "@noble/curves": "catalog:",

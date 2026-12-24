@@ -5,6 +5,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  mentionsNativeApp,
+  type NativeAppMentionMachines,
+} from "@t3tools/shared/nativeAppMentions";
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -19,6 +23,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly appMentionMachines: Effect.Effect<NativeAppMentionMachines | undefined>;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -54,6 +59,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
+    const machines = promptMessages.some((part) => mentionsNativeApp(part.context?.records ?? []))
+      ? yield* input.appMentionMachines
+      : undefined;
     const promptText = promptMessages
       .map((part, index) => {
         const text = withMessageSenderNote(
@@ -61,6 +69,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           projectComposerContextForProvider({
             text: part.text,
             records: part.context?.records ?? [],
+            machines,
           }),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"

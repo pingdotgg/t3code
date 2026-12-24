@@ -70,7 +70,7 @@ const Machine = Schema.Struct({
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
+    "Read identity, preferences and load. Compare machine across environments. For models use orchestrator_capabilities.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
@@ -128,8 +128,7 @@ const mcpShared = {
 };
 const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
   ...mcpShared,
-  description:
-    "List the environment's MCP servers, or with `projectId` that project's own. A secret shows as `{ stored }`.",
+  description: "List environment or projectId MCP servers. Secrets return {stored}.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -143,7 +142,7 @@ const McpServersReadTool = Tool.make("t3_mcp_servers_read", {
 const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
   ...mcpShared,
   description:
-    "Add, replace or remove (`server: null`) an environment MCP server. Live full-access or default caller only. `command` (+ `args`, `env`) or `url` (+ `headers`, `oauth` for a client the user registered, as Google's need). `eager`: start `command` with every session, not on first use (watchers, ports). A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project's; `{ enabled }` alone switches the environment's there.",
+    "Configure an MCP server with command or url. Remove with server:null (live default/full-access only). Use oauth for registered clients. eager starts command with every session (watchers, ports). Values persist literally. For secrets pass ${ENV_VAR}, {secretRef,prefix?} from request_secret or {stored:true} to preserve. projectId scopes changes and accepts {enabled} alone for inherited servers.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

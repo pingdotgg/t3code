@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import type { CuaApplication } from "@t3tools/contracts/cua";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -13,7 +14,9 @@ import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/c
 import {
   BlocksIcon,
   FolderIcon,
+  GlobeIcon,
   MessagesSquareIcon,
+  MonitorIcon,
   PackageIcon,
   SettingsIcon,
   UserRoundIcon,
@@ -41,6 +44,7 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { NativeAppIcon } from "../NativeAppChip";
 
 export type ComposerCommandItem =
   | {
@@ -106,6 +110,15 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "app";
+      application: CuaApplication;
+      environmentId: EnvironmentId;
+      isBrowser: boolean;
       label: string;
       description: string;
     };
@@ -371,6 +384,19 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.machine}
           aria-hidden="true"
           className="size-4 shrink-0 text-secondary-label"
+        />
+      ) : null}
+      {props.item.type === "app" ? (
+        <NativeAppIcon
+          app={props.item.application}
+          environmentId={props.item.environmentId}
+          fallback={
+            props.item.isBrowser ? (
+              <GlobeIcon className="size-4 text-secondary-label" />
+            ) : (
+              <MonitorIcon className="size-4 text-secondary-label" />
+            )
+          }
         />
       ) : null}
       {props.item.type === "model" ? (

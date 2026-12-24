@@ -5,6 +5,7 @@ import {
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import {
+  type AppContextRecord,
   COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
@@ -15,10 +16,10 @@ import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   type ComposerContextId,
   type ComposerContextRecord,
-  type EnvironmentContextRecord,
   type FileContextRecord,
   type ImageContextRecord,
   type KnownComposerContextRecord,
+  type MachineMentionRecord,
   type OrchestrationMessageContext,
   type PreviewAnnotationContextRecord,
   type ResponseContextRecord,
@@ -26,6 +27,7 @@ import {
   type TerminalContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
+import type { CuaApplication } from "@t3tools/contracts/cua";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
@@ -424,11 +426,30 @@ export function responseContextRecord(
   };
 }
 
-/** One record per machine: mentioning the same machine twice reuses the chip. */
+/** One record per machine or app: mentioning it twice reuses the chip. */
 export function environmentContextReference(
-  record: EnvironmentContextRecord,
+  record: MachineMentionRecord,
 ): ComposerContextReference {
-  return { kind: "environment", contextId: record.contextId, label: record.label };
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
+}
+
+export function appContextRecord(
+  app: CuaApplication,
+  environmentId: EnvironmentId,
+): AppContextRecord {
+  return {
+    version: 1,
+    kind: "app",
+    contextId: toKindScopedComposerContextId(
+      "app",
+      `${environmentId}:${app.bundleId ?? app.launchPath ?? app.name}`,
+    ),
+    label: sanitizeComposerContextLabel(app.name, "app"),
+    environmentId,
+    name: app.name,
+    ...(app.bundleId !== undefined ? { bundleId: app.bundleId } : {}),
+    ...(app.launchPath !== undefined ? { launchPath: app.launchPath } : {}),
+  };
 }
 
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
@@ -626,7 +647,7 @@ export function buildMessageContext(input: {
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  environmentContexts?: ReadonlyArray<MachineMentionRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {

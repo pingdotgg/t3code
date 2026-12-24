@@ -136,6 +136,7 @@ import {
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { ExternalBrowserCard } from "../browser/ExternalBrowserCard.tsx";
+import { ComputerCard } from "../computer/ComputerCard.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
@@ -237,6 +238,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
       return entry.type;
     case "viewed-images":
     case "html-render":
+    case "recording-proof":
     case "home-widget":
     case "mcp-app":
       return "embed";
@@ -1270,6 +1272,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
         <ExternalBrowserCard threadRef={threadRef} />
+        <ComputerCard environmentId={environmentId} threadId={threadId} />
         {sideChatsShown.length > 0 ? (
           <ThreadSideChatsRow
             sideChats={sideChatsShown}
@@ -1317,6 +1320,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       runControls.queuedCount,
       shell,
       sideChatsShown,
+      threadId,
       threadRef,
       toggleAgentsInspector,
     ],

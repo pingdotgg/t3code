@@ -37,6 +37,7 @@ import {
   isReachableByExternalBrowser,
   useCanPairExternalBrowser,
 } from "../ExternalBrowserBridge";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
@@ -49,6 +50,9 @@ import {
   type BrowserEnvironmentHosts,
   BrowserEnvironmentsDialog,
   groupBrowsers,
+  isConnectedHost,
+  isSafariBrowser,
+  OfflineSummary,
   type PairingEnvironment,
   usePairInstalledBrowser,
 } from "./PairBrowserDialog";
@@ -493,6 +497,7 @@ function useBrowserEnvironments() {
     environmentId: environment.environmentId,
     local,
     hosts: snapshots[index]?.hosts ?? [],
+    offline: snapshots[index]?.offlineHosts ?? [],
   }));
   return { pairing, hosts };
 }
@@ -596,7 +601,11 @@ export function YourBrowsersView({
                 key={browser.key}
                 browser={browser}
                 connectedTo={[
-                  ...new Set(browser.connections.map((connection) => connection.environmentId)),
+                  ...new Set(
+                    browser.connections.flatMap((connection) =>
+                      isConnectedHost(connection.host) ? [connection.environmentId] : [],
+                    ),
+                  ),
                 ].flatMap((id) => labels.get(id) ?? [])}
                 canInstall={canInstall}
                 onInstall={onInstall}
@@ -630,7 +639,7 @@ function BrowserRow({
   onOpen,
 }: {
   readonly browser: BrowserEntry;
-  /** Labels of the environments it is connected to, in page order. */
+  /** Labels of the environments it is connected to, in page order. Paired elsewhere counts too. */
   readonly connectedTo: ReadonlyArray<string>;
   readonly canInstall: boolean;
   readonly onInstall: (target: ExternalBrowserTarget) => Promise<InstallOutcome>;
@@ -641,15 +650,22 @@ function BrowserRow({
   const target = browser.source === null ? null : SOURCE_TARGETS[browser.source.id];
   const first = connectedTo[0];
   const more = connectedTo.length - 1;
+  const paired = browser.connections.length > 0;
   const summary =
-    first === undefined
-      ? gt`Not paired yet. Set up pairs it with your environments.`
-      : more === 0
-        ? gt`Connected to ${{ environment: first }}`
-        : gt`Connected to ${{ environment: first }} and ${plural(
-            { count: more },
-            { one: part`${{ count: more }} more`, other: part`${{ count: more }} more` },
-          )}`;
+    first === undefined ? (
+      paired ? (
+        <OfflineSummary hosts={browser.connections.map((connection) => connection.host)} />
+      ) : (
+        gt`Not paired yet. Set up pairs it with your environments.`
+      )
+    ) : more === 0 ? (
+      gt`Connected to ${{ environment: first }}`
+    ) : (
+      gt`Connected to ${{ environment: first }} and ${plural(
+        { count: more },
+        { one: part`${{ count: more }} more`, other: part`${{ count: more }} more` },
+      )}`
+    );
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
@@ -662,11 +678,16 @@ function BrowserRow({
           {browser.detail === null ? null : (
             <span className="truncate text-sm text-muted-foreground">· {browser.detail}</span>
           )}
+          {isSafariBrowser(browser.name) ? (
+            <Badge variant="outline" size="sm">
+              {gt({ context: "label on a feature that is still being tested" })`Beta`}
+            </Badge>
+          ) : null}
         </div>
         <p className="text-xs text-muted-foreground">{summary}</p>
       </div>
       <div className="flex items-center gap-2">
-        {first !== undefined || target === null ? null : (
+        {paired || target === null ? null : (
           <Button
             size="xs"
             variant="ghost-muted"
@@ -680,7 +701,7 @@ function BrowserRow({
           </Button>
         )}
         <Button size="xs" variant="outline" onClick={onOpen}>
-          {first === undefined
+          {!paired
             ? gt({ context: "verb, pairs a browser with T3 Code" })`Set up`
             : gt({ context: "verb, opens where a browser is paired" })`Manage`}
         </Button>

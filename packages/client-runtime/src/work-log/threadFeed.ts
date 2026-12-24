@@ -85,9 +85,11 @@ import {
 import {
   classifyToolActivity,
   collectToolFilePaths,
+  describeComputerToolCall,
   isJavaScriptReplTool,
 } from "@t3tools/shared/toolActivity";
 import {
+  computerToolCallLabel,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -97,10 +99,12 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import type { RecordingProofReference } from "@t3tools/shared/recordingProof";
 import {
   compactDynamicToolOutput,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
+  recordingProofFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
 } from "@t3tools/shared/toolOutput";
@@ -215,6 +219,13 @@ type RawThreadFeedEntry = (
       readonly render: HtmlRenderReference;
     }
   | {
+      readonly type: "recording-proof";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly recordingProof: RecordingProofReference;
+    }
+  | {
       readonly type: "home-widget";
       readonly id: string;
       readonly createdAt: string;
@@ -264,7 +275,15 @@ export interface ThreadFeedStreamingTextSource {
 type ThreadFeedEntryContent =
   | Extract<
       RawThreadFeedEntry,
-      { type: "message" | "html-render" | "home-widget" | "sent-message" | "mcp-app" }
+      {
+        type:
+          | "message"
+          | "html-render"
+          | "recording-proof"
+          | "home-widget"
+          | "sent-message"
+          | "mcp-app";
+      }
     >
   | {
       readonly type: "activity-group";
@@ -378,6 +397,12 @@ export function workEntryRowLabel(
       : resolve(msg("Thought"));
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  const computerLabel = computerActivityLabel(
+    entry.structuredPayload,
+    entry.toolLifecycleStatus === "inProgress",
+    resolve,
+  );
+  if (computerLabel) return computerLabel;
   const description = workEntryCommandDescription(entry, resolve);
   if (description) return compactWorkEntryText(description);
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
@@ -551,6 +576,16 @@ function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined);
 }
 
+function computerActivityLabel(
+  item: OrchestrationV2TurnItem | undefined,
+  running: boolean,
+  resolve: M,
+): string | undefined {
+  const call =
+    item?.type === "dynamic_tool" ? describeComputerToolCall(item.toolName, item.input) : undefined;
+  return call ? computerToolCallLabel(call, running, resolve) : undefined;
+}
+
 function capitalizePhrase(value: string): string {
   const trimmed = value.trim();
   return trimmed.length === 0 ? value : `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
@@ -688,7 +723,11 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "assistant_message":
       return "message";
     case "dynamic_tool":
-      return isJavaScriptReplTool(item.toolName) ? "code" : "wrench";
+      return isJavaScriptReplTool(item.toolName)
+        ? "code"
+        : describeComputerToolCall(item.toolName, item.input)
+          ? "computer"
+          : "wrench";
     case "subagent":
       return "hammer";
     case "system_notice":
@@ -745,6 +784,12 @@ function itemSummary(
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
+  const computerLabel = computerActivityLabel(
+    item,
+    itemLifecycleStatus(item) === "inProgress",
+    resolve,
+  );
+  if (computerLabel) return computerLabel;
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -1533,6 +1578,7 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   }
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
+    entry.type === "recording-proof" ||
     entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app"
@@ -2032,6 +2078,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
+    entry.type === "recording-proof" ||
     entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
@@ -3340,6 +3387,12 @@ function liveToolActivitySummary(
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
+  const computerLabel = computerActivityLabel(
+    activity.workEntry.structuredPayload,
+    status === "inProgress",
+    resolve,
+  );
+  if (computerLabel) return computerLabel;
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(
@@ -3608,6 +3661,24 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         render,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    const recordingProof =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? recordingProofFromToolItem(item)
+        : undefined;
+    if (recordingProof) {
+      const entry: RawThreadFeedEntry = {
+        type: "recording-proof",
+        id: `recording-proof:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        recordingProof,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
