@@ -8,6 +8,7 @@ import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConf
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -18,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -699,6 +701,44 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         installed: false,
         message: "Checking ACP Registry agent readiness...",
       });
+    }),
+  );
+
+  it.effect("starts status probes and sign-in discovery outside the server's directory", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const spawnCwds = yield* Queue.unbounded<string>();
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: identity.instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ source: "local", commandPath: "/local/agent" }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "local-agent",
+            version: null,
+            distribution: "local",
+          }),
+          resolve: (_settings, cwd) =>
+            Queue.offer(spawnCwds, cwd).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new AcpRegistrySupport.AcpRegistryError({
+                    reason: "agent_not_configured",
+                    detail: "The test stops before spawning the agent.",
+                  }),
+                ),
+              ),
+            ),
+        }),
+      );
+
+      yield* instance.snapshot.refresh;
+      const cwds = [yield* Queue.take(spawnCwds), yield* Queue.take(spawnCwds)];
+      expect(cwds).not.toContain(host.paths.cwd);
     }),
   );
 
