@@ -7539,7 +7539,6 @@
   "ce06f2664d54ec51": ["Model slugs must be ", ["max"], " characters or less."],
   "90c8a3431ca24c6e": "That custom model is already saved.",
   "14ce896054d6b8ed": "Close while it's being saved?",
-  "51bf8f787263e7f5": "It's still saved once that finishes.",
   "e4bb872214805946": "This custom model no longer exists.",
   "c64f9defbc09b0ce": "Option label",
   "ed9c8f4da4edf8e3": "Choice value",
@@ -7841,5 +7840,6 @@
   "ca81a81ea1106af9": "Conventional Commit prefixes, with short pull request titles and descriptions.",
   "7a065a0adc81854f": "Your instructions shape commit messages and pull request titles and descriptions.",
   "e45109c8a2f99a65": "Keep commit subjects under 60 characters. Keep pull request descriptions short and plain.",
-  "e9ac4ff71923dfa0": "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences."
+  "e9ac4ff71923dfa0": "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.",
+  "6d742512a8304825": "Closing doesn't stop it. You'll see a message if it fails."
 }

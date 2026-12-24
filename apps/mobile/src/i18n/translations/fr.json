@@ -8051,7 +8051,6 @@
   "ce06f2664d54ec51": ["Les slugs de modèle doivent comporter ", ["max"], " caractères au maximum."],
   "90c8a3431ca24c6e": "Ce modèle personnalisé est déjà enregistré.",
   "14ce896054d6b8ed": "Fermer pendant l’enregistrement ?",
-  "51bf8f787263e7f5": "L’enregistrement se terminera quand même.",
   "e4bb872214805946": "Ce modèle personnalisé n’existe plus.",
   "c64f9defbc09b0ce": "Libellé de l’option",
   "ed9c8f4da4edf8e3": "Valeur du choix",
@@ -8353,5 +8352,6 @@
   "ca81a81ea1106af9": "Préfixes Conventional Commits, avec des titres et descriptions de pull request courts.",
   "7a065a0adc81854f": "Vos instructions guident les messages de commit ainsi que les titres et descriptions des pull requests.",
   "e45109c8a2f99a65": "Garder les sujets de commit sous 60 caractères. Garder les descriptions de pull request courtes et simples.",
-  "e9ac4ff71923dfa0": "Montrer les interfaces de service avant les implémentations. Ignorer les fichiers de test sauf s’ils changent le comportement. Limiter les résumés à deux phrases."
+  "e9ac4ff71923dfa0": "Montrer les interfaces de service avant les implémentations. Ignorer les fichiers de test sauf s’ils changent le comportement. Limiter les résumés à deux phrases.",
+  "6d742512a8304825": "La fermeture ne l’interrompt pas. Un message s’affichera en cas d’échec."
 }

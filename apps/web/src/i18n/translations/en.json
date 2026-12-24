@@ -12379,7 +12379,6 @@
   "47418e1437520a03": ["It may keep its access to ", ["environments"], "."],
   "189c02b65f66cd67": ["On ", ["environments"], " it can sign back in through T3 Connect, because approval is off."],
   "14ce896054d6b8ed": "Close while it's being saved?",
-  "51bf8f787263e7f5": "It's still saved once that finishes.",
   "88a0640fe7a05a52": "These models apply to the whole environment. Select All projects to change them.",
   "4cdc2d7b7cd5c7bb": "None yet",
   "0e59aa604cecfd47": [["shown"], " of ", ["total"], " shown"],
@@ -12506,5 +12505,6 @@
   "1d8d992f311ad550": "Agent activity",
   "13c99e288a2f97be": "Send it to your phones",
   "151615723cf5ecd3": "Hold webhooks",
-  "078f435792420947": "Deliver them when it's back"
+  "078f435792420947": "Deliver them when it's back",
+  "6d742512a8304825": "Closing doesn't stop it. You'll see a message if it fails."
 }

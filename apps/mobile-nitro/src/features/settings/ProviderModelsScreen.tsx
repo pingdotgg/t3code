@@ -142,10 +142,22 @@ function ProviderModels(props: {
   const [ordering, setOrdering] = useState(false);
   const [held, setHeld] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // The custom model form is a route of its own, and saves through this page.
+  const pageKey = `${environment.environmentId}:${instanceId}`;
   useLayoutEffect(() => {
-    if (provider === null) return;
+    if (provider === null) {
+      // Saving would bring a provider back that was deleted elsewhere.
+      const open = appAtomRegistry.get(customModelPageAtom);
+      if (open?.key === pageKey) {
+        appAtomRegistry.set(customModelPageAtom, {
+          ...open,
+          lock: msg("This provider instance is no longer available on this device."),
+        });
+      }
+      return;
+    }
     const { description, lists, locks, saveInstance, write } = provider;
     appAtomRegistry.set(customModelPageAtom, {
+      key: pageKey,
       connected: notice === null,
       driver: description.row.driver,
       environmentLabel: environment.label,
@@ -410,6 +422,11 @@ function ModelRow(props: {
           <Pressable
             disabled={!canStar}
             onPress={props.onStar}
+            accessibilityTitle={
+              favorite
+                ? m(msg`Remove ${{ name: model.name }} from favorites`)
+                : m(msg`Add ${{ name: model.name }} to favorites`)
+            }
             layout={{ width: 52, minHeight: 56, alignItems: "center", justifyContent: "center" }}
             style={{ opacity: canStar ? 1 : 0.45 }}
           >
@@ -429,6 +446,7 @@ function ModelRow(props: {
               {text}
               <Switch
                 value={!hidden}
+                accessibilityTitle={m(msg`Show ${{ name: model.name }} in the model picker`)}
                 disabled={!props.canHide}
                 onChange={(on) => props.onHide(!on)}
               />

@@ -8031,7 +8031,6 @@
   "ce06f2664d54ec51": ["Los slugs de modelo deben tener ", ["max"], " caracteres o menos."],
   "90c8a3431ca24c6e": "Ese modelo personalizado ya está guardado.",
   "14ce896054d6b8ed": "¿Cerrar mientras se guarda?",
-  "51bf8f787263e7f5": "Se guardará igualmente cuando termine.",
   "e4bb872214805946": "Este modelo personalizado ya no existe.",
   "c64f9defbc09b0ce": "Etiqueta de la opción",
   "ed9c8f4da4edf8e3": "Valor de la opción",
@@ -8333,5 +8332,6 @@
   "ca81a81ea1106af9": "Prefijos de Conventional Commits, con títulos y descripciones de pull requests breves.",
   "7a065a0adc81854f": "Tus instrucciones dan forma a los mensajes de commit y a los títulos y descripciones de las pull requests.",
   "e45109c8a2f99a65": "Mantén los asuntos de los commits por debajo de 60 caracteres. Mantén las descripciones de las pull requests breves y sencillas.",
-  "e9ac4ff71923dfa0": "Muestra las interfaces de servicio antes que las implementaciones. Omite los archivos de pruebas salvo que cambien el comportamiento. Limita los resúmenes a dos frases."
+  "e9ac4ff71923dfa0": "Muestra las interfaces de servicio antes que las implementaciones. Omite los archivos de pruebas salvo que cambien el comportamiento. Limita los resúmenes a dos frases.",
+  "6d742512a8304825": "Cerrar no lo detiene. Verás un mensaje si falla."
 }

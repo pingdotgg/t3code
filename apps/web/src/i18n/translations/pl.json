@@ -13700,7 +13700,6 @@
   "47418e1437520a03": ["Może zachować dostęp do: ", ["environments"], "."],
   "189c02b65f66cd67": ["W: ", ["environments"], " może zalogować się ponownie przez T3 Connect, bo zatwierdzanie jest wyłączone."],
   "14ce896054d6b8ed": "Zamknąć podczas zapisywania?",
-  "51bf8f787263e7f5": "Zapisywanie i tak się dokończy.",
   "88a0640fe7a05a52": "Te modele dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "4cdc2d7b7cd5c7bb": "Jeszcze brak",
   "0e59aa604cecfd47": ["Pokazywane: ", ["shown"], " z ", ["total"]],
@@ -13833,5 +13832,6 @@
   "1d8d992f311ad550": "Aktywność agenta",
   "13c99e288a2f97be": "Wysyłaj na swoje telefony",
   "151615723cf5ecd3": "Wstrzymuj webhooki",
-  "078f435792420947": "Dostarcz po powrocie"
+  "078f435792420947": "Dostarcz po powrocie",
+  "6d742512a8304825": "Zamknięcie tego nie przerwie. Jeśli się nie uda, zobaczysz komunikat."
 }

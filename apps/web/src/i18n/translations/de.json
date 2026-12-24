@@ -13167,7 +13167,6 @@
   "47418e1437520a03": ["Der Zugriff auf ", ["environments"], " bleibt möglicherweise bestehen."],
   "189c02b65f66cd67": ["Auf ", ["environments"], " kann er sich über T3 Connect wieder anmelden, weil die Genehmigung deaktiviert ist."],
   "14ce896054d6b8ed": "Während des Speicherns schließen?",
-  "51bf8f787263e7f5": "Das Speichern wird trotzdem abgeschlossen.",
   "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "4cdc2d7b7cd5c7bb": "Noch keine",
   "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
@@ -13294,5 +13293,6 @@
   "1d8d992f311ad550": "Agentenaktivität",
   "13c99e288a2f97be": "An deine Telefone senden",
   "151615723cf5ecd3": "Webhooks zurückhalten",
-  "078f435792420947": "Zustellen, wenn wieder online"
+  "078f435792420947": "Zustellen, wenn wieder online",
+  "6d742512a8304825": "Das Schließen bricht es nicht ab. Falls es fehlschlägt, siehst du eine Meldung."
 }

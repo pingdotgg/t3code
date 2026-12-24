@@ -12873,7 +12873,6 @@
   "47418e1437520a03": ["Ele pode manter o acesso a ", ["environments"], "."],
   "189c02b65f66cd67": ["Em ", ["environments"], ", ele pode entrar de novo pelo T3 Connect, porque a aprovação está desativada."],
   "14ce896054d6b8ed": "Fechar enquanto está sendo salvo?",
-  "51bf8f787263e7f5": "Ele ainda será salvo quando isso terminar.",
   "88a0640fe7a05a52": "Estes modelos se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "4cdc2d7b7cd5c7bb": "Nenhum ainda",
   "0e59aa604cecfd47": [["shown"], " de ", ["total"], " visíveis"],
@@ -13000,5 +12999,6 @@
   "1d8d992f311ad550": "Atividade dos agentes",
   "13c99e288a2f97be": "Enviar aos seus celulares",
   "151615723cf5ecd3": "Reter webhooks",
-  "078f435792420947": "Entregar quando voltar"
+  "078f435792420947": "Entregar quando voltar",
+  "6d742512a8304825": "Fechar não interrompe. Você verá uma mensagem se falhar."
 }

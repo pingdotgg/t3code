@@ -7995,7 +7995,6 @@
   "ce06f2664d54ec51": ["Os slugs de modelo devem ter no máximo ", ["max"], " caracteres."],
   "90c8a3431ca24c6e": "Esse modelo personalizado já está salvo.",
   "14ce896054d6b8ed": "Fechar enquanto está sendo salvo?",
-  "51bf8f787263e7f5": "Ele ainda será salvo quando isso terminar.",
   "e4bb872214805946": "Este modelo personalizado não existe mais.",
   "c64f9defbc09b0ce": "Rótulo da opção",
   "ed9c8f4da4edf8e3": "Valor da opção",
@@ -8297,5 +8296,6 @@
   "ca81a81ea1106af9": "Prefixos de Conventional Commits, com títulos e descrições de pull requests curtos.",
   "7a065a0adc81854f": "Suas instruções moldam as mensagens de commit e os títulos e descrições de pull requests.",
   "e45109c8a2f99a65": "Mantenha os assuntos dos commits com menos de 60 caracteres. Mantenha as descrições de pull requests curtas e simples.",
-  "e9ac4ff71923dfa0": "Mostre as interfaces de serviço antes das implementações. Pule os arquivos de teste, a menos que mudem o comportamento. Limite os resumos a duas frases."
+  "e9ac4ff71923dfa0": "Mostre as interfaces de serviço antes das implementações. Pule os arquivos de teste, a menos que mudem o comportamento. Limite os resumos a duas frases.",
+  "6d742512a8304825": "Fechar não interrompe. Você verá uma mensagem se falhar."
 }

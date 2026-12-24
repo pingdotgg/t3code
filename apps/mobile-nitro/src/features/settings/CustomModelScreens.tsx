@@ -136,7 +136,10 @@ function ModelForm({ form, page }: FormProps) {
     patchCustomModelForm(id, { problem: next });
     setScrollTo({ key: next.field === "options" ? "options" : "model" });
   };
-  const store = async (next: ReadonlyArray<CustomModelDefinition>) => {
+  const store = async (
+    next: ReadonlyArray<CustomModelDefinition>,
+    sent: CustomModelDefinition | null = form.sent,
+  ) => {
     const current = appAtomRegistry.get(customModelPageAtom);
     if (current === null || !current.connected) {
       fail({
@@ -150,7 +153,7 @@ function ModelForm({ form, page }: FormProps) {
       fail({ kind: "problem", field: "form", text: mNow(current.lock) });
       return false;
     }
-    patchCustomModelForm(id, { saving: true, problem: null });
+    patchCustomModelForm(id, { sent, saving: true, problem: null });
     const { saved, error } = await current.save(next);
     if (!saved) {
       const text = error ?? mNow(msg("The connection dropped before this finished."));
@@ -177,8 +180,7 @@ function ModelForm({ form, page }: FormProps) {
       fail(settled);
       return;
     }
-    patchCustomModelForm(id, { sent: settled.sent });
-    if (await store(settled.customModels)) finish();
+    if (await store(settled.customModels, settled.sent)) finish();
   };
   const remove = async () => {
     if (mode.kind !== "edit") return;
@@ -193,7 +195,9 @@ function ModelForm({ form, page }: FormProps) {
     // The page may have changed while the question was open, and again during the save.
     const latest = appAtomRegistry.get(customModelPageAtom)?.customModels ?? [];
     if (!(await store(latest.filter((entry) => entry.slug !== slug)))) return;
-    appAtomRegistry.get(customModelPageAtom)?.removed(slug);
+    // By now another provider's page can be open.
+    const current = appAtomRegistry.get(customModelPageAtom);
+    (current?.key === page.key ? current : page).removed(slug);
     finish();
   };
 

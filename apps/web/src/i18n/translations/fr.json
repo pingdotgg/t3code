@@ -12972,7 +12972,6 @@
   "47418e1437520a03": ["Il peut conserver son accès à ", ["environments"], "."],
   "189c02b65f66cd67": ["Sur ", ["environments"], ", il peut se reconnecter via T3 Connect, car l’approbation est désactivée."],
   "14ce896054d6b8ed": "Fermer pendant l’enregistrement ?",
-  "51bf8f787263e7f5": "L’enregistrement se terminera quand même.",
   "88a0640fe7a05a52": "Ces modèles s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier.",
   "4cdc2d7b7cd5c7bb": "Aucun pour l’instant",
   "0e59aa604cecfd47": [["shown"], " sur ", ["total"], " affichés"],
@@ -13099,5 +13098,6 @@
   "1d8d992f311ad550": "Activité des agents",
   "13c99e288a2f97be": "L’envoyer à vos téléphones",
   "151615723cf5ecd3": "Retenir les webhooks",
-  "078f435792420947": "Les livrer à son retour"
+  "078f435792420947": "Les livrer à son retour",
+  "6d742512a8304825": "La fermeture ne l’interrompt pas. Un message s’affichera en cas d’échec."
 }

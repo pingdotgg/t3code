@@ -8643,7 +8643,6 @@
   "ce06f2664d54ec51": ["Slugi modeli mogą mieć maksymalnie ", ["max"], " znaków."],
   "90c8a3431ca24c6e": "Ten model niestandardowy jest już zapisany.",
   "14ce896054d6b8ed": "Zamknąć podczas zapisywania?",
-  "51bf8f787263e7f5": "Zapisywanie i tak się dokończy.",
   "e4bb872214805946": "Ten model niestandardowy już nie istnieje.",
   "c64f9defbc09b0ce": "Etykieta opcji",
   "ed9c8f4da4edf8e3": "Wartość wyboru",
@@ -8962,5 +8961,6 @@
   "ca81a81ea1106af9": "Prefiksy Conventional Commits, z krótkimi tytułami i opisami pull requestów.",
   "7a065a0adc81854f": "Twoje instrukcje kształtują komunikaty commitów oraz tytuły i opisy pull requestów.",
   "e45109c8a2f99a65": "Zachowuj tematy commitów poniżej 60 znaków. Utrzymuj opisy pull requestów krótkie i proste.",
-  "e9ac4ff71923dfa0": "Pokazuj interfejsy usług przed implementacjami. Pomijaj pliki testowe, chyba że zmieniają zachowanie. Ogranicz podsumowania do dwóch zdań."
+  "e9ac4ff71923dfa0": "Pokazuj interfejsy usług przed implementacjami. Pomijaj pliki testowe, chyba że zmieniają zachowanie. Ogranicz podsumowania do dwóch zdań.",
+  "6d742512a8304825": "Zamknięcie tego nie przerwie. Jeśli się nie uda, zobaczysz komunikat."
 }

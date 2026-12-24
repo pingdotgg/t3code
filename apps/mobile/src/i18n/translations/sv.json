@@ -7791,7 +7791,6 @@
   "ce06f2664d54ec51": ["Modell-slugs får vara högst ", ["max"], " tecken."],
   "90c8a3431ca24c6e": "Den anpassade modellen är redan sparad.",
   "14ce896054d6b8ed": "Stänga medan det sparas?",
-  "51bf8f787263e7f5": "Det sparas ändå när det är klart.",
   "e4bb872214805946": "Den anpassade modellen finns inte längre.",
   "c64f9defbc09b0ce": "Alternativets etikett",
   "ed9c8f4da4edf8e3": "Valets värde",
@@ -8093,5 +8092,6 @@
   "ca81a81ea1106af9": "Prefix enligt Conventional Commits, med korta titlar och beskrivningar för pull requests.",
   "7a065a0adc81854f": "Dina instruktioner styr commit-meddelanden och titlar och beskrivningar för pull requests.",
   "e45109c8a2f99a65": "Håll commit-rubriker under 60 tecken. Håll beskrivningar av pull requests korta och enkla.",
-  "e9ac4ff71923dfa0": "Visa tjänstegränssnitt före implementationer. Hoppa över testfiler om de inte ändrar beteende. Håll sammanfattningar till två meningar."
+  "e9ac4ff71923dfa0": "Visa tjänstegränssnitt före implementationer. Hoppa över testfiler om de inte ändrar beteende. Håll sammanfattningar till två meningar.",
+  "6d742512a8304825": "Att stänga avbryter det inte. Du får ett meddelande om det misslyckas."
 }

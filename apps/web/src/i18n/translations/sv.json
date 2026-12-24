@@ -12653,7 +12653,6 @@
   "47418e1437520a03": ["Den kan behålla sin åtkomst till ", ["environments"], "."],
   "189c02b65f66cd67": ["På ", ["environments"], " kan den logga in igen via T3 Connect, eftersom godkännande är avstängt."],
   "14ce896054d6b8ed": "Stänga medan det sparas?",
-  "51bf8f787263e7f5": "Det sparas ändå när det är klart.",
   "88a0640fe7a05a52": "De här modellerna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "4cdc2d7b7cd5c7bb": "Inga än",
   "0e59aa604cecfd47": [["shown"], " av ", ["total"], " visas"],
@@ -12780,5 +12779,6 @@
   "1d8d992f311ad550": "Agentaktivitet",
   "13c99e288a2f97be": "Skicka till dina telefoner",
   "151615723cf5ecd3": "Håll kvar webhooks",
-  "078f435792420947": "Leverera när den är tillbaka"
+  "078f435792420947": "Leverera när den är tillbaka",
+  "6d742512a8304825": "Att stänga avbryter det inte. Du får ett meddelande om det misslyckas."
 }

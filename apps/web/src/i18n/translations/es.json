@@ -12913,7 +12913,6 @@
   "47418e1437520a03": ["Puede que conserve el acceso a ", ["environments"], "."],
   "189c02b65f66cd67": ["En ", ["environments"], " puede volver a iniciar sesión con T3 Connect, porque la aprobación está desactivada."],
   "14ce896054d6b8ed": "¿Cerrar mientras se guarda?",
-  "51bf8f787263e7f5": "Se guardará igualmente cuando termine.",
   "88a0640fe7a05a52": "Estos modelos se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "4cdc2d7b7cd5c7bb": "Ninguno aún",
   "0e59aa604cecfd47": [["shown"], " de ", ["total"], " visibles"],
@@ -13040,5 +13039,6 @@
   "1d8d992f311ad550": "Actividad de agentes",
   "13c99e288a2f97be": "Enviarla a tus teléfonos",
   "151615723cf5ecd3": "Retener webhooks",
-  "078f435792420947": "Entregarlos cuando vuelva"
+  "078f435792420947": "Entregarlos cuando vuelva",
+  "6d742512a8304825": "Cerrar no lo detiene. Verás un mensaje si falla."
 }
