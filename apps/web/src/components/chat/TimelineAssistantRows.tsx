@@ -10,6 +10,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
@@ -96,6 +97,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                         reply.sourceThreadId,
                       ),
                     ),
+                  () => agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
                 ];
               }}
               threadRef={ctx.threadRef ?? undefined}

@@ -375,6 +375,7 @@ import {
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
@@ -4055,7 +4056,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return (
           (await findAgentReplyFile(
             relativePath,
-            [() => visited, delegates],
+            [
+              () => visited,
+              delegates,
+              () => agentGitDirectories(items, reply, workspaceRoot, [workspaceRoot, ...visited]),
+            ],
             literalFile,
             searchRoot,
           )) ??
