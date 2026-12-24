@@ -5470,6 +5470,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
                 isSidechain: true,
               }) +
               entry("user", "meta-1", r2, "Caveat", { isMeta: true }) +
+              entry("user", "notice-1", r2, "<task-notification>", {
+                origin: { kind: "task-notification" },
+              }) +
               entry("user", "stop-1", r2, "[Request interrupted by user]") +
               encodeJsonString({ type: "user", uuid: "half-written", parentUuid: r2 }).slice(0, 30)
             : t3Turn + external;
