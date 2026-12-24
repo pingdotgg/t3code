@@ -9,6 +9,14 @@ import {
 
 export { normalizeProjectPathForComparison };
 
+/** The `navigator.platform` value path rules expect, for a server's reported OS. */
+export function browsePlatform(os: string | null | undefined): string {
+  if (os === "windows") return "Win32";
+  if (os === "darwin") return "MacIntel";
+  if (os === "linux") return "Linux";
+  return "";
+}
+
 export const isWindowsPlatform = (platform: string): boolean => {
   return /^win(dows)?/i.test(platform);
 };

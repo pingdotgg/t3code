@@ -56,6 +56,7 @@ export type AddProjectRoutes = {
     readonly subdirectory?: string;
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
+  AddProjectImport: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
 };
 
@@ -399,6 +400,16 @@ export type SettingsRoutes = {
   ScheduledTaskThread: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };
+  /** `rowKey` names a saved action; null adds one. */
+  ProjectAction: { readonly groupKey: string; readonly rowKey: string | null };
+  /** Adds a folder to one checkout. */
+  ProjectFolder: {
+    readonly groupKey: string;
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  };
+  ProjectIcon: { readonly groupKey: string };
+  ProjectIconFile: { readonly groupKey: string };
   About: undefined;
   ClientStorage: undefined;
   Diagnostics: undefined;

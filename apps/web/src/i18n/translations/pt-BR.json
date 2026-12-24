@@ -12890,5 +12890,13 @@
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
   "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
   "bac62ec12d456c64": "Iniciar a cada sessão",
-  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta."
+  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
+  "b647f53a6b1b9128": "Icon",
+  "175993820f6c905c": "Executa quando um worktree é criado",
+  "dc4df3b83a0432c8": "Executa quando uma thread é concluída",
+  "000f723dab4e0e40": ["Importando ", ["number"], " de ", ["total"]],
+  "525603dc416d480d": [["number"], " não importados"],
+  "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " thread adicionada"], "other": [["count"], " threads adicionadas"] }]],
+  "b93f87aed0f7e667": [["number"], " selecionados"],
+  "a70db33352edefce": "Importar projetos"
 }

@@ -5,9 +5,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupOnboardingProjects,
   isNewOnboardingProject,
+  onboardingProjectKey,
   partitionOnboardingProjects,
+  projectImportSections,
   resolveOnboardingProjectId,
-} from "./projectImport.logic";
+} from "./projectImport.ts";
 
 const now = Date.parse("2026-08-22T12:00:00.000Z");
 
@@ -140,4 +142,36 @@ describe("resolveOnboardingProjectId", () => {
       true,
     );
   });
+});
+
+it("suggests only projects the user has not decided on, and names a repository's folders", () => {
+  const environmentId = EnvironmentId.make("env");
+  const git = github("acme/app");
+  const scan = {
+    scannedAt: "2026-08-22T12:00:00.000Z",
+    candidates: [
+      candidate("/work/app", { git }),
+      candidate("/archive/app", { git }),
+      candidate("/work/site"),
+    ],
+  };
+  const key = (path: string) => onboardingProjectKey(environmentId, path);
+  const { repositories } = projectImportSections({
+    environmentId,
+    scan,
+    projects: [],
+    run: {
+      picked: new Set(),
+      known: new Set([key("/work/app"), key("/archive/app")]),
+      running: null,
+      result: null,
+      justRan: false,
+    },
+  });
+
+  expect(repositories.map(({ label, folder, picked }) => [label, folder, picked])).toEqual([
+    ["acme/app", "work/app", false],
+    ["acme/app", "archive/app", false],
+    ["site", null, true],
+  ]);
 });

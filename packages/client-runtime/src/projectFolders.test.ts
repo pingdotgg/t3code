@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTrackedFolderInput } from "./trackedFolders.logic";
+import { distinctFolderNames, resolveTrackedFolderInput } from "./projectFolders.ts";
 
 describe("resolveTrackedFolderInput", () => {
   it.each([
@@ -26,4 +26,16 @@ describe("resolveTrackedFolderInput", () => {
   ])("resolves %s", (_label, input, expected) => {
     expect(resolveTrackedFolderInput({ platform: "linux", ...input })).toEqual(expected);
   });
+});
+
+it("tells folders of the same name apart by the nearest parent that differs", () => {
+  expect(
+    distinctFolderNames([
+      "/Users/me/work/app",
+      "/Users/me/archive/app/",
+      "/srv/a/deep/copy/app",
+      "/srv/b/deep/copy/app",
+      "/Users/me/site",
+    ]),
+  ).toEqual(["work/app", "archive/app", "a/…/app", "b/…/app", "site"]);
 });

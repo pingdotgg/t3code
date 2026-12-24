@@ -13717,5 +13717,13 @@
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
-  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
+  "b647f53a6b1b9128": "Icon",
+  "175993820f6c905c": "Uruchamia się przy tworzeniu worktree",
+  "dc4df3b83a0432c8": "Uruchamia się, gdy wątek zostanie dokończony",
+  "000f723dab4e0e40": ["Import ", ["number"], " z ", ["total"]],
+  "525603dc416d480d": ["Bez importu: ", ["number"]],
+  "c9cef4440eaf38d6": [["count", "plural", { "one": ["Dodano ", ["count"], " wątek"], "few": ["Dodano ", ["count"], " wątki"], "many": ["Dodano ", ["count"], " wątków"], "other": ["Dodano ", ["count"], " wątku"] }]],
+  "b93f87aed0f7e667": ["Wybrano: ", ["number"]],
+  "a70db33352edefce": "Importuj projekty"
 }

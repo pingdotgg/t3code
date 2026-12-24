@@ -87,6 +87,7 @@ import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteSc
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
+import { AddProjectImportRoute } from "./features/projects/AddProjectImportRoute";
 import {
   AddProjectLocalRoute,
   ThreadWorkspaceFolderRoute,
@@ -159,7 +160,17 @@ import {
   SettingsOpenSourceLicensesRouteScreen,
 } from "./features/settings/SettingsOpenSourceLicensesRouteScreen";
 import { SettingsProjectGroupingRouteScreen } from "./features/settings/SettingsProjectGroupingRouteScreen";
-import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
+import {
+  SettingsProjectIconFileRouteScreen,
+  SettingsProjectIconRouteScreen,
+} from "./features/settings/SettingsProjectIconRouteScreen";
+import { SettingsProjectActionRouteScreen } from "./features/settings/SettingsProjectActionRouteScreen";
+import { SettingsProjectFolderRouteScreen } from "./features/settings/SettingsProjectFolderRouteScreen";
+import { SettingsProjectModelRouteScreen } from "./features/settings/SettingsProjectModelRouteScreen";
+import {
+  SettingsProjectOverviewRouteScreen,
+  SettingsProjectRouteScreen,
+} from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
@@ -221,6 +232,11 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsOrganization: msg("General"),
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
+  SettingsProjectAction: msg("Action"),
+  SettingsProjectFolder: msg("Add folder"),
+  SettingsProject: msg("Project"),
+  SettingsProjectIcon: msg("Project icon"),
+  SettingsProjectIconFile: msg("Image file"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
   SettingsVoiceAdvanced: msg("Advanced"),
@@ -244,6 +260,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskBranch: msg("Branch"),
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
+  AddProjectImport: msg("Import projects"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
@@ -411,6 +428,30 @@ const SETTINGS_SCREENS = {
     screen: SettingsLanguageRouteScreen,
     linking: "settings/language",
     options: settingsPage(),
+  }),
+  SettingsProjectAction: createNativeStackScreen({
+    screen: SettingsProjectActionRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProjectFolder: createNativeStackScreen({
+    screen: SettingsProjectFolderRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProject: createNativeStackScreen({
+    screen: SettingsProjectRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProjectIcon: createNativeStackScreen({
+    screen: SettingsProjectIconRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProjectIconFile: createNativeStackScreen({
+    screen: SettingsProjectIconFileRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProjectModel: createNativeStackScreen({
+    screen: SettingsProjectModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsProjectOverview: createNativeStackScreen({
     screen: SettingsProjectOverviewRouteScreen,
@@ -779,6 +820,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     AddProjectLocal: createNativeStackScreen({
       linking: "new/add-project/local",
       screen: AddProjectLocalRoute,
+      options: pageRoute(),
+    }),
+    AddProjectImport: createNativeStackScreen({
+      screen: AddProjectImportRoute,
       options: pageRoute(),
     }),
     AddProjectNew: createNativeStackScreen({

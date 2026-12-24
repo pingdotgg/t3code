@@ -1,3 +1,4 @@
+import { browsePlatform } from "@t3tools/client-runtime/state/projects";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -928,16 +929,7 @@ export function getCommandPaletteInputPlaceholder(
 }
 
 export function getEnvironmentBrowsePlatform(os: string | null | undefined): string {
-  if (os === "windows") {
-    return "Win32";
-  }
-  if (os === "darwin") {
-    return "MacIntel";
-  }
-  if (os === "linux") {
-    return "Linux";
-  }
-  return typeof navigator === "undefined" ? "" : navigator.platform;
+  return browsePlatform(os) || (typeof navigator === "undefined" ? "" : navigator.platform);
 }
 
 export interface AddProjectEnvironmentOption {

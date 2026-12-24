@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { projectIconText } from "@t3tools/client-runtime/project-icon-settings";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   checkoutGroupingChoices,
@@ -24,7 +25,7 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { fileBasename } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, plural, part } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -52,26 +53,26 @@ import { copyText } from "../../platform/native.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { ActionRow, ConfirmRow, FieldRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
-import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
+import { ConfirmRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { updateProjectMembers, useProjectSettings } from "./ProjectIconScreens.tsx";
+import { useProjectModel } from "./projectModel.ts";
+import { ProjectActionsSection } from "./ProjectActionScreens.tsx";
+import { ProjectRepositoriesSection } from "./ProjectFolderScreens.tsx";
+import { ProjectWorktreeLayoutSection } from "./ProjectWorktreeLayoutSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
-
-const checkoutCount = (count: number, m: MessageResolver) =>
-  m(
-    msg`${plural({ count }, { one: part`${{ count }} checkout`, other: part`${{ count }} checkouts` })}`,
-  );
 
 type Presentations = Atom.Type<typeof environmentPresentations.presentationsAtom>;
 
 const isConnected = (presentations: Presentations, project: EnvironmentProject) =>
   presentations.get(project.environmentId)?.connection.phase === "connected";
 
-/** Connected machines where this session may remove projects. */
+/** Connected machines where this session may change and remove projects. */
 const removableEnvironmentIdsAtom = Atom.make(
   (get) =>
     new Set(
@@ -175,16 +176,39 @@ export function ProjectsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const groups = useAtomValue(projectGroupsAtom);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const removableEnvironmentIds = useAtomValue(removableEnvironmentIdsAtom);
   const open = pickableProjectGroups(groups);
   const archived = groups.filter((group) => group.archived);
   const row = (group: ProjectGroup<EnvironmentProject>) => {
+    const members = group.members.map((member) => member.project);
+    const [representative] = members;
+    const environments = new Set(
+      members.map(
+        ({ environmentId }) =>
+          presentations.get(environmentId)?.entry.target.label ?? m(msg("Environment")),
+      ),
+    );
     const content = (
       <GroupedRow
         key={group.key}
-        icon={group.pinned ? "pin" : "folder"}
+        {...(representative === undefined
+          ? {}
+          : {
+              leading: (
+                <ProjectFavicon
+                  environmentId={representative.environmentId}
+                  projectTitle={representative.title}
+                  workspaceRoot={representative.workspaceRoot}
+                  faviconPath={representative.faviconPath ?? null}
+                  projectIcon={representative.projectIcon ?? null}
+                  size={24}
+                />
+              ),
+            })}
         title={group.label}
-        subtitle={checkoutCount(group.members.length, m)}
+        subtitle={[...environments].join(", ")}
+        subtitleLines={1}
         chevron
         onPress={() => navigation.push("Project", { groupKey: group.key })}
       />
@@ -223,7 +247,6 @@ export function ProjectsScreen() {
         <GroupedRow
           icon="plus"
           title={m(msg("Add project"))}
-          subtitle={m(msg("Clone a repository, open a folder, or start a new one"))}
           chevron
           onPress={() => navigation.push("AddProject", undefined)}
         />
@@ -231,11 +254,7 @@ export function ProjectsScreen() {
       {groups.length === 0 ? (
         <Note>{m(msg("Connect an environment with projects to manage them."))}</Note>
       ) : null}
-      {open.length > 0 ? (
-        <GroupedSection footer={m(msg("Grouped as Settings → General says."))}>
-          {open.map(row)}
-        </GroupedSection>
-      ) : null}
+      {open.length > 0 ? <GroupedSection>{open.map(row)}</GroupedSection> : null}
       {archived.length > 0 ? (
         <GroupedSection
           title={m(msg({ context: "section heading for archived projects" })`Archived`)}
@@ -281,10 +300,12 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
     representative: members[0]!,
     members,
   });
-  const [name, setName] = useState(displayName);
+  const representative = members[0]!;
+  const canEdit = useProjectSettings(props.group.key)?.canEdit === true;
+  const model = useProjectModel(members);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const labelOf = (project: EnvironmentProject) =>
+  const labelOf = (project: Pick<EnvironmentProject, "environmentId">) =>
     presentations.get(project.environmentId)?.entry.target.label ?? null;
   const connected = (project: EnvironmentProject) => isConnected(presentations, project);
   const canOrganize = members.every(
@@ -312,11 +333,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
     setPending(false);
     return true;
   };
-  const update = (input: {
-    readonly title?: string;
-    readonly pinned?: boolean;
-    readonly archived?: boolean;
-  }) =>
+  const update = (input: { readonly pinned?: boolean; readonly archived?: boolean }) =>
     runAll(members, (member) =>
       runAtomCommand(appAtomRegistry, projectEnvironment.update, {
         environmentId: member.environmentId,
@@ -350,23 +367,68 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
     });
     if (confirmed) await runAll([member], (target) => deleteMember(target, removal));
   };
-  const trimmed = name.trim();
+  const rename = async (typed: string) => {
+    const value = await prompt({
+      title: m(msg("Rename project")),
+      placeholder: m(msg("Project name")),
+      initialValue: typed,
+      confirmText: m(msg("Save")),
+    });
+    const title = value?.trim() ?? "";
+    if (value === undefined || title === "" || title === displayName) return;
+    if (!(await updateProjectMembers(members, { title }))) await rename(value);
+  };
 
   return (
     <SettingsPage lazy>
-      <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
-        <FieldRow
-          placeholder={m(msg("Project name"))}
-          defaultValue={displayName}
-          onChange={setName}
+      <GroupedSection
+        title={m(msg("Project"))}
+        {...(!canEdit
+          ? { footer: m(msg("This connection cannot change every checkout of this project.")) }
+          : model.lock === null
+            ? {}
+            : { footer: model.lock })}
+      >
+        <GroupedRow
+          icon="pencil"
+          title={m(msg("Name"))}
+          detail={displayName}
+          chevron
+          disabled={!canEdit}
+          onPress={() => void rename(displayName)}
         />
-        <ActionRow
-          icon="checkmark.circle"
-          title={m(msg("Save project name"))}
-          busy={pending}
-          disabled={trimmed === "" || trimmed === displayName || !members.every(connected)}
-          onPress={() => void update({ title: trimmed })}
+        <GroupedRow
+          leading={
+            <ProjectFavicon
+              environmentId={representative.environmentId}
+              projectTitle={representative.title}
+              workspaceRoot={representative.workspaceRoot}
+              faviconPath={representative.faviconPath ?? null}
+              projectIcon={representative.projectIcon ?? null}
+              size={24}
+            />
+          }
+          title={m(msg("Icon"))}
+          detail={projectIconText(representative, m)}
+          chevron
+          disabled={!canEdit}
+          onPress={() => navigation.push("ProjectIcon", { groupKey: props.group.key })}
         />
+        <GroupedRow
+          icon="slider.horizontal.3"
+          title={m(msg("Model"))}
+          detail={model.label}
+          chevron
+          disabled={!model.available || model.lock !== null}
+          onPress={model.pick}
+        />
+        {model.overridden && model.lock === null ? (
+          <GroupedRow
+            icon="arrow.uturn.backward"
+            title={m(msg("Use the default model"))}
+            onPress={model.reset}
+          />
+        ) : null}
       </GroupedSection>
       <GroupedSection
         title={m(msg("Organize"))}
@@ -389,6 +451,12 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           onChange={(archived) => void update({ archived })}
         />
       </GroupedSection>
+      <ProjectActionsSection
+        groupKey={props.group.key}
+        displayName={displayName}
+        members={members}
+        labelOf={labelOf}
+      />
       <GroupedSection
         title={m(msg("Checkouts"))}
         footer={m(
@@ -411,17 +479,13 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           />
         ))}
       </GroupedSection>
-      {members.map((member) => (
-        <ProjectRepositoriesSection
-          key={`${member.environmentId}:${member.id}`}
-          member={member}
-          title={
-            members.length === 1
-              ? m(msg("Repositories"))
-              : m(msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`)
-          }
-        />
-      ))}
+      <ProjectRepositoriesSection
+        groupKey={props.group.key}
+        members={members}
+        editableEnvironmentIds={operableEnvironmentIds}
+        labelOf={labelOf}
+      />
+      <ProjectWorktreeLayoutSection members={members} labelOf={labelOf} />
       <GroupedSection>
         <ConfirmRow
           icon="trash"

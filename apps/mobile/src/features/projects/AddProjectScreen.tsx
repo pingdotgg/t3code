@@ -1,3 +1,4 @@
+import { importSourceNames } from "@t3tools/client-runtime/project-import";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -48,6 +49,7 @@ import {
   resolveFilesystemReadAccess,
 } from "@t3tools/client-runtime/state/filesystem";
 import {
+  browsePlatform,
   appendBrowsePathSegment,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
@@ -159,13 +161,6 @@ const environmentOptionOrder = Order.mapInput(
     environmentId: String(environment.environmentId),
   }),
 );
-
-function platformFromOs(os: string | null | undefined): string {
-  if (os === "windows") return "Win32";
-  if (os === "darwin") return "MacIntel";
-  if (os === "linux") return "Linux";
-  return "";
-}
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && errorDisplayMessage(error, m) !== null
@@ -489,7 +484,7 @@ function useEnvironmentOptions(
       return {
         environmentId: connection.environmentId,
         label: connection.environmentLabel,
-        platform: platformFromOs(config?.environment.platform.os ?? null),
+        platform: browsePlatform(config?.environment.platform.os ?? null),
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
@@ -645,6 +640,12 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
           input: {},
         }),
   );
+  const serverConfigs = useServerConfigs();
+  const importSources = importSourceNames(
+    selectedEnvironment === null
+      ? null
+      : serverConfigs.get(selectedEnvironment.environmentId)?.providers,
+  ).join(", ");
   const messages = useMessages();
   const readiness = buildAddProjectRemoteSourceReadiness(discoveryState.data, messages);
   const gt = useGT();
@@ -740,6 +741,32 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                 )
               }
             />
+            {importSources === "" ? null : (
+              <ListRow
+                title={gt`Import projects`}
+                subtitle={
+                  canCreateProject
+                    ? gt`From your ${{ sources: importSources }} history`
+                    : gt`This connection cannot add projects.`
+                }
+                icon={
+                  <SymbolView
+                    name="arrow.down.circle"
+                    size={Platform.OS === "android" ? 24 : 17}
+                    tintColorClassName="accent-icon"
+                    type="monochrome"
+                  />
+                }
+                disabled={!isConnected || !canCreateProject}
+                onPress={() =>
+                  navigation.dispatch(
+                    StackActions.push("AddProjectImport", {
+                      environmentId: selectedEnvironment.environmentId,
+                    }),
+                  )
+                }
+              />
+            )}
             {(
               [
                 "url",
