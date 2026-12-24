@@ -18240,14 +18240,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const prepared = yield* Effect.gen(function* () {
               // The SDK reports a copy's id only once it is written, too late for a worker that is
               // stopped. In a Claude home of its own, whatever the worker wrote can be found.
-              const home = yield* Effect.acquireRelease(
-                fileSystem.makeTempDirectory({ directory: projectDir, prefix: "t3-copy-" }),
-                (directory) =>
-                  fileSystem.remove(directory, { recursive: true, force: true }).pipe(
-                    // Windows refuses while another program holds a file.
-                    Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
-                    Effect.ignore({ log: "Warn" }),
-                  ),
+              // Windows refuses makeTempDirectory in a long project folder.
+              const home = path.join(projectDir, `t3-copy-${yield* random.uuidV4()}`);
+              yield* Effect.acquireRelease(fileSystem.makeDirectory(home, { mode: 0o700 }), () =>
+                fileSystem.remove(home, { recursive: true, force: true }).pipe(
+                  // Windows refuses while another program holds a file.
+                  Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
+                  Effect.ignore({ log: "Warn" }),
+                ),
               );
               const copyDir = path.join(home, "projects", "c");
               yield* fileSystem.makeDirectory(copyDir, { recursive: true });
