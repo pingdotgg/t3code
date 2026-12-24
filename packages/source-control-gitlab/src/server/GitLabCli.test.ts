@@ -314,6 +314,24 @@ layer("GitLabCli.layer", (it) => {
   );
 
   it.effect.each([
+    { repository: "https://gitlab.example.com/-/profile" },
+    { repository: "https://gitlab.example.com/" },
+  ])("does not ask the default host about $repository, which names no project", ({ repository }) =>
+    Effect.gen(function* () {
+      mockedRun.mockReturnValue(Effect.succeed(processOutput("{}")));
+
+      const glab = yield* GitLabCli.GitLabCli;
+      yield* Effect.exit(glab.getRepositoryCloneUrls({ cwd: "/repo", repository }));
+
+      // Failing before any request is fine; a request must go to the address's own host.
+      const otherHostCalls = mockedRun.mock.calls
+        .map(([input]) => input.args)
+        .filter((args) => args[args.indexOf("--hostname") + 1] !== "gitlab.example.com");
+      assert.deepStrictEqual(otherHostCalls, []);
+    }),
+  );
+
+  it.effect.each([
     { host: "gitlab.com", withheld: {} },
     {
       host: "gitlab.example.com",
