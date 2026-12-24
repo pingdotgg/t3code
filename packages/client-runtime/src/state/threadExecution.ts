@@ -941,6 +941,21 @@ export function shellPendingBackgroundTasks(
 }
 
 /**
+ * The failed latest run of a thread that still has background work, which a client then shows with
+ * its Stop: the provider may have refused the message to keep that work alive, and no failure code
+ * says so. Stop does not help a usage limit.
+ */
+export function failedRunWithBackgroundWork(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "pendingBackgroundTasks" | "runtime">,
+): RunId | null {
+  return thread.runtime?.status === "failed" &&
+    thread.runtime.lastErrorClass !== "usage_limit" &&
+    thread.pendingBackgroundTasks.some((task) => task.needsUserAction !== true)
+    ? (thread.latestRun?.runId ?? null)
+    : null;
+}
+
+/**
  * Background work the provider still runs after an earlier run ended. It
  * stays listed while a later run is live; that live run's own items are its
  * foreground work, so they never count as background. The provider roster is

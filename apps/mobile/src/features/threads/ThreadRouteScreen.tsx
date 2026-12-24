@@ -120,6 +120,7 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
+import { failedRunWithBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -1555,6 +1556,23 @@ function ThreadRouteContent(
       (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
   ) {
     setActivity(null);
+  }
+  // A closing route has no identity but still its thread, so a closed line must not reopen then.
+  const failedRunId =
+    canShowBackground && selectedThread && routeThreadIdentity !== null
+      ? failedRunWithBackgroundWork(selectedThread)
+      : null;
+  // Kept while the id is null, so a line the user closed stays closed for that run.
+  const [revealed, setRevealed] = useState<{ thread: string | null; runId: RunId | null }>({
+    thread: routeThreadIdentity,
+    runId: null,
+  });
+  if (
+    revealed.thread !== routeThreadIdentity ||
+    (failedRunId !== null && failedRunId !== revealed.runId)
+  ) {
+    setRevealed({ thread: routeThreadIdentity, runId: failedRunId });
+    if (failedRunId !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
   }
   const hideActivity = () => setActivity(null);
   const toggleActivity = (kind: "side-chats" | "background") =>

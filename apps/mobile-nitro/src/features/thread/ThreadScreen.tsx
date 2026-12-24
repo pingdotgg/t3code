@@ -31,6 +31,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
+  failedRunWithBackgroundWork,
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -728,6 +729,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (accessory === "background" && !canShowBackground)
   ) {
     setAccessory(null);
+  }
+  const failedRunId = canShowBackground && shell ? failedRunWithBackgroundWork(shell) : null;
+  // Kept while the id is null, so a line the user closed stays closed for that run.
+  const [revealedRunId, setRevealedRunId] = useState<RunId | null>(null);
+  if (failedRunId !== null && failedRunId !== revealedRunId) {
+    setRevealedRunId(failedRunId);
+    setAccessory("background");
   }
   const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
