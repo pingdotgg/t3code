@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { unlistedThreadStates } from "./appRouting.ts";
+import { environmentUnreachable, unlistedThreadStates } from "./appRouting.ts";
 
 describe("unlistedThreadStates", () => {
   it.effect("says an unlisted thread's load failed, and why, as apps/web (#49924)", () =>
@@ -37,4 +37,24 @@ describe("unlistedThreadStates", () => {
       );
     }),
   );
+});
+
+it("opens a saved conversation the list left out while its machine is switched off, as apps/web (#63740)", () => {
+  const ref = { environmentId: EnvironmentId.make("env-off"), threadId: ThreadId.make("t-1") };
+  const environments = [
+    {
+      environmentId: EnvironmentId.make("env-off"),
+      label: "Laptop",
+      primary: false,
+      phase: "offline",
+      error: null,
+      address: null,
+      enabled: false,
+    },
+  ];
+  const unlisted = (status: "loading" | "ready" | "missing") => ({ ...ref, status });
+  assert.isFalse(environmentUnreachable(environments, ref, unlisted("ready")));
+  assert.isTrue(environmentUnreachable(environments, ref, unlisted("missing")));
+  assert.isTrue(environmentUnreachable(environments, ref, unlisted("loading")));
+  assert.isTrue(environmentUnreachable(environments, ref, null));
 });

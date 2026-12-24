@@ -491,7 +491,8 @@ export function AppView(
       ? (lastThread ?? (firstThread === undefined ? null : threadRefOf(firstThread)))
       : null);
   const unreachable =
-    activeThread !== null && environmentUnreachable(model.environments, activeThread);
+    activeThread !== null &&
+    environmentUnreachable(model.environments, activeThread, model.unlistedThread);
   // apps/web ThreadLoadFailedState: a thread the shells don't list whose own load failed.
   const loadFailure =
     activeThread !== null &&
