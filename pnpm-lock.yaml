@@ -2557,9 +2557,6 @@ importers:
       ffi-rs:
         specifier: 1.3.7
         version: 1.3.7
-      get-east-asian-width:
-        specifier: ^1.6.0
-        version: 1.6.0
       gt-i18n:
         specifier: 12.0.0
         version: 12.0.0(typescript@6.0.3)
