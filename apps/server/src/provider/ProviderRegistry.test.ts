@@ -3671,46 +3671,48 @@ it.layer(
       ),
     );
 
-    it.effect("uses the settings endpoint before the process endpoint", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-claude-settings-",
-        });
-        yield* fileSystem.writeFileString(
-          path.join(configDir, "settings.json"),
-          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317" } }),
-        );
-        const stateDir = yield* fileSystem.makeTempDirectoryScoped();
-        yield* fileSystem.makeDirectory(path.join(stateDir, ".claude"));
-        yield* fileSystem.writeFileString(
-          path.join(stateDir, ".claude", "settings.json"),
-          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://state-dir.example" } }),
-        );
-        const status = yield* checkClaudeProviderStatus(
-          { ...defaultClaudeSettings, homePath: configDir },
-          claudeCapabilities({
-            tokenSource: "ANTHROPIC_AUTH_TOKEN",
-            apiKeySource: "none",
-            apiProvider: "firstParty",
-          }),
-          { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
-          stateDir,
-        );
-        assert.strictEqual(status.status, "ready");
-        assert.strictEqual(status.auth.type, "customEndpoint");
-        assert.strictEqual(status.auth.label, "Custom API endpoint");
-        assert.strictEqual(status.auth.endpoint, "https://hub.example.ts.net:8317");
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
+    it.effect.each(["firstParty", "gateway"])(
+      "uses the settings endpoint before the process endpoint: %s",
+      (apiProvider) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const configDir = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-claude-settings-",
+          });
+          yield* fileSystem.writeFileString(
+            path.join(configDir, "settings.json"),
+            JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317" } }),
+          );
+          const stateDir = yield* fileSystem.makeTempDirectoryScoped();
+          yield* fileSystem.makeDirectory(path.join(stateDir, ".claude"));
+          yield* fileSystem.writeFileString(
+            path.join(stateDir, ".claude", "settings.json"),
+            JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://state-dir.example" } }),
+          );
+          const status = yield* checkClaudeProviderStatus(
+            { ...defaultClaudeSettings, homePath: configDir },
+            claudeCapabilities({
+              tokenSource: "ANTHROPIC_AUTH_TOKEN",
+              apiKeySource: "none",
+              apiProvider,
+            }),
+            { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+            stateDir,
+          );
+          assert.strictEqual(status.status, "ready");
+          assert.strictEqual(status.auth.type, "customEndpoint");
+          assert.strictEqual(status.auth.label, "Custom API endpoint");
+          assert.strictEqual(status.auth.endpoint, "https://hub.example.ts.net:8317");
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
         ),
-      ),
     );
 
     it.effect(
