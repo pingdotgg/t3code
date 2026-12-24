@@ -6,6 +6,7 @@ export const PICK_THEME_FILES_CHANNEL = "desktop:pick-theme-files";
 export const SET_THEME_CHANNEL = "desktop:set-theme";
 export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+export const CREATE_ACTIVATION_TOKEN_CHANNEL = "desktop:create-activation-token";
 export const READ_MEDIA_CHANNEL = "desktop:read-media";
 export const TAKE_WSL_IMAGE_PASTE_CHANNEL = "desktop:take-wsl-image-paste";
 export const WRITE_CLIPBOARD_PNG_CHANNEL = "desktop:write-clipboard-png";

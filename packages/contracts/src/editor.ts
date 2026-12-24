@@ -170,6 +170,8 @@ export const LaunchEditorInput = Schema.Struct({
   projectRoot: Schema.optional(TrimmedNonEmptyString),
   /** Only for file-manager; requires the server's shellRevealInFileManager capability. */
   reveal: Schema.optional(Schema.Boolean),
+  /** Lets the launched app take the focus on Wayland; see DesktopBridge.createActivationToken. */
+  activationToken: Schema.optional(Schema.NonEmptyString),
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
