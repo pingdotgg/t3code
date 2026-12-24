@@ -328,10 +328,9 @@ export class ScheduledTaskService extends Context.Service<
     readonly findSettled: (
       id: ScheduledTaskId,
     ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
-    readonly hasContinuationBy: (
+    readonly nextContinuationMs: (
       threadId: ThreadId,
-      endMs: number,
-    ) => Effect.Effect<boolean, ScheduledTaskError>;
+    ) => Effect.Effect<number | null, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
@@ -767,22 +766,25 @@ export const layer = Layer.effect(
       }
     }, Effect.scoped);
 
-    const hasContinuationBy = Effect.fn("ScheduledTaskService.hasContinuationBy")(function* (
+    const nextContinuationMs = Effect.fn("ScheduledTaskService.nextContinuationMs")(function* (
       threadId: ThreadId,
-      endMs: number,
     ) {
       const rows = yield* sql<{ next_run_at: string }>`
         SELECT next_run_at FROM scheduled_tasks
-        WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ${iso(DateTime.makeUnsafe(endMs))}
-          AND thread_id = ${threadId} AND thread_mode = 'continue'
+        WHERE thread_id = ${threadId} AND enabled = 1 AND thread_mode = 'continue' AND next_run_at IS NOT NULL
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.mapError((cause) =>
           taskError("Could not read the thread's scheduled runs.", { cause }),
         ),
       );
-      // Expanded years sort before ordinary ISO dates in SQLite.
-      return rows.some((row) => Date.parse(row.next_run_at) <= endMs);
+      // Compare instants: expanded years sort before ordinary ISO dates in SQLite.
+      let next: number | null = null;
+      for (const row of rows) {
+        const ms = Date.parse(row.next_run_at);
+        if (Number.isFinite(ms) && (next === null || ms < next)) next = ms;
+      }
+      return next;
     });
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
@@ -3625,7 +3627,7 @@ export const layer = Layer.effect(
       list,
       find: findTask,
       findSettled,
-      hasContinuationBy,
+      nextContinuationMs,
       subscribeList,
       upsert,
       setEnabled,

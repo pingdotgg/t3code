@@ -642,6 +642,12 @@ describe("IdleCompactionService", () => {
       otherMode: "fresh_session",
       dispatches: 1,
     },
+    {
+      label: "after expiry and the one-time task that just ran has been removed",
+      nextRunInMs: 6 * 60 * MINUTE_MS,
+      completedOnce: true,
+      dispatches: 1,
+    },
     { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
     {
       label: "after expiry, but its checkpoint is still capturing",
@@ -672,7 +678,14 @@ describe("IdleCompactionService", () => {
         runs: base.runs.map((run) =>
           "captured" in test ? { ...run, checkpointId: CheckpointId.make("checkpoint-1") } : run,
         ),
-        messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+        messages: [
+          {
+            ...base.messages[0]!,
+            // The outcome watcher can remove a completed one-time task before this read.
+            scheduledTaskId:
+              "completedOnce" in test ? ScheduledTaskId.make("finished-once") : taskId,
+          },
+        ],
       };
       let dispatches = 0;
       const done = yield* Deferred.make<void>();

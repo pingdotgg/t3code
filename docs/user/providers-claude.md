@@ -35,7 +35,7 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
   - **When you return** (default): Shows a **Compact** chip next to Send once Claude's prompt cache expires (~1 hour on subscriptions, 5 min on API/Bedrock/Vertex). Click it to switch to **Keep** if you want full history.
   - **Before the cache expires (beta)**: Automatically sends `/compact` shortly before the cache expires while history is still cached (falls back to **When you return** if missed).
   - **Never**: Disables idle compaction prompts.
-  - **Scheduled tasks**: If a task continues the same thread and its next run is after cache expiry, T3 sends `/compact` right away unless another enabled task will continue the thread while the cache is warm. **Never** turns this off.
+  - **Scheduled tasks**: After a task continues the conversation, T3 sends `/compact` right away only if the next enabled task that continues the same thread is due after the cache expires. This also applies when a one-time task finishes. **Never** turns this off.
 
 ## Steering, usage limits, and tasks
 
