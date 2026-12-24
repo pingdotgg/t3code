@@ -64,6 +64,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   type StaticScreenProps,
   useFocusEffect,
+  useIsFocused,
   useNavigation,
   usePreventRemove,
 } from "@react-navigation/native";
@@ -409,14 +410,16 @@ function LinkedTask(props: {
     ? (tasks.data.tasks.find((entry) => entry.id === taskId) ?? null)
     : undefined;
   const { error } = tasks;
+  const focused = useIsFocused();
   const opened = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Navigates once when the server's list arrives.
   useEffect(() => {
-    if (opened.current || (found === undefined && error === null)) return;
+    // A form opened while the link waited keeps its draft; the task opens once that form closes.
+    if (opened.current || !focused || (found === undefined && error === null)) return;
     opened.current = true;
     if (found !== undefined) onFound(found);
     else onFailed(error ?? "");
-  }, [found, error, onFound, onFailed]);
+  }, [focused, found, error, onFound, onFailed]);
   return null;
 }
 
@@ -490,14 +493,11 @@ export function SettingsScheduledTasksRouteScreen({
           taskId={linkedTaskId}
           onFound={(task) => {
             navigation.setParams({ environmentId: undefined, taskId: undefined });
-            // A form opened while the link waited for its environment keeps its draft.
-            if (!navigation.isFocused()) return;
             if (task) edit(linkedEnvironment, task);
             else Dialog.alert(gt`This task no longer exists.`);
           }}
           onFailed={(reason) => {
             navigation.setParams({ environmentId: undefined, taskId: undefined });
-            if (!navigation.isFocused()) return;
             Dialog.alert(gt`Could not load scheduled tasks.`, reason);
           }}
         />
