@@ -1573,10 +1573,7 @@
   "3993cda2f9c34815": "Repositories inside this project's folder are part of it as soon as they are there.",
   "616ec985c9a18180": ["Add ", ["name"]],
   "a359bc4328ef13ba": ["Listed in the workspace file · ", ["path"]],
-  "6b790262919a7486": [["count", "plural", { "one": [["count"], " checkout"], "other": [["count"], " checkouts"] }]],
-  "a8d25089494f7884": "Clone a repository, open a folder, or start a new one",
   "eda11f4487977750": "Connect an environment with projects to manage them.",
-  "f20742a5962c17a2": "Grouped as Settings → General says.",
   "8b28515eed532490": "Archived",
   "4f9b59764f710907": "This project is no longer on a connected environment.",
   "5e8486b4fd70d886": "Organize",
@@ -5972,7 +5969,6 @@
   "d58cd2a76b084587": "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
   "d99a4e78be52f928": [["count", "plural", { "other": ["Deletes all ", ["count"], " checkout entries and their threads on every machine. Files on disk are not touched."] }]],
   "d179fae673996bf1": "Deletes the project entry and its threads. Files on disk are not touched.",
-  "82c158f932fbb0db": "Choose a project with the filter above to manage its name, checkouts and removal.",
   "fa38c677c3af4f00": "This project has no checkout on the selected connected environments. Change the filter above.",
   "e127a4080352792f": "Connect to load models",
   "4a5edce8eacf5f5a": "Remove incomplete connection",
@@ -7558,5 +7554,7 @@
   "41524f325a00f8b4": "No image files found.",
   "b6d4304c09458ef6": "This project is no longer on a connected environment.",
   "9bf5f81eff6e7f5c": "No image files found.",
-  "0d673477030ed83e": [["environment"], " doesn't have this model. Pick one environment with the filter, or another model."]
+  "0d673477030ed83e": [["environment"], " doesn't have this model. Pick one environment with the filter, or another model."],
+  "ce5b959e11c7db09": "Connect an environment with projects to manage them.",
+  "ef2fadeec3f36c79": "Pick a project with the filter above."
 }

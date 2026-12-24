@@ -1601,10 +1601,7 @@
   "3993cda2f9c34815": "Repositorys im Ordner dieses Projekts gehören dazu, sobald sie dort liegen.",
   "616ec985c9a18180": [["name"], " hinzufügen"],
   "a359bc4328ef13ba": ["In der Arbeitsbereichsdatei aufgeführt · ", ["path"]],
-  "6b790262919a7486": [["count", "plural", { "one": [["count"], " Checkout"], "other": [["count"], " Checkouts"] }]],
-  "a8d25089494f7884": "Klone ein Repository, öffne einen Ordner oder beginne ein neues",
   "eda11f4487977750": "Verbinde eine Umgebung mit Projekten, um sie zu verwalten.",
-  "f20742a5962c17a2": "Gruppiert gemäß Einstellungen → Allgemein.",
   "8b28515eed532490": "Archiviert",
   "4f9b59764f710907": "Dieses Projekt befindet sich nicht mehr in einer verbundenen Umgebung.",
   "5e8486b4fd70d886": "Organisieren",
@@ -6608,7 +6605,6 @@
     ["count", "plural", { "one": ["Löscht ", ["count"], " Checkout-Eintrag und seine Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."], "other": ["Löscht alle ", ["count"], " Checkout-Einträge und ihre Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."] }]
   ],
   "d179fae673996bf1": "Löscht den Projekteintrag und seine Threads. Dateien auf der Festplatte bleiben unberührt.",
-  "82c158f932fbb0db": "Wähle mit dem Filter oben ein Projekt, um Name, Checkouts und Entfernen zu verwalten.",
   "fa38c677c3af4f00": "Dieses Projekt hat keinen Checkout in den ausgewählten verbundenen Umgebungen. Ändere den Filter oben.",
   "e127a4080352792f": "Verbinden, um Modelle zu laden",
   "4a5edce8eacf5f5a": "Unvollständige Verbindung entfernen",
@@ -8210,5 +8206,7 @@
   "41524f325a00f8b4": "Keine Bilddateien gefunden.",
   "b6d4304c09458ef6": "Dieses Projekt ist in keiner verbundenen Umgebung mehr vorhanden.",
   "9bf5f81eff6e7f5c": "Keine Bilddateien gefunden.",
-  "0d673477030ed83e": [["environment"], " hat dieses Modell nicht. Wähle im Filter eine einzelne Umgebung oder ein anderes Modell."]
+  "0d673477030ed83e": [["environment"], " hat dieses Modell nicht. Wähle im Filter eine einzelne Umgebung oder ein anderes Modell."],
+  "ce5b959e11c7db09": "Verbinde eine Umgebung mit Projekten, um sie zu verwalten.",
+  "ef2fadeec3f36c79": "Wähle oben im Filter ein Projekt."
 }

@@ -1573,10 +1573,7 @@
   "3993cda2f9c34815": "Repon i det här projektets mapp ingår i det så snart de finns där.",
   "616ec985c9a18180": ["Lägg till ", ["name"]],
   "a359bc4328ef13ba": ["Listad i arbetsytefilen · ", ["path"]],
-  "6b790262919a7486": [["count", "plural", { "one": [["count"], " utcheckning"], "other": [["count"], " utcheckningar"] }]],
-  "a8d25089494f7884": "Klona ett repo, öppna en mapp eller starta ett nytt",
   "eda11f4487977750": "Anslut en miljö med projekt för att hantera dem.",
-  "f20742a5962c17a2": "Grupperade enligt Inställningar → Allmänt.",
   "8b28515eed532490": "Arkiverade",
   "4f9b59764f710907": "Projektet finns inte längre i en ansluten miljö.",
   "5e8486b4fd70d886": "Organisera",
@@ -6224,7 +6221,6 @@
   "d58cd2a76b084587": "Tar bort den valda datorns utcheckningsposter och deras trådar. Andra datorer och filer på disken berörs inte.",
   "d99a4e78be52f928": [["count", "plural", { "one": ["Tar bort ", ["count"], " utcheckningspost och dess trådar på alla datorer. Filer på disken berörs inte."], "other": ["Tar bort alla ", ["count"], " utcheckningsposter och deras trådar på alla datorer. Filer på disken berörs inte."] }]],
   "d179fae673996bf1": "Tar bort projektposten och dess trådar. Filer på disken berörs inte.",
-  "82c158f932fbb0db": "Välj ett projekt med filtret ovan för att hantera dess namn, utcheckningar och borttagning.",
   "fa38c677c3af4f00": "Projektet har ingen utcheckning i de valda anslutna miljöerna. Ändra filtret ovan.",
   "e127a4080352792f": "Anslut för att läsa in modeller",
   "4a5edce8eacf5f5a": "Ta bort ofullständig anslutning",
@@ -7810,5 +7806,7 @@
   "41524f325a00f8b4": "Inga bildfiler hittades.",
   "b6d4304c09458ef6": "Projektet finns inte längre i en ansluten miljö.",
   "9bf5f81eff6e7f5c": "Inga bildfiler hittades.",
-  "0d673477030ed83e": [["environment"], " har inte den här modellen. Välj en enda miljö i filtret eller en annan modell."]
+  "0d673477030ed83e": [["environment"], " har inte den här modellen. Välj en enda miljö i filtret eller en annan modell."],
+  "ce5b959e11c7db09": "Anslut en miljö med projekt för att hantera dem.",
+  "ef2fadeec3f36c79": "Välj ett projekt med filtret ovan."
 }

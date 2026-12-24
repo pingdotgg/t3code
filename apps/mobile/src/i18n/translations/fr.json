@@ -1573,10 +1573,7 @@
   "3993cda2f9c34815": "Les dépôts situés dans le dossier de ce projet en font partie dès qu’ils s’y trouvent.",
   "616ec985c9a18180": ["Ajouter ", ["name"]],
   "a359bc4328ef13ba": ["Listé dans le fichier d’espace de travail · ", ["path"]],
-  "6b790262919a7486": [["count", "plural", { "one": [["count"], " checkout"], "other": [["count"], " checkouts"] }]],
-  "a8d25089494f7884": "Clonez un dépôt, ouvrez un dossier ou créez-en un nouveau",
   "eda11f4487977750": "Connectez un environnement contenant des projets pour les gérer.",
-  "f20742a5962c17a2": "Regroupés selon Paramètres → Général.",
   "8b28515eed532490": "Archivés",
   "4f9b59764f710907": "Ce projet n’est plus dans un environnement connecté.",
   "5e8486b4fd70d886": "Organiser",
@@ -6482,7 +6479,6 @@
   "d58cd2a76b084587": "Supprime les entrées de checkout de la machine sélectionnée et leurs fils. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
   "d99a4e78be52f928": [["count", "plural", { "one": "Supprime l’entrée de checkout et ses fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés.", "other": ["Supprime les ", ["count"], " entrées de checkout et leurs fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés."] }]],
   "d179fae673996bf1": "Supprime l’entrée du projet et ses fils. Les fichiers sur le disque ne sont pas touchés.",
-  "82c158f932fbb0db": "Choisissez un projet avec le filtre ci-dessus pour gérer son nom, ses checkouts et sa suppression.",
   "fa38c677c3af4f00": "Ce projet n’a aucun checkout dans les environnements connectés sélectionnés. Modifiez le filtre ci-dessus.",
   "e127a4080352792f": "Connectez-vous pour charger les modèles",
   "4a5edce8eacf5f5a": "Supprimer la connexion incomplète",
@@ -8070,5 +8066,7 @@
   "41524f325a00f8b4": "Aucun fichier image trouvé.",
   "b6d4304c09458ef6": "Ce projet n’est plus sur un environnement connecté.",
   "9bf5f81eff6e7f5c": "Aucun fichier image trouvé.",
-  "0d673477030ed83e": [["environment"], " n’a pas ce modèle. Choisissez un seul environnement avec le filtre, ou un autre modèle."]
+  "0d673477030ed83e": [["environment"], " n’a pas ce modèle. Choisissez un seul environnement avec le filtre, ou un autre modèle."],
+  "ce5b959e11c7db09": "Connectez un environnement contenant des projets pour les gérer.",
+  "ef2fadeec3f36c79": "Choisissez un projet avec le filtre ci-dessus."
 }
