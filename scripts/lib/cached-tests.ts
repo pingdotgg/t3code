@@ -82,12 +82,20 @@ const rootConfigTestPackages = new Set([
   "infra/relay",
   "oxlint-plugin-t3code",
   "packages/contracts",
+  "packages/effect-acp",
+  "packages/provider-acp",
   "packages/provider-core",
   "packages/provider-cursor",
+  "packages/provider-fx",
+  "packages/provider-kiro",
+  "packages/provider-muse",
   "packages/provider-opencode",
+  "packages/provider-pi",
+  "packages/provider-testing",
   "packages/shared",
   "packages/source-control-github",
   "packages/source-control-gitlab",
+  "packages/source-control-tanstack-source",
 ]);
 
 // The request arrives as a file because Linux caps one environment string at 128 KiB, which the
