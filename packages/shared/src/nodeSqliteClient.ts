@@ -213,6 +213,12 @@ const READER_CACHE_KIB = 16 * 1024;
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
+const reply = (message) => {
+  if (workerData.replies === undefined) return parentPort.postMessage(message);
+  workerData.replies.postMessage(message);
+  Atomics.add(workerData.replied, 0, 1);
+  Atomics.notify(workerData.replied, 0);
+};
 const describe = (error) => ({
   message: String(error && error.message ? error.message : error),
   code: error && error.code,
@@ -235,9 +241,9 @@ try {
     throw Object.assign(new Error("database uses journal_mode " + mode + ", not wal"), { code: ${JSON.stringify(NOT_WAL)} });
   }
   db = next;
-  parentPort.postMessage({ type: "ready" });
+  reply({ type: "ready" });
 } catch (error) {
-  parentPort.postMessage({ type: "unavailable", ...describe(error) });
+  reply({ type: "unavailable", ...describe(error) });
 }
 const statements = new Map();
 const prepare = (sql, cached) => {
@@ -309,7 +315,7 @@ parentPort.on("message", (request) => {
           if (pendingBatch) Atomics.wait(received, 0, 0);
           if (canceled()) break;
           Atomics.store(received, 0, 0);
-          parentPort.postMessage({ id, rows, more: true });
+          reply({ id, rows, more: true });
           rows = [];
           bytes = 0;
           pendingBatch = true;
@@ -325,8 +331,8 @@ parentPort.on("message", (request) => {
       db.exec("COMMIT");
       atomic = false;
     }
-    if (counts) parentPort.postMessage({ id, rows, counts });
-    else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
+    if (counts) reply({ id, rows, counts });
+    else reply({ id, rows: canceled() ? [] : rows });
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
     try {
@@ -347,7 +353,7 @@ parentPort.on("message", (request) => {
     }
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
-    parentPort.postMessage({ id, error: { operation, ...describe(error) } });
+    reply({ id, error: { operation, ...describe(error) } });
   }
 });
 `;
@@ -471,6 +477,13 @@ const READER_RETRY_MAX_DELAY = Duration.minutes(1);
 
 type WhileWaiting = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
+interface NfsFlusher {
+  readonly whileWaiting: WhileWaiting;
+  /** False until the file system has answered. */
+  readonly isNfs: () => boolean;
+}
+const NO_FLUSHER: NfsFlusher = { whileWaiting: (effect) => effect, isNfs: () => false };
+
 const NFS_SUPER_MAGIC = 0x6969;
 const NFS_FLUSH_INTERVAL = Duration.millis(10);
 
@@ -478,12 +491,12 @@ const NFS_FLUSH_INTERVAL = Duration.millis(10);
 // A page another connection dirties meanwhile, often in the mmapped -shm, stays until the kernel's 5 s
 // writeback, and the lock with it. Flush the files while a worker request waits.
 const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
-  const passThrough: WhileWaiting = (effect) => effect;
-  if ((yield* HostProcess.Platform) !== "linux") return passThrough;
+  if ((yield* HostProcess.Platform) !== "linux") return NO_FLUSHER;
 
   const requested = yield* Latch.make(false);
   const files = new Map<string, NodeFSP.FileHandle>();
   let onNfs = true;
+  let isNfs = false;
   let waiting = 0;
 
   // Closing any descriptor of a file drops all of the process's locks on it, so these stay open
@@ -521,6 +534,7 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
       onNfs = false;
       return;
     }
+    isNfs = true;
     while (true) {
       yield* requested.await;
       yield* Effect.sleep(NFS_FLUSH_INTERVAL);
@@ -548,8 +562,18 @@ const makeNfsFlusher = Effect.fnUntraced(function* (filename: string) {
             }),
         )
       : effect;
-  return whileWaiting;
+  return { whileWaiting, isNfs: () => isNfs };
 });
+
+// Most writes finish in well under a millisecond, but a reply that arrives as an event waits for a
+// turn of the event loop, behind every other task, and the transaction holds the only writer
+// meanwhile. So this thread waits for the reply itself, within a budget that refills with time: on a
+// slow disk waiting takes this share of the thread at most, and this long at once.
+const WRITER_WAIT_SHARE = 0.05;
+const WRITER_WAIT_MAX_MS = 5;
+// Windows rounds a wait up to its timer tick, about 16 ms, and that is paid back. A process paused
+// for hours while it waits must not pay that back.
+const WRITER_WAIT_MAX_DEBT_MS = 50;
 
 // Bind transactions to one worker; fail after its exit instead of resuming outside the transaction on a replacement.
 const makeWorkerConnection = Effect.fnUntraced(function* (options: {
@@ -558,6 +582,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly readOnly: boolean;
   readonly whileWaiting: WhileWaiting;
   readonly onReply?: () => void;
+  readonly isNfs?: () => boolean;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -573,8 +598,39 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   const pendingSavepoints: string[] = [];
   // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
   let writerStopped: string | undefined;
+  let waitBudgetMs = WRITER_WAIT_MAX_MS;
+  let waitBudgetAt = performance.now();
+
+  /** Returns false when the reply should arrive as an event. */
+  const waitForReply = (replied: Int32Array, seen: number): boolean => {
+    const startedAt = performance.now();
+    waitBudgetMs = Math.min(
+      WRITER_WAIT_MAX_MS,
+      waitBudgetMs + Math.max(0, startedAt - waitBudgetAt) * WRITER_WAIT_SHARE,
+    );
+    waitBudgetAt = startedAt;
+    if (waitBudgetMs <= 0) return false;
+    try {
+      const outcome = Atomics.wait(replied, 0, seen, waitBudgetMs);
+      waitBudgetAt = performance.now();
+      waitBudgetMs = Math.max(
+        -WRITER_WAIT_MAX_DEBT_MS,
+        waitBudgetMs - Math.max(0, waitBudgetAt - startedAt),
+      );
+      return outcome !== "timed-out";
+    } catch {
+      // Not every thread may block, and that does not change.
+      waitBudgetMs = -Infinity;
+      return false;
+    }
+  };
 
   const start = () => {
+    // A port of its own lets this thread take a reply without returning to the event loop. A
+    // read-only client scans other databases, where a reply can take long.
+    const replies =
+      options.role === "writer" && !readOnly ? new NodeWorkerThreads.MessageChannel() : undefined;
+    const replied = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
       workerData: {
@@ -583,7 +639,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         requireWal: options.role === "reader",
         allowExtension: false,
         prepareCacheSize: 200,
+        ...(replies && { replies: replies.port2, replied }),
       },
+      ...(replies && { transferList: [replies.port2] }),
     });
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
@@ -600,10 +658,15 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
     >();
     const stop = (message: string) => {
+      // The worker can stop right after a reply that is still queued, such as a COMMIT's. Its caller
+      // resumes at once, so mark this worker stopped first.
+      const queued = takeReplies();
+      replies?.port1.close();
       stoppedMessage = message;
       if (options.role === "writer") writerStopped = message;
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
+      queued.forEach(onReply);
       for (const [id, request] of pending) {
         request.resume(
           request.endsTransaction
@@ -613,7 +676,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
       pending.clear();
     };
-    worker.on("message", (reply: WorkerReply | WorkerStartup) => {
+    const onReply = (reply: WorkerReply | WorkerStartup) => {
       if ("type" in reply) {
         announce(reply);
         if (pending.size === 0) worker.unref();
@@ -636,7 +699,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       } else {
         request.resume(reply);
       }
-    });
+    };
+    const takeReplies = () => {
+      const taken: Array<WorkerReply | WorkerStartup> = [];
+      if (replies === undefined) return taken;
+      let received = NodeWorkerThreads.receiveMessageOnPort(replies.port1);
+      while (received !== undefined) {
+        taken.push(received.message);
+        received = NodeWorkerThreads.receiveMessageOnPort(replies.port1);
+      }
+      return taken;
+    };
+    (replies?.port1 ?? worker).on("message", onReply);
+    // A pending request keeps the worker, not the port, referenced.
+    replies?.port1.unref();
     worker.on("error", (cause) => stop(`${label} failed: ${cause.message}`));
     worker.on("exit", (code) => stop(`${label} exited with code ${code}`));
 
@@ -686,6 +762,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             received,
             savepoints: [...pendingSavepoints],
           };
+          let seen = Atomics.load(replied, 0);
           try {
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
             worker.postMessage(message);
@@ -696,7 +773,21 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
-          if (options.role === "writer") return;
+          if (options.role === "writer") {
+            // Another fiber of this transaction would resume on this one's stack. On NFS the reply
+            // needs a flush that this thread starts later, so waiting would only delay it.
+            while (
+              replies &&
+              options.isNfs?.() !== true &&
+              pending.size === 1 &&
+              pending.has(id) &&
+              waitForReply(replied, seen)
+            ) {
+              seen = Atomics.load(replied, 0);
+              takeReplies().forEach(onReply);
+            }
+            return;
+          }
           return Effect.sync(() => {
             Atomics.store(received, 1, 1);
           });
@@ -1206,10 +1297,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
 
   const semaphore = yield* Semaphore.make(1);
   const writerWorker = options.writerWorker === true && isFileDatabase;
-  const whileWaiting: WhileWaiting =
+  const { whileWaiting, isNfs } =
     isFileDatabase && options.readonly !== true && (writerWorker || options.readerWorker === true)
       ? yield* makeNfsFlusher(options.filename)
-      : (effect) => effect;
+      : NO_FLUSHER;
   let checkpointAfterWrite: (() => void) | undefined;
   const writerConnection: Effect.Effect<SqlConnection.Connection, SqlError.SqlError> = writerWorker
     ? yield* makeWorkerConnection({
@@ -1217,6 +1308,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         role: "writer",
         readOnly: options.readonly ?? false,
         whileWaiting,
+        isNfs,
         onReply: () => checkpointAfterWrite?.(),
       })
     : Effect.succeed(yield* makeConnection);

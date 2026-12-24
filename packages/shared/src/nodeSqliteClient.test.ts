@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- types the mock of the statfs call that this client makes.
+import type * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,17 +19,36 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
+import * as HostProcess from "./HostProcess.ts";
 import * as SqliteClient from "./nodeSqliteClient.ts";
 
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
+const sentMessages = vi.hoisted(
+  () => new WeakMap<NodeWorkerThreads.Worker, Array<{ readonly sql?: string }>>(),
+);
+const takenReplies = vi.hoisted(() => ({ onReply: (_reply: any) => {} }));
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const checkpointWorkerOverrides = vi.hoisted(() => ({
   frames: undefined as number | undefined,
   maxAgeMs: undefined as number | undefined,
 }));
+
+// The file system type of the next database, once the client has asked for it.
+const nfs = vi.hoisted(() => ({ on: false, asked: Promise.withResolvers<void>() }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return {
+    ...actual,
+    statfs: async (...args: Parameters<typeof actual.statfs>) => {
+      if (!nfs.on) return actual.statfs(...args);
+      nfs.asked.resolve();
+      return { type: 0x6969 };
+    },
+  };
+});
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
@@ -47,8 +68,13 @@ vi.mock("node:worker_threads", async (importOriginal) => {
             : args) as ConstructorParameters<typeof actual.Worker>),
       );
       startedWorkers.push(this);
+      sentMessages.set(this, []);
       workerExits.set(this, new Promise((resolve) => this.once("exit", () => resolve())));
       if (data?.frames !== undefined) checkpointWorkers.push(this);
+    }
+    override postMessage(...args: Parameters<NodeWorkerThreads.Worker["postMessage"]>) {
+      sentMessages.get(this)!.push(args[0]);
+      super.postMessage(...args);
     }
     override terminate() {
       // A "ready" already queued when termination starts reaches the parent before "exit".
@@ -56,8 +82,51 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       return super.terminate();
     }
   }
-  return { ...actual, Worker: RecordedWorker };
+  return {
+    ...actual,
+    Worker: RecordedWorker,
+    receiveMessageOnPort: (port: NodeWorkerThreads.MessagePort) => {
+      const received = actual.receiveMessageOnPort(port);
+      if (received !== undefined) takenReplies.onReply(received.message);
+      return received;
+    },
+  };
 });
+
+const { wait: realWait } = Atomics;
+type Wait = (
+  array: Int32Array,
+  index: number,
+  value: number,
+  timeout?: number,
+) => ReturnType<typeof Atomics.wait>;
+// Far enough ahead that a connection has its whole wait budget, however slowly it opened.
+let laterClock = 1e9;
+
+/**
+ * Replaces the wait for the writer, and the clock its budget uses, until the scope closes. By
+ * default a wait lasts as long as it takes, so a slow machine cannot change the writer's path.
+ */
+const mockWaits = (
+  wait: Wait = (array, index, value) => realWait(array, index, value),
+  clock = { now: (laterClock += 1e9) },
+) =>
+  Effect.acquireRelease(
+    Effect.sync(() => [
+      vi.spyOn(performance, "now").mockImplementation(() => clock.now),
+      vi.spyOn(Atomics, "wait").mockImplementation(wait as typeof Atomics.wait),
+    ]),
+    (spies) =>
+      Effect.sync(() => {
+        for (const spy of spies) spy.mockRestore();
+      }),
+  );
+
+/** The writer of the client opened last, with what was sent to it. */
+const lastWriter = () => {
+  const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
+  return { worker, sent: sentMessages.get(worker)! };
+};
 
 const withReaderClient = <A, E>(
   use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, SqlClient.SqlClient>,
@@ -136,7 +205,9 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
         if (Array.isArray(reply.rows) && reply.rows.length > 0) batches.push(reply.rows);
       };
       worker.prependListener("message", record);
+      takenReplies.onReply = record;
       yield* Effect.gen(function* () {
+        yield* mockWaits();
         const text = "x".repeat(16 * 1024);
         const query = sql<{ n: number; text: string }>`
           WITH RECURSIVE sequence(n) AS (
@@ -176,7 +247,14 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
           ]);
           assert.deepEqual(lengths, [[{ size: 70_000 }], [], [{ size: 70_001 }]]);
         }
-      }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", record))));
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            worker.off("message", record);
+            takenReplies.onReply = () => {};
+          }),
+        ),
+      );
     }).pipe(
       Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
     );
@@ -276,6 +354,146 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
         }),
       );
       assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "reports a commit answered just before the writer stopped, then fails the next write",
+  () =>
+    Effect.gen(function* () {
+      const { filename } = yield* makeTempDatabase;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { worker, sent } = lastWriter();
+        yield* mockWaits((array, index, value) => {
+          if (sent.at(-1)!.sql !== "COMMIT") return realWait(array, index, value);
+          // The COMMIT's caller yields. Before its reply arrives as an event, this thread is busy
+          // until the worker has answered everything, and then handles the worker's exit first.
+          queueMicrotask(() => {
+            const answers = 1 + sent.length;
+            let answered = Atomics.load(array, index);
+            while (answered < answers) {
+              realWait(array, index, answered);
+              answered = Atomics.load(array, index);
+            }
+            worker.emit("exit", 0);
+          });
+          return "timed-out";
+        });
+        yield* sql.withTransaction(sql`UPDATE counters SET value = 5 WHERE id = 1`);
+        const error = yield* Effect.flip(sql`SELECT value FROM counters WHERE id = 1`);
+        assert.include(String(error.reason.cause), "Database writer exited");
+        // Nothing is sent to the stopped worker.
+        assert.equal(sent.at(-1)!.sql, "COMMIT");
+        yield* Effect.promise(() => worker.terminate());
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not resume one fiber of a transaction inside another", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { sent } = lastWriter();
+      const first = "UPDATE counters SET value = value + 1 WHERE id = 1";
+      const second = "UPDATE counters SET value = value * 2 WHERE id = 1";
+      const waitedOn: Array<string | undefined> = [];
+      yield* mockWaits((array, index, value) => {
+        const statement = sent.at(-1)!.sql;
+        waitedOn.push(statement);
+        return statement === first ? "timed-out" : realWait(array, index, value);
+      });
+      yield* sql.withTransaction(
+        Effect.all([sql.unsafe(first), sql.unsafe(second)], { concurrency: "unbounded" }),
+      );
+      assert.include(waitedOn, first);
+      // Sent while the first was pending, so waiting would take the first one's reply.
+      assert.notInclude(waitedOn, second);
+      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 2 }]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("never waits for a read-only client, nor again where a thread may not block", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    let waits = 0;
+    yield* mockWaits(() => {
+      waits++;
+      throw new TypeError("Atomics.wait cannot be called in this context");
+    });
+    const read = Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql`SELECT value FROM counters WHERE id = 1`,
+    );
+    const options = { filename, writerWorker: true };
+    assert.deepEqual(
+      yield* read.pipe(Effect.provide(SqliteClient.layer({ ...options, readonly: true }))),
+      [{ value: 0 }],
+    );
+    assert.equal(waits, 0);
+    assert.deepEqual(
+      yield* read.pipe(Effect.andThen(read), Effect.provide(SqliteClient.layer(options))),
+      [{ value: 0 }],
+    );
+    assert.equal(waits, 1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("never waits for the writer on NFS, where the reply needs this thread to flush", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => (nfs.on = true)),
+      () => Effect.sync(() => (nfs.on = false)),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* Effect.promise(() => nfs.asked.promise);
+      yield* eventLoopTurn;
+      let waits = 0;
+      yield* mockWaits((array, index, value) => {
+        waits++;
+        return realWait(array, index, value);
+      });
+      yield* sql.withTransaction(sql`UPDATE counters SET value = 5 WHERE id = 1`);
+      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
+      assert.equal(waits, 0);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, writerWorker: true })),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("waits for the writer again soon after a long pause or a clock that steps back", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { sent } = lastWriter();
+      const clock = { now: (laterClock += 1e9) };
+      const waitedOn = new Set<string | undefined>();
+      yield* mockWaits((array, index, value) => {
+        const statement = sent.at(-1)!.sql;
+        waitedOn.add(statement);
+        if (statement === "SELECT 'paused'") clock.now += 3_600_000;
+        return realWait(array, index, value);
+      }, clock);
+      yield* sql`SELECT 'paused'`;
+      yield* sql`SELECT 'in debt'`;
+      clock.now += 2_000;
+      yield* sql`SELECT 'after the pause'`;
+      clock.now -= 3_600_000;
+      yield* sql`SELECT 'stepped back'`;
+      clock.now += 2_000;
+      yield* sql`SELECT 'after the step'`;
+      assert.isTrue(waitedOn.has("SELECT 'paused'"));
+      assert.isFalse(waitedOn.has("SELECT 'in debt'"));
+      assert.isTrue(waitedOn.has("SELECT 'after the pause'"));
+      assert.isTrue(waitedOn.has("SELECT 'after the step'"));
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -409,6 +627,27 @@ it.effect("keeps another connection from committing between a transaction's read
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("finishes a write transaction within one event loop turn", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* mockWaits();
+      let turns = 0;
+      const nextTurn = setImmediate(() => turns++);
+      // Every reply taken as an event would cost a turn, with the only writer held meanwhile.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{ value: number }>`SELECT value FROM counters WHERE id = 1`;
+          yield* sql`UPDATE counters SET value = ${rows[0]!.value + 1} WHERE id = 1`;
+        }),
+      );
+      assert.equal(turns, 0);
+      clearImmediate(nextTurn);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("lets the event loop run while a write waits for another connection's lock", () =>
   Effect.gen(function* () {
     const { filename, other } = yield* makeTempDatabase;
@@ -416,6 +655,15 @@ it.effect("lets the event loop run while a write waits for another connection's 
       const sql = yield* SqlClient.SqlClient;
       yield* sql`PRAGMA busy_timeout = 5000`;
       yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
+      const { sent } = lastWriter();
+      const clock = { now: (laterClock += 1e9) };
+      const waits: Array<{ readonly sql: string | undefined; readonly timeout: number }> = [];
+      yield* mockWaits((array, index, value, timeout = Infinity) => {
+        waits.push({ sql: sent.at(-1)!.sql, timeout });
+        const outcome = realWait(array, index, value, timeout);
+        if (outcome === "timed-out") clock.now += timeout;
+        return outcome;
+      }, clock);
       const write = yield* Effect.forkChild(
         sql`UPDATE counters SET value = value + 1 WHERE id = 1`,
         { startImmediately: true },
@@ -423,9 +671,19 @@ it.effect("lets the event loop run while a write waits for another connection's 
       // A writer on the event loop sleeps in SQLite's busy handler here, so this commit
       // cannot run until that write has already timed out.
       yield* eventLoopTurn;
+      assert.isUndefined(write.pollUnsafe());
+      assert.isNotEmpty(waits);
+      for (const { timeout } of waits) assert.isAtMost(timeout, 5);
       yield* Effect.sync(() => other.exec("UPDATE counters SET value = 10 WHERE id = 1; COMMIT"));
       yield* Fiber.join(write);
       assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[11]]);
+      // That wait used up the budget, so the next replies arrive as events until it refills.
+      assert.isFalse(waits.some(({ sql }) => sql?.startsWith("SELECT value")));
+      clock.now += 20;
+      yield* sql`SELECT 'refilled'`;
+      const refilled = waits.filter(({ sql }) => sql === "SELECT 'refilled'");
+      assert.isNotEmpty(refilled);
+      for (const { timeout } of refilled) assert.isAtMost(timeout, 1);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
