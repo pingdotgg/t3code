@@ -15,7 +15,7 @@ const TUNNEL_ROUTES = `"/v1/environments/:environmentId/tunnel", "/v1/environmen
 // The Cloudflare SDK client spans record the host but not the full URL.
 const CLOUDFLARE_API = `['attributes.server.address'] == "api.cloudflare.com"`;
 const STATUS = `toint(['attributes.http.response.status_code'])`;
-// The tunnel reaper records its counters on this span every five minutes,
+// The tunnel reaper records its counters on this span every minute,
 // including while cleanup is off.
 const SWEEP = `name == "relay.managed_endpoint_reaper.sweep"`;
 // Sweeps queue deletions; the release queue consumer records what it deleted and what failed.
@@ -249,7 +249,7 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: tunnel cleanup stopped",
     description:
-      "Tunnel cleanup sweeps that finished in 2 h. Healthy: 24. The cron is not running, or every sweep fails, as during the 2026-10-19 Cloudflare 429s and from 2026-11-15 when listing tunnels timed out. Idle tunnels pile up and are billed meanwhile.",
+      "Tunnel cleanup sweeps that finished in 2 h. Healthy: 120. The cron is not running, or every sweep fails, as during the 2026-10-19 Cloudflare 429s and from 2026-11-15 when listing tunnels timed out. Expired tunnels pile up meanwhile.",
     query: (dataset) =>
       `['${dataset}']\n| where ${SWEEP} and error != true\n| summarize sweeps = count()`,
     operator: "Below",
@@ -266,9 +266,9 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     severity: "page",
     name: "T3 Connect relay: tunnel cleanup stalled",
     description:
-      "Share of tunnels due for deletion that the release queue deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep queues up to 500. Low means sweeps stop before queueing, or the release queue consumer is failing or rate limited (see the tunnel deletions failing alert). Idle tunnels pile up and are billed meanwhile.",
+      "Share of tunnels due for deletion that the release queue deleted in 2 h, counting only cleanup modes set to enabled, not dry-run. Healthy: most of them; a sweep queues up to 250 a minute. Low means sweeps stop before queueing, or the release queue consumer is failing or rate limited (see the tunnel deletions failing alert). Expired tunnels pile up meanwhile.",
     query: (dataset) =>
-      `['${dataset}']\n| where ${REAPER}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 500)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
+      `['${dataset}']\n| where ${REAPER}\n| extend due = min_of(iff(${sweepMode("mode")} == "enabled", ${sweepCounter("wouldDelete")}, 0) + iff(${sweepMode("legacyMode")} == "enabled", ${sweepCounter("wouldDeleteLegacy")}, 0), 250)\n| summarize due = sum(due), deleted = sum(${sweepCounter("deleted")})\n| project deleted_pct = iff(due < 100, 100.0, 100.0 * deleted / due)`,
     operator: "Below",
     threshold: 25,
     rangeMinutes: 120,
@@ -382,8 +382,8 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
       "Tunnel cleanup per sweep",
       `${source}\n| where ${REAPER}\n| summarize enqueued = sum(${sweepCounter("enqueued")}), deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(${SWEEP} and error == true) by bin_auto(_time)`,
     ),
-    // Cloudflare's own counts for this stage, including tunnels the reaper
-    // skips, so this is the idle tunnels still billed.
+    // Cloudflare's own counts of tunnels past their grace period, including
+    // ones the reaper skips.
     timeSeries(
       "tunnel-backlog",
       "Idle tunnels in Cloudflare",

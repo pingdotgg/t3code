@@ -1,12 +1,15 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
+  findReplyFileBeyondWorkspacePath,
+  pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
@@ -65,6 +68,38 @@ describe("chat file links into another project", () => {
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
   });
+
+  it("matches a Windows path whatever its case only where no file is spelled that way", () => {
+    const search = (root: string, ...paths: ReadonlyArray<string>) => ({
+      root,
+      entries: paths.map((path) => ({ path, kind: "file" as const })),
+    });
+    const chat = search("C:\\chat", "src/components/button.tsx");
+    const app = search("C:\\app", "src/components/Button.tsx");
+    const link = "components/Button.tsx";
+    // The callers' order: the thread's workspace, then every project, then ignoring case.
+    expect(pickWorkspaceLinkMatch(link, chat.root, chat.entries)).toBeNull();
+    expect(pickProjectLinkMatch(link, [chat, app])).toBe("C:\\app\\src\\components\\Button.tsx");
+    expect(pickProjectLinkMatch(link, [chat])).toBeNull();
+    expect(pickCaseInsensitiveLinkMatch(link, chat, [])).toBe("src/components/button.tsx");
+    expect(pickCaseInsensitiveLinkMatch("Components\\BUTTON.tsx", search("C:\\empty"), [app])).toBe(
+      "C:\\app\\src\\components\\Button.tsx",
+    );
+    expect(
+      pickCaseInsensitiveLinkMatch(
+        link,
+        search("C:\\chat", "src/components/button.tsx", "old/Components/button.tsx"),
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      pickCaseInsensitiveLinkMatch(
+        link,
+        search("/home/user/chat", "src/components/button.tsx"),
+        [],
+      ),
+    ).toBeNull();
+  });
 });
 
 // regression: #35337 a path the agent cited inside a checkout no project is rooted at
@@ -105,6 +140,12 @@ describe("agentWorkingDirectories", () => {
     ]);
   });
 
+  it("finds the home directory after a bare cd but not a directory switch", () => {
+    expect(directories("cd /work/repo && cd && pwd")).toEqual(["/home/user", "/work/repo"]);
+    expect(directories("cd /tmp && cd --")).toEqual(["/home/user", "/tmp"]);
+    expect(directories("cd -", "cd -- -")).toEqual([]);
+  });
+
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(
@@ -121,6 +162,57 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+});
+
+// regression: #63956 a path the agent cited after running Git in another checkout with `git -C`
+describe("agentGitDirectories", () => {
+  const directories = (...commands: ReadonlyArray<string>) =>
+    agentGitDirectories(
+      [...commands, "the reply", "git -C /work/later status"].map((input, index) => ({
+        sourceThreadId: "thread",
+        sourceItemId: `item-${index}`,
+        item: { type: "command_execution", input },
+      })),
+      { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+      "/home/user/project",
+      ["/home/user/project", "/work/visited/"],
+    );
+
+  it("lists the folders git -C named above the reply, the latest first", () => {
+    expect(
+      directories(
+        "git -C /work/repo-a log --stat && git -C /work/visited status",
+        "git -c core.pager=cat -C '/work/my repo' --no-pager diff",
+        `bash -lc "GIT_PAGER=cat /usr/bin/git -C ~/repo-b status"`,
+        "git -C /work/first -C /work/repo-c status",
+        "git -C /work/base -C nested status",
+        "git log -C /work/not-global; git -C ../relative status; git -C $REPO status",
+        "cd /work/changed-into && git status",
+      ),
+    ).toEqual(["/work/repo-c", "/home/user/repo-b", "/work/my repo", "/work/repo-a"]);
+  });
+});
+
+describe("findReplyFileBeyondWorkspacePath", () => {
+  const find = (workspaceFiles: ReadonlyArray<string>) =>
+    findReplyFileBeyondWorkspacePath(
+      "src/utils.ts",
+      "C:/chat",
+      [() => []],
+      () => ["C:/other"],
+      async (roots) => (roots.includes("C:/other") ? "C:/other/src/utils.ts" : null),
+      async (root) => ({
+        root,
+        entries: workspaceFiles.map((path) => ({ path, kind: "file" as const })),
+      }),
+    );
+
+  it("opens the workspace's own file before one in a folder git -C named", async () => {
+    expect(await find(["packages/app/src/utils.ts"])).toBe("C:/chat\\packages\\app\\src\\utils.ts");
+    // The stub answers for C:/other as Windows does for SRC/utils.ts: a hit under any case.
+    expect(await find(["packages/app/SRC/utils.ts"])).toBe("C:/chat\\packages\\app\\SRC\\utils.ts");
+    expect(await find([])).toBe("C:/other/src/utils.ts");
   });
 });
 

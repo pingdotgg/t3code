@@ -11,9 +11,8 @@ import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 
+import type { FilesystemBrowseInput, FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import type {
-  FilesystemBrowseInput,
-  FilesystemBrowseResult,
   ProjectEntry,
   ProjectListEntriesInput,
   ProjectListEntriesResult,
@@ -23,7 +22,7 @@ import type {
   ProjectSearchContentsResult,
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
@@ -127,6 +126,9 @@ const IGNORE_CHECK_CHUNK_SIZE = 1000;
 /** Below this many files, another Git process can cost more than the index lookups it saves. */
 const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 
+/** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
+const HEAD_READ_LIMIT = 512;
+
 /** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
 const SYMLINK_RESOLVE_BATCH_SIZE = 64;
 
@@ -188,6 +190,54 @@ export const make = Effect.gen(function* () {
       });
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
+
+  // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
+  // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
+  // redirect there is no nested worktree. Anything unusual falls back to asking Git, whose
+  // call has a timeout; so nothing here follows a symlink, which may lead to a hung mount.
+  const isPlainMainCheckout = async (cwd: string) => {
+    const gitDir = path.join(cwd, ".git");
+    const isMissing = (name: string) =>
+      NodeFSP.lstat(path.join(gitDir, name)).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+      );
+    const isSearchableDirectory = async (name: string) => {
+      const directory = path.join(gitDir, name);
+      if (!(await NodeFSP.lstat(directory)).isDirectory()) return false;
+      await NodeFSP.access(directory, NodeFSP.constants.X_OK);
+      return true;
+    };
+    try {
+      if (
+        !(await NodeFSP.lstat(gitDir)).isDirectory() ||
+        !(await isMissing("worktrees")) ||
+        !(await isMissing("commondir")) ||
+        !(await isSearchableDirectory("objects")) ||
+        !(await isSearchableDirectory("refs"))
+      ) {
+        return false;
+      }
+      // Windows has no O_NOFOLLOW or O_NONBLOCK, so lstat first keeps open off a symlink.
+      const headPath = path.join(gitDir, "HEAD");
+      if (!(await NodeFSP.lstat(headPath)).isFile()) return false;
+      const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFSP.constants;
+      const head = await NodeFSP.open(headPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      try {
+        if (!(await head.stat()).isFile()) return false;
+        const buffer = Buffer.alloc(HEAD_READ_LIMIT);
+        const { bytesRead } = await head.read(buffer, 0, HEAD_READ_LIMIT, 0);
+        return (
+          bytesRead < HEAD_READ_LIMIT &&
+          /^ref: refs\/heads\/[^\0\n]+\n?$/.test(buffer.toString("utf8", 0, bytesRead))
+        );
+      } finally {
+        await head.close();
+      }
+    } catch {
+      return false;
+    }
+  };
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
     cwd: string,
@@ -287,6 +337,7 @@ export const make = Effect.gen(function* () {
       const entries: Array<{ readonly name: string; readonly fullPath: string }> = [];
       const symlinkCandidates: Array<{ readonly name: string; readonly fullPath: string }> = [];
       for (const dirent of dirents) {
+        if (!dirent.isDirectory() && !dirent.isSymbolicLink()) continue;
         // Project workspace roots are trimmed on decode, so a trailing-space folder would add a different path.
         if (
           !dirent.name.toLowerCase().startsWith(lowerPrefix) ||
@@ -357,11 +408,10 @@ export const make = Effect.gen(function* () {
     query: string,
     indexed: ReadonlyArray<ProjectEntry>,
   ) {
-    // Like the index query, `./src/a.ts` names `src/a.ts`.
-    const relativePath = query
-      .trim()
-      .replaceAll("\\", "/")
-      .replace(/^(?:\.\/)+/, "");
+    // Like the index query, ./src/a.ts names src/a.ts. Only Windows treats \ as a separator.
+    const trimmed = query.trim();
+    const hostPath = (yield* HostProcess.isWindows) ? trimmed.replaceAll("\\", "/") : trimmed;
+    const relativePath = hostPath.replace(/^(?:\.\/)+/, "");
     if (
       !relativePath.includes("/") ||
       relativePath.endsWith("/") ||
@@ -376,6 +426,7 @@ export const make = Effect.gen(function* () {
     ) {
       return [];
     }
+    if (yield* Effect.promise(() => isPlainMainCheckout(cwd))) return [];
     const listWorktrees = (args: ReadonlyArray<string>) =>
       vcsProcess
         .run({
@@ -710,12 +761,17 @@ export const make = Effect.gen(function* () {
               .filter((record) => record.startsWith(`!! ${statusPrefix}`))
               .map((record) => record.slice(3 + statusPrefix.length)),
           );
-          const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
+          // A matching folder must be the entry itself or one of its parents.
           for (const gitPath of batch) {
-            if (
-              ignoredPaths.has(gitPath) ||
-              ignoredFolders.some((folder) => `${gitPath}/`.startsWith(folder))
+            let ignoredEntry = ignoredPaths.has(gitPath) || ignoredPaths.has(`${gitPath}/`);
+            for (
+              let slash = gitPath.indexOf("/");
+              !ignoredEntry && slash >= 0;
+              slash = gitPath.indexOf("/", slash + 1)
             ) {
+              ignoredEntry = ignoredPaths.has(gitPath.slice(0, slash + 1));
+            }
+            if (ignoredEntry) {
               ignored.add(gitPrefix + gitPath);
             }
           }

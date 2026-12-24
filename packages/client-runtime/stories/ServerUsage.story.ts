@@ -1,9 +1,5 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  UsageDay,
-  type UsagePricing,
-  type UsageSummaryInput,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { UsageDay, type UsagePricing, type UsageSummaryInput } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -124,6 +120,40 @@ describe("Spec: Server Usage Summary", () => {
             expect(forced.buckets).toEqual([{ ...baseBucket, records: 2 }]);
           },
           { awaitMinRequests: 5 },
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "a rolled-over window mounted during a manual refresh reads once, after new rates, without touching other windows",
+    () => {
+      const host = Server.host("env-usage-rollover", {
+        label: "Usage Rollover Host",
+        httpBaseUrl: "https://usage-rollover.example.test",
+      });
+      const hourly = (sinceTime: string, untilTime: string) =>
+        Server.usageInput({ resolution: "hour", sinceTime, untilTime });
+      const next = hourly("2026-09-03T12:01:00.000Z", "2026-09-04T12:01:00.000Z");
+      const other = Server.usageInput({ untilDay: UsageDay.make("2026-09-04") });
+
+      return Story.make({ name: "usage-rollover-refresh", hosts: [host] })(
+        Server.connect(host),
+        Server.mountUsageSummary(
+          host,
+          hourly("2026-09-03T12:00:00.000Z", "2026-09-04T12:00:00.000Z"),
+        ),
+        Server.expectUsageSummary(host, "previous window settles", () => {}),
+        Server.rollOverUsageSummary(host, next, {
+          refreshRates: FRESH_PRICING,
+          concurrentWindow: other,
+        }),
+        Server.expectUsageSummary(
+          host,
+          "other window stays automatic while rolled-over window makes one forced read",
+          (_summary, { newRequests }) => {
+            expect(newRequests).toEqual([{ ...other, provisional: true }, next]);
+          },
         ),
       );
     },

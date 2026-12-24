@@ -47,6 +47,25 @@ describe("LiveStreamBudget", () => {
       expect(yield* budget.usage).toEqual({ retainedItems: 0, retainedSerializedBytes: 0 });
     }),
   );
+
+  it.effect("reports the overflow when closing the source interrupts a waiting pull", () =>
+    Effect.gen(function* () {
+      const budget = yield* makeLiveStreamBudget({ maxItems: 1 });
+      const first = yield* budget.retain({ text: "first" });
+      const pull = yield* Stream.toPull(
+        budget.deliver(
+          Stream.concat(Stream.succeed(first), Stream.never).pipe(
+            Stream.bufferArray({ capacity: 1 }),
+          ),
+        ),
+      );
+      yield* pull;
+      const waiting = yield* pull.pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* budget.retain({ text: "second" });
+      yield* budget.retain({ text: "third" }).pipe(Effect.flip);
+      expect(yield* Fiber.join(waiting)).toMatchObject({ _tag: "LiveStreamBufferError" });
+    }),
+  );
 });
 
 type Event = { readonly sequence: number; readonly text: string; readonly threadId?: string };
