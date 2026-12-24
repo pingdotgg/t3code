@@ -5049,6 +5049,7 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
   "OrchestrationV2DispatchCommandError",
   {
     commandId: CommandId,
+    pendingCascade: Schema.optionalKey(OrchestrationV2DispatchCommandResult),
     commandType: Schema.String,
     message: Schema.String,
     detail: Schema.optional(Schema.String),

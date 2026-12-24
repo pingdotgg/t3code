@@ -26,6 +26,7 @@ import {
   showLatestThreadRows,
   steadyNavigationThreadShellsAtom,
   steadyShellsHoldingAtom,
+  cascadeDialogs,
   threadEnvironment,
 } from "../../state/threads";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
@@ -1573,6 +1574,7 @@ export function useThreadListActions(): {
       eligible.push(thread);
     }
     if (eligible.length > 0) selectionHaptic();
+    const batch = cascadeDialogs.createBatch();
     let succeededCount = 0;
     const refreshedEnvironments = new Set<EnvironmentThreadShell["environmentId"]>();
     await Promise.all(
@@ -1581,6 +1583,7 @@ export function useThreadListActions(): {
         const result = await archiveMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
+          onPendingCascade: batch.collect,
         });
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.archive), m));
@@ -1594,9 +1597,11 @@ export function useThreadListActions(): {
     for (const environmentId of refreshedEnvironments) {
       refreshArchivedThreadsForEnvironment(environmentId);
     }
-    if (failures.length > 0) {
-      const count = failures.length;
-      Dialog.alert(
+    const count = failures.length;
+    if (count === 0) {
+      batch.present();
+    } else {
+      const title =
         count === 1
           ? actionFailureTitle(m, "archive")
           : m(
@@ -1607,9 +1612,8 @@ export function useThreadListActions(): {
                   other: part`Could not archive ${{ count }} threads`,
                 },
               )}`,
-            ),
-        failures[0]!,
-      );
+            );
+      if (!batch.present([title, failures[0]].join("\n"))) Dialog.alert(title, failures[0]!);
     }
     return succeededCount;
   };

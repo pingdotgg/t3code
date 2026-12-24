@@ -5,10 +5,14 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2DispatchCommandError,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -16,11 +20,14 @@ import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
+import { threadKey } from "./entities.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
 import {
   type AtomCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
   createAtomCommandScheduler,
   createEnvironmentCommand,
   createEnvironmentRpcCommand,
@@ -29,6 +36,7 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type DeleteThreadInput,
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -84,6 +92,8 @@ import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
   readonly throughEntryId?: string;
@@ -93,6 +103,101 @@ export type LoadEarlierThreadHistoryInput = {
   readonly throughStart?: boolean;
   readonly runId?: RunId | null;
 };
+
+type PendingCascade = {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  isRetry: boolean;
+  message: string;
+  retry: () => Promise<void>;
+};
+
+// Native dialogs replace one another. Keep a selection together, even when only
+// part of it still needs Retry after a later Restore or Delete.
+export function createCascadeDialogs(
+  show: (dialog: {
+    message: string;
+    failure: string | undefined;
+    signal: AbortSignal;
+    retry: () => Promise<void>;
+    cancel: () => void;
+  }) => void,
+  refresh: (environmentId: EnvironmentId) => void,
+) {
+  const current = new Map<string, { notice: PendingCascade; remove: () => void }>();
+
+  function createBatch() {
+    const pending = new Set<PendingCascade>();
+    let dialog: AbortController | undefined;
+
+    function collect(notice: PendingCascade) {
+      const key = threadKey(notice);
+      const previous = current.get(key);
+      if (notice.isRetry && previous?.notice.retry !== notice.retry) return;
+      previous?.remove();
+      pending.add(notice);
+      current.set(key, {
+        notice,
+        remove() {
+          current.delete(key);
+          pending.delete(notice);
+          if (!pending.size) dialog?.abort();
+        },
+      });
+    }
+
+    function present(failure?: string) {
+      if (!pending.size) return false;
+      const counts = new Map<string, number>();
+      for (const { message } of pending) counts.set(message, (counts.get(message) ?? 0) + 1);
+      const messages = Array.from(counts, ([message, count]) =>
+        count === 1 ? message : `${count}× ${message}`,
+      );
+      if (failure) messages.push(failure);
+      const controller = new AbortController();
+      dialog = controller;
+      show({
+        message: messages.join("\n\n"),
+        failure,
+        signal: controller.signal,
+        cancel() {
+          if (dialog !== controller) return;
+          dialog = undefined;
+          for (const notice of pending) current.get(threadKey(notice))?.remove();
+        },
+        async retry() {
+          if (dialog !== controller || controller.signal.aborted) return;
+          dialog = undefined;
+          const batch = [...pending];
+          await Promise.all(
+            batch.map(async (notice) => {
+              await notice.retry();
+              // A failed retry collects a new notice before it returns.
+              const entry = current.get(threadKey(notice));
+              if (entry?.notice === notice) entry.remove();
+            }),
+          );
+          for (const id of new Set(batch.map((notice) => notice.environmentId))) refresh(id);
+          present();
+        },
+      });
+      return true;
+    }
+    return { collect, present };
+  }
+
+  return {
+    createBatch,
+    onPendingCascade(notice: PendingCascade) {
+      const batch = createBatch();
+      batch.collect(notice);
+      batch.present();
+    },
+    onLifecycleCommitted(environmentId: EnvironmentId, threadId: ThreadId) {
+      current.get(threadKey({ environmentId, threadId }))?.remove();
+    },
+  };
+}
 
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
@@ -107,6 +212,8 @@ export function createThreadEnvironmentAtoms<R, E>(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
+  onPendingCascade?: (notice: PendingCascade) => void,
+  onLifecycleCommitted?: (environmentId: EnvironmentId, threadId: ThreadId) => void,
 ) {
   const scheduler = createAtomCommandScheduler();
   type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -202,6 +309,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   });
 
+  const removeThread = Effect.fn("ThreadCommands.removeThread")(function* (
+    input: DeleteThreadInput,
+  ) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const result = yield* deleteThread(input);
+    if (!input.onlyIfUnused)
+      onLifecycleCommitted?.(supervisor.target.environmentId, input.threadId);
+    return result;
+  });
+
   const armTitleRegeneration = Effect.fn("ThreadCommands.armTitleRegeneration")(function* (input: {
     readonly threadId: ThreadId;
   }) {
@@ -265,7 +382,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
-    delete: threadCommand("delete", deleteThread),
+    delete: threadCommand("delete", removeThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
     archive: threadCommand("archive", archiveThread),
@@ -374,11 +491,61 @@ export function createThreadEnvironmentAtoms<R, E>(
         }),
     }),
   };
+  // The parent has committed. Keep its normal navigation and undo, and retry only
+  // the original command, even after its row disappears from the current list.
+  type ArchiveTarget = Parameters<typeof sent.archive.run>[1] & {
+    readonly onPendingCascade?: (notice: PendingCascade) => void;
+  };
+  const archiveAction = (command: typeof sent.archive) =>
+    rowAction({
+      label: command.label,
+      run: (registry, target: ArchiveTarget) =>
+        command.run(registry, target).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => onLifecycleCommitted?.(target.environmentId, target.input.threadId)),
+          ),
+          Effect.catch((error) => {
+            const notify = target.onPendingCascade ?? onPendingCascade;
+            if (!notify || !isDispatchError(error) || !error.pendingCascade)
+              return Effect.fail(error);
+            const { environmentId } = target;
+            const retry = async () => {
+              const result = await runAtomCommand(
+                registry,
+                command,
+                {
+                  environmentId,
+                  input: { ...target.input, commandId: error.commandId },
+                },
+                { reportFailure: false },
+              );
+              if (result._tag === "Failure") {
+                const failure = squashAtomCommandFailure(result);
+                notify({
+                  environmentId,
+                  threadId: target.input.threadId,
+                  isRetry: true,
+                  message: failure instanceof Error ? failure.message : error.message,
+                  retry,
+                });
+              }
+            };
+            notify({
+              environmentId,
+              threadId: target.input.threadId,
+              isRetry: false,
+              message: error.message,
+              retry,
+            });
+            return Effect.succeed(error.pendingCascade);
+          }),
+        ),
+    });
   const commands = {
     ...sent,
     delete: rowAction(sent.delete),
-    archive: rowAction(sent.archive),
-    unarchive: rowAction(sent.unarchive),
+    archive: archiveAction(sent.archive),
+    unarchive: archiveAction(sent.unarchive),
     settle: rowAction(sent.settle),
     unsettle: rowAction(sent.unsettle),
     snooze: rowAction(sent.snooze),
@@ -393,17 +560,17 @@ export function createThreadEnvironmentAtoms<R, E>(
    * nothing about an interrupt. Here the row goes back, so it fails with a reason.
    */
   const early = <
-    Input extends { readonly threadId: ThreadId },
+    W extends Target<{ readonly threadId: ThreadId }>,
     A extends { readonly sequence: number },
     CE,
   >(
-    command: AtomCommand<Target<Input>, A, CE>,
-    update: (input: Input) => ThreadCommandQueue.ThreadShellUpdate,
+    command: AtomCommand<W, A, CE>,
+    update: (input: W["input"]) => ThreadCommandQueue.ThreadShellUpdate,
   ) => {
     const { label, run } = optimistic.wrap(command, update);
     return {
       label,
-      run: (registry: AtomRegistry.AtomRegistry, target: Target<Input>) =>
+      run: (registry: AtomRegistry.AtomRegistry, target: W) =>
         run(registry, target).pipe(
           Effect.catchCauseIf(
             (cause) => isLostTransportCause(cause),

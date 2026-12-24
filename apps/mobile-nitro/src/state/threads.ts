@@ -16,6 +16,7 @@ import {
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
+  createCascadeDialogs,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
@@ -42,6 +43,10 @@ import * as Atom from "effect/reactivity/Atom";
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
+import { confirm } from "../ui/uikit.ts";
+import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -107,10 +112,27 @@ export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+const orchestration = createOrchestrationEnvironmentAtoms(connectionAtomRuntime, {
+  shellState: environmentShell.stateValueAtom,
+});
+export const archivedSnapshotAtom = (environmentId: EnvironmentId) =>
+  orchestration.archivedShellSnapshot({ environmentId, input: {} });
+
+export const cascadeDialogs = createCascadeDialogs(
+  async ({ message, retry, cancel }) => {
+    if (await confirm({ title: m(msg("Threads")), message, confirmText: m(msg("Retry")) })) {
+      await retry();
+    } else cancel();
+  },
+  (id) => appAtomRegistry.refresh(archivedSnapshotAtom(id)),
+);
+
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
+  cascadeDialogs.onPendingCascade,
+  cascadeDialogs.onLifecycleCommitted,
 );
 
 // The trial has no thread-tag filter setting, so no tag hides a thread.

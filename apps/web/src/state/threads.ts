@@ -28,6 +28,10 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Stream from "effect/Stream";
 
+import { msg, useMessages } from "gt-react";
+import { createElement } from "react";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -44,10 +48,63 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+function CascadeLabel({ label }: { label: string }) {
+  const m = useMessages();
+  return m(label);
+}
+
+const pendingCascades = new Map<string, { id: string; retry: () => Promise<void> }>();
+function dismissCascade(environmentId: EnvironmentId, threadId: ThreadId) {
+  const key = JSON.stringify([environmentId, threadId]);
+  const notice = pendingCascades.get(key);
+  if (!notice) return;
+  pendingCascades.delete(key);
+  toastManager.close(notice.id);
+}
+
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
+  ({ environmentId, threadId, message, isRetry, retry }) => {
+    const key = JSON.stringify([environmentId, threadId]);
+    // The retry closure belongs to one command. Undo can commit while its retry is in flight.
+    if (isRetry && pendingCascades.get(key)?.retry !== retry) return;
+    dismissCascade(environmentId, threadId);
+    const forget = () => {
+      if (pendingCascades.get(key)?.id === id) pendingCascades.delete(key);
+    };
+    let retrying = false;
+    const id = toastManager.add({
+      ...stackedThreadToast({
+        type: "warning",
+        title: createElement(CascadeLabel, { label: msg("Subagents") }),
+        description: message,
+        timeout: 0,
+        actionProps: {
+          children: createElement(CascadeLabel, { label: msg("Retry") }),
+          onClick: async () => {
+            if (retrying || pendingCascades.get(key)?.id !== id) return;
+            retrying = true;
+            toastManager.close(id);
+            try {
+              await retry();
+            } finally {
+              forget();
+            }
+            appAtomRegistry.refresh(
+              orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
+            );
+          },
+        },
+      }),
+      onClose: () => {
+        if (!retrying) forget();
+      },
+    });
+    pendingCascades.set(key, { id, retry });
+  },
+  dismissCascade,
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
