@@ -1,9 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import {
+  CUSTOM_WRITING_PLACEHOLDER,
+  REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
+  SOURCE_CONTROL_WRITING_STYLES,
+  uniformWritingStyle,
+} from "@t3tools/client-runtime/source-control-writing";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isProviderCheckoutInvestigationCapable } from "@t3tools/contracts/server";
 import {
-  type ServerSettings,
   type SourceControlWritingStyleMode,
   DEFAULT_UNIFIED_SETTINGS,
 } from "@t3tools/contracts/settings";
@@ -12,7 +17,7 @@ import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
 } from "@t3tools/shared/serverSettings";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import {
   useScopedSettings,
@@ -46,28 +51,6 @@ import {
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useSearchableSetting } from "./settingsSearch";
 
-const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; description: string }> =
-  {
-    repo_conventions: {
-      label: msg("Repository conventions"),
-      description: msg(
-        "Commit messages and pull request titles and descriptions match each project's history.",
-      ),
-    },
-    conventional_commits: {
-      label: msg("Conventional Commits"),
-      description: msg(
-        "Conventional Commit prefixes, with short pull request titles and descriptions.",
-      ),
-    },
-    custom: {
-      label: msg("Custom instructions"),
-      description: msg(
-        "Your instructions shape commit messages and pull request titles and descriptions.",
-      ),
-    },
-  };
-
 export function SourceControlWritingSettingsSection() {
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -84,20 +67,10 @@ export function SourceControlWritingSettingsSection() {
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
-  const styleFieldMixed = (field: keyof ServerSettings["sourceControlWritingStyle"]) => {
-    const first = targets[0];
-    return (
-      first !== undefined &&
-      targets.some(
-        (candidate) =>
-          candidate.settings.sourceControlWritingStyle[field] !==
-          first.settings.sourceControlWritingStyle[field],
-      )
-    );
-  };
-  const modeMixed = styleFieldMixed("mode");
-  const instructionsMixed = styleFieldMixed("customInstructions");
-  const templatesMixed = styleFieldMixed("followChangeRequestTemplates");
+  const uniformStyle = uniformWritingStyle(targets);
+  const modeMixed = targets.length > 0 && uniformStyle.mode === null;
+  const instructionsMixed = targets.length > 0 && uniformStyle.customInstructions === null;
+  const templatesMixed = targets.length > 0 && uniformStyle.followChangeRequestTemplates === null;
   const writingStyleMixed = modeMixed || instructionsMixed;
   const mixedWriterModel = useScopedSettingsMixed(["sourceControlWriterModelSelection"]);
   const mixedReviewGuideModel = useScopedSettingsMixed(["reviewGuideModelSelection"]);
@@ -168,7 +141,11 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.instanceId,
     activeSelection.model,
   );
-  const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
+  const writerModelDisabledReason = useScopedModelDisabledReason(
+    "sourceControlWriterModelSelection",
+    settings,
+    writerEntries,
+  );
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
@@ -197,10 +174,9 @@ export function SourceControlWritingSettingsSection() {
     reviewGuideSelection.model,
   );
   const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
+    "reviewGuideModelSelection",
     settings,
     instanceEntries,
-    true,
-    true,
   );
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
@@ -218,7 +194,7 @@ export function SourceControlWritingSettingsSection() {
         settingField={["mode", "customInstructions"]}
         mixed={writingStyleMixed}
         {...setting("source-control-writing-style")}
-        description={messages(MODE_OPTIONS[style.mode].description)}
+        description={messages(SOURCE_CONTROL_WRITING_STYLES[style.mode].description)}
         resetAction={
           isSourceControlWritingStyleDirty ? (
             <SettingResetButton
@@ -254,16 +230,18 @@ export function SourceControlWritingSettingsSection() {
             >
               <SelectValue>
                 {(value: SourceControlWritingStyleMode | null) =>
-                  value === null ? gt`Mixed` : messages(MODE_OPTIONS[value].label)
+                  value === null ? gt`Mixed` : messages(SOURCE_CONTROL_WRITING_STYLES[value].label)
                 }
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(Object.keys(MODE_OPTIONS) as SourceControlWritingStyleMode[]).map((mode) => (
-                <SelectItem key={mode} hideIndicator value={mode}>
-                  {messages(MODE_OPTIONS[mode].label)}
-                </SelectItem>
-              ))}
+              {(Object.keys(SOURCE_CONTROL_WRITING_STYLES) as SourceControlWritingStyleMode[]).map(
+                (mode) => (
+                  <SelectItem key={mode} hideIndicator value={mode}>
+                    {messages(SOURCE_CONTROL_WRITING_STYLES[mode].label)}
+                  </SelectItem>
+                ),
+              )}
             </SelectPopup>
           </Select>
         }
@@ -323,7 +301,7 @@ export function SourceControlWritingSettingsSection() {
                 }
               }}
               rows={4}
-              placeholder={gt`Keep commit subjects under 60 characters. Keep pull request descriptions short and plain.`}
+              placeholder={messages(CUSTOM_WRITING_PLACEHOLDER)}
               aria-label={gt`Custom commit and pull request instructions`}
             />
           </div>
@@ -488,7 +466,7 @@ export function SourceControlWritingSettingsSection() {
                 placeholder={
                   mixedReviewGuideInstructions
                     ? gt`Mixed. Enter instructions to apply to all selected targets.`
-                    : gt`Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.`
+                    : messages(REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER)
                 }
                 onBlur={(event) => {
                   const value = event.target.value.trim();

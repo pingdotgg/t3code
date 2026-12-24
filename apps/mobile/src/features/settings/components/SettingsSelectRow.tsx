@@ -1,14 +1,16 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
-import { SymbolView } from "../../../components/ui/AppSymbol";
+import { type AppSymbolName, SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 
 /** A label and its value, opening a menu to pick another; plain text while `actions` is empty. */
 export function SettingsSelectRow(props: {
+  /** For a section whose other rows have one. */
+  readonly icon?: AppSymbolName;
   readonly label: string;
   readonly value: string;
   readonly valueIcon?: ReactNode;
@@ -29,6 +31,17 @@ export function SettingsSelectRow(props: {
       </Text>
     </View>
   );
+  const icon = props.icon ? (
+    <View className="size-6 items-center justify-center">
+      <SymbolView
+        name={props.icon}
+        size={Platform.OS === "android" ? 24 : 22}
+        tintColorClassName="accent-icon"
+        type="monochrome"
+        weight="regular"
+      />
+    </View>
+  ) : null;
   if (props.actions.length === 0) {
     return (
       <View
@@ -38,6 +51,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3"
         }
       >
+        {icon}
         <Text textRole="body" className="text-foreground">
           {props.label}
         </Text>
@@ -59,6 +73,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
         }
       >
+        {icon}
         <Text textRole="body" className="text-foreground">
           {props.label}
         </Text>

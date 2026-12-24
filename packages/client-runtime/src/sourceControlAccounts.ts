@@ -254,6 +254,19 @@ export const hostAccountsPatch = (
   sourceControlHosts: { [kind]: { hosts: nextHostAccountChoices(hosts, host, change) } },
 });
 
+/** The same from settings as they are when it is sent, since `hosts` is saved whole. */
+export function hostAccountsUpdate(
+  settings: Pick<ServerSettings, "sourceControlHosts">,
+  kind: SourceControlProviderKind,
+  host: string,
+  change: (
+    choice: HostCredentialSettings["hosts"][string] | undefined,
+  ) => Parameters<typeof nextHostAccountChoices>[2],
+): ServerSettingsPatch {
+  const { hosts } = readHostCredentialSettings(settings, kind);
+  return hostAccountsPatch(kind, hosts, host, change(hosts[host]));
+}
+
 /** Sets or, with `null`, clears one owner's or repository's login. */
 export const accountRuleChange = (
   choice: HostCredentialSettings["hosts"][string] | undefined,
@@ -305,12 +318,12 @@ export function projectAccountChoice(
     rule,
     stale: rule !== undefined && !group.selectable.includes(rule),
     defaultAccount: effectiveHostAccount(group, choice, owner),
-    patch: (account: string | null) =>
-      hostAccountsPatch(
-        definition.kind,
-        hosts,
-        target.host,
-        accountRuleChange(choice, "repository", target.repository, account),
+    patch: (
+      latest: Pick<ServerSettings, "sourceControlHosts">,
+      account: string | null,
+    ): ServerSettingsPatch =>
+      hostAccountsUpdate(latest, definition.kind, target.host, (current) =>
+        accountRuleChange(current, "repository", target.repository, account),
       ),
   };
 }
