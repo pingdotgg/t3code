@@ -10075,6 +10075,7 @@
   "a8fad08ceff4e04f": "Las tareas desactivadas siguen guardadas, pero no se ejecutan.",
   "defe064067aaf23a": "Secreto guardado; introduce un valor nuevo para reemplazarlo",
   "baae238d32303934": "Sin definir",
+  "e3e4e4e98806b070": "Introduce un valor.",
   "7b421fa00833aeca": "Introduce un nombre.",
   "ee817488b5716bc0": "Introduce la cuenta de 1Password.",
   "75302d75e5939d6a": "Ya existe un proveedor de secretos con este nombre.",
@@ -10782,6 +10783,7 @@
   "847dfcd39ed0f9a5": "Conecta un entorno para inspeccionar sus herramientas de control de versiones e integraciones de hosting.",
   "f3cd1ab45268f350": "acceso de lectura y escritura a pull requests y contenido",
   "eca00c837b4b287f": ["Token de ", ["host"]],
+  "cb1afbe8d2d7f549": "Guardado",
   "e35363e1e444e3b5": ["No hay token guardado; el servidor usa ", ["envVar"], " o el inicio de sesión de ", ["cliName"], "."],
   "5b477f9fe68cfe61": ["Guardado para ", ["hosts"], "."],
   "915b8067988c0cf0": [

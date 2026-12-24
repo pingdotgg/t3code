@@ -132,7 +132,7 @@ function ValueRow(props: {
 }
 
 /** Asks the server to resolve the saved reference, so a typo shows here and not at provider start. */
-function SecretCheckSection(props: {
+export function SecretCheckSection(props: {
   readonly environment: SettingsTarget;
   readonly label: string;
   readonly secret: SecretReference;
@@ -187,7 +187,10 @@ function SecretCheckSection(props: {
 
 /** Where a secret comes from and its value. */
 export function SecretValueSections(props: {
-  readonly setting: ProviderSecretSetting;
+  readonly setting: Pick<
+    ProviderSecretSetting,
+    "label" | "description" | "placeholder" | "secret" | "stored"
+  >;
   readonly draft: SecretSettingDraft;
   readonly sources: ReadonlyArray<SecretRequestSource>;
   readonly problem: string | undefined;

@@ -10036,6 +10036,7 @@
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "defe064067aaf23a": "Segredo armazenado, informe um novo valor para substituir",
   "baae238d32303934": "Não definido",
+  "e3e4e4e98806b070": "Informe um valor.",
   "7b421fa00833aeca": "Informe um nome.",
   "ee817488b5716bc0": "Informe a conta do 1Password.",
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
@@ -10743,6 +10744,7 @@
   "847dfcd39ed0f9a5": "Conecte um ambiente para inspecionar as ferramentas de controle de versão e as integrações de hospedagem dele.",
   "f3cd1ab45268f350": "acesso de leitura e gravação a pull requests e conteúdo",
   "eca00c837b4b287f": ["Token do ", ["host"]],
+  "cb1afbe8d2d7f549": "Salvo",
   "e35363e1e444e3b5": ["Nenhum token salvo; o servidor usa ", ["envVar"], " ou o login do ", ["cliName"], "."],
   "5b477f9fe68cfe61": ["Salvo para ", ["hosts"], "."],
   "915b8067988c0cf0": [

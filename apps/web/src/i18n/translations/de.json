@@ -10322,6 +10322,7 @@
   "a8fad08ceff4e04f": "Deaktivierte Aufgaben bleiben gespeichert, werden aber nicht ausgeführt.",
   "defe064067aaf23a": "Gespeichertes Geheimnis, gib einen neuen Wert ein, um es zu ersetzen",
   "baae238d32303934": "Nicht festgelegt",
+  "e3e4e4e98806b070": "Gib einen Wert ein.",
   "7b421fa00833aeca": "Gib einen Namen ein.",
   "ee817488b5716bc0": "Gib das 1Password-Konto ein.",
   "75302d75e5939d6a": "Ein Geheimnisanbieter mit diesem Namen existiert bereits.",
@@ -11029,6 +11030,7 @@
   "847dfcd39ed0f9a5": "Verbinde eine Umgebung, um ihre Versionskontroll-Tools und Hosting-Integrationen zu untersuchen.",
   "f3cd1ab45268f350": "Lese- und Schreibzugriff auf Pull Requests und Inhalte",
   "eca00c837b4b287f": [["host"], "-Token"],
+  "cb1afbe8d2d7f549": "Gespeichert",
   "e35363e1e444e3b5": ["Kein Token gespeichert; der Server verwendet ", ["envVar"], " oder die ", ["cliName"], "-Anmeldung."],
   "5b477f9fe68cfe61": ["Gespeichert für ", ["hosts"], "."],
   "915b8067988c0cf0": [
