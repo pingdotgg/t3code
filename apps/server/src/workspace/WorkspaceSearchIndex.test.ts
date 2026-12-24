@@ -662,7 +662,7 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
     );
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "  return\n");
     yield* fileSystem.writeFileString(path.join(cwd, "nul.txt"), "nul\u0000x\n");
-    const loneWords = ["!lone", "src/*", "*.md"];
+    const loneWords = ["!lone", "src/*", "*.md", "!x\\new"];
     const loneFiles = ["lone.md", "other.md", "src/lone.rs"];
     for (const file of loneFiles) {
       yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
@@ -707,17 +707,17 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
       }),
     ).toMatchObject({ matches: [] });
     for (const query of loneWords) {
-      const result = yield* searchIndex.searchContents({
-        query,
-        limit: 10,
-        caseSensitive: false,
-        wholeWord: false,
-        useRegex: false,
-      });
-      expect({ query, paths: result.matches.map((match) => match.path).toSorted() }).toEqual({
-        query,
-        paths: loneFiles,
-      });
+      for (const caseSensitive of [false, true]) {
+        const result = yield* searchIndex.searchContents({
+          query,
+          limit: 10,
+          caseSensitive,
+          wholeWord: false,
+          useRegex: false,
+        });
+        const paths = result.matches.map((match) => match.path).toSorted();
+        expect({ query, caseSensitive, paths }).toEqual({ query, caseSensitive, paths: loneFiles });
+      }
     }
     // Queries containing only spaces or tabs remain out of scope because the web input never sends them.
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
