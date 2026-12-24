@@ -3473,12 +3473,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
-          if (wasFollowUp && promotedTo !== null) {
-            const destinationKey = composerTargetKey(promotedTo);
-            if (composerDraftHasUserContent(get().draftsByThreadKey[destinationKey])) {
-              followUpDraftKeys.add(destinationKey);
-            }
-          }
+          if (wasFollowUp && promotedTo !== null) markFollowUpDraft(promotedTo);
         },
         clearDraftThread: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -4881,9 +4876,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           const wasFollowUp = followUpDraftKeys.has(fromKey);
-          const canMove =
-            get().draftsByThreadKey[fromKey] !== undefined &&
-            !composerDraftHasUserContent(get().draftsByThreadKey[toKey]);
           set((state) => {
             const source = state.draftsByThreadKey[fromKey];
             const destination = state.draftsByThreadKey[toKey] ?? createEmptyThreadDraft();
@@ -4919,13 +4911,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
-          if (
-            canMove &&
-            wasFollowUp &&
-            composerDraftHasUserContent(get().draftsByThreadKey[toKey])
-          ) {
-            followUpDraftKeys.add(toKey);
-          }
+          // Emptying the source dropped its mark; a refused move left it in place.
+          if (wasFollowUp && !followUpDraftKeys.has(fromKey)) markFollowUpDraft(to);
         },
       };
     },
@@ -5232,11 +5219,10 @@ useComposerDraftStore.subscribe((next, previous) => {
   ) {
     return;
   }
-  if (followUpDraftKeys.size > 0 && next.draftsByThreadKey !== previous.draftsByThreadKey) {
-    for (const key of followUpDraftKeys) {
-      if (!composerDraftHasUserContent(next.draftsByThreadKey[key])) {
-        followUpDraftKeys.delete(key);
-      }
+  for (const key of followUpDraftKeys) {
+    const draft = next.draftsByThreadKey[key];
+    if (draft !== previous.draftsByThreadKey[key] && !composerDraftHasUserContent(draft)) {
+      followUpDraftKeys.delete(key);
     }
   }
   const nextKeys = computeUnsentDraftKeys(next);

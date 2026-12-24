@@ -2999,7 +2999,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly staysInThread?: boolean;
     },
   ) => {
-    const effectiveSubmissionIntent = options?.staysInThread ? "foreground" : submissionIntent;
+    const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -3023,9 +3023,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
-          submitComposerRef.current(dispatchMode, effectiveSubmissionIntent, {
-            afterDictation: true,
-          });
+          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true });
           return;
         }
         if (!capturedDetachedSend || !capturedSendContext) return;
@@ -3053,30 +3051,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
-            capturedDetachedSend(
-              sendEvent,
-              resolvedDispatchMode,
-              effectiveSubmissionIntent,
-              undefined,
-              {
+            capturedDetachedSend(sendEvent, resolvedDispatchMode, sendIntent, undefined, {
+              prompt: transcribedText,
+              sendContext: {
+                ...capturedSendContext,
+                ...(latestDraft
+                  ? {
+                      images: latestDraft.images,
+                      files: latestDraft.files,
+                      terminalContexts: latestDraft.terminalContexts,
+                      previewAnnotations: latestDraft.previewAnnotations,
+                      reviewComments: latestDraft.reviewComments,
+                      threadContexts: latestDraft.threadContexts,
+                      environmentContexts: latestDraft.environmentContexts,
+                    }
+                  : {}),
                 prompt: transcribedText,
-                sendContext: {
-                  ...capturedSendContext,
-                  ...(latestDraft
-                    ? {
-                        images: latestDraft.images,
-                        files: latestDraft.files,
-                        terminalContexts: latestDraft.terminalContexts,
-                        previewAnnotations: latestDraft.previewAnnotations,
-                        reviewComments: latestDraft.reviewComments,
-                        threadContexts: latestDraft.threadContexts,
-                        environmentContexts: latestDraft.environmentContexts,
-                      }
-                    : {}),
-                  prompt: transcribedText,
-                },
               },
-            );
+            });
             return true;
           },
         });
@@ -3099,9 +3091,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() =>
-        submitComposerRef.current(dispatchMode, effectiveSubmissionIntent),
-      )
+      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, sendIntent))
     ) {
       event?.preventDefault();
       return false;
@@ -3160,7 +3150,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               activeTurnDefault: followUpBehavior,
               canSteer,
             }),
-          effectiveSubmissionIntent,
+          sendIntent,
         );
         return !providerInputRejectedRef.current;
       },
