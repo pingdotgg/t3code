@@ -1247,6 +1247,18 @@ export function orchestrationV2SubagentDisplayStatus(
   return subagent.status === "idle" && subagent.parked === true ? "waiting" : subagent.status;
 }
 
+const NATIVE_SUBAGENT_STOP_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "githubCopilot"]);
+
+/** Whether the agent that started this subagent can stop it alone, leaving its own turn running. */
+export const canStopNativeSubagent = (
+  subagent: Pick<OrchestrationV2Subagent, "origin" | "driver" | "runId" | "nativeTaskRef">,
+) =>
+  subagent.origin === "provider_native" &&
+  NATIVE_SUBAGENT_STOP_DRIVERS.has(subagent.driver) &&
+  subagent.runId !== null &&
+  subagent.nativeTaskRef?.strength === "strong" &&
+  subagent.nativeTaskRef.nativeId !== null;
+
 export function isOrchestrationV2WorkActive(
   status: OrchestrationV2ExecutionNode["status"],
 ): boolean {
