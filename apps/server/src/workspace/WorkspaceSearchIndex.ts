@@ -489,14 +489,18 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
     };
   }
   const lone = input.query.trim();
+  const words = input.query.match(/\P{White_Space}+/gu) ?? [];
+  // fff greps a query of only filter words as typed, so there is no text run to encode.
+  const hasText = words.some((word) => !isPlainGrepFilterWord(word, words.length));
   if (
+    hasText &&
     // fff's plain mode trims and joins words with one space, reads `\n` as a line break, and drops
     // the backslash of a word that starts with `\/`, `\*` or `\!`.
-    SIGNIFICANT_REGEX_WHITESPACE.test(input.query) ||
-    /\\n|(?:^|\s)\\[*!/]/i.test(input.query) ||
-    // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
-    (!/\s/.test(lone) && isGrepFilterWord(lone)) ||
-    (!input.caseSensitive && foldsCase(input.query))
+    (SIGNIFICANT_REGEX_WHITESPACE.test(input.query) ||
+      /\\n|(?:^|\s)\\[*!/]/i.test(input.query) ||
+      // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
+      (!/\s/.test(lone) && isGrepFilterWord(lone)) ||
+      (!input.caseSensitive && foldsCase(input.query)))
   ) {
     return {
       searchQuery: encodeFffLiteralQuery(input.query, input.caseSensitive),
@@ -2832,9 +2836,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         fallbackError !== undefined;
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
-        ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
+        const literal = buildContentSearchQuery({ ...input, useRegex: false });
+        // Searching the same pattern again would fail the same way, without end.
+        retryPage =
+          wordQuery !== undefined ||
+          literal.searchQuery !== searchQuery ||
+          literal.regexMode !== regexMode;
+        ({ searchQuery, regexMode } = literal);
         wordQuery = undefined;
-        continue;
+        if (retryPage) continue;
       }
 
       const visibleItems = result.items.filter(

@@ -646,6 +646,7 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
       "path /api",
       "foo \\*x",
       "foo *x",
+      "*.ts  *.js",
     ];
     yield* fileSystem.writeFileString(path.join(cwd, "search.ts"), `${lines.join("\n")}\n`);
     yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "  return\n");
@@ -659,6 +660,8 @@ it.live("keeps literal whitespace and escapes in plain content searches", () =>
       ["trail ", ["trail "]],
       ["\\/api", ["re = /\\/api/"]],
       ["foo \\*x", ["foo \\*x"]],
+      // Only filters: fff has no text to encode, and an invalid pattern must not be retried forever.
+      ["*.ts  *.js", ["*.ts  *.js"]],
     ] as const) {
       for (const caseSensitive of [false, true]) {
         const result = yield* searchIndex.searchContents({
