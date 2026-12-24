@@ -117,7 +117,7 @@ export function makeAcpSessionCosts() {
       session.total = cost.amount;
       session.reportedInTurn = session.inTurn;
     },
-    /** `savedTotal` is what the last settled turn saved, for a session this process has not run. */
+    /** `savedTotal` is the thread's saved starting total, for a session this process has not run. */
     startTurn: (sessionId: string, savedTotal: number | undefined) => {
       const session = sessions.get(sessionId) ?? startSession(sessionId, savedTotal);
       session.inTurn = true;
