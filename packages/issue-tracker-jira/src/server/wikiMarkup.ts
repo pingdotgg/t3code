@@ -1,82 +1,45 @@
 /**
- * Jira's wiki markup and the Markdown the rest of T3 Code reads and writes. Covers headings, bold,
- * italic, inline code, code blocks, links, bullet and numbered lists, and block quotes; anything
- * else, such as `{panel}` macros and tables, passes through unchanged.
+ * Jira Data Center's wiki markup to and from the Markdown the rest of T3 Code reads and writes.
+ * Macros Markdown has no form for, such as `{panel}`, stay in the text as they are, both ways.
  */
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
-const HOLD = "\u0000";
+import { inlineReferences, type Mdast } from "./adf.ts";
 
-/**
- * Swaps matches for tokens that no later rule touches, and puts them back at the end. A held
- * match may contain tokens held before it, so a release expands those too.
- */
-function stash() {
-  const held: string[] = [];
-  const release = (text: string): string =>
-    text.replace(new RegExp(`${HOLD}(\\d+)${HOLD}`, "g"), (_, index: string) =>
-      release(held[Number(index)]!),
-    );
-  return { hold: (text: string) => `${HOLD}${held.push(text) - 1}${HOLD}`, release };
-}
+// Unicode noncharacters stand in for text a later rule must not read; no real text holds them.
+const RESERVED = /[\uFDD0-\uFDEF]/g;
+const HOLD = "\uFDD0";
+const BLOCK = "\uFDD1";
+const STRONG = "\uFDD2";
+const STRIKE = "\uFDD3";
 
-const URL_TEXT = /https?:\/\/[^\s\]|)>]+/g;
-const BOLD_WIKI = /(^|[^\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])/g;
-const ITALIC_WIKI = /(^|[^\w])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w])/g;
-const ITALIC_MD = /(^|[^\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])/g;
+const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(RESERVED, "");
 
-const escapeLinkDestination = (url: string) => url.replace(/[\\()]/g, "\\$&");
+/** What a backslash makes literal in Jira; Markdown escapes the same characters the same way. */
+const LITERALS = "*_-+~^#!?{}[]|\\";
+const ESCAPED = /\\([*_\-+~^#!?{}[\]|\\])/g;
+const ENTITY = /(?<!\\)&(?=(?:#\d+|#x[\da-f]+|[a-z]+\d*);)/gi;
 
-const LIST_ITEM_OPEN = /^([ \t]*)([-*+]|\d+[.)])([ \t]+|$)/;
-const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-
-function leadingColumns(line: string): number {
-  let cols = 0;
-  for (const ch of line) {
-    if (ch === " ") cols += 1;
-    else if (ch === "\t") cols += 4 - (cols % 4);
-    else break;
-  }
-  return cols;
-}
-
-function columnWidthAfter(prefixCols: number, text: string): number {
-  let cols = prefixCols;
-  for (const ch of text) cols += ch === "\t" ? 4 - (cols % 4) : 1;
-  return cols;
-}
-
-function stripColumns(line: string, target: number): string {
-  let cols = 0;
-  let index = 0;
-  while (index < line.length && cols < target) {
-    const ch = line[index]!;
-    if (ch === " ") {
-      cols += 1;
-      index += 1;
-    } else if (ch === "\t") {
-      const width = 4 - (cols % 4);
-      index += 1;
-      if (cols + width > target) return " ".repeat(cols + width - target) + line.slice(index);
-      cols += width;
-    } else {
-      break;
-    }
-  }
-  return line.slice(index);
-}
-
-function codeMacro(code: string, language: string): string {
-  // `{code}` inside would close the macro, and only `{noformat}` can show it.
-  const macro = code.includes("{code}") ? "noformat" : "code";
-  const opener = macro === "code" && language !== "" ? `{code:${language}}` : `{${macro}}`;
-  return `${opener}\n${code}\n{${macro}}`;
-}
-// A macro closes with its own name, so a `{noformat}` block may show `{code}`.
 const BLOCK_WIKI = /(?<!\{)\{(code|noformat)(?::([^}]*))?\}\n?([\s\S]*?)\n?\{\1\}/g;
+const CODE_WIKI = /(?<!\\)\{\{([^\n]+?)\}\}(?!\})/g;
+const LINK_WIKI = /\[([^\]|\n]+)\|((?:https?:\/\/|mailto:)[^\]|\s]+)\]/g;
+const URL_WIKI = /\[((?:https?:\/\/|mailto:)[^\]|\s]+)\]/g;
+const IMAGE_WIKI = /!(https?:\/\/[^\s!|]+)!/g;
+/** Macro tags, mentions and attachments: Jira's own names, which may hold `_` or `*`. */
+const NAMES_WIKI = /\{[a-z][^{}\n]*\}|\[[~^][^\]\n]+\]|![^\s!|][^!\n]*\.\w+(?:\|[^!\n]*)?!/gi;
+const URL_TEXT = /https?:\/\/[^\s\]|)>\uFDD0]+/g;
+const BOLD_WIKI = /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*\n]+?)(?<=\S)\*(?![\p{L}\p{N}*])/gu;
+const ITALIC_WIKI = /(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
+const STRIKE_WIKI = /(?<![\p{L}\p{N}-])-(?=[^\s-])([^-\n]+?)(?<=\S)-(?![\p{L}\p{N}-])/gu;
 
-/** Backticks one longer than the longest run in `text`, so `text` cannot close them. */
-const ticksAround = (text: string, least: number) =>
-  "`".repeat(Math.max(least, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+/** The languages Jira 8.21 highlights. It prints an error above a block that names another. */
+const LANGUAGES = new Set(
+  "actionscript ada applescript bash c c# c++ cpp css erlang go groovy haskell html java javascript js json lua none objc perl php python r ruby scala sh sql swift visualbasic xml yaml".split(
+    " ",
+  ),
+);
 
 /** `{code:java|title=A.java}` and `{code:title=A.java|language=java}` both name Java. */
 function codeLanguage(parameters: string | undefined): string {
@@ -86,9 +49,406 @@ function codeLanguage(parameters: string | undefined): string {
   return parts[0] === undefined || parts[0].includes("=") ? "" : parts[0];
 }
 
-/** Whether a code block names more than its language, such as a title, which Markdown drops. */
+/** Backticks one longer than the longest run in `text`, so `text` cannot close them. */
+const ticksAround = (text: string, least: number) =>
+  "`".repeat(Math.max(least, ...[...text.matchAll(/`+/g)].map(([run]) => run.length + 1)));
+
+function codeSpan(code: string): string {
+  const ticks = ticksAround(code, 1);
+  // Markdown strips one space from each end of a span when both ends have one.
+  const pad = /^`|`$|^ .*[^ ].* $/.test(code) ? " " : "";
+  return `${ticks}${pad}${code}${pad}${ticks}`;
+}
+
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
+
+/** Jira reads escapes and entities inside `{{ }}`, where a Markdown code span reads neither. */
+const fromMonospace = (code: string) =>
+  code
+    // Jira's visual editor writes `{{{}code{}}}`, the inner pairs being nothing.
+    .replace(/^\{\}(.+)\{\}$/, "$1")
+    .replace(
+      /\\([*_\-+~^#!?{}[\]|\\])|&(?:#(\d{1,6})|(amp|lt|gt|quot));/g,
+      (_, literal?: string, point?: string, name?: string) =>
+        literal ?? (point === undefined ? NAMED[name!]! : String.fromCodePoint(Number(point))),
+    );
+
+const toMonospace = (code: string) =>
+  code
+    .replace(ENTITY, "&amp;")
+    .replace(/\\(?=[*_\-+~^#!?{}[\]|\\])/g, "&#92;")
+    .replace(/[{}]/g, (brace) => `&#${brace.charCodeAt(0)};`)
+    .replace(
+      /(?<![\p{L}\p{N}])[*_+~^-](?=\S)|(?<=\S)[*_+~^-](?![\p{L}\p{N}])|[[\]]/gu,
+      (mark) => `\\${mark}`,
+    );
+
+const indented = (text: string, prefix: string) =>
+  text
+    .split("\n")
+    .map((line) => (line === "" ? prefix.trimEnd() : prefix + line))
+    .join("\n");
+
+const destination = (url: string) => url.replace(/[\\()]/g, "\\$&");
+
+/** Escapes what Markdown would read as the start of a list, heading, quote or underline. */
+const escapeLineStart = (text: string) =>
+  text
+    .replace(/^(?:#{1,6}(?=\s|$)|[-+](?=\s|$)|-+(?=\s*$)|=+(?=\s*$)|>)/, "\\$&")
+    .replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2");
+
+type Kind = "blank" | "text" | "item" | "quote" | "table" | "rule" | "code";
+
+export function wikiToMarkdown(wiki: string): string {
+  const held: string[] = [];
+  const hold = (text: string) => `${HOLD}${held.push(text) - 1}${HOLD}`;
+  // Held text may contain tokens held before it.
+  const release = (text: string): string =>
+    text.replace(/\uFDD0(\d+)\uFDD0/g, (_, index: string) => release(held[Number(index)]!));
+
+  const holdInlines = (text: string): string =>
+    text
+      .replace(CODE_WIKI, (_, code: string) => hold(codeSpan(fromMonospace(code))))
+      .replace(ESCAPED, hold)
+      .replace(LINK_WIKI, (_, label: string, url: string) =>
+        hold(`[${inline(label)}](${destination(release(url))})`),
+      )
+      .replace(URL_WIKI, (_, url: string) => hold(`<${url}>`))
+      .replace(IMAGE_WIKI, (_, url: string) => hold(`![](${destination(release(url))})`))
+      .replace(NAMES_WIKI, hold)
+      .replace(URL_TEXT, hold);
+  const emphasize = (text: string): string =>
+    text
+      .replace(/\{([*_-])\}(?=\S)(.+?)(?<=\S)\{\1\}/g, (_, sign: string, inner: string) => {
+        // Inside a word Markdown takes `*` for italics, not `_`.
+        const mark = sign === "*" ? STRONG : sign === "-" ? STRIKE : hold("*");
+        return `${mark}${inner}${mark}`;
+      })
+      .replace(BOLD_WIKI, `${STRONG}$1${STRONG}`)
+      .replace(STRIKE_WIKI, `${STRIKE}$1${STRIKE}`)
+      .replace(ITALIC_WIKI, (_, inner: string) => `${hold("_")}${inner}${hold("_")}`)
+      // What is left is literal in Jira, so Markdown must not pair it up.
+      .replace(
+        /`|<(?=[a-z/!?\uFDD0])|~~|\*(?=\S)|(?<=\S)\*|(?<![\p{L}\p{N}])_(?=\S)|(?<=\S)_(?![\p{L}\p{N}])|\](?=[(:])/giu,
+        (literal) => literal.replace(/./g, "\\$&"),
+      )
+      .replaceAll(STRONG, "**")
+      .replaceAll(STRIKE, "~~");
+  const inline = (text: string) =>
+    // Markup does not reach from one table cell into the next.
+    text.startsWith("|")
+      ? holdInlines(text).split("|").map(emphasize).join("|")
+      : emphasize(holdInlines(text));
+
+  /** A header row and plain rows of its width. Any other table keeps its Jira form. */
+  const table = (rows: ReadonlyArray<string>): string | null => {
+    const cells = rows.map((row, index) => {
+      const edge = index === 0 ? "||" : "|";
+      const text = holdInlines(row.trim());
+      return text.length > edge.length * 2 && text.startsWith(edge) && text.endsWith(edge)
+        ? text.slice(edge.length, -edge.length).split(edge)
+        : [];
+    });
+    const width = cells[0]!.length;
+    if (width === 0 || cells.some((row) => row.length !== width)) return null;
+    if (cells.flat().some((cell) => cell === "" || cell.includes("|"))) return null;
+    const line = (row: ReadonlyArray<string>) => `| ${row.join(" | ")} |`;
+    const [head, ...body] = cells.map((row) =>
+      line(row.map((cell) => release(emphasize(cell.trim())).replace(/(?<!\\)\|/g, "\\|"))),
+    );
+    return [head, line(Array<string>(width).fill("---")), ...body].join("\n");
+  };
+
+  const blocks: Array<{ readonly kind: Kind; readonly markdown: string }> = [];
+  /** Jira draws a macro as a block even mid-line; a Markdown block needs lines of its own. */
+  const block = (kind: Kind, markdown: string, macro: string, at: number, all: string) => {
+    const end = all.indexOf("\n", at + macro.length);
+    const before = all.slice(all.lastIndexOf("\n", at - 1) + 1, at).trim() === "" ? "" : "\n";
+    const after =
+      all.slice(at + macro.length, end === -1 ? undefined : end).trim() === "" ? "" : "\n";
+    return `${before}${BLOCK}${blocks.push({ kind, markdown }) - 1}${BLOCK}${after}`;
+  };
+
+  const convert = (text: string): string => {
+    const out: string[] = [];
+    const lines = text.split("\n");
+    let last: Kind = "blank";
+    let depth = 0;
+    // Until a blank line, what follows a list item belongs to it.
+    let inset = "";
+    const put = (kind: Kind, markdown: string) => {
+      const apart =
+        kind === "table" || kind === "rule"
+          ? last !== "blank"
+          : last === "text"
+            ? // An empty item under text would underline it as a heading.
+              /^\s*- $/.test(markdown)
+            : (last === "quote" || last === "table") && (kind === "text" || kind === last);
+      if (apart) out.push("");
+      if (last === "blank" && kind !== "item") depth = 0;
+      out.push(kind === "item" ? markdown : indented(markdown, inset));
+      last = kind;
+    };
+    const prose = (content: string): readonly [Kind, string] => {
+      const heading = /^h([1-6])\.\s+(.*)$/.exec(content);
+      if (heading !== null) {
+        const title = inline(heading[2]!).replace(/#+$/, "\\$&");
+        return ["code", `${"#".repeat(Number(heading[1]))} ${title}`];
+      }
+      const quote = /^bq\.\s+(.*)$/.exec(content);
+      return quote === null
+        ? ["text", escapeLineStart(inline(content))]
+        : ["quote", `> ${escapeLineStart(inline(quote[1]!))}`];
+    };
+    for (let at = 0; at < lines.length; at += 1) {
+      const line = lines[at]!.trimStart();
+      if (line === "") {
+        out.push("");
+        last = "blank";
+        inset = "";
+        continue;
+      }
+      const macro = /^\uFDD1(\d+)\uFDD1\s*$/.exec(line);
+      if (macro !== null) {
+        const { kind, markdown } = blocks[Number(macro[1])]!;
+        put(kind, markdown);
+        continue;
+      }
+      if (/^-{4,}\s*$/.test(line)) {
+        put("rule", "---");
+        continue;
+      }
+      const item = /^([*#]+|-)\s+(.*)$/.exec(line);
+      if (item !== null) {
+        const marker = item[1]!.endsWith("#") ? "1. " : "- ";
+        depth = Math.min(item[1]!.length, depth + 1);
+        const lead = "   ".repeat(depth - 1);
+        inset = lead + " ".repeat(marker.length);
+        put("item", release(`${lead}${marker}${prose(item[2]!.trimEnd())[1]}`));
+        continue;
+      }
+      if (line.startsWith("||")) {
+        let end = at + 1;
+        while (end < lines.length && lines[end]!.trimStart().startsWith("|")) end += 1;
+        const markdown = table(lines.slice(at, end));
+        if (markdown !== null) {
+          put("table", markdown);
+          at = end - 1;
+          continue;
+        }
+      }
+      const [kind, markdown] = prose(line.trimEnd());
+      put(kind, release(markdown));
+    }
+    return out.join("\n");
+  };
+
+  return convert(
+    clean(wiki)
+      .replace(
+        BLOCK_WIKI,
+        (
+          macro,
+          name: string,
+          parameters: string | undefined,
+          code: string,
+          at: number,
+          all: string,
+        ) => {
+          const fence = ticksAround(code, 3);
+          const language = name === "code" ? codeLanguage(parameters) : "";
+          return block("code", `${fence}${language}\n${code}\n${fence}`, macro, at, all);
+        },
+      )
+      .replace(/\{quote\}([\s\S]*?)\{quote\}/g, (macro, inner: string, at: number, all: string) =>
+        block("quote", indented(convert(inner.trim()), "> "), macro, at, all),
+      ),
+  );
+}
+
+// One tilde each side is Jira's subscript, not a strikethrough.
+const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
+
+interface Place {
+  /** The list markers open around a block. */
+  readonly markers: string;
+  readonly quoted: boolean;
+  readonly cell: boolean;
+  readonly label: boolean;
+}
+
+/** Null when a code block quotes both `{code}` and `{noformat}`: Jira has no third macro for it. */
+export function markdownToWiki(markdown: string): string | null {
+  // An escape or entity means the same in Jira, so each passes the parser unread and comes out whole.
+  const token = (character: string) =>
+    String.fromCharCode(0xfdd0 + (character === "&" ? 31 : LITERALS.indexOf(character)));
+  const source = clean(markdown)
+    .replace(ENTITY, token)
+    .replace(ESCAPED, (_, character: string) => token(character));
+  const untoken = (text: string, escape: string) =>
+    text.replace(RESERVED, (held) => {
+      const index = held.charCodeAt(0) - 0xfdd0;
+      return index === 31 ? "&" : `${escape}${LITERALS[index]}`;
+    });
+  const raw = (text: string) => untoken(text, "\\");
+  const PIPE = new RegExp(`[|${token("|")}]`, "g");
+  let representable = true;
+
+  const codeMacro = (code: string, language: string): string => {
+    // `{code}` inside would close the macro, and only `{noformat}` can show it.
+    const macro = code.includes("{code}") ? "noformat" : "code";
+    if (macro === "noformat" && code.includes("{noformat}")) representable = false;
+    const named = macro === "code" && LANGUAGES.has(language.toLowerCase());
+    return `{${macro}${named ? `:${language}` : ""}}\n${code}\n{${macro}}`;
+  };
+
+  const inlines = (nodes: ReadonlyArray<Mdast> | undefined, place: Place): string => {
+    let out = "";
+    (nodes ?? []).forEach((node, index, all) => {
+      const next = all[index + 1];
+      const glued =
+        /[\p{L}\p{N}]$/u.test(out) ||
+        (next?.type === "text" && /^[\p{L}\p{N}]/u.test(next.value ?? ""));
+      out += inline(node, place, glued);
+    });
+    return out;
+  };
+
+  const inline = (node: Mdast, place: Place, glued: boolean): string => {
+    // Jira ends inline markup at the end of the line.
+    const within = (inner: Place) => inlines(node.children, inner).replace(/\s*\n\s*/g, " ");
+    const marked = (sign: string) => {
+      const mark = glued ? `{${sign}}` : sign;
+      // A bare URL would take the closing mark as its last character.
+      return `${mark}${within(place).replace(/(?<![[|!])https?:\/\/[^\s|\]}]+$/, "[$&]")}${mark}`;
+    };
+    const target = untoken(node.url ?? "", "").replace(/[\s|\]]/g, encodeURIComponent);
+    const piped = (text: string) =>
+      place.cell || place.label ? text.replace(PIPE, "&#124;") : text;
+    switch (node.type) {
+      case "text": {
+        const text = piped((node.value ?? "").replace(ENTITY, "&amp;"));
+        return raw(place.label ? text.replace(/[[\]]/g, "\\$&") : text);
+      }
+      case "inlineCode": {
+        const value = (node.value ?? "").replaceAll("\n", " ");
+        const code = raw(place.cell ? value.replaceAll(token("|"), "|") : value);
+        return `{{${piped(toMonospace(code))}}}`;
+      }
+      case "strong":
+        return marked("*");
+      case "emphasis":
+        return marked("_");
+      case "delete":
+        return marked("-");
+      case "break":
+        return "\n";
+      case "image":
+        return `!${target.replaceAll("!", "%21")}!`;
+      case "link": {
+        const opener = source[node.position?.start.offset ?? -1];
+        // GFM links a bare address by itself, and so does Jira.
+        if (opener !== "[" && opener !== "<") return within(place);
+        const label = opener === "<" ? "" : within({ ...place, label: true });
+        return label === "" ? `[${target}]` : `[${label}|${target}]`;
+      }
+      default:
+        return node.children === undefined ? verbatim(node) : inlines(node.children, place);
+    }
+  };
+
+  const verbatim = (node: Mdast) =>
+    raw(node.value ?? source.slice(node.position?.start.offset ?? 0, node.position?.end.offset));
+
+  const block = (node: Mdast, place: Place): string => {
+    switch (node.type) {
+      case "paragraph":
+        return inlines(node.children, place);
+      case "heading":
+        return `h${node.depth ?? 1}. ${inlines(node.children, place)}`;
+      case "code":
+        return codeMacro(raw(node.value ?? ""), raw(node.lang ?? ""));
+      case "thematicBreak":
+        return "----";
+      case "definition":
+        return "";
+      case "blockquote": {
+        const text = stack(node.children, { ...place, markers: "", quoted: true });
+        if (place.quoted) return text;
+        const line = node.children?.length === 1 && node.children[0]!.type === "paragraph";
+        return line && !text.includes("\n") ? `bq. ${text}` : `{quote}\n${text}\n{quote}`;
+      }
+      case "list":
+        return (node.children ?? [])
+          .map((item) => {
+            const markers = place.markers + (node.ordered ? "#" : "*");
+            const box = item.checked == null ? "" : item.checked ? "[x] " : "[ ] ";
+            // A blank line would end the list, and restart its numbering.
+            const body = (item.children ?? [])
+              .map((child) => block(child, { ...place, markers }))
+              .join("\n");
+            return item.children?.[0]?.type === "list" ? body : `${markers} ${box}${body}`;
+          })
+          .join("\n");
+      case "table": {
+        const [head, ...body] = (node.children ?? []).map((row) =>
+          (row.children ?? []).map((cell) => inlines(cell.children, { ...place, cell: true })),
+        );
+        const line = (cells: ReadonlyArray<string>, edge: string) =>
+          // An empty cell needs a space, or its edges read as a header's.
+          `${edge}${head!.map((_, index) => cells[index] || " ").join(edge)}${edge}`;
+        return [line(head ?? [], "||"), ...body.map((cells) => line(cells, "|"))].join("\n");
+      }
+      default:
+        return verbatim(node);
+    }
+  };
+
+  /** Blocks as far apart as the Markdown has them. */
+  const stack = (nodes: ReadonlyArray<Mdast> | undefined, place: Place): string => {
+    let out = "";
+    let line = 0;
+    for (const node of nodes ?? []) {
+      const text = block(node, place);
+      if (text === "") continue;
+      if (out !== "") out += "\n".repeat(Math.max(1, (node.position?.start.line ?? 0) - line));
+      out += text;
+      line = node.position?.end.line ?? 0;
+    }
+    return out;
+  };
+
+  const root = inlineReferences(parser.parse(source) as Mdast);
+  const wiki = stack(root.children, { markers: "", quoted: false, cell: false, label: false });
+  return representable ? wiki : null;
+}
+
+/** Wiki text with every spelling Jira draws alike written one way. */
+const canonical = (wiki: string) =>
+  wiki
+    .replace(BLOCK_WIKI, "{code}$3{code}")
+    .replace(/^\s*bq\.\s+(.*)$/gm, "{quote}$1{quote}")
+    // Only the last marker of a nested item names its kind.
+    .replace(/^\s*([*#]*)([*#]|-)(?=\s)/gm, (_, outer: string, own: string) =>
+      "*".repeat(outer.length).concat(own === "#" ? "#" : "*"),
+    )
+    .replace(/^\s*-{4,}\s*$/gm, "----")
+    .replace(/\{([*_-])\}/g, "$1")
+    .replace(CODE_WIKI, (_, code: string) => `{{${fromMonospace(code)}}}`)
+    .replace(/&#(\d{1,6});/g, (_, point: string) => String.fromCodePoint(Number(point)))
+    .replace(ESCAPED, "$1")
+    .replace(/\s+/g, "");
+
+/** A pair of literal marks. Unescaped, as in a pasted `**bold:**`, Jira may draw it as formatting. */
+const LITERAL_PAIR = /(?<![\p{L}\p{N}])\\([*_])(?=\S)[^\n]*\S\\\1(?![\p{L}\p{N}])/u;
+
+/**
+ * Whether saving a description as Markdown would lose part of it: a code block's title, formatting
+ * inside `{{ }}`, or anything else that does not come back from Markdown as it was.
+ */
 export function hasUnwritableWiki(wiki: string): boolean {
-  return [...wiki.matchAll(BLOCK_WIKI)].some(([, macro, parameters]) =>
+  const text = clean(wiki);
+  const titled = [...text.matchAll(BLOCK_WIKI)].some(([, macro, parameters]) =>
     (parameters ?? "")
       .split("|")
       .map((part) => part.trim())
@@ -99,259 +459,18 @@ export function hasUnwritableWiki(wiki: string): boolean {
             !(part.startsWith("language=") || (index === 0 && !part.includes("=")))),
       ),
   );
-}
-
-export function wikiToMarkdown(wiki: string): string {
-  const { hold, release } = stash();
-  // A literal NUL would read as a token, so none survives into the text.
-  let text = wiki.replaceAll("\r\n", "\n").replaceAll(HOLD, "");
-  // Jira draws a macro as a block even mid-line, and a fence only opens and closes on its own line.
-  text = text.replace(
-    BLOCK_WIKI,
-    (
-      block,
-      macro: string,
-      parameters: string | undefined,
-      code: string,
-      at: number,
-      all: string,
-    ) => {
-      const fence = ticksAround(code, 3);
-      const before = at > 0 && all[at - 1] !== "\n" ? "\n" : "";
-      const after = (all[at + block.length] ?? "\n") === "\n" ? "" : "\n";
-      return `${before}${hold(`${fence}${macro === "code" ? codeLanguage(parameters) : ""}\n${code}\n${fence}`)}${after}`;
-    },
+  if (titled) return true;
+  const styled = [...text.replace(BLOCK_WIKI, "").matchAll(CODE_WIKI)].some(([, code]) =>
+    [BOLD_WIKI, ITALIC_WIKI, STRIKE_WIKI].some(
+      (style) => code!.replace(ESCAPED, "").search(style) !== -1,
+    ),
   );
-  // Inline code ends on the last `}}` of a run, so `{{f({a: 1})}}` keeps its braces.
-  text = text.replace(/\{\{([^\n]+?)\}\}(?!\})/g, (_, code: string) => {
-    const ticks = ticksAround(code, 1);
-    // Markdown strips one space from each end of a span when both ends have one.
-    const pad = /^`|`$|^ .*[^ ].* $/.test(code) ? " " : "";
-    return hold(`${ticks}${pad}${code}${pad}${ticks}`);
-  });
-  text = text.replace(
-    /\[([^\]|\n]+)\|(https?:\/\/[^\]\s]+|mailto:[^\]\s]+)\]/g,
-    (_, label: string, url: string) =>
-      hold(`[${inlineWikiToMarkdown(label)}](${escapeLinkDestination(url)})`),
+  if (styled) return true;
+  const saved = markdownToWiki(wikiToMarkdown(text));
+  return (
+    saved === null ||
+    canonical(saved) !== canonical(text) ||
+    (LITERAL_PAIR.test(saved.replace(CODE_WIKI, "")) &&
+      !LITERAL_PAIR.test(text.replace(CODE_WIKI, "")))
   );
-  text = text.replace(/\[(https?:\/\/[^\]\s]+)\]/g, (_, url) => hold(`<${url}>`));
-  text = text.replace(URL_TEXT, hold);
-  return release(
-    text
-      .split("\n")
-      .map((line) => {
-        const heading = /^h([1-6])\.\s+(.*)$/.exec(line);
-        if (heading !== null)
-          return `${"#".repeat(Number(heading[1]))} ${inlineWikiToMarkdown(heading[2]!)}`;
-        const item = /^([*#]+)\s+(.*)$/.exec(line);
-        if (item !== null) {
-          const [, markers, content] = item;
-          const marker = markers!.endsWith("#") ? "1." : "-";
-          return `${"   ".repeat(markers!.length - 1)}${marker} ${inlineWikiToMarkdown(content!)}`;
-        }
-        const quote = /^bq\.\s+(.*)$/.exec(line);
-        if (quote !== null) return `> ${inlineWikiToMarkdown(quote[1]!)}`;
-        const literalList =
-          /^([ \t]*\d+)([.)])(\s+.*)$/.exec(line) ?? /^([ \t]*)([-*+])(\s+.*)$/.exec(line);
-        if (literalList !== null)
-          return `${literalList[1]}\\${literalList[2]}${inlineWikiToMarkdown(literalList[3]!)}`;
-        return inlineWikiToMarkdown(line);
-      })
-      .join("\n"),
-  );
-}
-
-function inlineWikiToMarkdown(text: string): string {
-  return text.replace(BOLD_WIKI, "$1**$2**").replace(ITALIC_WIKI, "$1*$2*");
-}
-
-export function markdownToWiki(markdown: string): string {
-  const { hold, release } = stash();
-  let text = markdown.replaceAll("\r\n", "\n").replaceAll(HOLD, "");
-  text = holdCodeBlocks(text, hold);
-  // A code span closes on a run of backticks as long as its opener; one space each side is padding.
-  text = text.replace(/(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g, (_, _ticks, code: string) =>
-    hold(`{{${/^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code}}}`),
-  );
-  text = holdLinks(text, hold);
-  text = text.replace(/<(https?:\/\/[^>\s]+)>/g, (_, url) => hold(`[${url}]`));
-  text = text.replace(URL_TEXT, hold);
-  const levels: Array<{ indent: number; marker: string }> = [];
-  const nest = (indent: number, marker: string) => {
-    while (levels.length > 0 && levels.at(-1)!.indent > indent) levels.pop();
-    if (levels.length === 0 || levels.at(-1)!.indent < indent) levels.push({ indent, marker });
-    else levels[levels.length - 1] = { indent, marker };
-    return levels.map((level) => level.marker).join("");
-  };
-  return release(
-    text
-      .split("\n")
-      .map((line) => {
-        const heading = /^(#{1,6})\s+(.*)$/.exec(line);
-        const item = /^([ \t]*)(?:([-*+])|\d+[.)])\s+(.*)$/.exec(line);
-        const quote = /^>\s?(.*)$/.exec(line);
-        if (item === null && line.trim() !== "") levels.length = 0;
-        if (heading !== null) return `h${heading[1]!.length}. ${inlineMarkdownToWiki(heading[2]!)}`;
-        if (item !== null) {
-          const indent = item[1]!.replaceAll("\t", "  ").length;
-          return `${nest(indent, item[2] === undefined ? "#" : "*")} ${inlineMarkdownToWiki(item[3]!)}`;
-        }
-        if (quote !== null) return `bq. ${inlineMarkdownToWiki(quote[1]!)}`;
-        // Keep `\*` escaped so it does not turn into a Jira bullet list.
-        const escapedList =
-          /^([ \t]*\d+)\\([.)])(\s+.*)$/.exec(line) ?? /^([ \t]*)\\([-+])(\s+.*)$/.exec(line);
-        if (escapedList !== null)
-          return `${escapedList[1]}${escapedList[2]}${inlineMarkdownToWiki(escapedList[3]!)}`;
-        return inlineMarkdownToWiki(line);
-      })
-      .join("\n"),
-  );
-}
-
-/**
- * Swaps each fenced or indented Markdown code block for a held `{code}`/`{noformat}` macro.
- * Tracks open list items and paragraph state so indented list continuations stay prose while
- * CommonMark indented code blocks stay verbatim.
- */
-function holdCodeBlocks(text: string, hold: (text: string) => string): string {
-  const lines = text.split("\n");
-  const out: string[] = [];
-  const listStack: number[] = [];
-  let inParagraph = false;
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    if (line.trim() === "") {
-      inParagraph = false;
-      out.push(line);
-      continue;
-    }
-
-    const cols = leadingColumns(line);
-    while (listStack.length > 0 && cols < listStack.at(-1)!) listStack.pop();
-    const base = listStack.at(-1) ?? 0;
-
-    if (!inParagraph && cols >= base + 4) {
-      const codeIndent = base + 4;
-      let end = index + 1;
-      while (
-        end < lines.length &&
-        (lines[end]!.trim() === "" || leadingColumns(lines[end]!) >= codeIndent)
-      ) {
-        end += 1;
-      }
-      while (end > index && lines[end - 1]!.trim() === "") end -= 1;
-      const code = lines
-        .slice(index, end)
-        .map((entry) => stripColumns(entry, codeIndent))
-        .join("\n");
-      out.push(hold(codeMacro(code, "")));
-      inParagraph = false;
-      index = end - 1;
-      continue;
-    }
-
-    const open = cols < base + 4 ? /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line) : null;
-    if (open !== null && !(open[2]![0] === "`" && open[3]!.includes("`"))) {
-      const [, , fence, info] = open;
-      const closer = new RegExp(`^[ \\t]*${fence![0]}{${fence!.length},}[ \\t]*$`);
-      let end = index + 1;
-      while (end < lines.length && !closer.test(lines[end]!)) end += 1;
-      const code = lines
-        .slice(index + 1, end)
-        .map((entry) => stripColumns(entry, cols))
-        .join("\n");
-      const language = info!.trim().split(/\s+/)[0] ?? "";
-      out.push(hold(codeMacro(code, language)));
-      inParagraph = false;
-      index = end;
-      continue;
-    }
-
-    const listOpen = cols < base + 4 ? LIST_ITEM_OPEN.exec(line) : null;
-    if (listOpen !== null) {
-      const afterMarker = cols + listOpen[2]!.length;
-      const afterSep =
-        listOpen[3] === "" ? afterMarker + 1 : columnWidthAfter(afterMarker, listOpen[3]!);
-      const contentIndent = afterSep - afterMarker >= 5 ? afterMarker + 1 : afterSep;
-      listStack.push(contentIndent);
-      inParagraph = line.slice(listOpen[0].length).trim() !== "";
-      out.push(line);
-      continue;
-    }
-
-    const trimmed = stripColumns(line, base);
-    inParagraph = !(/^#{1,6}(?:\s|$)/.test(trimmed) || THEMATIC_BREAK.test(trimmed));
-    out.push(line);
-  }
-  return out.join("\n");
-}
-
-/** Swaps Markdown links `[label](url)` for held Jira links, counting nested URL parentheses. */
-function holdLinks(text: string, hold: (text: string) => string): string {
-  let out = "";
-  let at = 0;
-  while (at < text.length) {
-    const open = text.indexOf("[", at);
-    if (open === -1) return out + text.slice(at);
-    const close = text.indexOf("]", open + 1);
-    if (close === -1 || text[close + 1] !== "(") {
-      out += text.slice(at, open + 1);
-      at = open + 1;
-      continue;
-    }
-    const label = text.slice(open + 1, close);
-    if (label.length === 0 || label.includes("\n") || label.includes("[")) {
-      out += text.slice(at, open + 1);
-      at = open + 1;
-      continue;
-    }
-    let cursor = close + 2;
-    let depth = 0;
-    let end = -1;
-    let url = "";
-    while (cursor < text.length) {
-      const ch = text[cursor]!;
-      if (/\s/.test(ch)) break;
-      if (ch === "\\" && cursor + 1 < text.length) {
-        const next = text[cursor + 1]!;
-        if (next === "(" || next === ")" || next === "\\") {
-          url += next;
-          cursor += 2;
-          continue;
-        }
-      }
-      if (ch === "(") depth += 1;
-      else if (ch === ")") {
-        if (depth === 0) {
-          end = cursor;
-          break;
-        }
-        depth -= 1;
-      }
-      url += ch;
-      cursor += 1;
-    }
-    if (end <= close + 2) {
-      out += text.slice(at, open + 1);
-      at = open + 1;
-      continue;
-    }
-    out += text.slice(at, open);
-    out += hold(`[${inlineMarkdownToWiki(label)}|${url}]`);
-    at = end + 1;
-  }
-  return out;
-}
-
-/** Bold becomes a private marker first, so the single stars left are the italics. */
-function inlineMarkdownToWiki(text: string): string {
-  return text
-    .replace(/\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*/g, "\u0001_$1_\u0001")
-    .replace(
-      /\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)/g,
-      (_, star, underscore) => `\u0001${star ?? underscore}\u0001`,
-    )
-    .replace(ITALIC_MD, "$1_$2_")
-    .replaceAll("\u0001", "*");
 }

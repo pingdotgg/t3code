@@ -100,6 +100,7 @@ const EVERYTHING: IssueViewerPermissions = {
 interface Dialect {
   readonly deployment: JiraApi.Deployment;
   readonly toMarkdown: (raw: unknown) => string;
+  /** Null when the deployment has no form for the text. */
   readonly fromMarkdown: (markdown: string) => unknown;
   /** Whether writing a description from markdown would drop part of what is there. */
   readonly loses: (raw: unknown) => boolean;
@@ -121,6 +122,22 @@ const DATA_CENTER: Dialect = {
   loses: (raw) => typeof raw === "string" && hasUnwritableWiki(raw),
   assignee: (id) => ({ name: id }),
 };
+
+const written = Effect.fn("JiraIssueTracker.written")(function* (
+  operation: string,
+  text: Dialect,
+  markdown: string,
+) {
+  const body = text.fromMarkdown(markdown);
+  if (body === null) {
+    return yield* JiraApi.fail(
+      operation,
+      "failed",
+      "Jira cannot show a code block that contains both {code} and {noformat}. Split it into two blocks.",
+    );
+  }
+  return body;
+});
 
 const COMMENTS_PAGE = 50;
 const CATEGORY_ORDER = ["new", "indeterminate", "done"];
@@ -557,7 +574,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
               summary: input.title,
               ...(input.body.trim().length === 0
                 ? {}
-                : { description: text.fromMarkdown(input.body) }),
+                : { description: yield* written("create", text, input.body) }),
               ...(labels.length === 0 ? {} : { labels }),
               ...(assignee === null ? {} : { assignee: text.assignee(assignee) }),
             });
@@ -573,7 +590,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       comment: Effect.fn("JiraIssueTracker.comment")(function* (input) {
         const key = yield* requireProjectKey("comment", input);
         yield* jira.withSession("comment", ({ deployment }) =>
-          jira.addComment(key, dialectOf(deployment).fromMarkdown(input.body), input.audience),
+          written("comment", dialectOf(deployment), input.body).pipe(
+            Effect.flatMap((body) => jira.addComment(key, body, input.audience)),
+          ),
         );
       }),
 
@@ -594,7 +613,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             }
             yield* jira.updateIssue(key, {
               ...(input.title === undefined ? {} : { summary: input.title }),
-              ...(input.body === undefined ? {} : { description: text.fromMarkdown(input.body) }),
+              ...(input.body === undefined
+                ? {}
+                : { description: yield* written("update", text, input.body) }),
               ...(input.labels === undefined
                 ? {}
                 : { labels: yield* labelNames("update", input.labels) }),

@@ -501,7 +501,9 @@ describe("JiraIssueTracker on Data Center", () => {
         "GET /issue/PROJ-9": () => issue("PROJ-9"),
         "GET /issue/PROJ-8": () =>
           issue("PROJ-8", { description: "{code:java|title=A.java}\nclass A {}\n{code}" }),
-        "PUT /issue/PROJ-9": () => undefined,
+        // Jira names a type even for the empty answer to a write.
+        "PUT /issue/PROJ-9": () =>
+          new Response(null, { status: 204, headers: { "content-type": "text/html" } }),
         "POST /issue/PROJ-9/comment": () => ({ id: "c1" }),
       });
       const api = yield* tracker;
@@ -546,6 +548,13 @@ describe("JiraIssueTracker on Data Center", () => {
         .pipe(Effect.flip);
       expect(lossy.operation).toBe("update");
       expect(requests.map((request) => request.route)).not.toContain("PUT /issue/PROJ-8");
+
+      const sent = requests.length;
+      const unshowable = yield* api
+        .comment({ ...target, key: "PROJ-9", body: "```\n{code} {noformat}\n```" })
+        .pipe(Effect.flip);
+      expect(unshowable.detail).toContain("both {code} and {noformat}");
+      expect(requests).toHaveLength(sent);
     }),
   );
 
