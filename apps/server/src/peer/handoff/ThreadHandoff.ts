@@ -472,15 +472,27 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.map((receipt) => Option.getOrUndefined(receipt)?.acceptedAt),
         Effect.mapError(
-          (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "failed",
+              message: "The start of the move could not be read.",
+              cause,
+            }),
         ),
       );
 
   /** The thread's subagents, newest last, each with the thread it ran in. */
   const subagentsOf = Effect.fn("ThreadHandoff.subagentsOf")(function* (threadId: ThreadId) {
-    const { subagents } = yield* threads
-      .getThreadRecords(threadId, ["subagents"])
-      .pipe(Effect.orElseSucceed(() => ({ subagents: [] })));
+    const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "The thread's subagents could not be read.",
+            cause,
+          }),
+      ),
+    );
     const listed = yield* Effect.forEach(
       subagents.slice(-MAX_SUBAGENTS_CARRIED),
       (subagent) =>
