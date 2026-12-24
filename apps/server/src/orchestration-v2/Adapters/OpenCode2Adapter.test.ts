@@ -32,6 +32,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
+  openCode2McpServerNames,
   t3McpServerName,
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -120,11 +121,14 @@ const ev = (
   ...(label === undefined ? {} : { label }),
 });
 
-const externalMcpRules = [
+// A server T3 started numbers the threads of a directory; this file's thread is always the first.
+const T3_MCP = openCode2McpServerNames(0);
+const mcpRulesFor = (server: string) => [
   rule("t3-code-*", "*", "deny"),
-  rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
+  rule(`${server}_*`, "*", "allow"),
   rule("t3u-*", "*", "deny"),
 ];
+const externalMcpRules = mcpRulesFor("t3-code-c26f2f1fb6fbbcc2");
 const automationRules = [
   rule("automation_create", "*", "deny"),
   rule("automation_update", "*", "deny"),
@@ -132,7 +136,7 @@ const automationRules = [
   rule("automation_resume", "*", "deny"),
   rule("automation_delete", "*", "deny"),
 ];
-const mcpRules = [...externalMcpRules, ...automationRules];
+const mcpRules = [...mcpRulesFor(T3_MCP.t3), ...automationRules];
 const externalT3Rules = [rule("*", "*", "allow"), ...externalMcpRules];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
@@ -2930,7 +2934,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const server = T3_MCP.t3;
         const pages = [
           { html: "<p>orbits</p>", title: "Orbits", height: 480 },
           { html: "<p>scale</p>", title: "Scale", height: 1490 },
@@ -3147,7 +3151,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
-        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const server = T3_MCP.t3;
         const addT3 = out("mcp.add", {
           server,
           "location[directory]": WORK,
@@ -3199,7 +3203,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         }
         assert.equal(new Set(names).size, ids.length);
         assert.equal(names[0], "t3-code-63abb5df2b188bdd");
-        assert.equal(yield* t3McpServerName(threadId), server);
+        assert.equal(yield* t3McpServerName(threadId), "t3-code-c26f2f1fb6fbbcc2");
+        for (const tool of T3_MCP_TOOL_NAMES) assert.isAtMost(`${server}_${tool}`.length, 64);
       }),
   );
 
@@ -3272,6 +3277,66 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       // OpenCode prints the names near the top of its system prompt, so a name that differs
       // per thread ends the prefix the model provider can reuse from its prompt cache.
       assert.deepEqual(second, first);
+      // OpenCode registers servers per directory, so a second thread there needs names of its own.
+      const beside = yield* namesFor(ThreadId.make("thread:beside-first"), "/work/first");
+      assert.lengthOf(beside, 2);
+      assert.isEmpty(beside.filter((name) => first.includes(name)));
+    }),
+  );
+
+  it.effect("takes a thread's old MCP names from its subagents before moving them", () =>
+    Effect.gen(function* () {
+      const [from, to] = ["/work/opencode2-moved-from", "/work/opencode2-moved-to"];
+      const mover = ThreadId.make("thread:mover");
+      const resume = Effect.fnUntraced(function* (
+        id: ThreadId,
+        cwd: string,
+        location: string,
+        entries: ReadonlyArray<ProviderReplayEntry>,
+      ) {
+        const adapter = yield* openCode2ReplayAdapter([
+          ...opening,
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ location: { directory: location } }),
+          ),
+          ...openRequests(),
+          ...activeSeq(),
+          ...entries,
+        ]);
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: id,
+          providerSessionId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy("full-access", cwd),
+        });
+        yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now, { appThreadId: id }),
+        });
+      }, Effect.scoped);
+      // Each is the first thread of its directory, so both have the first number.
+      yield* resume(mover, from, from, []);
+      yield* resume(ThreadId.make("thread:resident"), to, to, []);
+      const renamed = mcpRulesFor(openCode2McpServerNames(1).t3);
+      yield* resume(mover, to, from, [
+        ...req(
+          "session.list",
+          { parentID: SESSION },
+          { data: [sessionInfo({ id: CHILD, parentID: SESSION })], cursor: {} },
+        ),
+        // The subagent copied the rules that allow the number the other thread holds in `to`.
+        ...req("session.update", {
+          sessionID: CHILD,
+          permissions: t3Rules.filter((entry) => entry.action !== `${T3_MCP.t3}_*`),
+        }),
+        ...req("session.list", { parentID: CHILD }, { data: [], cursor: {} }),
+        ...req("session.update", {
+          sessionID: SESSION,
+          permissions: [rule("*", "*", "allow"), ...renamed, ...automationRules],
+        }),
+        ...req("session.move", { sessionID: SESSION, directory: to }),
+      ]);
     }),
   );
 
@@ -4162,9 +4227,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             sessionID: FORK,
             permissions: [
               rule("*", "*", "allow"),
-              rule("t3-code-*", "*", "deny"),
-              rule("t3-code-7c81f4ba96860743_*", "*", "allow"),
-              rule("t3u-*", "*", "deny"),
+              // The source thread holds the first number where the fork is made.
+              ...mcpRulesFor(openCode2McpServerNames(1).t3),
               ...automationRules,
             ],
           }),
