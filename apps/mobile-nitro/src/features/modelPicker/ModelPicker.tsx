@@ -12,6 +12,7 @@ import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
@@ -94,6 +95,8 @@ export type DraftModelPickerTarget = {
   readonly onUpdateRuntimeMode?: (runtimeMode: RuntimeMode) => void;
   /** Lists only models that can write text such as titles. */
   readonly textGeneration?: boolean;
+  /** Leaves out providers the model can't come from. */
+  readonly offersProvider?: (provider: ServerProvider) => boolean;
   /** A first row for choosing no model. */
   readonly noModel?: {
     readonly label: string;
@@ -723,11 +726,16 @@ function ModelPickerContent() {
     draftTarget?.textGeneration === true && draftEnvironmentConfig !== null
       ? textGenerationConfig(draftEnvironmentConfig)
       : draftEnvironmentConfig;
+  const offersProvider = draftTarget?.offersProvider;
+  const offeredConfig =
+    draftConfig && offersProvider
+      ? { ...draftConfig, providers: draftConfig.providers.filter(offersProvider) }
+      : draftConfig;
   const draftOptions = draftTarget
-    ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
+    ? buildModelOptions(offeredConfig, draftTarget.selection, draftTarget.projectId)
     : [];
   const draftCurrent = draftTarget
-    ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
+    ? findModelOption(offeredConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;

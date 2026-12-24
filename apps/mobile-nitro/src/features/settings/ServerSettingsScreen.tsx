@@ -13,10 +13,12 @@ import {
   type TextSettingKey,
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
@@ -48,6 +50,7 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
@@ -60,6 +63,7 @@ import {
   ToggleRow,
   ValueRow,
 } from "./controls.tsx";
+import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import {
   type SettingsTarget,
   SettingsFilterBar,
@@ -78,6 +82,7 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
+import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 import {
   useWorktreeLocation,
@@ -105,7 +110,15 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "textGenerationModelSelection",
     "threadTitleInstructions",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": [
+    "sourceControlWritingStyle",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "removeAgentCreditsOnMerge",
+    "defaultAutoPull",
+  ],
   worktrees: [
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
@@ -218,6 +231,9 @@ const BRANCH_NAMING_MODES: Readonly<
 };
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
+/** Null reuses the method last picked on the device. */
+const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
 
 type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
@@ -610,8 +626,7 @@ export function ServerSettingsScreen() {
 
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
-  const isMixed = (key: keyof ServerSettings) =>
-    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+  const isMixed = (key: keyof ServerSettings) => scopedSettingsAreMixed(displayTargets, [key]);
   const managed = (...keys: ReadonlyArray<string>) => managedSettingReason(displayTargets, keys, m);
   const disabledFor = (key: keyof ServerSettings) =>
     !canWrite ||
@@ -630,6 +645,9 @@ export function ServerSettingsScreen() {
       }),
     ),
   ];
+
+  const mergeMethodLabel = (method: PullRequestMergeMethod | null) =>
+    method === null ? m(msg("Last selected")) : m(MERGE_METHOD_LABELS[method]);
 
   const hasProjectOverrides =
     projectSelected &&
@@ -687,8 +705,9 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
-    const lockedReason = managed(key);
+  const toggle = (key: BooleanSettingKey, title: string, description?: string) => {
+    // Without a description, the section's footer says why the row is locked.
+    const lockedReason = description === undefined ? undefined : managed(key);
     const envOnlyNote =
       projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
@@ -697,9 +716,9 @@ export function ServerSettingsScreen() {
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
+        {...descriptionOf(lockedReason ?? envOnlyNote)}
         value={uniform(key)}
-        mixed={uniform(key) === null}
+        mixed={isMixed(key)}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -997,32 +1016,75 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
-            <GroupedSection title={m(msg("Pull requests"))}>
-              {toggle(
-                "removeAgentCreditsOnMerge",
-                m(msg("Remove agent credits when merging")),
-                m(
-                  msg(
-                    "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
-                  ),
-                ),
-              )}
+            <SourceControlWritingSections
+              targets={displayTargets}
+              projectSelected={projectSelected}
+              disabledFor={disabledFor}
+              managed={managed}
+              onChange={write}
+            />
+            <GroupedSection
+              title={m(msg("Merging"))}
+              footer={[
+                m(msg("Human co-authors keep their credit.")),
+                managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <ValueRow
+                label={m(msg({ context: "how a pull request is merged" })`Method`)}
+                value={
+                  isMixed("pullRequestMergeMethod")
+                    ? m(msg({ context: "values differ across targets" })`Mixed`)
+                    : mergeMethodLabel(uniform("pullRequestMergeMethod"))
+                }
+                chevron="down"
+                disabled={disabledFor("pullRequestMergeMethod")}
+                menu={
+                  <MenuOverlay
+                    items={DEFAULT_MERGE_METHODS.map((method) => ({
+                      id: method ?? "last",
+                      title: mergeMethodLabel(method),
+                      group: "",
+                      on:
+                        !isMixed("pullRequestMergeMethod") &&
+                        uniform("pullRequestMergeMethod") === method,
+                    }))}
+                    onSelect={(id) => {
+                      const method = DEFAULT_MERGE_METHODS.find(
+                        (entry) => (entry ?? "last") === id,
+                      );
+                      if (method !== undefined) write({ pullRequestMergeMethod: method });
+                    }}
+                  />
+                }
+              />
+              {toggle("removeAgentCreditsOnMerge", m(msg("Remove agent credits")))}
             </GroupedSection>
-            <GroupedSection title={m(msg("Default branch"))}>
-              {toggle(
-                "defaultAutoPull",
-                m(msg("Automatically pull")),
+            <GroupedSection
+              title={m(msg("Default branch"))}
+              footer={[
                 m(msg("Keep the default branch current when there are no local changes.")),
-              )}
+                managed("defaultAutoPull"),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {toggle("defaultAutoPull", m(msg("Automatically pull")))}
             </GroupedSection>
-            <GroupedSection title={m(msg("Clones"))}>
-              {toggle(
-                "ghqCloneLayout",
-                m(msg("Clone into host folders")),
+            <GroupedSection
+              title={m(msg("Clones"))}
+              footer={[
                 m(
                   msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
                 ),
-              )}
+                managed("ghqCloneLayout"),
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {toggle("ghqCloneLayout", m(msg("Clone into host folders")))}
             </GroupedSection>
           </>
         ) : null}
@@ -1091,6 +1153,9 @@ export function ServerSettingsScreen() {
     </View>
   );
 }
+
+const descriptionOf = (description: string | undefined) =>
+  description === undefined ? {} : { description };
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 

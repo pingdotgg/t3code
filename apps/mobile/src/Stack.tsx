@@ -151,6 +151,7 @@ import {
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsModelRouteScreen } from "./features/settings/ModelSetting";
+import { SettingsModelPickerRouteScreen } from "./features/settings/SettingsModelPickerRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import {
@@ -496,6 +497,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsModel: createNativeStackScreen({
     screen: SettingsModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsModelPicker: createNativeStackScreen({
+    screen: SettingsModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({

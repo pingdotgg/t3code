@@ -244,6 +244,12 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsEnvironmentSourceControl: [
     "git",
     msg({ context: "settings search keyword" })`pull requests`,
+    msg("Commits & pull requests"),
+    msg("Conventional Commits"),
+    msg("Pull request templates"),
+    msg("Writing model"),
+    msg("Review guides"),
+    msg({ context: "settings search keyword" })`merge method`,
     msg({ context: "settings search keyword" })`co-authors`,
     msg({ context: "settings search keyword" })`agent credits`,
     msg({ context: "settings search keyword" })`default branch`,

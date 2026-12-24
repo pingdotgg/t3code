@@ -273,7 +273,7 @@ function SwitchRow(props: {
   readonly label: string;
   readonly value: boolean;
   readonly onValueChange: (value: boolean) => void;
-  readonly isLast: boolean;
+  readonly isLast?: boolean;
 }) {
   return (
     <View

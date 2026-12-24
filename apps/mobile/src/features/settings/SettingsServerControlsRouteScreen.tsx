@@ -2,6 +2,12 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import {
+  CUSTOM_WRITING_PLACEHOLDER,
+  REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER,
+  uniformWritingStyle,
+} from "@t3tools/client-runtime/source-control-writing";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
@@ -38,12 +44,18 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
+import {
+  SourceControlWritingSections,
+  type WritingInstructions,
+} from "./components/SourceControlWritingSections";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { TextSettingRow, TextSettingSheet } from "./TextSetting";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
-import { useSettingsWriter } from "./useSettingsWriter";
+import { useScopedSettings, useSettingsWriter } from "./useSettingsWriter";
+import { InstructionsSheet } from "./InstructionsSheet";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
@@ -52,10 +64,11 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import {
-  useWorktreeLocation,
   WorktreeCleanupSection,
   WorktreeLocationSection,
+  useWorktreeLocation,
 } from "./WorktreeSettings";
+import { MERGE_METHODS } from "../pull-requests/pullRequestActions";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { BackgroundActivitySection, StorageCleanupSections } from "./MaintenanceSections";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
@@ -65,6 +78,9 @@ import {
   projectToolApprovals,
   revokeToolApprovalWrites,
 } from "@t3tools/client-runtime/state/shared-settings";
+
+/** Null reuses the method last picked on the device. */
+const DEFAULT_MERGE_METHODS = [null, "merge", "squash", "rebase"] as const;
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
@@ -88,7 +104,15 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "textGenerationModelSelection",
     "threadTitleInstructions",
   ],
-  "source-control": ["defaultAutoPull", "removeAgentCreditsOnMerge"],
+  "source-control": [
+    "sourceControlWritingStyle",
+    "sourceControlWriterModelSelection",
+    "reviewGuideModelSelection",
+    "reviewGuideInstructions",
+    "pullRequestMergeMethod",
+    "removeAgentCreditsOnMerge",
+    "defaultAutoPull",
+  ],
   worktrees: [
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
@@ -215,10 +239,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     uniformMobileSetting(displayTargets, key);
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
   const isMixed = (key: keyof ServerSettings) =>
-    reference === null ||
-    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+    reference === null || scopedSettingsAreMixed(displayTargets, [key]);
   const writeSettings = useSettingsWriter();
   const [textSetting, setTextSetting] = useState<TextSettingKey | null>(null);
+  const scoped = useScopedSettings();
+  const [instructions, setInstructions] = useState<WritingInstructions | null>(null);
+  const mergeMethodLabel = (method: ServerSettings["pullRequestMergeMethod"]) =>
+    method === null ? gt`Last selected` : m(MERGE_METHODS[method].title);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
@@ -621,37 +648,81 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 )}
                 {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
-                <SettingsSection title={gt`Pull requests`}>
-                  <SettingsSwitchRow
+                <SourceControlWritingSections
+                  targets={displayTargets}
+                  projectSelected={projectSelected}
+                  disabledFor={disabledFor}
+                  managed={managed}
+                  onChange={write}
+                  onEditInstructions={setInstructions}
+                />
+                <SettingsSection
+                  title={gt`Merging`}
+                  footer={[
+                    gt`Human co-authors keep their credit.`,
+                    managed("pullRequestMergeMethod", "removeAgentCreditsOnMerge"),
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <SettingsSelectRow
                     icon={PullRequestGlyph.merged}
-                    label={gt`Remove agent credits when merging`}
-                    subtitle={managedSubtitle(
-                      "removeAgentCreditsOnMerge",
-                      gt`Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`,
-                    )}
+                    label={gt({ context: "how a pull request is merged" })`Method`}
+                    value={
+                      isMixed("pullRequestMergeMethod")
+                        ? gt({ context: "values differ across targets" })`Mixed`
+                        : mergeMethodLabel(uniform("pullRequestMergeMethod"))
+                    }
+                    actions={
+                      disabledFor("pullRequestMergeMethod")
+                        ? []
+                        : DEFAULT_MERGE_METHODS.map((method) => ({
+                            id: method ?? "last",
+                            title: mergeMethodLabel(method),
+                            state:
+                              !isMixed("pullRequestMergeMethod") &&
+                              uniform("pullRequestMergeMethod") === method
+                                ? ("on" as const)
+                                : undefined,
+                          }))
+                    }
+                    onSelect={(id) => {
+                      const method = DEFAULT_MERGE_METHODS.find(
+                        (entry) => (entry ?? "last") === id,
+                      );
+                      if (method !== undefined) write({ pullRequestMergeMethod: method });
+                    }}
+                  />
+                  <SettingsSwitchRow
+                    icon="person.fill.xmark"
+                    label={gt`Remove agent credits`}
                     value={uniform("removeAgentCreditsOnMerge")}
                     disabled={disabledFor("removeAgentCreditsOnMerge")}
                     onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
                   />
                 </SettingsSection>
-                <SettingsSection title={gt`Default branch`}>
+                <SettingsSection
+                  title={gt`Default branch`}
+                  footer={managedSubtitle(
+                    "defaultAutoPull",
+                    gt`Keep the default branch current when there are no local changes.`,
+                  )}
+                >
                   <SettingsSwitchRow
                     icon="arrow.down.circle"
                     label={gt`Automatically pull`}
-                    subtitle={managedSubtitle(
-                      "defaultAutoPull",
-                      gt`Keep the default branch current when there are no local changes.`,
-                    )}
                     value={uniform("defaultAutoPull")}
                     disabled={disabledFor("defaultAutoPull")}
                     onValueChange={(value) => write({ defaultAutoPull: value })}
                   />
                 </SettingsSection>
-                <SettingsSection title={gt`Clones`}>
+                <SettingsSection
+                  title={gt`Clones`}
+                  footer={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
+                >
                   <SettingsSwitchRow
                     icon="folder"
                     label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
                     value={uniform("ghqCloneLayout")}
                     disabled={disabledFor("ghqCloneLayout")}
                     onValueChange={(value) => write({ ghqCloneLayout: value })}
@@ -831,6 +902,34 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           targets={targets}
           projectSelected={projectSelected}
           onClose={() => setTextSetting(null)}
+        />
+      )}
+      {instructions === null ? null : (
+        <InstructionsSheet
+          key={instructions}
+          title={
+            instructions === "reviewGuideInstructions"
+              ? gt`Guide instructions`
+              : gt`Writing instructions`
+          }
+          saved={
+            instructions === "reviewGuideInstructions"
+              ? uniform("reviewGuideInstructions")
+              : uniformWritingStyle(displayTargets).customInstructions
+          }
+          placeholder={m(
+            instructions === "reviewGuideInstructions"
+              ? REVIEW_GUIDE_INSTRUCTIONS_PLACEHOLDER
+              : CUSTOM_WRITING_PLACEHOLDER,
+          )}
+          onSave={(text) =>
+            scoped.save(
+              instructions === "reviewGuideInstructions"
+                ? { reviewGuideInstructions: text }
+                : { sourceControlWritingStyle: { mode: "custom", customInstructions: text } },
+            )
+          }
+          onClose={() => setInstructions(null)}
         />
       )}
     </SettingsScreen>

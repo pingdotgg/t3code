@@ -68,6 +68,7 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
+import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -359,6 +360,11 @@ export function SettingsTab() {
         name="TextSetting"
         component={TextSettingScreen}
         options={({ route }) => ({ title: m(TEXT_SETTINGS[route.params.setting].title) })}
+      />
+      <SettingsStack.Screen
+        name="WritingInstructions"
+        component={WritingInstructionsScreen}
+        options={{ title: m(msg("Instructions")) }}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"

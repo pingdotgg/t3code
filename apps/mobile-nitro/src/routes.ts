@@ -324,6 +324,8 @@ export type DetailRoutes = AddProjectRoutes & {
 
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
+export type WritingInstructions = "sourceControlWritingStyle" | "reviewGuideInstructions";
+
 export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
@@ -391,6 +393,8 @@ export type SettingsRoutes = {
   ServerSettings: { readonly page: ServerSettingsPage };
   /** A text setting's form; `draft` is unsaved text it opens with. */
   TextSetting: { readonly setting: TextSettingKey; readonly draft?: string };
+  /** A long text of the Source control page, for everything the Settings filter selects. */
+  WritingInstructions: { readonly setting: WritingInstructions };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

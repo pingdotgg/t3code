@@ -13,7 +13,12 @@ import {
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import {
+  planServerSettingsWrites,
+  resolveMobileSettingsTargets,
+  type ScopedMobileSettingsTarget,
+} from "./settings-scoped-server";
 
 interface SettingsWrite {
   readonly environmentId: EnvironmentId;
@@ -50,6 +55,7 @@ export function useSettingsSave() {
   };
 }
 
+/** Saves to each environment and resolves to whether all of them took it; an alert says which didn't. */
 export function useSettingsWriter() {
   const gt = useGT();
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -79,4 +85,33 @@ export function useSettingsWriter() {
     }
     return failures.length === 0;
   };
+}
+
+/** What the Settings filter selects, and a save to all of it, for a form opened from a page. */
+export function useScopedSettings() {
+  const gt = useGT();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const writeSettings = useSettingsWriter();
+  const targets = resolveMobileSettingsTargets(
+    selectedTargets,
+    selectedProjectKey === null
+      ? null
+      : (projectGroups
+          .find((group) => group.key === selectedProjectKey)
+          ?.members.map((member) => member.project) ?? []),
+  );
+  const save = async (patch: ServerSettingsPatch) => {
+    if (targets.length === 0) {
+      Dialog.alert(
+        gt`Could not save settings`,
+        gt`The environment is not connected. Reconnect it and try again.`,
+      );
+      return false;
+    }
+    return writeSettings(
+      targets,
+      planServerSettingsWrites(targets, selectedProjectKey !== null, patch),
+    );
+  };
+  return { targets, save };
 }
