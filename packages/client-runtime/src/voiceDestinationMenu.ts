@@ -26,12 +26,14 @@ export function voiceDestinationMenu(
   input: {
     /** Where this phone can't transcribe, what it would need. */
     readonly deviceProblem: string | null;
+    /** Whether this phone hasn't answered yet, so it can't be picked but isn't ruled out. */
+    readonly deviceChecking: boolean;
     readonly selected: EnvironmentId | null;
     readonly environments: ReadonlyArray<VoiceDestinationEnvironment>;
   },
   resolve: M,
 ): { readonly value: string; readonly items: ReadonlyArray<VoiceDestinationItem> } {
-  const { deviceProblem, selected, environments } = input;
+  const { deviceProblem, deviceChecking, selected, environments } = input;
   const thisDevice = resolve(msg("This device"));
   const chosen = environments.find(({ environmentId }) => environmentId === selected);
   return {
@@ -45,9 +47,11 @@ export function voiceDestinationMenu(
       {
         id: THIS_DEVICE,
         title: thisDevice,
-        subtitle: deviceProblem ?? resolve(msg("Audio stays on this device")),
+        subtitle:
+          deviceProblem ??
+          (deviceChecking ? resolve(msg("Checking…")) : resolve(msg("Audio stays on this device"))),
         selected: selected === null && deviceProblem === null,
-        disabled: deviceProblem !== null,
+        disabled: deviceProblem !== null || deviceChecking,
       },
       ...environments.flatMap((environment) => {
         const { environmentId, label, connected, local, cloud } = environment;

@@ -345,7 +345,8 @@
     "./settings-text-drafts": "./src/settingsTextDrafts.ts",
     "./source-control-hosts": "./src/sourceControlHosts.ts",
     "./settings-save-queue": "./src/settingsSaveQueue.ts",
-    "./worktree-layout-approval": "./src/worktreeLayoutApproval.ts"
+    "./worktree-layout-approval": "./src/worktreeLayoutApproval.ts",
+    "./openrouter-sign-in": "./src/openRouterSignIn.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",
