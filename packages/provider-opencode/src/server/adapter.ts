@@ -623,7 +623,8 @@ interface PendingOpenCodeRequest {
   readonly requestKind: OpenCodePermissionRequestKind | "user_input";
   readonly createdAt: DateTime.Utc;
   readonly permission?: PermissionRequest;
-  readonly permissionToolName?: string | undefined;
+  /** The tool a `tool_call` approval is for. OpenCode names it only after asking. */
+  proxiedToolName?: string;
   readonly question?: QuestionRequest;
 }
 
@@ -794,6 +795,7 @@ const OPENCODE_ALWAYS_ALLOWED_PERMISSIONS = [
   "todowrite",
   "task",
   "skill",
+  "t3-code_tool_search",
 ] as const;
 
 const OPENCODE_RESTRICTED_PERMISSIONS = [
@@ -2535,14 +2537,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           return {
             ...base,
-            title: pending.permissionToolName ?? permission.permission,
+            title: pending.proxiedToolName ?? permission.permission,
             type: "approval_request",
             requestId: pending.requestId,
             requestKind: pending.requestKind === "user_input" ? "command" : pending.requestKind,
             prompt:
-              permission.patterns.length === 0
+              pending.proxiedToolName ??
+              (permission.patterns.length === 0
                 ? permission.permission
-                : permission.patterns.join("\n"),
+                : permission.patterns.join("\n")),
           };
         };
 
@@ -2587,10 +2590,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             requestKind,
             createdAt: now,
             ...(request.type === "permission"
-              ? {
-                  permission: request.value,
-                  ...(request.value.permission === T3_TOOL_CALL ? { permissionToolName } : {}),
-                }
+              ? { permission: request.value }
               : { question: request.value }),
           };
           pendingRequests.set(String(requestId), pending);
@@ -3291,6 +3291,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           if (part.type === "tool") {
             turn.toolNamesByCallId.set(part.callID, part.tool);
+            for (const pending of part === received ? [] : pendingRequests.values()) {
+              if (pending.permission?.tool?.callID !== part.callID) continue;
+              if (pending.proxiedToolName === part.tool) continue;
+              pending.proxiedToolName = part.tool;
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: OPENCODE_PROVIDER,
+                turnItem: runtimeRequestTurnItem(pending, "waiting", null, yield* DateTime.now),
+              });
+            }
           } else {
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
