@@ -1,5 +1,5 @@
 /** A release of github.com/pingdotgg/audio.cpp, whose `T3 release` workflow builds these libraries. */
-export const AUDIO_CPP_VERSION = "t3-2026.12.19";
+export const AUDIO_CPP_VERSION = "t3-2026.12.19-signed";
 
 export type AudioCppRuntime = {
   readonly filename: string;
@@ -69,15 +69,15 @@ const RUNTIMES: Readonly<Record<string, AudioCppRuntime>> = {
   ),
   "win32-arm64": runtime(
     "windows-arm64-vulkan.zip",
-    38_443_868,
-    "8b5513118c5dadb9d2658f15b4c3ad80fdb45b328d75bf1531c24ef84292d806",
+    38_489_593,
+    "a72813d7d403afcc16a5124189c2be02a59f80734dc8c103a76b0b892548f677",
     "libs/audiocpp.dll",
     "vulkan",
   ),
   "win32-x64": runtime(
     "windows-x64-vulkan.zip",
-    37_791_062,
-    "be5414ebb5bf90f7739191e06f5f2464783eec9a624d4afb9622a6e9dcf6e9b8",
+    37_905_668,
+    "06cef7c5902f52ff06cc27a8cd58a42aa149fa12db14c97520d3b5f5e90cc715",
     "libs/audiocpp.dll",
     "vulkan",
   ),
