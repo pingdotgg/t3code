@@ -27,7 +27,9 @@ class T3EnterKeyView(context: Context, appContext: AppContext) : ExpoView(contex
       (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
         event.hasNoModifiers()
     if (!plainEnter) return super.dispatchKeyEvent(event)
-    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) onEnter(emptyMap<String, Any>())
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+      onEnter(emptyMap<String, Any>())
+    }
     // The release is taken too: it is what clicks the control.
     return true
   }
