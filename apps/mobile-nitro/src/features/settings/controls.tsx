@@ -187,7 +187,6 @@ export function SwitchGlyph(props: {
 export function Switch(props: {
   readonly value: boolean;
   readonly disabled?: boolean;
-  readonly accessibilityTitle?: string;
   readonly onChange: (value: boolean) => void;
 }) {
   const disabled = props.disabled === true;
@@ -195,14 +194,7 @@ export function Switch(props: {
   return disabled ? (
     glyph
   ) : (
-    <Pressable
-      onPress={() => props.onChange(!props.value)}
-      {...(props.accessibilityTitle === undefined
-        ? {}
-        : { accessibilityTitle: props.accessibilityTitle })}
-    >
-      {glyph}
-    </Pressable>
+    <Pressable onPress={() => props.onChange(!props.value)}>{glyph}</Pressable>
   );
 }
 

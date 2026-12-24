@@ -168,24 +168,11 @@ export function moveProviderModel(
   return order;
 }
 
-/**
- * `moveProviderModel` for a page that lists only the shown models: `to` counts those, and a hidden
- * one keeps its place.
- */
-export function moveShownModel(
-  rows: ReadonlyArray<ListedModel>,
-  slug: string,
-  to: number | "up" | "down",
-): ReadonlyArray<string> | null {
-  const order = moveProviderModel(
-    rows.filter(({ hidden }) => !hidden),
-    slug,
-    to,
+/** Whether dragging a shown model could change anything. */
+export const canReorderModels = (rows: ReadonlyArray<ListedModel>): boolean =>
+  rows.some(
+    (row) => !row.hidden && rows.some((other) => other !== row && other.group === row.group),
   );
-  if (order === null) return null;
-  let next = 0;
-  return rows.map(({ model, hidden }) => (hidden ? model.slug : order[next++]!));
-}
 
 /** "40 models · 3 favorites · 28 hidden" */
 export function providerModelCounts(
@@ -411,6 +398,7 @@ export function providerModelsNote(
   locks: ProviderModelLocks,
   driver: string,
   environment: string,
+  rows: ReadonlyArray<ListedModel>,
   resolve: M,
 ): string {
   const reasons = [
@@ -419,6 +407,9 @@ export function providerModelsNote(
     ...(supportsCustomModels(driver) ? [locks.customModels] : []),
   ].flatMap((reason) => (reason === null ? [] : [resolve(reason)]));
   return [
+    ...(locks.lists === null && canReorderModels(rows)
+      ? [resolve(msg("Hold and drag to reorder."))]
+      : []),
     ...new Set([resolve(msg`Saved on ${{ environment }} for all your devices.`), ...reasons]),
   ].join("\n");
 }
