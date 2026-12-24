@@ -84,6 +84,11 @@ import {
   recordWeeklySample,
   releaseDelegateFailure,
 } from "./PlacementBook.ts";
+import {
+  placementHandoverCompactionMessageId,
+  placementHeldMoveMessageId,
+  placementMoveMessageId,
+} from "./placementMessages.ts";
 
 const SWEEP_EVERY_MS = 30_000;
 const encodeSettingsFingerprint = (value: unknown) => JSON.stringify(value);
@@ -507,7 +512,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`placement-move:${key}`),
-      messageId: MessageId.make(`placement-move:${key}`),
+      messageId: placementMoveMessageId(thread.id, move.runId),
       threadId: thread.id,
       // The Continue button's way, which ends limit recovery's snooze and passes queued messages.
       ...(resumed
@@ -596,7 +601,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     const compactMessageId = compactOnFrom
       ? MessageId.make(`${PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX}${key}`)
       : null;
-    const continueMessageId = MessageId.make(`placement-move:${key}`);
+    const continueMessageId = placementMoveMessageId(thread.id, move.runId);
     yield* queueAhead(thread, [
       ...(compactMessageId === null
         ? []
@@ -721,7 +726,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`placement-move-held:${key}`),
-          messageId: MessageId.make(`placement-move-held:${key}`),
+          messageId: placementHeldMoveMessageId(threadId, move.runId),
           threadId,
           ...(thread.latestRunId === null ? {} : { expectedLatestRunId: thread.latestRunId }),
           modelSelection: move.to,
@@ -1489,7 +1494,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         yield* queueAhead(thread, [
           {
             // No interrupt, so a plain `/compact` (see PLACEMENT_COMPACTION_MESSAGE_ID_PREFIX).
-            messageId: MessageId.make(`placement-handover-compact:${thread.id}:${runId}`),
+            messageId: placementHandoverCompactionMessageId(thread.id, runId),
             modelSelection: thread.modelSelection,
             text: "/compact",
           },

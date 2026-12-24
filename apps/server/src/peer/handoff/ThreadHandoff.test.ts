@@ -67,6 +67,7 @@ import {
   makeCapturingCodexAdapter,
 } from "../../../testkit/CapturingCodexAdapter.ts";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import { awaitThreadClosings, threadClosings } from "../../../testkit/threadClosings.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -413,6 +414,7 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      threads: Context.get(core, ThreadManagement.ThreadManagementService),
       /** The settings its MCP tool handlers read. */
       toolSettings: served.settings,
     };
@@ -433,6 +435,8 @@ const makeLaptop = (
   watching?: Deferred.Deferred<void>,
   // Completed once the box registered a project for the laptop.
   projectBrought?: Deferred.Deferred<void>,
+  // An import argument the box is too old to know.
+  unknownThere?: string,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -453,7 +457,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostReplies === undefined && projectBrought === undefined
+      lostReplies === undefined && projectBrought === undefined && unknownThere === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -462,7 +466,17 @@ const makeLaptop = (
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
+                  (tool.name === "t3_thread_import" &&
+                  unknownThere !== undefined &&
+                  Object.hasOwn(input as object, unknownThere)
+                    ? Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "invalid_request",
+                          message: `Invalid parameters for tool 't3_thread_import': Unknown argument "${unknownThere}". Accepted arguments: source, title.`,
+                        }),
+                      )
+                    : peer.call(scope, tool, environmentId, input)
+                  ).pipe(
                     Effect.tap(() =>
                       projectBrought !== undefined && tool.name === "t3_project_create"
                         ? Deferred.succeed(projectBrought, undefined)
@@ -1122,6 +1136,169 @@ it.live.each([
       expect(there.thread.autoPlaced).toBe(true);
       expect(there.runs).toHaveLength(1);
       expect(yield* Ref.get(laptopTurns)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each([
+  { name: "an agent's archive goes along", action: "archive", ending: "moved" },
+  { name: "an agent's settle goes along", action: "settle", ending: "moved" },
+  { name: "a lost reply archives it once", action: "archive", ending: "reply-lost" },
+  { name: "a turn that ends first is archived there", action: "archive", ending: "turn-over" },
+  { name: "a message sent since keeps it open", action: "archive", ending: "message" },
+  { name: "the user's own Stop keeps it open", action: "archive", ending: "user-stop" },
+  { name: "a failed move archives it here", action: "archive", ending: "refused" },
+  { name: "an older machine has its agent ask again", action: "archive", ending: "older" },
+] as const)("when Auto moves a thread that is to close, $name", ({ action, ending }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const release = yield* Deferred.make<void>();
+      const watching = yield* Deferred.make<void>();
+      // Auto stops no turn with a message behind it; that thread moves once the turn ends.
+      const midTurn = ending !== "turn-over" && ending !== "message";
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        boxTurns,
+        undefined,
+        undefined,
+        Deferred.await(release),
+      );
+      const a = yield* makeLaptop(
+        laptopRepo,
+        laptopTurns,
+        // Auto stops the first turn; one that goes on here waits for the test.
+        Ref.get(laptopTurns).pipe(
+          Effect.flatMap((turns) =>
+            turns.length === 1 && midTurn ? Effect.never : Deferred.await(release),
+          ),
+        ),
+        yield* Ref.make(ending === "reply-lost" ? 1 : 0),
+        ...([undefined, undefined, undefined, undefined] as const),
+        watching,
+        undefined,
+        ending === "older" ? "closeAfterTurn" : undefined,
+      );
+      if (ending === "refused") {
+        // The box has commits on the branch that the laptop lacks.
+        yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* git(laptopRepo, ["commit", "--quiet", "--allow-empty", "-m", "laptop fix"]);
+        yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* git(boxRepo, ["commit", "--quiet", "--allow-empty", "-m", "box fix"]);
+        yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+      }
+      yield* linkTo(a.links, b, "full-access");
+      // Without it nothing moves the thread between Auto's stop and the user's.
+      if (ending !== "user-stop") yield* a.handoff.start_().pipe(Effect.forkScoped);
+      yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
+      const run = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      )).runs[0]!;
+      yield* a.threads.closeThread({
+        action,
+        threadId,
+        commandId: CommandId.make("command:laptop-login:close"),
+        byOwnAgent: true,
+      });
+      if (ending === "message") {
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:laptop-login:more"),
+          threadId,
+          messageId: MessageId.make("message:laptop-login:more"),
+          text: "One more thing.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const settled = yield* until(a.orchestrator, threadId, (projection) =>
+        ending === "refused"
+          ? projection.runs.at(-1)?.status === "running" && projection.runs.length > 1
+          : projection.thread.handoff?.state === "departed",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      const move = { threadId, environmentId: box.environmentId, autoPlaced: true } as const;
+      if (!midTurn) {
+        expect(yield* a.handoff.start(move)).toMatchObject({ state: "pending" });
+        yield* Deferred.succeed(release, undefined);
+      } else {
+        const asking = yield* a.handoff.start({ ...move, midTurn: true }).pipe(Effect.forkScoped);
+        yield* Deferred.await(watching);
+        const now = yield* DateTime.now;
+        yield* a.sink.write({
+          events: [
+            {
+              type: "turn-item.updated",
+              id: EventId.make("event:laptop-login:built"),
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("turn-item:laptop-login:built"),
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 150,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "command_execution",
+                input: "build",
+              },
+            },
+          ],
+        });
+        if (ending === "user-stop") {
+          yield* Fiber.join(asking);
+          yield* a.orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("command:laptop-login:user-stop"),
+            threadId,
+          });
+          yield* a.orchestrator.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(
+            Stream.mapEffect(() => a.orchestrator.getThreadProjection(threadId)),
+            Stream.filter(({ runs }) => runs[0]?.status === "interrupted"),
+            Stream.runHead,
+          );
+          yield* a.handoff.settle(threadId);
+        }
+      }
+      const here = yield* Fiber.join(settled);
+      const moved = here.thread.handoff;
+      const [{ orchestrator, threads }, id] =
+        moved?.state === "departed" ? ([b, moved.threadId] as const) : ([a, threadId] as const);
+      expect(moved?.state).toBe(ending === "refused" ? "failed" : "departed");
+      const closed = action === "archive" ? "thread.archived" : "thread.settled";
+      if (midTurn) expect(yield* threadClosings(orchestrator, id)).toEqual([]);
+      yield* Deferred.succeed(release, undefined);
+      if (["message", "user-stop", "older"].includes(ending)) {
+        yield* orchestrator.streamStoredEventsFrom({ threadId: id, afterSequence: 0 }).pipe(
+          Stream.mapEffect(() => orchestrator.getThreadProjection(id)),
+          Stream.filter(({ runs }) => runs.every((candidate) => candidate.completedAt !== null)),
+          Stream.runHead,
+        );
+        expect(yield* threads.closeRequested(id)).toBeUndefined();
+        expect(yield* threadClosings(orchestrator, id)).toEqual([]);
+      } else {
+        expect(yield* awaitThreadClosings(orchestrator, id, closed)).toEqual([closed]);
+      }
+      if (moved?.state === "departed") {
+        expect(yield* a.threads.closeRequested(threadId)).toBeUndefined();
+        expect(yield* threadClosings(a.orchestrator, threadId)).toEqual([]);
+        const told = (yield* Ref.get(boxTurns))[0]?.text ?? "";
+        expect(told.includes('t3_thread_organize with action "archive"')).toBe(ending === "older");
+      }
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
