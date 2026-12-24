@@ -1281,8 +1281,8 @@ export function isWindowsDrivePathHref(href: string): boolean {
 }
 
 // Punctuation and symbols from CJK Symbols and Punctuation and from Halfwidth and Fullwidth Forms,
-// plus the Arabic-script comma, semicolon, question mark, and full stop.
-export const SCRIPT_PUNCTUATION = /(?=[　-〿＀-￯،؛؟۔])[\p{P}\p{S}]/u;
+// plus the Arabic-script comma, semicolon, question mark, and full stop, and the Indic full stops.
+export const SCRIPT_PUNCTUATION = /(?=[　-〿＀-￯،؛؟۔।॥])[\p{P}\p{S}]/u;
 
 /** Where ASCII text runs into such a mark, or -1. Unicode before it may make the mark part of the text. */
 export function scriptPunctuationAfterAscii(text: string): number {
