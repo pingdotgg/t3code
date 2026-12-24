@@ -54,15 +54,6 @@ export function UsageLimitRecoveryCard({
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
-  const displayAt =
-    canSchedule &&
-    scheduled &&
-    resetAt &&
-    thread.snoozedUntil &&
-    Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
-      ? thread.snoozedUntil
-      : resetAt;
-  const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
   const code = thread.runtime?.lastErrorCode;
@@ -77,11 +68,10 @@ export function UsageLimitRecoveryCard({
   )
     return null;
   const resumes = canSchedule && scheduled;
-  const resumesUpcoming = resumes && !displayPassed;
+  const resumesUpcoming = resumes && !resetPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
-  const retryPending = displayPassed && isRetry;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatShortDateAndTime(shownAt, timeFormat) : null;
+  const retryPending = resetPassed && isRetry;
+  const resetDate = resetAt ? formatShortDateAndTime(resetAt, timeFormat) : null;
   const resetText = retryPending
     ? gt`Waiting to retry.`
     : resetDate === null

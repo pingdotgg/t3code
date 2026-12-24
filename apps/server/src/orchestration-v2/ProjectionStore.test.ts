@@ -10133,7 +10133,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', ${DateTime.formatIso(DateTime.add(reset, { minutes: 1 }))})
         WHERE thread_id = ${threadId}`;
-      assert.isUndefined(
+      assert.isDefined(
         (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })).find(
           (row) => row.id === threadId,
         ),
@@ -10142,6 +10142,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* store.getLimitRecoveryWakeAt(reset),
         DateTime.toEpochMillis(DateTime.add(reset, { minutes: 1 })),
       );
+      const [settlement] = yield* store.getSettlementCandidates(threadId);
+      assert.isTrue(ProjectionStore.isSnoozed(settlement!, DateTime.toEpochMillis(reset)));
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.snoozedUntil', NULL, '$.limitRecovery.autoResume', json('false'))
         WHERE thread_id = ${threadId}`;
