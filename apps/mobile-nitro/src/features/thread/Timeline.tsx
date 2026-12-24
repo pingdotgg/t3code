@@ -600,8 +600,8 @@ function UserMessageBubbleContent(props: {
 }
 
 /**
- * How a user message was sent and whether it arrived. Beside the time it is the whole label; as a
- * `note` under a bubble that has no such line it is only the problem, as in apps/mobile.
+ * How a user message was sent and whether it arrived, drawn beside its time. As a `note` it is a
+ * line of its own under an automation prompt, drawn only when there is a problem, as in apps/mobile.
  */
 function DeliveryBadge(props: {
   readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
