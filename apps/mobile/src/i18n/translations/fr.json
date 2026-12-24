@@ -7968,13 +7968,11 @@
   "703c4066fe412be9": ["Retirer ", ["name"], " des favoris"],
   "ff2683cc0fc0098e": ["Ajouter ", ["name"], " aux favoris"],
   "8108b43f25cfe8f1": "Les modèles personnalisés sont toujours affichés dans le sélecteur",
-  "6b8b811cc2ca7614": ["Afficher ", ["name"], " dans le sélecteur de modèle"],
   "506a52049f391bdb": ["Enregistré sur ", ["environment"], " pour tous vos appareils."],
   "c91ec63c9409a518": "Placer en haut",
   "9d72616168a15185": "Placer en bas",
   "d410bd202b803e05": "Favoris",
   "3771eea5f0948aef": "Tous",
-  "c70b529910f1ad45": "Réorganiser les modèles",
   "b6fe0eff47b6e3ff": "Masqué dans le sélecteur",
   "c7e606cf784c839f": "Filtrer les modèles",
   "9a2449c6baaee57c": "Tout activer",
@@ -9069,5 +9067,8 @@
   "f5530a18dbfc8c47": "Au lieu de la fin du fil.",
   "45d4f0d764bf8e6b": "N’activez que des environnements fiables : ils partagent PR et accès Git.",
   "5c67b776845f6d36": "Connexion impossible · nouvel essai",
-  "74f67e26a8350810": "Le formulaire a été fermé avant la fin."
+  "74f67e26a8350810": "Le formulaire a été fermé avant la fin.",
+  "01c4c228140e4c4d": ["Déplacer ", ["name"]],
+  "2b31a6cfb4988b01": "Maintenez et faites glisser pour réorganiser.",
+  "aabe73827bb155fc": "Affiché dans le sélecteur"
 }

@@ -8108,13 +8108,11 @@
   "703c4066fe412be9": [["name"], " aus Favoriten entfernen"],
   "ff2683cc0fc0098e": [["name"], " zu Favoriten hinzufügen"],
   "8108b43f25cfe8f1": "Benutzerdefinierte Modelle werden immer in der Auswahl angezeigt",
-  "6b8b811cc2ca7614": [["name"], " in der Modellauswahl anzeigen"],
   "506a52049f391bdb": ["Gespeichert auf ", ["environment"], " für alle deine Geräte."],
   "c91ec63c9409a518": "Ganz nach oben",
   "9d72616168a15185": "Ganz nach unten",
   "d410bd202b803e05": "Favoriten",
   "3771eea5f0948aef": "Alle",
-  "c70b529910f1ad45": "Modelle sortieren",
   "b6fe0eff47b6e3ff": "In der Auswahl ausgeblendet",
   "c7e606cf784c839f": "Modelle filtern",
   "9a2449c6baaee57c": "Alle aktivieren",
@@ -9209,5 +9207,8 @@
   "f5530a18dbfc8c47": "Statt am Ende des Threads.",
   "45d4f0d764bf8e6b": "Nur vertrauenswürdige Umgebungen einschalten: Sie teilen PRs und Git-Zugriff.",
   "5c67b776845f6d36": "Keine Verbindung · neuer Versuch",
-  "74f67e26a8350810": "Das Formular wurde vorher geschlossen."
+  "74f67e26a8350810": "Das Formular wurde vorher geschlossen.",
+  "01c4c228140e4c4d": [["name"], " verschieben"],
+  "2b31a6cfb4988b01": "Zum Sortieren halten und ziehen.",
+  "aabe73827bb155fc": "In der Auswahl angezeigt"
 }

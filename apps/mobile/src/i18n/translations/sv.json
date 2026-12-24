@@ -7708,13 +7708,11 @@
   "703c4066fe412be9": ["Ta bort ", ["name"], " från favoriter"],
   "ff2683cc0fc0098e": ["Lägg till ", ["name"], " i favoriter"],
   "8108b43f25cfe8f1": "Anpassade modeller visas alltid i väljaren",
-  "6b8b811cc2ca7614": ["Visa ", ["name"], " i modellväljaren"],
   "506a52049f391bdb": ["Sparas på ", ["environment"], " för alla dina enheter."],
   "c91ec63c9409a518": "Flytta överst",
   "9d72616168a15185": "Flytta nederst",
   "d410bd202b803e05": "Favoriter",
   "3771eea5f0948aef": "Alla",
-  "c70b529910f1ad45": "Ordna om modeller",
   "b6fe0eff47b6e3ff": "Dold i väljaren",
   "c7e606cf784c839f": "Filtrera modeller",
   "9a2449c6baaee57c": "Aktivera alla",
@@ -8809,5 +8807,8 @@
   "f5530a18dbfc8c47": "I stället för i slutet av tråden.",
   "45d4f0d764bf8e6b": "Slå bara på miljöer du litar på: de delar PR:er och åtkomst till versionshantering.",
   "5c67b776845f6d36": "Kan inte ansluta · försöker igen",
-  "74f67e26a8350810": "Formuläret stängdes innan det var klart."
+  "74f67e26a8350810": "Formuläret stängdes innan det var klart.",
+  "01c4c228140e4c4d": ["Flytta ", ["name"]],
+  "2b31a6cfb4988b01": "Håll och dra för att ändra ordning.",
+  "aabe73827bb155fc": "Visas i väljaren"
 }

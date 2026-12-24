@@ -7456,13 +7456,11 @@
   "703c4066fe412be9": ["Remove ", ["name"], " from favorites"],
   "ff2683cc0fc0098e": ["Add ", ["name"], " to favorites"],
   "8108b43f25cfe8f1": "Custom models are always shown in the picker",
-  "6b8b811cc2ca7614": ["Show ", ["name"], " in the model picker"],
   "506a52049f391bdb": ["Saved on ", ["environment"], " for all your devices."],
   "c91ec63c9409a518": "Move to top",
   "9d72616168a15185": "Move to bottom",
   "d410bd202b803e05": "Favorites",
   "3771eea5f0948aef": "All",
-  "c70b529910f1ad45": "Reorder models",
   "b6fe0eff47b6e3ff": "Hidden from picker",
   "c7e606cf784c839f": "Filter models",
   "9a2449c6baaee57c": "Enable all",
@@ -8557,5 +8555,8 @@
   "f5530a18dbfc8c47": "Instead of the end of the thread.",
   "45d4f0d764bf8e6b": "Only turn on environments you trust: they share PRs and source control access.",
   "5c67b776845f6d36": "Can't connect · retrying",
-  "74f67e26a8350810": "The form was closed before this finished."
+  "74f67e26a8350810": "The form was closed before this finished.",
+  "01c4c228140e4c4d": ["Move ", ["name"]],
+  "2b31a6cfb4988b01": "Hold and drag to reorder.",
+  "aabe73827bb155fc": "Shown in picker"
 }

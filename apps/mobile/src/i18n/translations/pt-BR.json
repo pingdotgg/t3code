@@ -7912,13 +7912,11 @@
   "703c4066fe412be9": ["Remover ", ["name"], " dos favoritos"],
   "ff2683cc0fc0098e": ["Adicionar ", ["name"], " aos favoritos"],
   "8108b43f25cfe8f1": "Modelos personalizados sempre aparecem no seletor",
-  "6b8b811cc2ca7614": ["Mostrar ", ["name"], " no seletor de modelos"],
   "506a52049f391bdb": ["Salvo em ", ["environment"], " para todos os seus dispositivos."],
   "c91ec63c9409a518": "Mover para o início",
   "9d72616168a15185": "Mover para o fim",
   "d410bd202b803e05": "Favoritos",
   "3771eea5f0948aef": "Todos",
-  "c70b529910f1ad45": "Reordenar modelos",
   "b6fe0eff47b6e3ff": "Oculto no seletor",
   "c7e606cf784c839f": "Filtrar modelos",
   "9a2449c6baaee57c": "Ativar todos",
@@ -9013,5 +9011,8 @@
   "f5530a18dbfc8c47": "Em vez do fim da conversa.",
   "45d4f0d764bf8e6b": "Ative só ambientes confiáveis: eles compartilham PRs e acesso ao controle de código.",
   "5c67b776845f6d36": "Sem conexão · tentando de novo",
-  "74f67e26a8350810": "O formulário foi fechado antes de terminar."
+  "74f67e26a8350810": "O formulário foi fechado antes de terminar.",
+  "01c4c228140e4c4d": ["Mover ", ["name"]],
+  "2b31a6cfb4988b01": "Segure e arraste para reordenar.",
+  "aabe73827bb155fc": "Mostrado no seletor"
 }

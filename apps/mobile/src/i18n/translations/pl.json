@@ -8560,13 +8560,11 @@
   "703c4066fe412be9": ["Usuń ", ["name"], " z ulubionych"],
   "ff2683cc0fc0098e": ["Dodaj ", ["name"], " do ulubionych"],
   "8108b43f25cfe8f1": "Modele niestandardowe są zawsze pokazywane w selektorze",
-  "6b8b811cc2ca7614": ["Pokazuj ", ["name"], " w selektorze modeli"],
   "506a52049f391bdb": ["Zapisane w ", ["environment"], " dla wszystkich twoich urządzeń."],
   "c91ec63c9409a518": "Przenieś na górę",
   "9d72616168a15185": "Przenieś na dół",
   "d410bd202b803e05": "Ulubione",
   "3771eea5f0948aef": "Wszystkie",
-  "c70b529910f1ad45": "Zmień kolejność modeli",
   "b6fe0eff47b6e3ff": "Ukryte w selektorze",
   "c7e606cf784c839f": "Filtruj modele",
   "9a2449c6baaee57c": "Włącz wszystkie",
@@ -9702,5 +9700,8 @@
   "f5530a18dbfc8c47": "Zamiast od końca wątku.",
   "45d4f0d764bf8e6b": "Włączaj tylko zaufane środowiska: współdzielą PR-y i dostęp do repozytoriów.",
   "5c67b776845f6d36": "Brak połączenia · ponawianie",
-  "74f67e26a8350810": "Formularz zamknięto przed ukończeniem."
+  "74f67e26a8350810": "Formularz zamknięto przed ukończeniem.",
+  "01c4c228140e4c4d": ["Przenieś: ", ["name"]],
+  "2b31a6cfb4988b01": "Przytrzymaj i przeciągnij, aby zmienić kolejność.",
+  "aabe73827bb155fc": "Pokazywane w selektorze"
 }

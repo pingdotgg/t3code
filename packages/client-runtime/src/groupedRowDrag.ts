@@ -1,70 +1,66 @@
-/** Rows of one height under group headers, where a dragged row stays within its group. */
-export type OrderRow<Group extends string, Item> =
-  | { readonly kind: "header"; readonly group: Group; readonly offset: number }
-  | {
-      readonly kind: "row";
-      readonly group: Group;
-      readonly item: Item;
-      /** Its place among the group's rows. */
-      readonly index: number;
-      readonly count: number;
-      /** Where the group's first row starts. */
-      readonly start: number;
-      readonly offset: number;
-    };
+import { msg } from "gt-i18n";
 
-export type DraggableRow<Group extends string, Item> = Extract<
-  OrderRow<Group, Item>,
-  { readonly kind: "row" }
->;
-
-export interface OrderRowHeights {
-  readonly row: number;
-  readonly header: number;
+/** A row's place among the rows of its group, which is as far as it can move. */
+export interface RowPlace<Row extends { readonly group: string }> {
+  readonly row: Row;
+  readonly index: number;
+  readonly count: number;
 }
 
-export function layOutOrderRows<Group extends string, Item>(
-  groups: ReadonlyArray<{ readonly group: Group; readonly items: ReadonlyArray<Item> }>,
-  heights: OrderRowHeights,
-): { readonly rows: ReadonlyArray<OrderRow<Group, Item>>; readonly height: number } {
-  const rows: OrderRow<Group, Item>[] = [];
-  let offset = 0;
-  for (const { group, items } of groups) {
-    if (items.length === 0) continue;
-    rows.push({ kind: "header", group, offset });
-    const start = offset + heights.header;
-    items.forEach((item, index) => {
-      rows.push({
-        kind: "row",
-        group,
-        item,
-        index,
-        count: items.length,
-        start,
-        offset: start + index * heights.row,
-      });
-    });
-    offset = start + items.length * heights.row;
-  }
-  return { rows, height: offset };
+export function placeInGroups<Row extends { readonly group: string }>(
+  rows: ReadonlyArray<Row>,
+): ReadonlyArray<RowPlace<Row>> {
+  const counts = new Map<string, number>();
+  const indices = rows.map(({ group }) => {
+    const index = counts.get(group) ?? 0;
+    counts.set(group, index + 1);
+    return index;
+  });
+  return rows.map((row, at) => ({ row, index: indices[at]!, count: counts.get(row.group)! }));
 }
 
-/** The place in its group a row takes when dropped with its middle at `center` in the content. */
+/** Where a row dragged by `distance` through the content lands in its group. */
 export const dropIndex = (
-  row: DraggableRow<string, unknown>,
-  center: number,
+  { index, count }: Pick<RowPlace<never>, "index" | "count">,
+  distance: number,
   rowHeight: number,
-): number => Math.max(0, Math.min(row.count - 1, Math.floor((center - row.start) / rowHeight)));
+): number => Math.max(0, Math.min(count - 1, index + Math.round(distance / rowHeight)));
 
 /** How far a row moves to open the gap the dragged one would drop into. */
-export function gapShift(
-  row: OrderRow<string, unknown>,
-  dragged: DraggableRow<string, unknown> | null,
+export function gapShift<Row extends { readonly group: string }>(
+  { row, index }: RowPlace<Row>,
+  dragged: RowPlace<Row> | null,
   to: number,
   rowHeight: number,
 ): number {
-  if (dragged === null || row.kind === "header" || row.group !== dragged.group) return 0;
-  if (row.index > dragged.index && row.index <= to) return -rowHeight;
-  if (row.index < dragged.index && row.index >= to) return rowHeight;
+  if (dragged === null || row.group !== dragged.row.group) return 0;
+  if (index > dragged.index && index <= to) return -rowHeight;
+  if (index < dragged.index && index >= to) return rowHeight;
   return 0;
 }
+
+const EDGE = 56;
+
+/** How fast a list scrolls, in points per millisecond, with the dragged row's middle at `y`. */
+export const edgeScrollSpeed = (y: number, top: number, bottom: number): number =>
+  y < top + EDGE
+    ? -Math.min(1, (top + EDGE - y) / EDGE) / 2
+    : y > bottom - EDGE
+      ? Math.min(1, (y - bottom + EDGE) / EDGE) / 2
+      : 0;
+
+/** The moves a screen reader offers instead of dragging. */
+export const rowMoves = ({ index, count }: Pick<RowPlace<never>, "index" | "count">) => [
+  ...(index > 0
+    ? [
+        { id: "up", title: msg("Move up"), to: index - 1 },
+        { id: "top", title: msg("Move to top"), to: 0 },
+      ]
+    : []),
+  ...(index < count - 1
+    ? [
+        { id: "down", title: msg("Move down"), to: index + 1 },
+        { id: "bottom", title: msg("Move to bottom"), to: count - 1 },
+      ]
+    : []),
+];

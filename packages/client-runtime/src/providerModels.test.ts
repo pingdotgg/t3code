@@ -8,7 +8,6 @@ import {
   hideModelsPatch,
   listProviderModels,
   moveProviderModel,
-  moveShownModel,
   outstandingModelWrites,
   settleModelWrite,
 } from "./providerModels.ts";
@@ -42,13 +41,18 @@ describe("provider models", () => {
     expect(moveProviderModel(rows, "a", 0)).toEqual(["d", "gone", "a", "c", "b"]);
     expect(moveProviderModel(rows, "c", "up")).toBeNull();
     expect(moveProviderModel(rows, "a", "down")).toBeNull();
-    // A page without the hidden ones counts only what it lists, and they keep their place.
-    const listed = [
-      { model: model("a"), group: "favorite", hidden: false },
-      { model: model("b"), group: "favorite", hidden: true },
-      { model: model("c"), group: "favorite", hidden: false },
-    ] as const;
-    expect(moveShownModel(listed, "a", "down")).toEqual(["c", "b", "a"]);
+    // One that was just hidden keeps its place, so the others count it when they move.
+    const held = listProviderModels(
+      {
+        models: ["a", "b", "c"].map((slug) => model(slug)),
+        hiddenModels: ["b"],
+        favoriteModels: [],
+        modelOrder: [],
+      },
+      new Map([["b", false]]),
+      "",
+    );
+    expect(moveProviderModel(held.rows, "a", 2)).toEqual(["b", "c", "a"]);
   });
 
   it("shows a change until the settings that follow its reply, and takes back a failed one", () => {
