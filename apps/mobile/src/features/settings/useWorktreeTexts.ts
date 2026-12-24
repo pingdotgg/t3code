@@ -1,7 +1,7 @@
 import {
+  forgetSavedTextDrafts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
-  settleSettingsTextDrafts,
   withSettingsTextDraft,
 } from "@t3tools/client-runtime/settings-text-drafts";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -23,11 +23,13 @@ export function useWorktreeTexts(props: {
   const changed = Object.keys(patch).length > 0;
   return {
     changed,
+    /** For a reset: text typed before it must not be saved after it. */
+    discard: () => setDrafts(null),
     save: () => {
       if (!changed) return;
-      void write(patch).then((done) =>
-        setDrafts((current) => settleSettingsTextDrafts(current, drafts, patch, done)),
-      );
+      void write(patch).then((done) => {
+        if (done) setDrafts((current) => forgetSavedTextDrafts(current, drafts, patch));
+      });
     },
     field: (key: WorktreeTextKey) => ({
       text: typed(key) ?? saved[key] ?? "",

@@ -324,6 +324,10 @@ export function ServerSettingsScreen() {
     },
     write,
   });
+  const clearProjectOverrides = () => {
+    texts.discard();
+    void settingsPage.clear(PAGE_PROJECT_KEYS[page]);
+  };
 
   const navBar = (
     <SettingsFilterBar
@@ -504,7 +508,7 @@ export function ServerSettingsScreen() {
                 <Button
                   label={m(msg("Use defaults"))}
                   tone="text"
-                  onPress={() => void settingsPage.clear(PAGE_PROJECT_KEYS[page])}
+                  onPress={clearProjectOverrides}
                 />
               ) : null}
             </View>

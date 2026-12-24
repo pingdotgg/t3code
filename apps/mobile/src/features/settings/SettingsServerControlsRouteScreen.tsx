@@ -312,6 +312,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     },
     write,
   });
+  const clearProjectOverrides = () => {
+    texts.discard();
+    void page.clear(PAGE_PROJECT_KEYS[props.page]);
+  };
 
   return (
     <SettingsScreen
@@ -357,7 +361,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   const { targets: open, disabled } = availability([key]);
                   return !disabled && open.some((target) => target.sources[key] === "project");
                 })}
-                onClear={() => void page.clear(PAGE_PROJECT_KEYS[props.page])}
+                onClear={clearProjectOverrides}
               />
             ) : null}
             {props.page === "threads" ? (
