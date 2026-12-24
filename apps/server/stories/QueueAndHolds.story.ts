@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -46,6 +46,31 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  it.effect("[#64417] keeps a follow-up queued while a background subagent still runs", () => {
+    const story = Story.make({ name: "queue-waits-for-background-subagent" });
+    const t1 = Thread.ref("queue-waits-for-background-subagent");
+    return story(
+      Story.runningTurn(t1, "start a background subagent"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "native-subagent",
+          type: "subagent",
+          status: "running",
+          subagentId: NodeId.make("node:queue-background-subagent"),
+          origin: "provider_native",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexModel.instanceId,
+          childThreadId: null,
+          prompt: "Review the change",
+          result: null,
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1, { childTurnsContinue: true })),
+      Story.runs(t1, ["completed", "queued"]),
+    );
+  });
 
   it.effect("releases held agent messages once a later run completes, not the user's", () => {
     const story = Story.make({ name: "queue-release-held-agent" });
