@@ -3948,6 +3948,11 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         assert.isNull(yield* h.runtime.applyPreparedCompaction!(applyInput));
         assert.equal(h.claude.closeCount(), closesBefore);
         serverListening = false;
+        // It starts no wake, so it stays buffered and must not hold the copy back.
+        yield* h.claude.emitAndWait(
+          F.rateLimit({ status: "allowed", rateLimitType: "five_hour", resetsAt: 1_790_298_600 }),
+          0,
+        );
         assert.isFalse(yield* h.runtime.preparedCompactionBlocked!(h.providerThread));
         const applied = yield* h.runtime.applyPreparedCompaction!(applyInput);
         assert.equal(applied?.nativeThreadRef?.nativeId, prepared.nativeThreadId);
@@ -4103,7 +4108,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           ),
         ),
       );
-      const sessionScope = yield* Scope.make();
+      const sessionScope = yield* Scope.fork(yield* Effect.scope);
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         backgroundCompaction: true,
