@@ -14,7 +14,6 @@ import {
   markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -99,7 +98,7 @@ function trimPunctuation(link: string): string {
     if (char === "(") extraClosers -= 1;
     if (char === ")") extraClosers += 1;
   }
-  while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
+  while (end > 0 && ".,;:!?)।॥".includes(link[end - 1]!)) {
     if (link[end - 1] === ")") {
       if (extraClosers <= 0) break;
       extraClosers -= 1;
@@ -130,8 +129,7 @@ function reasonLinks(reason: string) {
     let link = ticked ?? angled ?? target ?? "";
     if (bare !== undefined) {
       const before = reason.slice(0, start);
-      const mark = scriptPunctuationAfterAscii(bare);
-      link = trimPunctuation(mark < 0 ? bare : bare.slice(0, mark));
+      link = trimPunctuation(bare);
       for (
         let next = trimEmphasis(link, before);
         next !== link;

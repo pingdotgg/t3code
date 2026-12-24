@@ -1,6 +1,10 @@
 import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } from "mdast";
 import type { Processor, Transformer } from "unified";
-import { mayRunUrlIntoScriptPunctuation, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
+import {
+  mayRunUrlIntoScriptPunctuation,
+  SCRIPT_PUNCTUATION,
+  scriptPunctuationAfterAscii,
+} from "./markdownLinks.ts";
 
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
@@ -163,6 +167,7 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
       closes++;
     }
     const tail: Text = { type: "text", value: label.value.slice(length) };
+    const next = children[index + 1];
     const start = child.position?.start;
     if (child.position && start?.offset !== undefined) {
       const end = {
@@ -176,10 +181,25 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
     }
     child.url = child.url.slice(0, child.url.length - label.value.length + length);
     label.value = label.value.slice(0, length);
-    children.splice(index + 1, 0, tail);
+    if (next?.type === "text" && tail.position && next.position) {
+      next.value = tail.value + next.value;
+      next.position = { start: tail.position.start, end: next.position.end };
+    } else children.splice(index + 1, 0, tail);
     index++;
   }
 }
+
+// A URL that ends plainly and has only words from the mark to the next whitespace swallowed no
+// Markdown and no other URL, so splitting it gives what a reparse would.
+const PLAIN_AFTER_MARK = new RegExp(
+  `(?<=[a-zA-Z0-9/])(?:${SCRIPT_PUNCTUATION.source}|[\\p{L}\\p{M}\\p{N}])+(?!\\S)`,
+  "uy",
+);
+
+const isPlainFrom = (source: string, offset: number): boolean => {
+  PLAIN_AFTER_MARK.lastIndex = offset;
+  return PLAIN_AFTER_MARK.test(source);
+};
 
 export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transformer<Root> {
   return (tree, file) => {
@@ -189,7 +209,8 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);
-        if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
+        if (!offsets.every((offset) => isPlainFrom(source, offset)))
+          reparseAtScriptPunctuation(this, node, source, offsets);
         splitAtScriptPunctuation(node, source);
       } else if ("children" in node) {
         (node.children as RootContent[]).forEach(visit);

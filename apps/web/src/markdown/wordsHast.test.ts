@@ -58,6 +58,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">© 😀 &#x26;bogus; � &#x26; <em>a <strong>b</strong> c</em></p>',
   ],
   [
+    "देखें https://a.dev/x। [b](https://b.dev/&#x303E;)",
+    '<p dir="ltr">देखें <a href="https://a.dev/x">https://a.dev/x</a>। <a href="https://b.dev/%E3%80%BE">b</a></p>',
+  ],
+  [
     "देखें https://a.dev/x। **www.b.dev॥** [c](https://c.dev/।) `https://d.dev/।`",
     '<p dir="ltr">देखें <a href="https://a.dev/x">https://a.dev/x</a>। <strong><a href="http://www.b.dev">www.b.dev</a>॥</strong> <a href="https://c.dev/%E0%A5%A4">c</a> <code data-inline-code="" dir="ltr">https://d.dev/।</code></p>',
   ],

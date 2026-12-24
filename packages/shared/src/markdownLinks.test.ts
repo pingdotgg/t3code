@@ -439,6 +439,7 @@ describe("absoluteFilePathMatches", () => {
       ["देखें /tmp/a.md। फिर", "/tmp/a.md"],
       ["देखें /tmp/a.md॥फिर", "/tmp/a.md"],
       ["देखें /tmp/foo.md।bar.md। फिर", "/tmp/foo.md।bar.md"],
+      ["देखें /tmp/कथा।/book.md। फिर", "/tmp/कथा।/book.md"],
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }

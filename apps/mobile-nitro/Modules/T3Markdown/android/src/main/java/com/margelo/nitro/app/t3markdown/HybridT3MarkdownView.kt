@@ -693,7 +693,7 @@ private constructor(
         "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
         // 16: bare URL; ASCII up to script punctuation ends there (SCRIPT_PUNCTUATION in packages/shared)
-        "|(https?://(?:[!-'*-;=?-~]+(?=[\u3000-\u303F\uFF00-\uFFEF،؛؟۔।॥])(?=[\\p{P}\\p{S}])|[^\\s<>()]+))" +
+        "|(https?://(?:[!-'*-;=?-~]+(?:(?=[\u3000-\u303F\uFF00-\uFFEF،؛؟۔।॥])(?=[\\p{P}\\p{S}])|[^\\s<>()]*)|[^\\s<>()]+))" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 

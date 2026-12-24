@@ -148,17 +148,27 @@ const decoder = new TextDecoder();
 // Words' `autolinkBoundaries` does not know the danda or double danda. So one that a bare URL runs
 // into is rendered as a mark Words does end URLs at, of the same length so source positions hold.
 const DANDA_AFTER_URL = /[।॥](?<=(?:https?:\/\/|www\.)[!-~]*.)/giu;
-const DANDA_STAND_IN = /[〾〽]|%E3%80%B[DE]/i;
+const DANDA_STAND_INS = [
+  ["〾", "〽"],
+  ["〷", "〶"],
+];
 
 function withDandaBoundaries(markdown: string, render: (markdown: string) => string): string {
-  if (!/[।॥]/.test(markdown) || DANDA_STAND_IN.test(markdown)) return render(markdown);
-  const marked = markdown.replace(DANDA_AFTER_URL, (mark) => (mark === "।" ? "〾" : "〽"));
-  if (marked === markdown) return render(markdown);
-  return render(marked)
-    .replaceAll("〾", "।")
-    .replaceAll("〽", "॥")
-    .replaceAll("%E3%80%BE", "%E0%A5%A4")
-    .replaceAll("%E3%80%BD", "%E0%A5%A5");
+  // `includes` skips Latin-1 text without a scan.
+  if (!markdown.includes("।") && !markdown.includes("॥")) return render(markdown);
+  if (markdown.search(DANDA_AFTER_URL) < 0) return render(markdown);
+  // Words decodes escapes and character references, so a stand-in may not be written that way either.
+  const written = markdown + decode(markdown.replaceAll("\\", ""));
+  const [danda, double] =
+    DANDA_STAND_INS.find((marks) =>
+      marks.every((mark) => !written.includes(mark) && !written.includes(encodeURIComponent(mark))),
+    ) ?? [];
+  if (!danda || !double) return render(markdown);
+  return render(markdown.replace(DANDA_AFTER_URL, (mark) => (mark === "।" ? danda : double)))
+    .replaceAll(danda, "।")
+    .replaceAll(double, "॥")
+    .replaceAll(encodeURIComponent(danda), "%E0%A5%A4")
+    .replaceAll(encodeURIComponent(double), "%E0%A5%A5");
 }
 
 let wordsInitAttempted = false;
