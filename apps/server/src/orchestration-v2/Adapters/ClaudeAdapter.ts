@@ -18943,8 +18943,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 active?.nativeThreadId === nativeThreadId ? active : null,
               );
               if (!awaited) return { matched };
-              // Marked above like any other, so the user still sees a wait that needs them. But these
-              // tasks stop when their subagent ends its turn, so they cannot wake it.
+              // Marked above like any other, so a wait that needs the user shows once the main run ends.
+              // But these tasks stop when their subagent ends its turn, so they cannot wake it.
               const wakes = matched.filter((taskId) => {
                 const owner = roster.get(taskId)?.parentTaskId;
                 return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);

@@ -8765,7 +8765,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       const refused = { matched: [], unmatchedKind: "foreground_subagent" as const };
       assert.deepStrictEqual(yield* waitOnForegroundOwned, refused);
 
-      // The subagent waits in its turn instead, so the user must still see that it needs them.
+      // The mark stays, for a moved subagent that waits on the user after the main run ended.
       assert.deepStrictEqual(
         yield* h.runtime.awaitBackgroundTasks!({
           providerThread: h.providerThread,
