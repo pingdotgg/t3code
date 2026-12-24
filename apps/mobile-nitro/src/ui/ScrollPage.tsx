@@ -76,12 +76,18 @@ export function ScrollPage(props: {
   readonly lazy?: boolean;
   /** Scrolls a `lazy` page to the child with this key, once for each new object. */
   readonly scrollTo?: { readonly key: string } | null;
+  /** Holds the first block it accepts at the top of the page until it is taken away again. */
+  readonly holdAtTop?: ((block: ReactNode) => boolean) | null;
 }) {
   const safeInsets = useSafeArea("left", "right");
   const insets = props.safeArea === false ? { left: 0, right: 0 } : safeInsets;
   // A ScrollView renders the whole page in the screen's own commit. A List renders each block
   // later, one synchronous bind at a time, which holds the push until the blocks are drawn.
-  const eager = props.refreshControl === undefined && props.lazy !== true;
+  // Only a List can scroll to a block, so a page asked to do that stays one.
+  const { holdAtTop = null } = props;
+  const [holds, setHolds] = useState(holdAtTop !== null);
+  if (holdAtTop !== null && !holds) setHolds(true);
+  const eager = props.refreshControl === undefined && props.lazy !== true && !holds;
   const [rows, setRows] = useState<ListDataSource<Blocks> | null>(() =>
     eager ? null : createScrollPageDataSource(),
   );
@@ -136,6 +142,17 @@ export function ScrollPage(props: {
     );
   }
 
+  const held =
+    holdAtTop === null
+      ? undefined
+      : flattenFragments(props.children).find((node) => holdAtTop(node));
+  const anchorKey =
+    isValidElement(held) && held.key !== null
+      ? String(held.key)
+      : scrollTo === null || scrollTo === reached
+        ? null
+        : // Children.toArray prefixes the keys it is given.
+          `.$${scrollTo.key}`;
   return (
     <KeyboardInset layout={{ flex: 1 }}>
       <List
@@ -149,10 +166,7 @@ export function ScrollPage(props: {
           bottom: props.paddingBottom ?? 0,
         }}
         layout={{ flex: 1 }}
-        {...(scrollTo === null || scrollTo === reached
-          ? {}
-          : // Children.toArray prefixes the keys it is given.
-            { anchorItem: { type: "block" as const, key: `.$${scrollTo.key}` } })}
+        {...(anchorKey === null ? {} : { anchorItem: { type: "block" as const, key: anchorKey } })}
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />

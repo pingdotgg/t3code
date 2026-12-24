@@ -45,7 +45,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsJumpTarget, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -934,21 +934,23 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             {choices("worktreeSubmodules", m(msg("Worktree submodules")), SUBMODULE_CHOICES, true)}
-            <BranchNamingSettings
-              key={targetsKey}
-              mode={uniform("branchNamingMode")}
-              prefix={uniform("branchNamePrefix")}
-              instructions={uniform("branchNameInstructions")}
-              disabled={{
-                mode: disabledFor("branchNamingMode"),
-                prefix: disabledFor("branchNamePrefix"),
-                instructions: disabledFor("branchNameInstructions"),
-              }}
-              {...footerOf(
-                managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
-              )}
-              onChange={write}
-            />
+            <SettingsJumpTarget title={m(msg("Worktree branch naming"))}>
+              <BranchNamingSettings
+                key={targetsKey}
+                mode={uniform("branchNamingMode")}
+                prefix={uniform("branchNamePrefix")}
+                instructions={uniform("branchNameInstructions")}
+                disabled={{
+                  mode: disabledFor("branchNamingMode"),
+                  prefix: disabledFor("branchNamePrefix"),
+                  instructions: disabledFor("branchNameInstructions"),
+                }}
+                {...footerOf(
+                  managed("branchNamingMode", "branchNamePrefix", "branchNameInstructions"),
+                )}
+                onChange={write}
+              />
+            </SettingsJumpTarget>
           </>
         ) : null}
 
