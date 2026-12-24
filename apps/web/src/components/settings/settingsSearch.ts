@@ -718,7 +718,12 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "speech-language",
     title: msg("Transcription language"),
     to: "/settings/voice",
-    searchTerms: [msg("Translate to English"), msg("speech voice translate english auto detect")],
+    searchTerms: [msg("speech voice translate english auto detect")],
+  },
+  {
+    id: "speech-translate-to-english",
+    title: msg("Translate to English"),
+    to: "/settings/voice",
   },
   {
     id: "speech-dictionary",
