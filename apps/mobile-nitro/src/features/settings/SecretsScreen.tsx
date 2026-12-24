@@ -2,6 +2,7 @@ import {
   environmentFormChoice,
   environmentFormFixedNote,
   environmentFormProblem,
+  resumeForm,
   settleFormSave,
   startFormSave,
   toggleFormEnvironment,
@@ -173,6 +174,11 @@ export function SecretProviderScreen() {
       (!sameSecretProviderDraft(next.draft, opened) || !samePicks(next.choice, openedChoice)),
     reopen: () => navigation.push("SecretProvider", { id }),
   });
+  const [resumed, setResumed] = useState(false);
+  if (!resumed) {
+    setResumed(true);
+    setForm((now) => ({ ...now, choice: resumeForm(now.choice, now.draft, environments) }));
+  }
   const { draft, choice, sentId } = form;
   const setDraft = (change: (current: SecretProviderDraft) => SecretProviderDraft) =>
     setForm((now) => ({ ...now, draft: change(now.draft) }));

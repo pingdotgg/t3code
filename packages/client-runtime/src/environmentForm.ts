@@ -51,6 +51,25 @@ export const startFormSave = <Environment extends MatrixEnvironment, Draft>(
   saving: new Set(environments.map(({ environmentId }) => environmentId)),
 });
 
+/**
+ * A form opened again after it was closed during a save, which can no longer tell it how it went.
+ * What it was sending to can be tried again, and counts as saved once an environment reports it.
+ */
+export function resumeForm<Environment extends MatrixEnvironment, Draft>(
+  choice: EnvironmentFormChoice<Environment, Draft>,
+  draft: Draft,
+  environments: ReadonlyArray<Environment>,
+): EnvironmentFormChoice<Environment, Draft> {
+  if (choice.saving.size === 0) return choice;
+  const failed = environments
+    .filter(({ environmentId }) => choice.saving.has(environmentId))
+    .map((environment) => ({
+      environment,
+      reason: (resolve: M) => resolve(msg("The form was closed before this finished.")),
+    }));
+  return settleFormSave(choice, draft, choice.saved, { saved: [], failed }, () => true);
+}
+
 /** Records a save. Environments an earlier try left in doubt stay so until they're reached. */
 export function settleFormSave<Environment extends MatrixEnvironment, Draft>(
   choice: EnvironmentFormChoice<Environment, Draft>,

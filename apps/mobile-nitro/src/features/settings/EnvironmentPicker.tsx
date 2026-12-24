@@ -4,6 +4,7 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { hasSecretProviders } from "@t3tools/client-runtime/secret-providers";
+import { selectedProjectIds } from "@t3tools/client-runtime/provider-instance-settings";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   isSettingsConfigPending,
@@ -224,7 +225,12 @@ export function useSettingsEnvironmentMenu(): {
 
   return {
     noServerTargets: selectedTargets.length === 0,
-    hasSecrets: selectedTargets.some(({ serverConfig }) => hasSecretProviders(serverConfig)),
+    hasSecrets: selectedTargets.some(
+      ({ environmentId, serverConfig }) =>
+        hasSecretProviders(serverConfig) &&
+        selectedProjectIds(selectableProjectGroups, selectedProjectKey, environmentId)?.length !==
+          0,
+    ),
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),

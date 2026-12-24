@@ -55,10 +55,17 @@ export function useGuardedDraft<T>(props: {
   return {
     draft,
     setDraft,
-    /** Closes the form without asking, once it is saved. */
+    /** Closes the form without asking, once it is saved: right away, or on the way back to it. */
     leave: () => {
       leaving.current = true;
-      if (navigation.isFocused()) navigation.goBack();
+      if (navigation.isFocused()) {
+        navigation.goBack();
+        return;
+      }
+      const stop = navigation.addListener("focus", () => {
+        stop();
+        navigation.goBack();
+      });
     },
   };
 }
