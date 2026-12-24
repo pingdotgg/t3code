@@ -230,13 +230,7 @@ it.effect("splits CJK replies into a short first piece and at most 1,000 charact
     );
     yield* service.setKey("xai", Redacted.make("speech-key"));
     yield* service
-      .stream("xai", {
-        text,
-        model: "grok-tts",
-        voice: "",
-        speed: 1,
-        language: "ja",
-      })
+      .stream("xai", { text, model: "grok-tts", voice: "", speed: 1, language: "ja" }, true)
       .pipe(Stream.runDrain, Effect.provideService(FetchHttpClient.Fetch, upstream));
     const inputs = upstream.mock.calls.map(
       ([, init]) => (JSON.parse(String(init?.body)) as { text: string }).text,

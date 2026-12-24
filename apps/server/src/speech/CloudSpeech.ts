@@ -315,10 +315,14 @@ export class CloudSpeech extends Context.Service<
     readonly synthesisModels: (
       provider: CloudSpeechSynthesisProvider,
     ) => Effect.Effect<SpeechSynthesisCatalog, SpeechSynthesisError | ServerSettingsError>;
-    /** MP3 that streams through as the provider produces it, with word timings where it has them. */
+    /**
+     * MP3 that streams through as the provider produces it, with word timings where it has them.
+     * `alignsWords` says the caller times words from PCM, which shorter requests let it do sooner.
+     */
     readonly stream: (
       provider: CloudSpeechSynthesisProvider,
       request: SpeechSynthesisRequest,
+      alignsWords?: boolean,
     ) => Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError | ServerSettingsError>;
     readonly configured: (
       warm?: CloudSpeechProvider,
@@ -759,12 +763,16 @@ export const layer = Layer.effect(
     );
     // Pieces play back to back as one stream; each is requested once the last one ends. A piece's
     // words move to its place in the request text and to where its audio starts.
-    const stream = (provider: CloudSpeechSynthesisProvider, request: SpeechSynthesisRequest) =>
+    const stream = (
+      provider: CloudSpeechSynthesisProvider,
+      request: SpeechSynthesisRequest,
+      alignsWords = false,
+    ) =>
       Stream.suspend(() => {
         let elapsed = 0;
         const backend: SynthesisBackend = synthesisBackends[provider];
         return Stream.fromIterable(
-          backend.pcmFormat
+          alignsWords && backend.pcmFormat
             ? alignedPieces(request.text)
             : splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
         ).pipe(
