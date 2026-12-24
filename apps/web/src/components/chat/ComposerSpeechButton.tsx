@@ -117,7 +117,9 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
     ? retries
       ? gt`Retry transcription`
       : props.rawAudio
-        ? gt`Record audio`
+        ? props.state.errorCode === "attach-failed"
+          ? gt`Retry`
+          : gt`Record audio`
         : gt`Start voice input`
     : recording
       ? gt`Stop voice input`

@@ -2413,7 +2413,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         encodeSpeechWavParts(wav.subarray(44), fileStagingLimit ?? Infinity),
         (part, index) => recordingFile(part, recordedAt + index),
       );
-      const { staged } = await stageComposerAttachments(files);
+      const { staged } = await stageComposerAttachments(files, { allOrNone: true });
       if (staged < files.length) throw new Error(gt`Could not finish voice recording.`);
       files.forEach(saveVoiceRecording);
     },
