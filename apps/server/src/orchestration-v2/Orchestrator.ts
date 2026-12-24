@@ -2233,6 +2233,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
+  const delegateParentClosed = ({ lineage }: OrchestrationV2AppThread) =>
+    lineage.parentThreadId === null
+      ? Effect.succeed(false)
+      : projectionStore.getThread(lineage.parentThreadId).pipe(
+          Effect.map(
+            (parent) =>
+              parent.deletedAt !== null ||
+              parent.archivedAt !== null ||
+              parent.settledOverride === "settled",
+          ),
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed(true),
+          }),
+        );
+
   // A delegate can deliver its result while a silent command still runs in the provider.
   // Allow one idle interval after the provider drops the wait. A command blocked on
   // stdin may never exit, so settlement sweeps must not renew the deadline.
@@ -2241,6 +2256,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "turnItems">,
   ) {
     if (!isDelegatedAppThread(thread) || isProviderNativeSubagentThread(thread)) return false;
+    // releaseFinishedDelegateSessions keeps the process for these. They have no deadline, but
+    // closing the parent or losing the process still lets the child settle.
+    for (const t of projection.providerThreads) {
+      if (
+        t.appThreadId === thread.id &&
+        t.providerSessionId !== null &&
+        (t.pendingBackgroundTasks ?? []).length > 0 &&
+        Option.isSome(yield* providerSessions.get(t.providerSessionId, { touchActivity: false })) &&
+        !(yield* delegateParentClosed(thread))
+      )
+        return true;
+    }
     const owner = projection.providerThreads.find((t) => t.id === thread.activeProviderThreadId);
     if (owner?.providerSessionId == null) return false;
     const running = projection.turnItems.some(
