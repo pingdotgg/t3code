@@ -68,12 +68,16 @@ export type ServicePreflightResult =
 export interface ServicePreflightTrial {
   /** Updates the same T3 home from a shell on the host. */
   readonly updateCommand: string;
+  /** Restarts the service of that T3 home. */
+  readonly restartCommand?: string | undefined;
   readonly platform?: NodeJS.Platform | undefined;
   /** The Task Scheduler name of this account's service on Windows. */
   readonly windowsTask?: string | undefined;
   /** The launcher process that would run the trial: null when it cannot be identified, undefined
       when no server asked, as for a local update from a shell with a server's context. */
   readonly runningLauncherVersion?: string | null | undefined;
+  /** The launcher a service restart would start, when the service runs this T3 home. */
+  readonly nextLauncherVersion?: string | undefined;
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
   /** The outcome of this launcher's last update, from its context. */
@@ -120,6 +124,15 @@ export function runServicePreflight(input: {
     running !== undefined &&
     (running === null || !rollsBackSafely(running))
   ) {
+    // A committed remote update already repointed the service; only its old launcher still runs.
+    // The command comes first because web cuts long errors short.
+    if (trial.restartCommand && rollsBackSafely(trial.nextLauncherVersion ?? "")) {
+      return {
+        status: "blocked",
+        version,
+        reason: `On the server, run \`${trial.restartCommand}\`, then update again. The background service still runs an old launcher that cannot install this update safely. Nothing was stopped or changed.`,
+      };
+    }
     return {
       status: "blocked",
       version,
@@ -306,7 +319,7 @@ export const runningLauncherVersion = Effect.gen(function* () {
     if (real === versions) installed.add(version);
   }
   const [oldest = ""] = installed.size === 1 ? installed : [];
-  return rollsBackSafely(oldest) ? oldest : null;
+  return oldest === "" ? null : oldest;
 }).pipe(
   Effect.orElseSucceed(() => null),
   Effect.map((version) =>
@@ -315,11 +328,11 @@ export const runningLauncherVersion = Effect.gen(function* () {
   Effect.withSpan("cloud.service_preflight.running_launcher_version"),
 );
 
-/** The version of the launcher runtime the installed service definition starts. A remote update
-    never replaces it. */
+/** The version of the launcher the installed service definition starts next, which can be newer than
+    the running one. With `baseDir`, only when the service runs that T3 home. */
 export const installedLauncherVersion = Effect.fn(
   "cloud.service_preflight.installed_launcher_version",
-)(function* () {
+)(function* (baseDir?: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const unitPath = yield* bootServiceUnitPath();
@@ -328,7 +341,15 @@ export const installedLauncherVersion = Effect.fn(
     Effect.map((bytes) => serviceUnitProgramOf(decodeServiceUnit(bytes))),
     Effect.orElseSucceed(() => undefined),
   );
-  return program === undefined ? undefined : path.basename(path.dirname(program));
+  if (program === undefined) return undefined;
+  if (baseDir !== undefined && !program.startsWith(path.join(baseDir, "runtime"))) return undefined;
+  const directory = path.dirname(program);
+  if (path.basename(directory) !== "launcher") return path.basename(directory);
+  // A macOS launch agent runs a copy at a fixed path; the file beside it names its version.
+  return yield* fs.readFileString(path.join(directory, ".install-complete")).pipe(
+    Effect.map((version) => version.trim()),
+    Effect.orElseSucceed(() => undefined),
+  );
 });
 
 function decodeServicePreflightResult(
