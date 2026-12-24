@@ -13,7 +13,10 @@ import {
   hasPendingKeys,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
-import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
+import {
+  countPreparingComposerImages,
+  movePreparingComposerImagesToThread,
+} from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -5037,7 +5040,19 @@ export function subscribeMovedComposerDrafts(
   const unsubscribeMoves = subscribeMovedThreadDrafts({
     ...input,
     draftKeysAtom,
-    move: (from, to) => composerDraftStore.getState().moveComposerContent(from, to),
+    move: (from, to) => {
+      const store = composerDraftStore.getState();
+      if (
+        composerDraftHasUserContent(store.getComposerDraft(to)) ||
+        countPreparingComposerImages(composerTargetKey(to)) > 0
+      ) {
+        return;
+      }
+      store.moveComposerContent(from, to);
+      // A finished image joining the draft can trigger this move while its placeholder is still
+      // listed; the intake drops that one in the same tick, and only the unfinished ones follow.
+      queueMicrotask(() => movePreparingComposerImagesToThread(composerTargetKey(from), to));
+    },
   });
   return () => {
     unsubscribeMoves();
