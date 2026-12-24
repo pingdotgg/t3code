@@ -154,6 +154,12 @@ const failWhenStalled =
     );
   };
 
+/** Reads `root`'s folders through its limited probes; fails when the OS stops answering. */
+export const withFolderProbes = <A, E, R>(
+  root: string,
+  use: (probes: Effect.Success<ReturnType<typeof folderProbes>>) => Effect.Effect<A, E, R>,
+) => folderProbes(root).pipe(Effect.flatMap(use), failWhenStalled(root));
+
 const resolveRoot = Effect.fnUntraced(function* (workspaceRoot: string) {
   const path = yield* Path.Path;
   return path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
@@ -674,12 +680,7 @@ const make = Effect.gen(function* () {
     root: string,
     use: (probes: Effect.Success<ReturnType<typeof folderProbes>>) => Effect.Effect<A>,
   ) =>
-    folderProbes(root).pipe(
-      Effect.provideContext(services),
-      Effect.flatMap(use),
-      failWhenStalled(root),
-      Effect.mapError(unreadable),
-    );
+    withFolderProbes(root, use).pipe(Effect.provideContext(services), Effect.mapError(unreadable));
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(

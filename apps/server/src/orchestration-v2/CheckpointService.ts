@@ -135,15 +135,43 @@ type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(function* (
   scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // The thread's own scope, so a read already stuck in its folder is not started again.
+  const [root] = scopes;
+  if (root === undefined) return new Map() as NestedScopePaths;
+  return yield* WorkspaceFolders.withFolderProbes(
+    path.resolve(root.cwd),
+    ({ declared, realPath }) =>
+      nestedPaths(scopes, path, {
+        realPath,
+        submodules: (cwd) =>
+          declared(path.join(cwd, ".gitmodules")).pipe(
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          ),
+      }),
+  ).pipe(
+    Effect.catchTags({
+      FolderScanStalledError: () =>
+        nestedPaths(scopes, path, {
+          realPath: Effect.succeed,
+          submodules: () => Effect.succeed([]),
+        }),
+    }),
+  );
+});
+
+const nestedPaths = Effect.fnUntraced(function* (
+  scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
+  path: Path.Path,
+  read: {
+    readonly realPath: (target: string) => Effect.Effect<string>;
+    readonly submodules: (cwd: string) => Effect.Effect<ReadonlyArray<string>>;
+  },
+) {
   const resolved = yield* Effect.forEach(
     scopes,
     (scope) =>
-      fileSystem.realPath(scope.cwd).pipe(
-        Effect.orElseSucceed(() => path.resolve(scope.cwd)),
-        Effect.map((cwd) => ({ id: scope.id, cwd })),
-      ),
+      read.realPath(path.resolve(scope.cwd)).pipe(Effect.map((cwd) => ({ id: scope.id, cwd }))),
     { concurrency: REPOSITORY_SCOPE_CONCURRENCY },
   );
   const nested = new Map<CheckpointScopeId, ReadonlyArray<string>>();
@@ -158,13 +186,7 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
         : [relative.split(path.sep).join("/")];
     });
     if (inside.length === 0) continue;
-    const submodules = new Set(
-      WorkspaceFolders.parseGitmodulesPaths(
-        yield* fileSystem
-          .readFileString(path.join(outer.cwd, ".gitmodules"))
-          .pipe(Effect.orElseSucceed(() => "")),
-      ),
-    );
+    const submodules = new Set(yield* read.submodules(outer.cwd));
     const excluded = [...new Set(inside)].filter(
       (relative) =>
         !submodules.has(relative) &&
