@@ -468,12 +468,16 @@ it.effect(
 );
 
 it.effect(
-  "keeps checkpointing repositories whose submodules cannot be read, but not a rewind",
-  () =>
-    Effect.gen(function* () {
+  "checkpoints the repositories it can read, but refuses to guess them for a rewind",
+  () => {
+    const stalled = Effect.fail(
+      new WorkspaceFoldersError({ operation: "list", detail: "stalled" }),
+    );
+    let submodulesStall = true;
+    return Effect.gen(function* () {
       const input = {
-        rootScope: scopeFor("unreadable-submodules", "/wrapper"),
-        projectId: ProjectId.make("project:unreadable-submodules"),
+        rootScope: scopeFor("stalled-folders", "/wrapper"),
+        projectId: ProjectId.make("project:stalled-folders"),
         worktreePath: null,
       };
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
@@ -481,6 +485,7 @@ it.effect(
         (yield* checkpoints.repositoryScopes(input)).map((repository) => repository.cwd),
         ["/wrapper/api"],
       );
+      submodulesStall = false;
       assert.isNull(yield* checkpoints.repositoryScopesIfReadable(input));
     }).pipe(
       Effect.provide(
@@ -490,13 +495,14 @@ it.effect(
               IdAllocator.layer,
               NodeServices.layer,
               workspaceFoldersTestLayer({
-                forThread: () =>
-                  Effect.succeed({
-                    folders: [{ name: "api", path: "/wrapper/api", isGitRepository: true }],
-                    extraRoots: [],
-                  }),
-                submodules: () =>
-                  Effect.fail(new WorkspaceFoldersError({ operation: "list", detail: "stalled" })),
+                forThread: ({ requireScan }) =>
+                  requireScan === true
+                    ? stalled
+                    : Effect.succeed({
+                        folders: [{ name: "api", path: "/wrapper/api", isGitRepository: true }],
+                        extraRoots: [],
+                      }),
+                submodules: () => (submodulesStall ? stalled : Effect.succeed([])),
               }),
               checkpointStoreTestLayer({}),
             ),
@@ -504,7 +510,8 @@ it.effect(
           Layer.provideMerge(NodeCrypto.layer),
         ),
       ),
-    ),
+    );
+  },
 );
 
 // A project can hold dozens of repositories with work in progress that a turn never touches.

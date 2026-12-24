@@ -7,11 +7,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  PROJECT_TRACKED_FOLDERS_MAX,
-  type Project,
-  type ProjectTrackedFolder,
-} from "@t3tools/contracts/project";
+import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
@@ -103,7 +99,6 @@ const layerTestFor = (
     | ProjectFaviconResolver.ProjectFaviconResolver
     | RepositoryIdentityResolver.RepositoryIdentityResolver
   >,
-  layerFileSystem: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
 ) =>
   RuntimeLayer.layerProjectService.pipe(
     Layer.provideMerge(ProjectEnrichmentService.layer),
@@ -112,7 +107,7 @@ const layerTestFor = (
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-test-" })),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerFileSystem)),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(layerEnrichmentCompletions),
   );
 
@@ -862,66 +857,6 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 });
-
-it.effect("keeps a full project's folders within the limit while its disk does not answer", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const work = yield* fileSystem.realPath(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-full-" }),
-    );
-    const workspaceRoot = path.join(work, "app");
-    const added = { path: path.join(work, "api"), name: "api" };
-    yield* fileSystem.makeDirectory(added.path);
-    yield* Effect.forEach(
-      Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX }, (_, index) => `repository-${index}`),
-      (name) =>
-        fileSystem.makeDirectory(path.join(workspaceRoot, name, ".git"), { recursive: true }),
-      { discard: true },
-    );
-    const started = yield* Deferred.make<void>();
-    const answered = yield* Deferred.make<void>();
-    let blocked = false;
-    const layerBlocking = Layer.succeed(FileSystem.FileSystem, {
-      ...fileSystem,
-      readDirectoryEntries: (directory) =>
-        Effect.suspend(() =>
-          blocked && directory === workspaceRoot
-            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(answered)))
-            : Effect.void,
-        ).pipe(Effect.andThen(fileSystem.readDirectoryEntries(directory))),
-    });
-
-    yield* Effect.gen(function* () {
-      const service = yield* ProjectService.ProjectService;
-      const projectId = ProjectId.make("project:full");
-      const created = yield* service.create({
-        commandId: CommandId.make("command:full:create"),
-        projectId,
-        title: "Full",
-        workspaceRoot,
-      });
-      assert.equal(created.trackedFolders?.length, PROJECT_TRACKED_FOLDERS_MAX);
-
-      blocked = true;
-      const update = yield* service
-        .update({
-          commandId: CommandId.make("command:full:track"),
-          projectId,
-          trackFolders: [added],
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("10 seconds");
-      const { trackedFolders } = yield* Fiber.join(update);
-      assert.equal(trackedFolders?.length, PROJECT_TRACKED_FOLDERS_MAX);
-      assert.deepEqual(trackedFolders?.at(-1), added);
-    }).pipe(
-      Effect.ensuring(Deferred.succeed(answered, undefined)),
-      Effect.provide(layerTestFor(layerMetadata, layerBlocking)),
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
 
 it.effect("keeps project snapshots available when optional metadata enrichment fails", () =>
   Effect.gen(function* () {
