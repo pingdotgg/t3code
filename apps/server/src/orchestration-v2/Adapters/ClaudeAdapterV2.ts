@@ -3366,7 +3366,7 @@ const getNativeConversationHeadId = Effect.fnUntraced(function* (
   return nativeHeadRef.nativeId;
 });
 
-// Only compaction can be omitted without dropping a retained user prompt.
+// A compaction command can be omitted without dropping a retained user prompt.
 const claudeCursorBeforeCompaction = (
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
   compactionTurn: OrchestrationV2ProviderTurn,
@@ -3398,7 +3398,8 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpT
       });
     }
 
-    const boundaryNativeId = sourceTurns[boundaryIndex]?.nativeTurnRef?.nativeId;
+    const boundary = sourceTurns[boundaryIndex]!;
+    const boundaryNativeId = boundary.nativeTurnRef?.nativeId;
     if (
       boundaryNativeId !== undefined &&
       boundaryNativeId !== null &&
@@ -3413,11 +3414,35 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpT
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
     }
 
-    const compactionCursor = claudeCursorBeforeCompaction(
-      sourceTurns,
-      sourceTurns[boundaryIndex]!,
-      input.message,
-    );
+    // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
+    // If a restart prompt absorbs the wake, it settles without its own result or token counts.
+    const usage = boundary.turnTokenUsage;
+    const previous = sourceTurns[boundaryIndex - 1];
+    if (
+      previous !== undefined &&
+      boundaryNativeId != null &&
+      boundary.status === "completed" &&
+      input.message?.createdBy === "agent" &&
+      input.message.creationSource === "provider" &&
+      usage !== undefined &&
+      !usage.hasSubagents &&
+      usage.models === undefined &&
+      !usage.localCommand &&
+      (usage.usageStatus === "unavailable" ||
+        (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
+    ) {
+      const cursor = claudeTurnCursor(previous);
+      // A result-only reply can have zero usage and no assistant snapshot.
+      if (
+        cursor !== null &&
+        input.sourceRunHasAssistantMessage !== undefined &&
+        !(yield* input.sourceRunHasAssistantMessage)
+      ) {
+        return cursor;
+      }
+    }
+
+    const compactionCursor = claudeCursorBeforeCompaction(sourceTurns, boundary, input.message);
     if (compactionCursor !== null) {
       return compactionCursor;
     }
