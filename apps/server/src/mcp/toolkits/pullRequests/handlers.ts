@@ -1829,8 +1829,7 @@ const make = Effect.gen(function* () {
           .checkLogs({
             ...ref,
             tailLines: input.tailLines ?? 200,
-            check: input.check,
-            url: input.url,
+            ...(input.check === undefined ? {} : { check: input.check }),
           })
           .pipe(Effect.mapError(forgeFailure));
         return { ...identityOf(target), checks };
@@ -1840,7 +1839,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { thread, target, ref } = yield* locate(input);
         const checks = yield* pullRequests
-          .rerunChecks({ ...ref, check: input.check, url: input.url })
+          .rerunChecks({ ...ref, ...(input.check === undefined ? {} : { check: input.check }) })
           .pipe(Effect.mapError(forgeFailure));
         // Like a push, a rerun makes a watch's finished checks stale, so the thread keeps working
         // until a read sees them run. The rerun already happened, so a failed reopen only logs.

@@ -1189,6 +1189,8 @@ it.effect(
       assert.include(refused.message, "write access");
       const single = yield* service.checkLogs({ ...one, tailLines: 50 });
       assert.deepStrictEqual(asked, [[url(7)], [url(7)]]);
+      yield* service.checkLogs({ ...ref, check: url(8), tailLines: 50 });
+      assert.deepStrictEqual(asked.at(-1), [url(8)]);
       const missing = yield* Effect.flip(
         service.checkLogs({ ...one, url: url(999), tailLines: 50 }),
       );

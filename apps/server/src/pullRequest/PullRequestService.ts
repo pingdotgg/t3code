@@ -335,7 +335,7 @@ export class PullRequestService extends Context.Service<
     readonly runAction: (
       input: PullRequestActionInput,
     ) => Effect.Effect<PullRequestSummary | undefined, PullRequestError>;
-    /** Tails of the failing checks' logs, or only the named check's. */
+    /** Tails of the failing checks' logs, or only the named check's. `check` also takes its url. */
     readonly checkLogs: (
       input: PullRequestRef & {
         readonly check?: string | undefined;
@@ -5073,7 +5073,9 @@ const make = Effect.gen(function* () {
     const matches = checks.filter((check) =>
       named === undefined && url === undefined
         ? check.status === "failure" || check.status === "cancelled"
-        : (named === undefined || check.name.toLowerCase() === named) &&
+        : (named === undefined ||
+            check.name.toLowerCase() === named ||
+            check.url?.trim() === input.check?.trim()) &&
           (url === undefined || check.url?.trim() === url),
     );
     if ((named !== undefined || url !== undefined) && matches.length === 0) {
@@ -5113,7 +5115,8 @@ const make = Effect.gen(function* () {
       checks: shown,
       tailLines: input.tailLines,
     }).pipe(Effect.mapError(toPullRequestError("checkLogs")));
-    const ask = input.check === undefined ? "Ask for this check by name." : "Ask for it by url.";
+    const ask =
+      input.check === undefined ? "Ask for this check by name." : "Pass its url as check.";
     return boundCheckLogs(
       logs,
       checks.slice(DEFAULT_CHECK_LOGS).map(({ name, url }) => ({

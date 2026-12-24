@@ -1589,12 +1589,10 @@ const selectedWorldChecks = (sample: Sample, input: Readonly<Record<string, unkn
   const world = worldPullRequests(sample).find((pr) => Number(pr.number) === number);
   const all = Array.isArray(world?.checks) ? world.checks.filter(isRecord) : [];
   const named = typeof input.check === "string" ? input.check.trim().toLowerCase() : null;
-  const url = typeof input.url === "string" ? input.url.trim() : null;
   const checks = all.filter((check) =>
-    named === null && url === null
+    named === null
       ? check.state === "fail" || check.state === "cancelled"
-      : (named === null || valueText(check.name).toLowerCase() === named) &&
-        (url === null || check.url === url),
+      : [check.name, check.url].some((value) => valueText(value).toLowerCase() === named),
   );
   return { number, all, checks, named };
 };

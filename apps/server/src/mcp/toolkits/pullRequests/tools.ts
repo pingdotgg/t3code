@@ -1010,18 +1010,11 @@ export const RerunChecksResult = Schema.Struct({
 });
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
-const CheckSelector = {
-  check: Schema.optional(TrimmedNonEmptyString),
-  url: Schema.optional(
-    TrimmedNonEmptyString.annotate({ description: "Check URL, when checks share a name." }),
-  ),
-};
-
 const CheckLogsTool = Tool.make("ci_logs", {
   description: "Read the tail of a PR's failing check logs, or one named check's.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
-    ...CheckSelector,
+    check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({
         description: "Default: 200.",
@@ -1043,7 +1036,7 @@ const RerunChecksTool = Tool.make("ci_rerun", {
   description: "Re-run a PR's failing checks, or one named check.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
-    ...CheckSelector,
+    check: Schema.optional(TrimmedNonEmptyString),
   }),
   success: RerunChecksResult,
   failure: PullRequestToolError,
