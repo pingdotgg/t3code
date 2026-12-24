@@ -37,10 +37,12 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: math and a single `~` stay text, and a written list number that breaks
+   * the sequence stays, so the bubble shows what the composer showed.
    */
   readonly userMessage?: boolean;
+  /** A user message an agent wrote, whose math follows the setting as in agent replies. */
+  readonly agentWritten?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
   /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
@@ -1899,7 +1901,7 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
   const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
-  const mathEnabled = options.math && !extensions.userMessage;
+  const mathEnabled = options.math && (!extensions.userMessage || extensions.agentWritten === true);
   const renderOptions: RenderOptions = {
     math: mathEnabled,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as

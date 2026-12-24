@@ -280,7 +280,8 @@ function buildStyleJson(
     math: {
       FontSize: Math.round(sizes.body * 1.15),
       Color: bodyColor,
-      BackgroundColor: codeBackground,
+      // In the bubble, codeBackground is the fence color and would box the formula.
+      BackgroundColor: bubble ? TRANSPARENT : codeBackground,
       Padding: 12,
       MarginTop: 4,
       MarginBottom: 12,
