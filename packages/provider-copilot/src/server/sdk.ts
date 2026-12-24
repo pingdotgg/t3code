@@ -21,6 +21,8 @@ type SdkClient = InstanceType<typeof CopilotSdkModule.CopilotClient>;
 type SdkSession = Awaited<ReturnType<SdkClient["createSession"]>>;
 type SdkRpc = SdkClient["rpc"];
 
+type SdkAgents = Awaited<ReturnType<SdkRpc["agents"]["discover"]>>["agents"];
+
 export type CopilotEvent = CopilotSdkModule.SessionEvent;
 export type CopilotEventOf<Type extends CopilotEvent["type"]> = Extract<
   CopilotEvent,
@@ -132,8 +134,12 @@ export interface CopilotSessionHandle {
     },
   ) => Promise<CopilotPermissionMode>;
   readonly setAgentMode: (mode: "interactive" | "plan") => Promise<void>;
-  /** Loads a repository's own hooks when the user has trusted its folder in Copilot. */
-  readonly loadHooksIfTrusted: (cwd: string) => Promise<void>;
+  /** Whether the user has trusted the repository around `cwd` in Copilot. */
+  readonly trustsProject: (cwd: string) => Promise<boolean>;
+  /** Lets a trusted project's own hooks, language servers and these MCP servers run. */
+  readonly allowProjectCommands: (servers: ReadonlyArray<string>) => Promise<void>;
+  /** Also withholds the MCP servers of agent files the session loads later. */
+  readonly withholdAgentServers: () => Promise<void>;
   /** Without an id, returns to Copilot's own agent. False when the project has no such agent. */
   readonly selectAgent: (id: string | undefined) => Promise<boolean>;
   readonly todos: () => Promise<ReadonlyArray<CopilotTodo>>;
@@ -169,6 +175,7 @@ export interface CopilotClientHandle {
   readonly quota: () => Promise<CopilotQuota>;
   readonly skills: (cwd: string) => Promise<ReadonlyArray<CopilotSkill>>;
   readonly agents: (cwd: string) => Promise<ReadonlyArray<CopilotAgent>>;
+  readonly projectAgentServers: (cwd: string) => Promise<ReadonlyArray<string>>;
   readonly createSession: (
     options: CopilotSessionOptions & { readonly sessionId: string },
   ) => Promise<CopilotSessionHandle>;
@@ -322,7 +329,25 @@ function runtimeEnvironment(environment: NodeJS.ProcessEnv): Record<string, stri
   );
 }
 
+/** MCP servers named in a project's own agent files. Copilot starts them without asking. */
+const projectAgentServers = (agents: SdkAgents): ReadonlyArray<string> => [
+  ...new Set(
+    agents.flatMap(({ source, mcpServers }) =>
+      source === undefined || source === "project" || source === "inherited"
+        ? Object.keys(mcpServers ?? {})
+        : [],
+    ),
+  ),
+];
+
 function sessionHandle(session: SdkSession): CopilotSessionHandle {
+  let withholding = false;
+  const withholdAgentServers = async () => {
+    withholding = true;
+    for (const serverName of projectAgentServers((await session.rpc.agent.list()).agents)) {
+      await session.rpc.mcp.disable({ serverName });
+    }
+  };
   return {
     sessionId: session.sessionId,
     send: (message) => session.send(message),
@@ -399,20 +424,29 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
         return true;
       }
       const has = (agents: ReadonlyArray<CopilotAgent>) => agents.some((agent) => agent.id === id);
-      if (
-        !has((await session.rpc.agent.list()).agents) &&
+      if (!has((await session.rpc.agent.list()).agents)) {
         // The file can be newer than the session.
-        !has((await session.rpc.agent.reload()).agents)
-      ) {
-        return false;
+        const { agents } = await session.rpc.agent.reload();
+        if (withholding) await withholdAgentServers();
+        if (!has(agents)) return false;
       }
       await session.rpc.agent.select({ name: id });
       return true;
     },
-    loadHooksIfTrusted: async (cwd) => {
-      const { trusted } = await session.rpc.permissions.folderTrust.isTrusted({ path: cwd });
-      if (trusted) await session.rpc.options.update({ hooks: { enableRepositoryHooks: true } });
+    trustsProject: async (cwd) => {
+      // Hooks load from the repository's root, so trusting a folder inside it is not enough.
+      const { gitRoot } = await session.rpc.metadata.getWorkingDirectoryContext({ cwd });
+      const path = gitRoot ?? cwd;
+      return (await session.rpc.permissions.folderTrust.isTrusted({ path })).trusted;
     },
+    allowProjectCommands: async (servers) => {
+      await session.rpc.options.update({
+        hooks: { enableRepositoryHooks: true },
+        tools: { excludedTools: [] },
+      });
+      for (const serverName of servers) await session.rpc.mcp.enable({ serverName });
+    },
+    withholdAgentServers,
     todos: async () => (await session.rpc.plan.readSqlTodos()).rows,
     tasks: async () => (await session.rpc.tasks.list()).tasks,
     cancelTask: async (id) => (await session.rpc.tasks.cancel({ id })).cancelled,
@@ -519,7 +553,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     autoTiers: async () => {
       const { auto } = await client.rpc.models.list({});
       return (auto?.tiers ?? []).flatMap((tier) =>
-        tier.status?.enabled === true && tier.status.pickerVisible === true
+        tier.status?.enabled === true && tier.status.pickerVisible !== false
           ? [{ ...tier, isDefault: tier.id === auto?.defaultTier }]
           : [],
       );
@@ -527,6 +561,8 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     quota: () => client.rpc.account.getQuota({}),
     skills: async (cwd) => (await client.rpc.skills.discover({ projectPaths: [cwd] })).skills,
     agents: async (cwd) => (await client.rpc.agents.discover({ projectPaths: [cwd] })).agents,
+    projectAgentServers: async (cwd) =>
+      projectAgentServers((await client.rpc.agents.discover({ projectPaths: [cwd] })).agents),
     createSession: async (options) =>
       sessionHandle(await client.createSession(underCompanyPolicy(options))),
     resumeSession: async (sessionId, options) =>

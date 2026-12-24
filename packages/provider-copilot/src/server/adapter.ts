@@ -371,6 +371,8 @@ interface SessionConfig {
   readonly user: CopilotUserSettings;
 }
 
+const disabledServers = (mcp: SessionConfig["mcp"]) => mcp?.tools?.disabledAgentMcpServers ?? [];
+
 /** Everything Copilot reads only while loading a session. */
 const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }: SessionConfig) =>
   JSON.stringify([
@@ -974,6 +976,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       /** Output every agent produces the same way, the root one and its subagents. */
       const handleOutput = Effect.fnUntraced(function* (lane: CopilotLane, event: CopilotEvent) {
+        // Copilot's Fusion model can still discard a draft; the one it picks arrives whole.
+        if (
+          event.ephemeral === true &&
+          "fusion" in event.data &&
+          event.data.fusion !== undefined &&
+          event.data.fusion.commitId === undefined
+        ) {
+          return;
+        }
         switch (event.type) {
           case "assistant.message_delta":
             return yield* appendText(
@@ -1482,6 +1493,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         sessionKey: symbol,
         selection: ModelSelection,
         config: SessionConfig,
+        withheldServers: ReadonlyArray<string>,
       ): CopilotSessionOptions => {
         const push = (next: ThreadInput) =>
           Queue.offerUnsafe(inputs, { type: "thread", state, session: sessionKey, input: next });
@@ -1694,7 +1706,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           },
           mcp: {
             servers: config.mcp === undefined ? {} : mcpServers(config.mcp),
-            disabledServers: config.mcp?.tools?.disabledAgentMcpServers ?? [],
+            disabledServers: [...disabledServers(config.mcp), ...withheldServers],
           },
           skills: {
             enabled: true,
@@ -1709,6 +1721,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           tools: {
             imageGeneration: { enabled: config.user.imageGeneration },
             programmaticToolCalling: { enabled: config.user.programmaticToolCalling },
+            // It starts whatever command the project's `.github/lsp.json` names.
+            ...(config.trusted ? {} : { excludedTools: ["lsp"] }),
           },
           hooks: { enableRepositoryHooks: config.trusted },
           filesystem: {
@@ -1772,7 +1786,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           );
         }
         const sessionKey = Symbol(state.nativeId);
-        const nativeOptions = sessionOptions(state, sessionKey, selection, config);
+        // A resumed session starts its last agent's servers at once, before its trust can be read.
+        const withheld = config.trusted
+          ? []
+          : yield* copilotCall("agents.discover", () => client.projectAgentServers(config.cwd));
+        const nativeOptions = sessionOptions(state, sessionKey, selection, config, withheld);
         const create = copilotCall("session.create", () =>
           client.createSession({ ...nativeOptions, sessionId: state.nativeId }),
         );
@@ -1797,13 +1815,23 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             : create
         ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
         state.rules = config.user.rules;
-        if (!config.trusted) {
-          yield* copilotCall("hooks.load", () => session.loadHooksIfTrusted(config.cwd)).pipe(
-            Effect.ignore({ log: true }),
-          );
-        }
         const agent = state.created ? null : undefined;
         state.created = true;
+        if (!config.trusted) {
+          const trusted = yield* copilotCall("folderTrust.isTrusted", () =>
+            session.trustsProject(config.cwd),
+          ).pipe(
+            Effect.tapError((cause) => Effect.logWarning("copilot.trust-check-failed", { cause })),
+            Effect.orElseSucceed(() => false),
+          );
+          yield* copilotCall("project.commands", () =>
+            trusted
+              ? session.allowProjectCommands(
+                  withheld.filter((server) => !disabledServers(config.mcp).includes(server)),
+                )
+              : session.withholdAgentServers(),
+          );
+        }
         state.session = session;
         state.configKey = configKey;
         state.applied = { model: modelKey(selection), permissionMode: "", agentMode: "", agent };
@@ -1816,20 +1844,23 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         selection: ModelSelection,
         policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
       ) {
+        // Each value is forgotten first: Stop can cut a change off after Copilot has made it.
         const agent = copilotAgent(selection);
         if (state.applied.agent !== agent) {
+          state.applied.agent = null;
+          // An agent can bring a model of its own; the thread's choice wins.
+          state.applied.model = "";
           if (!(yield* copilotCall("agent.select", () => session.selectAgent(agent)))) {
             return yield* protocolError(
               `This project has no GitHub Copilot agent named "${agent}". Choose another agent.`,
             );
           }
           state.applied.agent = agent;
-          // An agent can bring a model of its own; the thread's choice wins.
-          state.applied.model = "";
         }
         const model = modelKey(selection);
         if (state.applied.model !== model) {
           const autoTier = copilotAutoTier(selection);
+          state.applied.model = "";
           yield* copilotCall("model.switch", () =>
             session.switchModel(copilotModel(selection), {
               ...copilotInference(selection),
@@ -1853,6 +1884,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         const agentMode = copilotAgentMode(policy.interactionMode);
         if (state.applied.agentMode !== agentMode) {
+          state.applied.agentMode = "";
           yield* copilotCall("mode.set", () => session.setAgentMode(agentMode));
           state.applied.agentMode = agentMode;
         }
@@ -2132,7 +2164,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const eventAfterTurn = (
         history: ReadonlyArray<CopilotEvent>,
         turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
-        keep: OrchestrationV2ProviderTurn,
+        keep: Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "ordinal">,
       ) => {
         const next = turns
           .filter(
@@ -2161,6 +2193,26 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* settleAgents(state, "interrupted");
         yield* cancelTasks(state, [...state.shells.keys()]);
         yield* dropWake(state);
+      });
+
+      /** Files are restored once this returns, so nothing may still be writing to them. */
+      const confirmBackgroundWorkStopped = Effect.fnUntraced(function* (state: ThreadState) {
+        const { session } = state;
+        const ids = [...state.agents.keys(), ...state.shells.keys()];
+        if (session === null || ids.length === 0) return;
+        const unconfirmed = yield* Effect.filter(
+          ids,
+          (id) => stopTask(state, id).pipe(Effect.isFailure),
+          { concurrency: "unbounded" },
+        );
+        if (unconfirmed.length === 0) return;
+        // Work that ended by itself cannot be cancelled either.
+        const tasks = yield* copilotCall("tasks.list", () => session.tasks());
+        if (tasks.some(({ id, status }) => status === "running" && unconfirmed.includes(id))) {
+          return yield* protocolError(
+            "GitHub Copilot did not stop its background work, so nothing was rewound. Try again.",
+          );
+        }
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -2539,20 +2591,25 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   );
                 }
                 // Work the discarded turns left running must not wake the rewound thread.
+                yield* confirmBackgroundWorkStopped(state);
                 yield* stopBackgroundWork(state);
                 state.context = undefined;
                 if (state.created) {
                   const session = yield* load(state, input.modelSelection, input.runtimePolicy);
                   const history = yield* copilotCall("session.events", () => session.events());
+                  const { id: providerThreadId, forkedFrom } = state.providerThread;
                   const eventId =
-                    target.type === "thread_start"
+                    target.type === "thread_start" && forkedFrom === null
                       ? history.find(
                           (event) => event.type === "user.message" && event.agentId === undefined,
                         )?.id
                       : yield* eventAfterTurn(
                           history,
                           rollback.providerThreadTurns,
-                          target.providerTurn,
+                          // A fork starts after the messages it copied, which it keeps.
+                          target.type === "thread_start"
+                            ? { providerThreadId, ordinal: 0 }
+                            : target.providerTurn,
                         );
                   if (eventId !== undefined) {
                     yield* copilotCall("history.truncate", () => session.truncate(eventId));

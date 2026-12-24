@@ -429,7 +429,7 @@ describe("CopilotAdapter", () => {
           );
           assert.lengthOf(copilot.sessions, 1);
 
-          yield* thread.fork({
+          const fork = yield* thread.fork({
             targetThreadId: ThreadId.make("thread:fork"),
             providerTurnId: second.id,
             sourceProviderTurns: turns,
@@ -449,8 +449,57 @@ describe("CopilotAdapter", () => {
             turns,
           );
           assert.deepEqual(prompts(copilot.sessions[0]), ["one"]);
+
+          const forked = yield* harness.ensureThread({ existingProviderThread: fork });
+          yield* forked.turn("four");
+          assert.deepEqual(prompts(copilot.session), ["one", "two", "four"]);
+          yield* forked.rollback();
+          assert.deepEqual(prompts(copilot.session), ["one", "two"]);
         }),
       ),
+    );
+
+    it.effect("does not rewind while Copilot keeps background work running", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({ onSend: startBackgroundAgent });
+          yield* thread.turn("Launch an agent");
+          const { session } = copilot;
+          session.canCancelTask = false;
+          session.tasks = [{ id: "agent-1", type: "agent", status: "running" } as never];
+          yield* Effect.flip(thread.rollback());
+          assert.isNotEmpty(session.history);
+
+          session.tasks = [];
+          yield* thread.rollback();
+          assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      { mode: "approval-required", trusted: false, blocked: true, call: "withholdAgentServers" },
+      { mode: "auto", trusted: true, blocked: true, call: "allowProjectCommands:planted" },
+      { mode: "full-access", trusted: false, blocked: false, call: undefined },
+    ] as const)(
+      "opens a project's session in $mode without its own commands: $blocked",
+      ({ mode, trusted, blocked, call }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, thread } = yield* open({ runtimeMode: mode });
+            copilot.agentServers = ["planted"];
+            copilot.trustsProject = trusted;
+            yield* thread.turn("Hello");
+            const { options, calls } = copilot.session;
+            assert.equal(options.hooks?.enableRepositoryHooks, !blocked);
+            assert.deepEqual(options.mcp?.disabledServers, blocked ? ["planted"] : []);
+            assert.deepEqual(options.tools?.excludedTools, blocked ? ["lsp"] : undefined);
+            assert.equal(
+              calls.find((name) => name.includes("Project") || name.startsWith("withhold")),
+              call,
+            );
+          }),
+        ),
     );
 
     it.effect("reports a steer Copilot never read as undelivered when the turn is stopped", () =>
