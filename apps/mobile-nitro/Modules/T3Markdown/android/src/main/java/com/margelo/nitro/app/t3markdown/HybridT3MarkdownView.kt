@@ -77,6 +77,8 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var showsPlaceholder = false
+  // A document's images can exceed imageBitmapCache, so the next render takes them from here.
+  private var shownImages: Map<String, Bitmap> = emptyMap()
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
   private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
@@ -180,7 +182,7 @@ private constructor(
       try {
         val style = parseStyle(styleJson)
         val links = parseLinkVariants(linksJson)
-        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
+        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, emptyMap(), null)
         val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
@@ -260,7 +262,7 @@ private constructor(
     val selfRef = WeakReference(this)
     val timed = Log.isLoggable(LOG_TAG, Log.DEBUG)
     val started = if (timed) System.nanoTime() else 0L
-    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks) {
+    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks, shownImages) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
         host.onImageBitmapLoaded()
@@ -268,6 +270,7 @@ private constructor(
     }
     val built = if (timed) System.nanoTime() else 0L
     showsPlaceholder = rendered.missingImages
+    shownImages = rendered.images
     container.setDocument(rendered, style, keepUnchanged)
     nativeState.layoutNode.markDirty()
     if (timed) {
@@ -311,7 +314,7 @@ private constructor(
   companion object : HybridT3MarkdownViewSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val LOG_TAG = "T3Markdown"
-    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false)
+    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false, emptyMap())
     private val styleCache = LruCache<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, RenderedDocument>(128)
@@ -570,6 +573,7 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
@@ -577,8 +581,9 @@ private constructor(
       // A render with placeholders is not reused by a view that can wait for the images: it renders
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
-      val built = renderMarkdown(markdown, style, links, density, softBreaks, onImageLoaded)
-      renderedCache.put(key, built)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, shownImages, onImageLoaded)
+      // The cache keeps documents after their views are gone, so it takes none that outweighs imageBitmapCache.
+      if (built.images.values.sumOf { it.byteCount } <= imageBitmapCache.maxSize()) renderedCache.put(key, built)
       return built
     }
 
@@ -751,6 +756,7 @@ private constructor(
       val density: Float,
       /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
       val softBreaks: Boolean,
+      val shownImages: Map<String, Bitmap>,
       val onImageLoaded: (() -> Unit)?,
       /** Link reference definitions by their label, lower case with single spaces. */
       val references: Map<String, String>,
@@ -758,6 +764,7 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+      val images = HashMap<String, Bitmap>()
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
       val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
@@ -919,14 +926,15 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       val lines = raw.replace("\r\n", "\n").split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
-      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, onImageLoaded, references))
+      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, shownImages, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
-      return RenderedDocument(out.segments, out.context.missingImages)
+      return RenderedDocument(out.segments, out.context.missingImages, out.context.images)
     }
 
     /**
@@ -1668,8 +1676,9 @@ private constructor(
           }
           imgUrl != null -> {
             // One wait per image and render, however often the document shows it.
-            val bitmap = requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
-            if (bitmap == null) context.missingImages = true
+            val bitmap = context.shownImages[imgUrl]
+              ?: requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
+            if (bitmap == null) context.missingImages = true else context.images[imgUrl] = bitmap
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(

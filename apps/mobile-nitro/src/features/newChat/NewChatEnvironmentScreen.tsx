@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -19,7 +20,6 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -75,9 +75,7 @@ function EnvironmentRow(props: {
         >
           <Icon
             name={
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)
-              ]
+              MACHINE_SYMBOLS[resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)]
             }
             size={20}
             color={theme.iconMuted}
@@ -109,12 +107,22 @@ function EnvironmentRow(props: {
         </Pressable>
         <Pressable
           onPress={() => setEnvironmentPinned(props.environmentId, !props.pinned)}
+          accessibilityTitle={
+            props.pinned
+              ? m(msg`Unpin ${{ title: props.title }}`)
+              : m(msg`Pin ${{ title: props.title }}`)
+          }
           layout={{ width: 40, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="pin" size={14} color={props.pinned ? theme.foreground : theme.iconMuted} />
         </Pressable>
         <Pressable
           onPress={() => setExpanded(!expanded)}
+          accessibilityTitle={
+            expanded
+              ? m(msg`Collapse details for ${{ environment: props.title }}`)
+              : m(msg`Expand details for ${{ environment: props.title }}`)
+          }
           layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name={expanded ? "chevron.up" : "chevron.down"} size={13} color={theme.iconMuted} />
