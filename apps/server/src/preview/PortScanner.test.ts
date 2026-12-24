@@ -1309,6 +1309,16 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               if (path === "/proc/4242/stat") return Effect.succeed("4242 (node) S 1 4242 4242 0");
               if (path === "/proc/4242/cmdline") return Effect.succeed("node\0dev-a.js\0");
+              if (path === "/proc/4243/environ" && portReads === failedRead) {
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "Unknown",
+                    module: "FileSystem",
+                    method: "readFile",
+                    pathOrDescriptor: path,
+                  }),
+                );
+              }
               if (path === "/proc/4243/environ") {
                 return Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=${threadB}\0`);
               }
@@ -1450,11 +1460,9 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       expect(yield* together).toEqual([true, true, false, true, false]);
       expect(portReads).toBe(2);
       // A failed scan answers only the caller that ran it; the others still find their server.
-      if (mode !== "linux-proc") {
-        failedRead = 2;
-        expect(yield* together).toEqual([true, false, false, true, false]);
-        expect(portReads).toBe(3);
-      }
+      failedRead = 2;
+      expect(yield* together).toEqual([true, false, false, true, false]);
+      expect(portReads).toBe(3);
     }).pipe(
       Effect.scoped,
       Effect.provide(layer),
@@ -1486,14 +1494,10 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
               return Effect.as(Effect.yieldNow, processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
             }
             if (input.args.includes("-A") && ++tableReads === 2) {
-              return Effect.fail(
-                new ProcessRunner.ProcessTimeoutError({
-                  command: input.command,
-                  argumentCount: input.args.length,
-                  cwd: undefined,
-                  timeoutMs: 1,
-                }),
-              );
+              return Effect.succeed({
+                ...processOutput(""),
+                code: ChildProcessSpawner.ExitCode(1),
+              });
             }
             const pidsAt = input.args.indexOf("-p");
             const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);

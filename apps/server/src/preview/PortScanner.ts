@@ -745,9 +745,15 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const unread = pids.filter((pid) => !cached.has(pid));
     const launcherPid = unread.length === 0 ? undefined : yield* processLauncher.currentPid;
     const readProcListener = Effect.fnUntraced(function* (pid: number) {
-      const environ = yield* fileSystem
-        .readFileString(`/proc/${pid}/environ`)
-        .pipe(Effect.orElseSucceed(() => null));
+      const environ = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
+        Effect.catch(({ reason }) => {
+          // An exited or foreign process owns no agent's server; any other failure may hide one.
+          if (reason._tag !== "NotFound" && reason._tag !== "PermissionDenied") {
+            requestedAgentScan += 1;
+          }
+          return Effect.succeed(null);
+        }),
+      );
       const threadId = environ === null ? null : parseEnvironThread(environ);
       if (environ === null || threadId === null) return [pid, null] as const;
       const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
@@ -812,6 +818,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       );
       if (unreadable.length > 0) {
         const table = yield* ps(["-A", "-o", "pid=,ppid=,pgid="]).pipe(
+          Effect.filterOrFail((result) => result.code === 0),
           Effect.map((result) => parseProcessTable(result.stdout)),
           Effect.orElseSucceed(() => {
             requestedAgentScan += 1;
