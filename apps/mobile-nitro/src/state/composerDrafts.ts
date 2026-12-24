@@ -22,7 +22,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
@@ -64,6 +64,8 @@ export interface ComposerDraft {
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
+  /** A recording was added, so loading the draft checks for lost ones; other drafts skip that. */
+  readonly hasRecording?: true;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }
@@ -87,6 +89,7 @@ const SavedDraft = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
+  hasRecording: Schema.optionalKey(Schema.Literal(true)),
 });
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
@@ -138,23 +141,21 @@ function mergeNewChatPicks(
   };
 }
 
-// Set once a record names a draft's file, which only a recording does, so other saves skip the check.
-let holdsFileRecords = false;
-
-/** Only a new chat's files are saved, so other drafts are saved without references to theirs. */
-function withoutUnsavedFiles(draft: ComposerDraft): ComposerDraft {
+/** Only a new chat's files are saved, so another draft's recordings are gone after a relaunch. */
+function withoutLostRecordings(draft: typeof SavedDraft.Type): typeof SavedDraft.Type {
   const saved = new Set(draft.newChatPicks?.attachments.map((attachment) => attachment.id));
-  const lost = draft.records.filter(
-    (record) => "attachmentId" in record && !saved.has(record.attachmentId),
-  );
+  const kept: ComposerContextRecord[] = [];
+  const lost: { readonly id: string }[] = [];
+  for (const record of draft.context?.records ?? []) {
+    if ("attachmentId" in record && !saved.has(record.attachmentId)) {
+      lost.push({ id: record.attachmentId });
+    } else kept.push(record);
+  }
   if (lost.length === 0) return draft;
   return {
     ...draft,
-    text: lost.reduce(
-      (text, record) => removeInlineContextReference(text, record.contextId).prompt,
-      draft.text,
-    ),
-    records: draft.records.filter((record) => !lost.includes(record)),
+    text: withoutVoiceReferences(draft.text, draft.context, lost),
+    context: { version: 1, records: kept },
   };
 }
 
@@ -168,7 +169,8 @@ function load() {
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
-        for (const [key, draft] of read.drafts) {
+        for (const [key, stored] of read.drafts) {
+          const draft = stored.hasRecording ? withoutLostRecordings(stored) : stored;
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
@@ -216,9 +218,8 @@ function save() {
         current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
       }
       const drafts = Object.fromEntries(
-        Object.entries(current).flatMap(([key, held]) => {
-          const draft = holdsFileRecords ? withoutUnsavedFiles(held) : held;
-          return isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
+        Object.entries(current).flatMap(([key, draft]) =>
+          isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
             ? []
             : [
                 [
@@ -227,6 +228,7 @@ function save() {
                     text: draft.text,
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    ...(draft.hasRecording ? { hasRecording: true as const } : {}),
                     // One draft over the limit would stop the save of all of them.
                     ...(draft.records.length > 0
                       ? {
@@ -238,8 +240,8 @@ function save() {
                       : {}),
                   },
                 ] as const,
-              ];
-        }),
+              ],
+        ),
       );
       return t3Platform().writeCacheFile(
         DRAFTS_FILE,
@@ -308,7 +310,10 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records }) => ({ text, records }));
+  update(
+    key,
+    ({ newChat: _newChat, newChatPicks: _picks, newChatFromCache: _cached, ...draft }) => draft,
+  );
 }
 
 export function setComposerDraftText(key: string, text: string): void {
@@ -324,9 +329,9 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
   const { records } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
   if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
-  if ("attachmentId" in record) holdsFileRecords = true;
   update(key, (draft) => ({
     ...draft,
+    ...("attachmentId" in record ? { hasRecording: true as const } : {}),
     records: attached
       ? draft.records.map((existing) =>
           existing.contextId === record.contextId ? record : existing,

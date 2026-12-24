@@ -8,7 +8,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
@@ -374,4 +377,71 @@ it("saves without the queued file after deleting its last inline chip", async ()
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
+});
+
+it("saves a full queued message with its new recording unreferenced", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
+    await import("./threadRun.ts");
+  const { environmentId } = environment("full-edit", "connected", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded-clip" }),
+  );
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  const file = {
+    type: "file",
+    id: ChatAttachmentId.make("notes"),
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 12,
+  } as const;
+  const document = {
+    version: 1,
+    kind: "file",
+    contextId: ComposerContextId.make("ctx-notes"),
+    attachmentId: file.id,
+    label: file.name,
+    name: file.name,
+    mimeType: file.mimeType,
+    sizeBytes: file.sizeBytes,
+  } as const;
+  const mentions = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS - 1 }, (_, index) => ({
+    version: 1 as const,
+    kind: "mention" as const,
+    contextId: ComposerContextId.make(`mention-${index}`),
+    label: `File ${index}`,
+    path: `file-${index}.ts`,
+  }));
+  const records = [...mentions, document];
+  const originalText = records.map(formatComposerContextReference).join(" ");
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText,
+    existingAttachments: [file],
+    context: { version: 1, records },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const key = composerDraftKey(ref);
+  await addVoiceRecording({
+    key,
+    environmentId,
+    path: "/recording.wav",
+    driver: "codex",
+    durationMillis: 1_000,
+    capabilities: undefined,
+    selectableModels: [],
+    decode: async () => new ArrayBuffer(32_000),
+    signal: new AbortController().signal,
+    maxBytes: 1_000_000,
+    existingCount: 1,
+  });
+  const text = readComposerDraft(key).text.trim();
+  const added = readDraftAttachments(key);
+  expect(await saveQueuedRunEdit(ref, text, added, composerDraftContext(key, text))).toBeNull();
+  expect(saved?.edit?.attachments).toHaveLength(2);
+  expect(saved?.edit?.context?.records).toEqual(records);
+  expect(saved?.text).toBe(originalText);
 });

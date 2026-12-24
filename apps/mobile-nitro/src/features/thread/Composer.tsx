@@ -1492,10 +1492,13 @@ export const Composer = memo(function Composer(props: {
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
-      const shownText = hasRecording(sending)
-        ? withoutVoiceReferences(reviewComments.text, context, sending)
-        : reviewComments.text;
-      armLiveActivityForThread(props.threadRef, shownText.split("\n")[0]?.slice(0, 60) ?? "");
+      armLiveActivityForThread(
+        props.threadRef,
+        () =>
+          withoutVoiceReferences(reviewComments.text, context, sending)
+            .split("\n")[0]
+            ?.slice(0, 60) ?? "",
+      );
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };

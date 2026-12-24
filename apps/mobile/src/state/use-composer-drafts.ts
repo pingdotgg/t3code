@@ -1669,12 +1669,14 @@ export function appendComposerDraftAttachments(
     const skipImageReferences =
       options?.skipImageReferencesWithoutText === true &&
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    let retainedDraft: ComposerDraft | undefined;
+    const withoutSelection = () =>
+      (retainedDraft ??= draftWithoutInsertionSelection(draftKey, existing, options?.insertion));
     // A recording cannot be picked again, so without room for its record it stays, unreferenced.
     const recordingLacksRoom = (attachment: DraftComposerAttachment) =>
       options?.restore !== true &&
       voiceMessageDuration(attachment) !== null &&
-      (draftWithoutInsertionSelection(draftKey, existing, options?.insertion).context?.records
-        .length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS;
+      (withoutSelection().context?.records.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
       !recordingLacksRoom(attachment) &&
@@ -1714,9 +1716,7 @@ export function appendComposerDraftAttachments(
       }
       return { unique, accepted };
     };
-    let planned = incoming.some(needsReference)
-      ? plan(draftWithoutInsertionSelection(draftKey, existing, options?.insertion), true)
-      : undefined;
+    let planned = incoming.some(needsReference) ? plan(withoutSelection(), true) : undefined;
     if (!planned?.accepted.some(needsReference)) {
       planned = plan(existing, false);
     }

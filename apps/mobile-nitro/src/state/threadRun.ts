@@ -5,6 +5,7 @@ import {
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -26,9 +27,10 @@ import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  OrchestrationMessageContext,
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  type ComposerContextRecord,
+  type OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -158,7 +160,7 @@ export function readThreadCanSteer(ref: ThreadRef): boolean {
 }
 
 /** Arms the iOS Live Activity for work just started on `ref`, titled from its shell and project. */
-export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
+export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = () => "") {
   const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   const project = shell
     ? appAtomRegistry
@@ -167,7 +169,7 @@ export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
     : undefined;
   armLiveActivityForLocalWork({
     environmentId: ref.environmentId,
-    threadTitle: shell?.title || fallbackTitle,
+    threadTitle: shell?.title || fallbackTitle(),
     projectTitle: project?.title ?? "",
   });
 }
@@ -539,6 +541,18 @@ export async function saveQueuedRunEdit(
   const uploadedRecords =
     uploadedDraftContext({ version: 1, records: addedRecords }, added, uploaded.references)
       ?.records ?? [];
+  const records = new Map(
+    [...keptRecords, ...uploadedRecords].map((record) => [record.contextId, record] as const),
+  );
+  // Records the edit keeps outside its draft count too. Over the limit the server refuses the whole
+  // edit, so the last recordings go without their position instead.
+  let savedText = text;
+  for (const record of uploadedRecords.toReversed()) {
+    if (records.size <= COMPOSER_CONTEXT_MAX_RECORDS) break;
+    if (!("attachmentId" in record)) continue;
+    records.delete(record.contextId);
+    savedText = removeInlineContextReference(savedText, record.contextId).prompt;
+  }
   const recordsChanged =
     addedRecords.length > 0 || keptRecords.length !== (edit.context?.records.length ?? 0);
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
@@ -546,7 +560,10 @@ export async function saveQueuedRunEdit(
     input: {
       threadId: ref.threadId,
       runId: edit.runId,
-      text: restoreAttachmentOnlyBootstrapPrompt(trimMessageText(text), attachments.length > 0),
+      text: restoreAttachmentOnlyBootstrapPrompt(
+        trimMessageText(savedText),
+        attachments.length > 0,
+      ),
       ...(edit.followsThreadSelection ? {} : { modelSelection: edit.modelSelection }),
       edit: {
         messageId: edit.messageId,
@@ -555,13 +572,7 @@ export async function saveQueuedRunEdit(
           ? {
               context: {
                 version: 1,
-                records: [
-                  ...new Map(
-                    [...keptRecords, ...uploadedRecords].map(
-                      (record) => [record.contextId, record] as const,
-                    ),
-                  ).values(),
-                ],
+                records: [...records.values()],
               },
             }
           : {}),
