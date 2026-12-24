@@ -204,6 +204,7 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import { canSplitWith, splitWith, useThreadSplit } from "../threadSplitStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -3453,6 +3454,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
+                canSplit:
+                  routeTarget?.kind === "server" &&
+                  !wasPoppedOut &&
+                  filterSearchableThreads([thread]).length > 0 &&
+                  !isThreadPoppedOut(routeTarget.threadRef) &&
+                  canSplitWith(useThreadSplit.getState(), routeTarget.threadRef, threadRef),
                 ...(threadKey === routeThreadKey
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
@@ -3498,6 +3505,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
+            return;
+          case "split":
+            if (routeTarget?.kind === "server") splitWith(routeTarget.threadRef, threadRef);
             return;
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);

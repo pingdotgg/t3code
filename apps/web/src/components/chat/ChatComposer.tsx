@@ -3390,6 +3390,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     deleteStashEntryStable,
     toggleStashMenuStable,
   } = useComposerStash({
+    composerFormRef,
     environmentId,
     linkedEnvironments,
     composerDraftTarget,
