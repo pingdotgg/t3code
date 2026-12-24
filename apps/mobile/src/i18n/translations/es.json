@@ -8720,5 +8720,6 @@
   "d3dd28a3496092b2": "¿Restaurar los valores predeterminados?",
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " vuelve a usar los valores del entorno en ", ["environments"], " (", ["count"], ")."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " ajuste vuelve al valor predeterminado en ", ["environments"], "."], "other": [["count"], " ajustes vuelven al valor predeterminado en ", ["environments"], "."] }]],
-  "8a68fa7b54d944e5": "Los proyectos conservan sus propios valores."
+  "8a68fa7b54d944e5": "Los proyectos conservan sus propios valores.",
+  "5517dfe58a4742e8": "Filtrar los entornos de los ajustes"
 }

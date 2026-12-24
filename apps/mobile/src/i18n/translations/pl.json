@@ -9362,5 +9362,6 @@
   "d3dd28a3496092b2": "Przywrócić domyślne?",
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " znów użyje wartości środowiska na: ", ["environments"], " (", ["count"], ")."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "other": ["Ustawienia, które wrócą do wartości domyślnych na ", ["environments"], ": ", ["count"], "."] }]],
-  "8a68fa7b54d944e5": "Projekty zachowają własne wartości."
+  "8a68fa7b54d944e5": "Projekty zachowają własne wartości.",
+  "5517dfe58a4742e8": "Filtruj środowiska ustawień"
 }

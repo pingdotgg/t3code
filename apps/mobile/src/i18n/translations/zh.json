@@ -7779,5 +7779,6 @@
   "d3dd28a3496092b2": "恢复默认值？",
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " 在 ", ["environments"], " 上的 ", ["count"], " 项设置将重新使用环境的值。"] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "other": ["在 ", ["environments"], " 上，", ["count"], " 项设置将恢复默认值。"] }]],
-  "8a68fa7b54d944e5": "项目保留各自的值。"
+  "8a68fa7b54d944e5": "项目保留各自的值。",
+  "5517dfe58a4742e8": "筛选设置的环境"
 }

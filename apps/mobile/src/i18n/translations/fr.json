@@ -8740,5 +8740,6 @@
   "d3dd28a3496092b2": "Rétablir les valeurs par défaut ?",
   "bdb7ee6dafab7d28": [["count", "plural", { "other": [["project"], " utilise de nouveau les valeurs de l’environnement sur ", ["environments"], " (", ["count"], ")."] }]],
   "d79a0bd31a7449ce": [["count", "plural", { "one": [["count"], " réglage revient à sa valeur par défaut sur ", ["environments"], "."], "other": [["count"], " réglages reviennent à leur valeur par défaut sur ", ["environments"], "."] }]],
-  "8a68fa7b54d944e5": "Les projets gardent leurs propres valeurs."
+  "8a68fa7b54d944e5": "Les projets gardent leurs propres valeurs.",
+  "5517dfe58a4742e8": "Filtrer les environnements des paramètres"
 }

@@ -25,7 +25,7 @@ import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import * as Effect from "effect/Effect";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Linking } from "react-native";
 
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -41,6 +41,7 @@ import { environmentSession } from "../../../state/session";
 import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
+import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
 
 const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
@@ -84,8 +85,10 @@ const ICONS: Record<AccessSettingId, AppSymbolName> = {
 };
 
 /** The switches of Sharing & access, each written to every environment in view that can take it. */
-export function AccessSettingRows(props: {
+export function AccessSettingsSection(props: {
   readonly environments: ReadonlyArray<AccessEnvironment>;
+  /** Rows below the switches. */
+  readonly children: ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -95,7 +98,7 @@ export function AccessSettingRows(props: {
     props.environments.some(({ environmentId }) => environmentId === environment.environmentId),
   );
   return (
-    <>
+    <SettingsSection separated title={gt`Settings`}>
       {ACCESS_SETTINGS.map(({ id, label, description }) => {
         const account = id === "tunnel" || id === "activity" || id === "webhooks";
         const presence = accessSettingPresence(id, settings);
@@ -159,7 +162,8 @@ export function AccessSettingRows(props: {
           />
         ),
       )}
-    </>
+      {props.children}
+    </SettingsSection>
   );
 }
 
