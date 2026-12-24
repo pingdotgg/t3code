@@ -81,6 +81,37 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("a delegated result queues behind an open question and releases it", () => {
+    const story = Story.make({ name: "queue-question-result" });
+    const parent = Thread.ref("queue-result-parent");
+    const child = Thread.ref("queue-result-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child })),
+      Story.turnStarts(child),
+      Story.emit(
+        Provider.userInputRequest(parent, {
+          id: "q-parent",
+          questions: [{ id: "ship", header: "ship", question: "Ship it?", options: [] }],
+        }),
+      ),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.respondToRuntimeRequest, {
+        threadId: parent,
+        requestId: RuntimeRequestId.make("q-parent"),
+        feedback: UNANSWERED_QUESTION,
+      }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.projection(parent, (p) => {
+        assert.equal(p.runtimeRequests[0]?.status, "pending");
+        assert.equal(p.runtimeRequests[0]?.responseCapability.type, "message");
+      }),
+    );
+  });
+
   it.effect.each(["local", "linked environment"] as const)(
     "a %s delegated task's question keeps its turn while messages queue behind it",
     (origin) => {
