@@ -135,8 +135,14 @@ internal class MarkdownMath(raw: String, json: String, style: MarkdownStyle) {
       needsLayout = true
       return null
     }
-    val parsed = try {
+    try {
       RaTeXFontLoader.ensureLoaded(AndroidHost.context)
+    } catch (_: Exception) {
+      // A detached host can interrupt font setup. Keep both caches clear for the next bind.
+      needsLayout = true
+      return null
+    }
+    val parsed = try {
       RaTeXEngine.parseBlocking(tex, display, color)
     } catch (_: Exception) {
       // Cache invalid TeX as a completed result so streaming updates keep it as source.
