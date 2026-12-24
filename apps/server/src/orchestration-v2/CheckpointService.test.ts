@@ -528,12 +528,14 @@ it.effect(
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-nested-scopes-" });
       yield* fileSystem.makeDirectory(path.join(cwd, "api"));
       yield* fileSystem.writeFileString(path.join(cwd, ".gitmodules"), "");
+      const alias = path.join(yield* fileSystem.makeTempDirectoryScoped(), "alias");
+      yield* fileSystem.symlink(cwd, alias);
       const reading = yield* Deferred.make<void>();
       const answered = yield* Deferred.make<void>();
       const outer = scopeFor("nested-outer", cwd);
       const nested = yield* CheckpointService.nestedScopePaths([
         outer,
-        scopeFor("nested-inner", path.join(cwd, "api")),
+        scopeFor("nested-inner", path.join(alias, "api")),
       ]).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fileSystem,

@@ -139,11 +139,16 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   // The thread's own scope, so a read already stuck in its folder is not started again.
   const [root] = scopes;
   if (root === undefined) return new Map() as NestedScopePaths;
+  // Kept through a stall: without them a repository behind a symlink looks unrelated.
+  const realPaths = new Map<string, string>();
   return yield* WorkspaceFolders.withFolderProbes(
     path.resolve(root.cwd),
     ({ declared, realPath }) =>
       nestedPaths(scopes, path, {
-        realPath,
+        realPath: (target) =>
+          realPath(target).pipe(
+            Effect.tap((real) => Effect.sync(() => realPaths.set(target, real))),
+          ),
         submodules: (cwd) =>
           declared(path.join(cwd, ".gitmodules")).pipe(
             Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -153,7 +158,7 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
     Effect.catchTags({
       FolderScanStalledError: () =>
         nestedPaths(scopes, path, {
-          realPath: Effect.succeed,
+          realPath: (target) => Effect.succeed(realPaths.get(target) ?? target),
           submodules: () => Effect.succeed([]),
         }),
     }),
