@@ -46,5 +46,7 @@ export function htmlRenderCiteTop(input: {
   const clear = [below, above].find((y) => y >= min && y <= max);
   const systemMenuAbove = top >= screen.height * 0.25;
   const y = clear ?? (systemMenuAbove ? bottom + HANDLE_GAP : top - HANDLE_GAP - CITE_HEIGHT);
-  return Math.max(min, Math.min(y, max)) - offset;
+  const onScreen = Math.max(min, Math.min(y, max));
+  // A short page at the screen's edge has no such spot; inside the page Cite can still be tapped.
+  return Math.max(0, Math.min(onScreen - offset, frame.height - CITE_HEIGHT));
 }

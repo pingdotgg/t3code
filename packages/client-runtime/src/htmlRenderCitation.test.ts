@@ -24,3 +24,13 @@ it("keeps Cite on screen for a selection several screens long", () => {
   expect(top).toBeGreaterThan(130);
   expect(top).toBeLessThan(700);
 });
+
+it.each([100, 760])("keeps Cite inside a short page at the screen's edge (%i)", (frameTop) => {
+  const top = htmlRenderCiteTop({
+    selection: { top: 10, bottom: 30 },
+    screen,
+    frame: { top: frameTop, height: 80 },
+  });
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top).toBeLessThanOrEqual(40);
+});
