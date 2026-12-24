@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
+import * as TestClock from "effect/testing/TestClock";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -562,14 +564,34 @@ describe("GitHubIssueTracker", () => {
           labels: { pageInfo: page, nodes: [] },
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
-        const body =
-          operation === "IssueSearchWithStatus" || operation === "IssueDetailWithStatus"
-            ? {
-                data: null,
-                errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
-              }
-            : operation === "IssueDetail"
-              ? detail
+        const { repository } = detail.data;
+        const body = operation.endsWith("WithStatus")
+          ? {
+              data: null,
+              errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
+            }
+          : operation === "IssueDetail"
+            ? detail
+            : operation === "IssueSummary"
+              ? {
+                  data: {
+                    _0_repository: repository,
+                    _1_repository: { issue: null },
+                    _2_repository: { issue: null },
+                  },
+                  errors: [
+                    {
+                      type: "NOT_FOUND",
+                      path: ["_1_repository", "issue"],
+                      message: "Could not resolve to an Issue",
+                    },
+                    {
+                      type: "INTERNAL",
+                      path: ["_2_repository", "issue"],
+                      message: "Something went wrong",
+                    },
+                  ],
+                }
               : { data: { search: { pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
@@ -598,12 +620,102 @@ describe("GitHubIssueTracker", () => {
         key: "42",
       });
       expect(issue.key).toBe("42");
+      // One request each way, and the issues GitHub refuses do not cost the others their answer.
+      const summaries = yield* api.getIssueSummaries({
+        cwd: "/w",
+        host: "github.com",
+        scope: "acme/web",
+        keys: ["42", "43", "44"],
+      });
+      expect(summaries).toMatchObject([
+        { key: "42", state: issue.state, updatedAt: issue.updatedAt },
+      ]);
       expect(operations).toEqual([
         "IssueSearchWithStatus",
         "IssueSearch",
         "IssueDetailWithStatus",
         "IssueDetail",
+        "IssueSummaryWithStatus",
+        "IssueSummary",
       ]);
+    }),
+  );
+
+  it.effect("shares linked issue reads between badges that ask one at a time", () =>
+    Effect.gen(function* () {
+      const reads: number[][] = [];
+      const http = HttpClient.make((request) => {
+        if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
+        const { query, variables } = decodeVariables(new TextDecoder().decode(request.body.body));
+        const page = { hasNextPage: false, endCursor: null };
+        const detail = JSON.parse(DETAIL_RESPONSE);
+        const issue = (detail.data.repository.issue = {
+          ...detail.data.repository.issue,
+          labels: { pageInfo: page, nodes: [] },
+          closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
+        });
+        const slices = Object.entries(variables).filter(([name]) => /^_\d+_number$/.test(name));
+        let data = detail.data;
+        if (query.startsWith("query IssueSummary")) {
+          reads.push(slices.map(([, number]) => Number(number)));
+          data = Object.fromEntries(
+            slices.map(([name, number]) => [
+              name.replace("number", "repository"),
+              { issue: { ...issue, number, state: "OPEN" } },
+            ]),
+          );
+        }
+        // Slow enough for the next badges to ask while a read is out.
+        return Effect.as(
+          Effect.sleep("1 second"),
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data }), {
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web" };
+      const settle = Effect.repeat(TestClock.adjust("1 second"), { times: 4 });
+      const scroll = Effect.fnUntraced(function* () {
+        const badges = yield* Effect.forEach(["40", "41", "42", "43"], (key) =>
+          api
+            .getIssueSummaries({ ...target, keys: [key] })
+            .pipe(Effect.forkChild, Effect.tap(TestClock.adjust("30 millis"))),
+        );
+        yield* settle;
+        return (yield* Effect.forEach(badges, Fiber.join)).flat();
+      });
+
+      expect((yield* scroll()).map(({ key }) => key)).toEqual(["40", "41", "42", "43"]);
+      expect(reads).toEqual([[40], [41, 42, 43]]);
+      yield* scroll();
+      expect(reads).toHaveLength(2);
+      yield* TestClock.adjust("30 seconds");
+      yield* scroll();
+      expect(reads.slice(2)).toEqual([[40, 41, 42, 43]]);
+
+      // Opening an issue brings its badge up to date without another read.
+      yield* TestClock.adjust("20 seconds");
+      const opened = yield* Effect.forkChild(api.getIssue({ ...target, key: "42" }));
+      yield* settle;
+      expect((yield* Fiber.join(opened)).state.category).toBe("closed");
+      const [badge] = yield* api.getIssueSummaries({ ...target, keys: ["42"] });
+      expect(badge?.state.category).toBe("closed");
+      expect(reads).toHaveLength(3);
+
+      // A write to an issue does not leave its badge on the shared answer.
+      const commented = yield* Effect.forkChild(
+        Effect.ignore(api.comment({ ...target, key: "42", body: "Done." })),
+      );
+      yield* settle;
+      yield* Fiber.join(commented);
+      const after = yield* Effect.forkChild(api.getIssueSummaries({ ...target, keys: ["42"] }));
+      yield* settle;
+      yield* Fiber.join(after);
+      expect(reads.slice(3).flat()).toContain(42);
     }),
   );
 

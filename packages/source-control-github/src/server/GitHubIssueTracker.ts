@@ -1,10 +1,17 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as GraphQLClient from "effect/graphql/GraphQLClient";
 import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import {
+  ISSUE_SUMMARY_BATCH_LIMIT,
+  IssueSummary,
   IssueTrackerKind,
   type IssueCapabilities,
   type IssueActor,
@@ -15,6 +22,7 @@ import {
 import {
   IssueTrackerError,
   type IssueInvolvementFilter,
+  type IssueTarget,
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -22,6 +30,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
+import * as GitHubIssueSummaries from "./gitHubIssueSummaries.ts";
 import { IssuesGraphQLGroup } from "./issues.graphql.ts";
 import { AddReaction, RemoveReaction } from "./pullRequestMutations.graphql.ts";
 import { gitHubReactionContent } from "./gitHubPullRequestJson.ts";
@@ -35,6 +44,7 @@ import {
   toIssueComments,
   toIssueDetail,
   toIssueSearch,
+  toSummary,
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
@@ -54,6 +64,9 @@ const CAPABILITIES: IssueCapabilities = {
 
 /** Issue statuses are a github.com preview; Enterprise Server rejects a query that names them. */
 const asksStatuses = (host: string) => host.toLowerCase() === "github.com";
+
+const { tracker: _tracker, host: _host, scope: _scope, ...summaryFields } = IssueSummary.fields;
+const SUMMARY_KEYS = Struct.keys(summaryFields);
 
 const isResponseError = Schema.is(GitHubRequestPolicy.GitHubApiResponseError);
 
@@ -226,6 +239,55 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const readSummaries = Effect.fn("GitHubIssueTracker.readSummaries")(function* (
+    { host, scope }: { readonly host: string; readonly scope: string },
+    keys: ReadonlyArray<string>,
+  ) {
+    yield* Effect.annotateCurrentSpan({
+      "github.issue.scope": scope,
+      "github.issue.count": keys.length,
+    });
+    const operation = "getIssueSummaries";
+    // Built per call, so a batch holds one repository: the retry with a personal credential
+    // replaces the whole answer, and must not lose a repository only the app can read.
+    const options = { batchKey: GitHubGraphQlClient.batchKey };
+    const legacyResolver = GraphQLResolver.aliased(client.IssueSummary, options).pipe(
+      RequestResolver.batchN(ISSUE_SUMMARY_BATCH_LIMIT),
+    );
+    const statusResolver = GraphQLResolver.aliased(client.IssueSummaryWithStatus, options).pipe(
+      RequestResolver.batchN(ISSUE_SUMMARY_BATCH_LIMIT),
+    );
+    const readOne = Effect.fnUntraced(
+      function* (key: string) {
+        const { owner, name, number } = yield* issue({ scope, key }, operation);
+        const lookup = { owner, name, number };
+        const legacy = GraphQLResolver.request(lookup, legacyResolver).pipe(
+          graphql(host, operation),
+        );
+        const result = yield* asksStatuses(host)
+          ? GraphQLResolver.request(lookup, statusResolver).pipe(
+              graphql(host, operation),
+              Effect.catchIf(statusesRefused, () => legacy),
+            )
+          : legacy;
+        const found = result.repository?.issue;
+        return found == null ? null : toSummary(found);
+      },
+      Effect.catchIf(
+        (error) => error.reason === "not-found",
+        () => Effect.succeed(null),
+      ),
+    );
+    return new Map(
+      yield* Effect.forEach(
+        keys,
+        (key) => Effect.map(Effect.result(readOne(key)), (answer) => [key, answer] as const),
+        { concurrency: "unbounded" },
+      ),
+    );
+  });
+  const summaries = yield* GitHubIssueSummaries.make(readSummaries);
+
   // As sets: GitHub applies a name asked for twice once.
   const sameNames = (wanted: ReadonlyArray<string>, applied: ReadonlyArray<string>) => {
     const names = new Set(wanted.map((name) => name.trim().toLowerCase()));
@@ -234,7 +296,7 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  return {
+  const tracker = {
     kind: KIND,
     capabilities: CAPABILITIES,
 
@@ -265,7 +327,20 @@ export const make = Effect.gen(function* () {
         }),
       ),
 
+    getIssueSummaries: Effect.fn("GitHubIssueTracker.getIssueSummaries")(function* (input) {
+      const answers = yield* summaries.get(input, input.keys);
+      const [read, failures] = Arr.partition(answers, Function.identity);
+      const readable = read.filter((summary) => summary !== null);
+      // GitHub can refuse one issue of a batch; the others still have their answer.
+      if (readable.length === 0 && failures[0] !== undefined) return yield* failures[0];
+      return readable;
+    }),
+
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
+      yield* Effect.annotateCurrentSpan({
+        "github.issue.scope": input.scope,
+        "github.issue.number": input.key,
+      });
       const { owner, name, number } = yield* issue(input, "getIssue");
       const legacy = client.IssueDetail({ owner, name, number }).pipe(
         graphql(input.host, "getIssue"),
@@ -599,5 +674,20 @@ export const make = Effect.gen(function* () {
             : Effect.succeed(toIssueCandidates(repository)),
         ),
       ),
+  } satisfies IssueTrackerApi;
+
+  /** After a write, the next badge read must see it. */
+  const refreshing =
+    <I extends IssueTarget, A, E>(write: (input: I) => Effect.Effect<A, E>) =>
+    (input: I) =>
+      Effect.ensuring(write(input), summaries.invalidate(input, input.key));
+
+  return {
+    ...tracker,
+    getIssue: (input) =>
+      summaries.observe(input, input.key, tracker.getIssue(input), Struct.pick(SUMMARY_KEYS)),
+    comment: refreshing(tracker.comment),
+    update: refreshing(tracker.update),
+    setState: refreshing(tracker.setState),
   } satisfies IssueTrackerApi;
 });

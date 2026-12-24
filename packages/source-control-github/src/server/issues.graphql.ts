@@ -485,6 +485,43 @@ export const IssueDetailFields = Schema.Struct({
 })
 export interface IssueDetailFields extends Schema.Struct.Type<typeof IssueDetailFields.fields> {}
 
+/** A list of users. */
+export const NodesAssigneesUserConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(AssigneesNodesUser)))
+})
+export interface NodesAssigneesUserConnection extends Schema.Struct.Type<typeof NodesAssigneesUserConnection.fields> {}
+
+/** The connection type for Label. */
+export const NodesLabelsLabelConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesLabelsNodesLabel)))
+})
+export interface NodesLabelsLabelConnection extends Schema.Struct.Type<typeof NodesLabelsLabelConnection.fields> {}
+
+/** The connection type for IssueComment. */
+export const NodesCommentsIssueCommentConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int
+})
+export interface NodesCommentsIssueCommentConnection extends Schema.Struct.Type<typeof NodesCommentsIssueCommentConnection.fields> {}
+
+/**
+ * `fragment IssueSummaryFields on Issue`
+ *
+ * An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project.
+ */
+export const IssueSummaryFields = Schema.Struct({
+  ...IssueRow.fields,
+  /** A list of Users assigned to this object. */
+  assignees: NodesAssigneesUserConnection,
+  /** A list of labels associated with the object. */
+  labels: Schema.NullOr(NodesLabelsLabelConnection),
+  /** A list of comments associated with the Issue. */
+  comments: NodesCommentsIssueCommentConnection
+})
+export interface IssueSummaryFields extends Schema.Struct.Type<typeof IssueSummaryFields.fields> {}
+
 /**
  * The category of a planning status, which decides whether the issue is open or
  * closed. Issue statuses are in preview and only available to accounts enrolled in the preview.
@@ -517,27 +554,6 @@ export const PlanningStatusFields = Schema.Struct({
   category: PlanningStatusCategory
 })
 export interface PlanningStatusFields extends Schema.Struct.Type<typeof PlanningStatusFields.fields> {}
-
-/** A list of users. */
-export const NodesAssigneesUserConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(AssigneesNodesUser)))
-})
-export interface NodesAssigneesUserConnection extends Schema.Struct.Type<typeof NodesAssigneesUserConnection.fields> {}
-
-/** The connection type for Label. */
-export const NodesLabelsLabelConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesLabelsNodesLabel)))
-})
-export interface NodesLabelsLabelConnection extends Schema.Struct.Type<typeof NodesLabelsLabelConnection.fields> {}
-
-/** The connection type for IssueComment. */
-export const NodesCommentsIssueCommentConnection = Schema.Struct({
-  /** Identifies the total count of items in the connection. */
-  totalCount: Shared.Int
-})
-export interface NodesCommentsIssueCommentConnection extends Schema.Struct.Type<typeof NodesCommentsIssueCommentConnection.fields> {}
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const IssueSearchSearchNodesIssue = Schema.Struct({
@@ -713,6 +729,44 @@ export const IssueComments = GraphQL.query("IssueComments", {
 export declare namespace IssueComments {
   export type Variables = typeof IssueComments.variables.Type
   export type Result = typeof IssueComments.result.Type
+}
+
+/** A repository contains the content for a project. */
+export const IssueSummaryRepositoryRepository = Schema.Struct({
+  /** Returns a single issue from the current repository by number. */
+  issue: Schema.NullOr(IssueSummaryFields)
+})
+export interface IssueSummaryRepositoryRepository extends Schema.Struct.Type<typeof IssueSummaryRepositoryRepository.fields> {}
+
+/** `query IssueSummary` */
+export const IssueSummary = GraphQL.query("IssueSummary", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){...IssueSummaryFields}}"] }
+    ],
+    fragments: [
+      { name: "IssueSummaryFields", body: ["on Issue{...IssueRow assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}"] },
+      { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(IssueSummaryRepositoryRepository)
+  })
+})
+export declare namespace IssueSummary {
+  export type Variables = typeof IssueSummary.variables.Type
+  export type Result = typeof IssueSummary.result.Type
 }
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
@@ -1276,6 +1330,57 @@ export declare namespace IssueDetailWithStatus {
 }
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
+export const IssueSummaryWithStatusRepositoryIssueIssue = Schema.Struct({
+  ...IssueSummaryFields.fields,
+  /**
+   * The status of this issue, or null when it has none or issue statuses aren't
+   * available in the repository. Issue statuses are in preview and only available
+   * to accounts enrolled in the preview.
+   */
+  status: Schema.NullOr(PlanningStatusFields)
+})
+export interface IssueSummaryWithStatusRepositoryIssueIssue extends Schema.Struct.Type<typeof IssueSummaryWithStatusRepositoryIssueIssue.fields> {}
+
+/** A repository contains the content for a project. */
+export const IssueSummaryWithStatusRepositoryRepository = Schema.Struct({
+  /** Returns a single issue from the current repository by number. */
+  issue: Schema.NullOr(IssueSummaryWithStatusRepositoryIssueIssue)
+})
+export interface IssueSummaryWithStatusRepositoryRepository extends Schema.Struct.Type<typeof IssueSummaryWithStatusRepositoryRepository.fields> {}
+
+/** `query IssueSummaryWithStatus` */
+export const IssueSummaryWithStatus = GraphQL.query("IssueSummaryWithStatus", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){...IssueSummaryFields status{...PlanningStatusFields}}}"] }
+    ],
+    fragments: [
+      { name: "IssueSummaryFields", body: ["on Issue{...IssueRow assignees(first:20){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}"] },
+      { name: "PlanningStatusFields", body: ["on PlanningStatus{id name category{key state stateReason}}"] },
+      { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(IssueSummaryWithStatusRepositoryRepository)
+  })
+})
+export declare namespace IssueSummaryWithStatus {
+  export type Variables = typeof IssueSummaryWithStatus.variables.Type
+  export type Result = typeof IssueSummaryWithStatus.result.Type
+}
+
+/** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const IssueStatusesRepositoryIssueIssue = Schema.Struct({
   /**
    * Whether the viewer can set this issue's status. Issue statuses are in preview
@@ -1372,4 +1477,4 @@ export declare namespace SetIssueStatus {
 }
 
 /** Every operation in issues.graphql. */
-export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueDetail, IssueComments, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections, IssueSearchWithStatus, IssueDetailWithStatus, IssueStatuses, SetIssueStatus)
+export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueDetail, IssueComments, IssueSummary, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections, IssueSearchWithStatus, IssueDetailWithStatus, IssueSummaryWithStatus, IssueStatuses, SetIssueStatus)

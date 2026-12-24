@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
@@ -14,6 +15,7 @@ import {
   type IssueRef,
   type IssueState,
   type IssueSummary,
+  type IssueTrackerKind,
   type IssueCandidatesInput,
   type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
@@ -25,6 +27,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Result from "effect/Result";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -279,7 +282,16 @@ export function createIssueCommentPager<E>(
 
 const SIDEBAR_PENDING_DETAILS = 4;
 
-type LinkedIssueMode = "summary" | "detail";
+/** Which linked issues an environment reads as batched summaries: none, GitLab's, or GitHub's too. */
+type LinkedIssueMode = "detail" | "gitlab-summary" | "summary";
+
+export function linkedIssueMode(capabilities: ExecutionEnvironmentCapabilities): LinkedIssueMode {
+  if (capabilities.gitHubIssueSummaries === true) return "summary";
+  return capabilities.gitLabIssueSummaries === true ? "gitlab-summary" : "detail";
+}
+
+const hasSummary = (tracker: IssueTrackerKind, mode: LinkedIssueMode = "summary") =>
+  (tracker === "gitlab" && mode !== "detail") || (tracker === "github" && mode === "summary");
 
 type IssueListRefreshMode = "manual" | "background";
 
@@ -336,15 +348,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       const { session, supervisor } = entries[0].request;
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const config = yield* Effect.exit(session.initialConfig);
-      if (
-        Exit.isFailure(config) ||
-        config.value.environment.capabilities.gitLabIssueSummaries !== true
-      ) {
-        const unavailable = Exit.map(config, () => null);
-        for (const entry of entries) entry.completeUnsafe(unavailable);
-        return;
-      }
-      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
+      const mode = Exit.isSuccess(config)
+        ? linkedIssueMode(config.value.environment.capabilities)
+        : "detail";
+      const [readable, unavailable] = Arr.partition(entries, (entry) =>
+        hasSummary(entry.request.ref.tracker, mode) ? Result.succeed(entry) : Result.fail(entry),
+      );
+      for (const entry of unavailable) entry.completeUnsafe(Exit.map(config, () => null));
+      const groups = Arr.groupBy(readable, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
       yield* Effect.forEach(
@@ -383,7 +394,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (target.input.tracker !== "gitlab") return;
+        if (!hasSummary(target.input.tracker)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
         const linked = summary({
@@ -418,7 +429,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
   });
   const queryForLink = (input: IssueRef, mode: LinkedIssueMode) =>
-    mode === "summary" && input.tracker === "gitlab" ? summary : detail;
+    hasSummary(input.tracker, mode) ? summary : detail;
 
   const sidebarStates = Atom.family((key: string) => {
     const [environmentId, refs, mode] = JSON.parse(key) as [
@@ -468,7 +479,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (input.tracker === "gitlab") registry.refresh(summary(target));
+      if (hasSummary(input.tracker)) registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
