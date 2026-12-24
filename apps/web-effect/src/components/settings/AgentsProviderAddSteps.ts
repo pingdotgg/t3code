@@ -1,5 +1,8 @@
+import {
+  isConfiguredAcpRegistryAgent,
+  isFirstClassAcpAgent,
+} from "@t3tools/client-runtime/acp-agents";
 import type * as Html from "effect/ui/html/Html";
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { ExternalLink, Lock, LockOpen, Plus, Search, X } from "lucide";
 import * as Redacted from "effect/Redacted";
 import { msg, plural, part } from "gt-i18n";
@@ -59,10 +62,6 @@ type H = Html.H<ProvidersSettingsMessage>;
 type Draft = ProvidersSettingsModel["addConfig"];
 
 export const ACP_REGISTRY_DRIVER = "acpRegistry";
-
-const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
-  providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
-);
 
 export const LOCAL_ACP_DRAFT: Draft = { source: "local" };
 
@@ -336,19 +335,6 @@ export const AddAccentColorPicker = (h: H, displayName: string, value: string) =
       next === "" ? Msg.PressedClearAddAccentColor() : Msg.ChangedAddAccentColor({ value: next }),
   });
 
-const isConfiguredAgent = (environment: AgentsEnvironment, agentId: string) =>
-  Object.values(environment.providerInstances).some((instance) => {
-    if (instance.driver !== "acpRegistry") return false;
-    const config = instance.config;
-    return (
-      typeof config === "object" &&
-      config !== null &&
-      "agentId" in config &&
-      config.agentId === agentId &&
-      !("source" in config && config.source === "local")
-    );
-  });
-
 /** The allowlisted registry CDN icon for an agent, or null for the ACP Registry mark. */
 export const acpAgentIconUrl = (agent: Pick<AgentsAcpAgent, "id" | "icon">) =>
   resolveOfficialAcpRegistryIconUrl(agent.icon) ??
@@ -378,8 +364,7 @@ export const AcpRegistryStep = (
     readonly canManage: boolean;
   },
 ) => {
-  const results =
-    search.agents?.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
+  const results = search.agents?.filter((agent) => !isFirstClassAcpAgent(agent)) ?? null;
   const busy = model.acpPreparing !== null;
   const initial = results === null && search.error === null;
   const problem = model.acpPrepareError ?? search.error;
@@ -465,7 +450,7 @@ export const AcpRegistryStep = (
             )
         : h.div.class("max-h-64 overflow-y-auto pr-2.5").children(
             results.map((agent) => {
-              const added = isConfiguredAgent(environment, agent.id);
+              const added = isConfiguredAcpRegistryAgent(environment.providerInstances, agent.id);
               const preparing = model.acpPreparing === agent.id;
               const binary = agent.distribution === "binary";
               const aboutUrl = agent.website || agent.repository;
