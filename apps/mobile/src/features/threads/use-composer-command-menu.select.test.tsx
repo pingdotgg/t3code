@@ -246,18 +246,29 @@ it("keeps an active @ search open when text changes before selection catches up"
   }
 
   const root = createRoot(document.createElement("div"));
-  await act(async () => root.render(<Probe text="@Foreign" />));
-  await act(async () => menu?.onSelectionChange({ start: 8, end: 8 }));
-  await act(async () => root.render(<Probe text="@Foreign " />));
-  await act(async () => menu?.onSelectionChange({ start: 9, end: 9 }));
-  await act(async () => root.render(<Probe text="@Foreign Subsidiaries" />));
-  await act(async () => menu?.onSelectionChange({ start: 21, end: 21 }));
-  expect(menu?.trigger).toEqual({
-    kind: "path",
-    query: "Foreign Subsidiaries",
-    rangeStart: 0,
-    rangeEnd: 21,
-  });
+  // Text follows the caret, so a stale caret is not clamped to the end of the draft.
+  const type = (query: string) =>
+    act(async () => root.render(<Probe text={`@${query}\nThanks`} />));
+  const reportCaret = (end: number) =>
+    act(async () => menu?.onSelectionChange({ start: end, end }));
+  const expectSearch = (query: string) =>
+    expect(menu?.trigger).toEqual({
+      kind: "path",
+      query,
+      rangeStart: 0,
+      rangeEnd: query.length + 1,
+    });
+
+  await type("Foreign");
+  await reportCaret(8);
+  await type("Foreign ");
+  await type("Foreign S");
+  expectSearch("Foreign S");
+  await reportCaret(10);
+  expectSearch("Foreign S");
+  await type("Foreign ");
+  await reportCaret(9);
+  expectSearch("Foreign ");
   act(() => root.unmount());
 });
 

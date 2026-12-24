@@ -419,21 +419,15 @@ export function useComposerCommandMenu({
     readonly snapshot: ComposerTriggerSnapshot;
   } | null>(null);
   const previous = previousMenu?.ownerKey === ownerKey ? previousMenu : null;
-  // React Native reports `onChangeText` before `onSelectionChange`; predict the caret after an
-  // insertion at the caret and hold it until selection catches up so a typed space keeps `@` open.
+  // React Native reports `onChangeText` before `onSelectionChange`; move the caret with edits made
+  // at it and hold it until selection catches up, so a typed space keeps `@` open.
   const triggerCursor = (() => {
     if (previous === null || selection.end !== previous.selectionEnd) return selection.end;
-    if (previous.snapshot.text === draftMessage) return previous.snapshot.cursor;
-    if (
-      previous.snapshot.text !== null &&
-      previous.snapshot.trigger !== null &&
-      draftMessage.length > previous.snapshot.text.length &&
-      draftMessage.startsWith(previous.snapshot.text.slice(0, selection.end)) &&
-      draftMessage.endsWith(previous.snapshot.text.slice(selection.end))
-    ) {
-      return selection.end + (draftMessage.length - previous.snapshot.text.length);
-    }
-    return selection.end;
+    const { text, cursor, trigger: active } = previous.snapshot;
+    if (text === draftMessage) return cursor;
+    return text !== null && active !== null && draftMessage.endsWith(text.slice(cursor))
+      ? cursor + draftMessage.length - text.length
+      : selection.end;
   })();
   const detectedTrigger =
     !enabled || selection.start !== selection.end
@@ -737,7 +731,7 @@ export function useComposerCommandMenu({
       const extended = /\S/u.test(text[end] ?? "") && text[end] !== draftMessage[rangeEnd];
       if (extended && live.end <= end) return;
       const mapped = detectComposerMenuTrigger(text, extended ? live.end : end, {
-        text: offset === 0 ? draftMessage : null,
+        text: null,
         cursor: end,
         trigger: { ...trigger, rangeStart: rangeStart + offset, rangeEnd: end },
       });

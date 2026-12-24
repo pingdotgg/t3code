@@ -42,22 +42,6 @@ describe("detectComposerMenuTrigger", () => {
     expect(trigger === null).toBe(suppressed);
     if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
   });
-
-  it("keeps an active @ mention search open across spaces", () => {
-    const active = detectComposerMenuTrigger("@Foreign", 8);
-    expect(
-      detectComposerMenuTrigger("@Foreign Subsidiaries", 21, {
-        text: "@Foreign",
-        cursor: 8,
-        trigger: active,
-      }),
-    ).toEqual({
-      kind: "path",
-      query: "Foreign Subsidiaries",
-      rangeStart: 0,
-      rangeEnd: 21,
-    });
-  });
 });
 
 describe("mobile slash commands", () => {

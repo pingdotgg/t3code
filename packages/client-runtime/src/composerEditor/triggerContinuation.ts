@@ -12,7 +12,8 @@ export interface ComposerTriggerSnapshot {
 }
 
 // A continued `@` search stays on one line and ends at a tab, chip placeholder, or another `@`.
-const PATH_CONTINUATION_BOUNDARY = /[\n\r\t\uFFFC@]/u;
+// A space right after the `@` is prose, as in `meet @ 5pm`.
+const PATH_CONTINUATION_BOUNDARY = /^\s|[\n\r\t\uFFFC@]/u;
 
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;

@@ -1610,7 +1610,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
-  const composerMenuOpen = Boolean(composerTrigger);
+  // An `@` left in prose keeps its search alive across spaces, so without matches it shows nothing.
+  const composerMenuOpen =
+    composerTrigger !== null &&
+    (composerMenuItems.length > 0 ||
+      composerTrigger.kind !== "path" ||
+      !/\s/u.test(composerTrigger.query));
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
