@@ -180,120 +180,32 @@ export function indentCodeBlock(
   return true;
 }
 
-interface TrailingOpeningFence {
-  readonly fence: string;
-  readonly language: string;
-  readonly prefixEnd: number;
+const TRAILING_FENCE = /(`{3,}|(?<![^\s\uFFFC])~{3,})([^\s`~]*)[ \t]*$/;
+// Escaped delimiters, and backtick or tilde runs that a later run of the same length closes.
+const ESCAPED_OR_CLOSED = /\\(?:`+|~+|.)|(?<![`~])(([`~])\2*)(?!\2)[^]*?(?<!\2)\1(?!\2)/g;
+
+function parseTrailingOpeningFence(paragraph: ProseMirrorNode) {
+  const last = paragraph.lastChild;
+  if (!last?.isText || last.marks.length > 0 || !TRAILING_FENCE.test(last.text!)) return null;
+  // One character per position, so offsets in `text` are offsets in the paragraph.
+  const text = paragraph.textBetween(0, paragraph.content.size, null, (leaf) =>
+    leaf.type.name === "hardBreak" ? "\n" : "\uFFFC",
+  );
+  const match = TRAILING_FENCE.exec(
+    text.replace(ESCAPED_OR_CLOSED, (closed) => "x".repeat(closed.length)),
+  );
+  if (!match) return null;
+  return {
+    fence: match[1]!,
+    language: match[2]!,
+    prefixEnd: text.slice(0, match.index).replace(/\n?[ \t]*$/, "").length,
+  };
 }
 
-function hasOpenFenceBeforeLine(masked: string, lineStart: number): boolean {
-  if (lineStart === 0) return false;
-  let openFence: string | null = null;
-  for (const rawLine of masked.slice(0, lineStart - 1).split("\n")) {
-    const line = rawLine.replace(/^ {1,3}/, "");
-    if (openFence !== null) {
-      if (isClosingFence(line, openFence)) openFence = null;
-    } else {
-      const opening = parseOpeningFence(line);
-      if (opening) openFence = opening.fence;
-    }
-  }
-  return openFence !== null;
-}
-
-function findClosingRun(line: string, from: number, char: "`" | "~", length: number): number {
-  for (let at = from; at < line.length;) {
-    if (line[at] !== char) {
-      at += 1;
-      continue;
-    }
-    let end = at;
-    while (line[end] === char) end += 1;
-    if (end - at === length) return at;
-    at = end;
-  }
-  return -1;
-}
-
-function parseTrailingOpeningFence(paragraph: ProseMirrorNode): TrailingOpeningFence | null {
-  const lastChild = paragraph.lastChild;
-  if (!lastChild?.isText || lastChild.marks.length > 0) return null;
-  const lastChildStart = paragraph.content.size - lastChild.nodeSize;
-
-  // Keep 1:1 offsets with `paragraph.content` so slicing preserves preceding marks and chips.
-  let masked = "";
-  paragraph.forEach((child) => {
-    if (child.type.name === "hardBreak") {
-      masked += "\n";
-    } else if (child.isText) {
-      masked += child.marks.some((mark) => mark.type.spec.code)
-        ? "x".repeat(child.nodeSize)
-        : child.text!;
-    } else {
-      masked += "\uFFFC".repeat(child.nodeSize);
-    }
-  });
-
-  const lineStart = masked.lastIndexOf("\n") + 1;
-  if (hasOpenFenceBeforeLine(masked, lineStart)) return null;
-  const line = masked.slice(lineStart);
-  let hasUnclosedBacktickFence = false;
-  let hasUnclosedTildeFence = false;
-
-  for (let index = 0; index < line.length;) {
-    const char = line[index]!;
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (char === "`" || char === "~") {
-      let runEnd = index;
-      while (line[runEnd] === char) runEnd += 1;
-      const length = runEnd - index;
-      if (char === "`" || length >= 3) {
-        const close = findClosingRun(line, runEnd, char, length);
-        if (close !== -1) {
-          index = close + length;
-          continue;
-        }
-      }
-      if (length >= 3) {
-        const startOffset = lineStart + index;
-        // Tilde fences require a boundary so casual trailing tildes like "hello~~~" still send.
-        const allowed =
-          char === "`"
-            ? !hasUnclosedBacktickFence
-            : !hasUnclosedTildeFence && (index === 0 || /[ \t\uFFFC]/.test(line[index - 1]!));
-        if (allowed && startOffset >= lastChildStart) {
-          const match = /^([^\s`~]*)[ \t]*$/.exec(line.slice(runEnd));
-          if (match) {
-            let prefixEnd = startOffset;
-            while (
-              prefixEnd > lineStart &&
-              (masked[prefixEnd - 1] === " " || masked[prefixEnd - 1] === "\t")
-            ) {
-              prefixEnd -= 1;
-            }
-            if (prefixEnd === lineStart && lineStart > 0) prefixEnd -= 1;
-            return {
-              fence: line.slice(index, runEnd),
-              language: match[1]!,
-              prefixEnd,
-            };
-          }
-        }
-        if (char === "`") hasUnclosedBacktickFence = true;
-        else hasUnclosedTildeFence = true;
-      }
-      index = runEnd;
-      continue;
-    }
-    index += 1;
-  }
-  return null;
-}
-
-/** Converts a whole-line or trailing opening fence into a code block when Enter is pressed. */
+/**
+ * Tiptap's input rules only fire on a space, leaving a fence followed by Enter literal.
+ * Text before a trailing fence stays in its own paragraph above the code block.
+ */
 export function convertCodeFenceOnEnter(
   state: EditorState,
   dispatch?: (transaction: Transaction) => void,
@@ -305,26 +217,18 @@ export function convertCodeFenceOnEnter(
   const codeBlock = state.schema.nodes.codeBlock;
   if (!codeBlock) return false;
 
-  const wholeOpening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
-  const trailing = wholeOpening ? null : parseTrailingOpeningFence($from.parent);
-  const opening = wholeOpening ?? trailing;
+  const { parent } = $from;
+  const whole = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
+  const opening = whole ? { ...whole, prefixEnd: 0 } : parseTrailingOpeningFence(parent);
   if (!opening) return false;
 
   if (dispatch) {
     const blockStart = $from.before();
-    const { fence, language } = opening;
+    const { fence, language, prefixEnd } = opening;
     const block = codeBlock.create({ language, fence, close: `\n${fence}` });
-    const preceding =
-      trailing && trailing.prefixEnd > 0
-        ? $from.parent.copy($from.parent.content.cut(0, trailing.prefixEnd))
-        : null;
-    const replacement = preceding ? [preceding, block] : block;
-    const caret = blockStart + (preceding ? preceding.nodeSize : 0) + 1;
-    const transaction = state.tr.replaceWith(
-      blockStart,
-      blockStart + $from.parent.nodeSize,
-      replacement,
-    );
+    const preceding = prefixEnd > 0 ? [parent.cut(0, prefixEnd)] : [];
+    const transaction = state.tr.replaceWith(blockStart, $from.after(), [...preceding, block]);
+    const caret = blockStart + (preceding[0]?.nodeSize ?? 0) + 1;
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     dispatch(transaction.scrollIntoView());
   }
