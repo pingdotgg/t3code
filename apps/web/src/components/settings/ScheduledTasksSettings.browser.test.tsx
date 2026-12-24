@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -199,7 +200,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
   useEnvironmentSettings: (() => state.settings) as never,
 }));
 
-function setupEffortTask() {
+function setupEffortTask(provider: Partial<ServerProvider> = {}) {
   setup();
   const selection = {
     ...task.modelSelection,
@@ -242,6 +243,7 @@ function setupEffortTask() {
       ],
       skills: [],
       slashCommands: [],
+      ...provider,
     },
   ]);
   return selection;
@@ -306,6 +308,31 @@ describe("ScheduledTasksSettings", () => {
       );
     },
   );
+
+  it("changes a task's permissions only when you pick a mode", async () => {
+    // The provider does not offer the task's Full access right now.
+    setupEffortTask({ supportedRuntimeModes: ["approval-required", "auto"] });
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const permissionsPicker = page.getByRole("combobox", { name: "Permissions" });
+    const saveTask = async (runtimeMode: RuntimeMode) => {
+      await page.getByRole("button", { name: "Save task" }).click();
+      await vi.waitFor(() =>
+        expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+          environmentId,
+          input: expect.objectContaining({ runtimeMode }),
+        }),
+      );
+    };
+    await expect.element(permissionsPicker).toHaveTextContent("Supervised");
+    await saveTask("full-access");
+
+    await screen.rerender(<ScheduledTasksSettings />);
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await permissionsPicker.click();
+    await page.getByRole("option", { name: /^Auto/ }).click();
+    await expect.element(permissionsPicker).toHaveTextContent("Auto");
+    await saveTask("auto");
+  });
 
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();
