@@ -5,6 +5,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { EventId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
@@ -475,6 +476,54 @@ describe("IssueService", () => {
       yield* service.detail({ ...ref, refresh: true });
       yield* service.detail(ref);
       expect(reads).toBe(4);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads an issue in full again only once its tracker says it changed", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let version = "v1";
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            // The read yields, as a request does, so the version asked beside it answers first.
+            getIssue: (input) =>
+              Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => (reads++, issue(input.key))))),
+            getIssueVersion: ({ known }) =>
+              Effect.succeed({ unchanged: known === version, version }),
+          }),
+        ],
+      });
+      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "42" };
+      const afterShareExpires = TestClock.adjust("31 seconds").pipe(
+        Effect.andThen(service.detail(ref)),
+      );
+      yield* service.detail(ref);
+      // A version learned beside a read may be newer than it, so the next read confirms it.
+      yield* afterShareExpires;
+      expect(reads).toBe(2);
+      yield* afterShareExpires;
+      yield* afterShareExpires;
+      expect(reads).toBe(2);
+
+      version = "v2";
+      yield* afterShareExpires;
+      expect(reads).toBe(3);
+      yield* afterShareExpires;
+      expect(reads).toBe(3);
+
+      // An explicit refresh reads the tracker whatever the version says.
+      yield* service.detail({ ...ref, refresh: true });
+      expect(reads).toBe(4);
+      yield* afterShareExpires;
+      yield* afterShareExpires;
+      expect(reads).toBe(5);
+
+      // What a version does not cover is never reused past its limit.
+      yield* TestClock.adjust("5 minutes");
+      yield* service.detail(ref);
+      expect(reads).toBe(6);
     }).pipe(Effect.scoped),
   );
 

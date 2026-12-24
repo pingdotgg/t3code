@@ -389,6 +389,29 @@ export const make = Effect.gen(function* () {
       };
     }),
 
+    // A 304 costs none of the hourly allowance, so an unchanged issue is confirmed for free.
+    getIssueVersion: (input) =>
+      issue(input, "getIssueVersion").pipe(
+        Effect.flatMap(({ path }) =>
+          api.rest({
+            host: input.host,
+            operation: "getIssueVersion",
+            path,
+            discardSuccessBody: true,
+            ...(input.known === undefined ? {} : { ifNoneMatch: input.known }),
+          }),
+        ),
+        Effect.map((response) => {
+          if (response.status === 304 && input.known !== undefined) {
+            return { unchanged: true, version: input.known };
+          }
+          const version = response.headers["etag"]?.trim();
+          return version ? { unchanged: false, version } : null;
+        }),
+        Effect.orElseSucceed(() => null),
+        Effect.withSpan("GitHubIssueTracker.getIssueVersion"),
+      ),
+
     getIssueLink: Effect.fn("GitHubIssueTracker.getIssueLink")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");
       const result = yield* client

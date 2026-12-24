@@ -2,6 +2,7 @@
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -73,6 +74,10 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+// An issue its tracker confirms unchanged is not read in full again. The confirmation may not
+// cover everything a detail shows (reactions on a comment, a mentioning pull request's state),
+// so a full read is never reused for longer than this.
+const DETAIL_UNCHANGED_TTL = Duration.minutes(5);
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
@@ -276,9 +281,25 @@ const make = Effect.gen(function* () {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
+  const heldDetails = yield* Cache.makeWith(
+    (_key: string) =>
+      Effect.sync(() => ({
+        issue: null as TrackerIssueDetail | null,
+        readAt: 0,
+        version: undefined as string | undefined,
+        // Whether `issue` is known to be no older than `version`. A version first learned
+        // beside a read may be newer than what that read returned, and proves nothing yet.
+        confirmed: false,
+      })),
+    { capacity: DETAIL_CACHE_CAPACITY, timeToLive: () => Duration.minutes(30) },
+  );
   /** After a write, the next read must see it. */
-  const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
+  const invalidateDetail = (project: ProjectTrackerBinding, key: string) => {
+    const cacheKey = detailCacheKey(project, key);
+    return Cache.invalidate(heldDetails, cacheKey).pipe(
+      Effect.andThen(Cache.invalidate(details, new DetailRead(cacheKey, Effect.never))),
+    );
+  };
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -708,6 +729,46 @@ const make = Effect.gen(function* () {
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });
 
+  const readDetail = Effect.fn("IssueService.readDetail")(function* (
+    project: SupportedProject,
+    key: string,
+  ) {
+    const target = {
+      cwd: project.project.workspaceRoot,
+      host: project.host,
+      scope: project.scope,
+      key,
+    };
+    const read = project.api.getIssue(target).pipe(Effect.mapError(toIssueError("detail")));
+    const check = project.api.getIssueVersion;
+    if (check === undefined) return yield* read;
+    const held = yield* Cache.get(heldDetails, detailCacheKey(project, key));
+    const readAt = yield* Clock.currentTimeMillis;
+    if (
+      held.issue !== null &&
+      held.confirmed &&
+      readAt - held.readAt < Duration.toMillis(DETAIL_UNCHANGED_TTL)
+    ) {
+      const answer = yield* check({ ...target, known: held.version });
+      if (answer?.unchanged === true) return held.issue;
+      const issue = yield* read;
+      Object.assign(held, { issue, readAt, version: answer?.version, confirmed: answer !== null });
+      return issue;
+    }
+    // Nothing waits for the version: it is kept only if it arrived before the issue did.
+    const checking = yield* Effect.forkScoped(check({ ...target, known: held.version }));
+    const issue = yield* read;
+    const exit = checking.pollUnsafe();
+    const answer = exit !== undefined && Exit.isSuccess(exit) ? exit.value : null;
+    Object.assign(held, {
+      issue,
+      readAt,
+      version: answer?.version ?? held.version,
+      confirmed: answer?.unchanged === true,
+    });
+    return issue;
+  }, Effect.scoped);
+
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.tap((project) =>
@@ -716,17 +777,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) =>
         Cache.get(
           details,
-          new DetailRead(
-            detailCacheKey(project, input.key),
-            project.api
-              .getIssue({
-                cwd: project.project.workspaceRoot,
-                host: project.host,
-                scope: project.scope,
-                key: input.key,
-              })
-              .pipe(Effect.mapError(toIssueError("detail"))),
-          ),
+          new DetailRead(detailCacheKey(project, input.key), readDetail(project, input.key)),
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),
     );

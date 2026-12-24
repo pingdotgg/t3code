@@ -144,6 +144,14 @@ export interface IssueTrackerApi {
   /** The issue with its first page of conversation, in one read where the tracker allows. */
   readonly getIssue: (input: IssueTarget) => Effect.Effect<TrackerIssueDetail, IssueTrackerError>;
 
+  /**
+   * Whether the issue is as it was when `known` was handed out, asked without spending the
+   * tracker's allowance; `version` names what it is now. Null when the tracker cannot tell.
+   */
+  readonly getIssueVersion?: (
+    input: IssueTarget & { readonly known?: string | undefined },
+  ) => Effect.Effect<{ readonly unchanged: boolean; readonly version: string } | null>;
+
   /** Confirms an issue exists and names it for a thread link. */
   readonly getIssueLink?: (
     input: IssueTarget,

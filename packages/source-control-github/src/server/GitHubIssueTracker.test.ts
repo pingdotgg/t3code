@@ -265,6 +265,50 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
+  it.effect("confirms an unchanged issue with a conditional request", () =>
+    Effect.gen(function* () {
+      const asked: Array<string | undefined> = [];
+      let fails = false;
+      const github = yield* GitHubIssueTracker.make.pipe(
+        Effect.provide(
+          transport(
+            HttpClient.make((request) => {
+              expect(request.url).toBe("https://api.github.com/repos/acme/web/issues/42");
+              const known = request.headers["if-none-match"];
+              asked.push(known);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  fails
+                    ? new Response("{}", { status: 500 })
+                    : known === 'W/"v2"'
+                      ? new Response(null, { status: 304 })
+                      : new Response("{}", { headers: { etag: 'W/"v2"' } }),
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      expect(yield* github.getIssueVersion(target)).toEqual({
+        unchanged: false,
+        version: 'W/"v2"',
+      });
+      expect(yield* github.getIssueVersion({ ...target, known: 'W/"v1"' })).toEqual({
+        unchanged: false,
+        version: 'W/"v2"',
+      });
+      expect(yield* github.getIssueVersion({ ...target, known: 'W/"v2"' })).toEqual({
+        unchanged: true,
+        version: 'W/"v2"',
+      });
+      expect(asked).toEqual([undefined, 'W/"v1"', 'W/"v2"']);
+      fails = true;
+      expect(yield* github.getIssueVersion(target)).toBeNull();
+    }),
+  );
+
   it.effect("writes an issue lifecycle without mutating pull requests or foreign comments", () =>
     Effect.gen(function* () {
       const writes: unknown[] = [];
