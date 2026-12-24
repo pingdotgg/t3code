@@ -1,5 +1,5 @@
 import * as NodeURL from "node:url";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -32,7 +32,6 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
-  externalMcpSlot,
   t3McpServerName,
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -3193,73 +3192,190 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }
           assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
         }
-        const ids = [
-          "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c4",
-          "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5",
-          "d4ecfe87-382d-47a5-80cc-e86859fc985e",
-        ];
-        const names = (yield* Effect.forEach(ids, externalMcpSlot)).map(t3McpServerName);
-        for (const name of names) {
-          assert.match(name, /^t3-code-[0-9a-f]{16}$/);
-          for (const tool of T3_MCP_TOOL_NAMES) assert.isAtMost(`${name}_${tool}`.length, 64);
+        for (const tool of T3_MCP_TOOL_NAMES) {
+          assert.isAtMost(`${t3McpServerName("9".repeat(16))}_${tool}`.length, 64);
         }
-        assert.equal(new Set(names).size, ids.length);
-        assert.equal(names[0], "t3-code-63abb5df2b188bdd");
-        assert.equal(t3McpServerName(yield* externalMcpSlot(threadId)), server);
       }),
   );
 
-  it.effect("reuses an MCP server name in a folder only once its thread is unloaded", () =>
-    Effect.gen(function* () {
-      const other = "/work/opencode2-other";
-      const session = (index: number) => `ses_slot${index}`;
-      const create = (index: number, slot: string, directory = WORK) =>
-        reqData(
-          "session.create",
-          { location: { directory }, model: "<any>", permissions: inSlot(t3Rules, slot) },
-          sessionInfo({ id: session(index), permissions: inSlot(t3Rules, slot) }),
-        );
-      const harness = yield* openHarness([
-        ...opening,
-        ...create(0, "0"),
-        ...create(1, "1"),
-        ...dirModels(other),
-        ...create(2, "0", other),
-        ...create(3, "0"),
-        // Its stored name went to thread 3, whose credential the server now carries.
-        ...reqData(
-          "session.get",
-          { sessionID: session(0) },
-          sessionInfo({ id: session(0), permissions: inSlot(t3Rules) }),
-        ),
-        ...openRequests([], [], session(0)),
-        ...activeSeq(),
-        // OpenCode could prompt this subagent again, so it must not keep thread 3's server.
-        ...req(
-          "session.list",
-          { parentID: session(0) },
-          { data: [sessionInfo({ id: CHILD, permissions: inSlot(t3Rules) })], cursor: {} },
-        ),
-        ...req("session.update", { sessionID: CHILD, permissions: inSlot(t3Rules, "2") }),
-        ...req("session.list", { parentID: CHILD }, { data: [], cursor: {} }),
-        ...req("session.update", { sessionID: session(0), permissions: inSlot(t3Rules, "2") }),
-      ]);
-      const open = (index: number, directory = WORK) =>
-        harness.ensureThread({
-          threadId: ThreadId.make(`thread:slot:${index}`),
-          runtimePolicy: policy("full-access", directory),
+  describe("MCP server names", () => {
+    const session = (index: number) => `ses_slot${index}`;
+    const thread = (index: number) => ThreadId.make(`thread:slot:${index}`);
+    const rulesOf = (external: boolean, slot: string) => [
+      ...inSlot(external ? externalT3Rules : t3Rules, slot).slice(0, 4),
+      rule(`t3u-${slot}-demo_*`, "*", "allow"),
+      ...(external ? [] : automationRules),
+    ];
+    const create = (index: number, permissions: ReadonlyArray<unknown>) =>
+      reqData(
+        "session.create",
+        { location: { directory: WORK }, model: "<any>", permissions },
+        sessionInfo({ id: session(index), permissions }),
+      );
+    const addT3 = (index: number, slot: string, response?: unknown) =>
+      req(
+        "mcp.add",
+        {
+          server: `t3-code-${slot}`,
+          "location[directory]": WORK,
+          config: {
+            type: "remote",
+            url: "http://127.0.0.1:3773/mcp",
+            headers: { Authorization: `Bearer ${index}` },
+            oauth: false,
+          },
+        },
+        response,
+      );
+    const addDemo = (slot: string) => [
+      ...req("mcp.add", {
+        server: `t3u-${slot}-demo`,
+        "location[directory]": WORK,
+        config: { type: "remote", url: "https://demo.example/mcp", disabled: true },
+      }),
+      ...listMcp(`t3u-${slot}-demo`, "connected"),
+    ];
+    const remove = (server: string, response: unknown = null) =>
+      req("mcp.remove", { server, "location[directory]": WORK }, response);
+    const prompt = (index: number) => [
+      ...req("session.instructions.entry.put", {
+        sessionID: session(index),
+        key: "t3-code",
+        value: "<any>",
+      }),
+      ...promptSeq("<any>", undefined, session(index)),
+    ];
+    const connect = Effect.fnUntraced(function* (count: number) {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      for (let index = 0; index < count; index++) {
+        yield* Effect.addFinalizer(() => mcp.clear(thread(index)));
+        yield* mcp.set({
+          environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+          threadId: thread(index),
+          providerSessionId: "mcp:opencode2-adapter",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: `Bearer ${index}`,
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              {
+                name: "demo",
+                transport: { type: "http", url: "https://demo.example/mcp", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "demo",
+          },
         });
-      const first = yield* open(0);
-      yield* open(1);
-      yield* open(2, other);
-      yield* harness.session.unloadThread!({ providerThread: first.currentProviderThread() });
-      yield* open(3);
-      yield* harness.session.resumeThread({
-        providerThread: first.currentProviderThread(),
-        runtimePolicy: policy(),
-      });
-    }),
-  );
+      }
+    });
+    const start = Effect.fnUntraced(function* (thread: AdapterHarness.ThreadHandle) {
+      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      return yield* Fiber.join(started);
+    });
+
+    it.effect.each([false, true])(
+      "go to the next thread of a folder once a turn ends, but not while it runs (external=%s)",
+      (external) =>
+        Effect.gen(function* () {
+          yield* connect(2);
+          const [first, second] = external ? ["efefd0", "efefd1"] : ["0", "1"];
+          const t3 = (index: number, slot: string) => (external ? [] : addT3(index, slot));
+          const harness = yield* openHarness(
+            [
+              ...opening,
+              ...create(0, rulesOf(external, first)),
+              ...t3(0, first),
+              ...addDemo(first),
+              ...prompt(0),
+              execOk(session(0)),
+              // The first thread is idle but still loaded: the next one sends the same names.
+              ...create(1, rulesOf(external, first)),
+              ...t3(1, first),
+              ...addDemo(first),
+              ...prompt(1),
+              execStart(session(1)),
+              // OpenCode could prompt this old subagent again, so it must not reach thread 1's server.
+              ...req(
+                "session.list",
+                { parentID: session(0) },
+                {
+                  data: [sessionInfo({ id: CHILD, permissions: rulesOf(external, first) })],
+                  cursor: {},
+                },
+              ),
+              ...req("session.update", {
+                sessionID: CHILD,
+                permissions: rulesOf(external, second),
+              }),
+              ...req("session.list", { parentID: CHILD }, { data: [], cursor: {} }),
+              ...req("session.update", {
+                sessionID: session(0),
+                permissions: rulesOf(external, second),
+              }),
+              ...t3(0, second),
+              ...addDemo(second),
+              ...promptSeq("<any>", undefined, session(0)),
+              execOk(session(0)),
+              // Its first names belong to thread 1 now.
+              ...(external ? [] : remove(`t3-code-${second}`)),
+              ...remove(`t3u-${second}-demo`),
+              execOk(session(1)),
+              ...(external ? [] : remove(`t3-code-${first}`)),
+              ...remove(`t3u-${first}-demo`),
+            ],
+            { external },
+          );
+          const one = yield* harness.ensureThread({ threadId: thread(0) });
+          yield* (yield* start(one)).awaitTerminal();
+          const two = yield* harness.ensureThread({ threadId: thread(1) });
+          const running = yield* start(two);
+          yield* (yield* start(one)).awaitTerminal();
+          yield* harness.session.unloadThread!({ providerThread: one.currentProviderThread() });
+          yield* running.awaitTerminal();
+        }),
+    );
+
+    it.effect("are denied while they still reach the previous thread's server", () =>
+      Effect.gen(function* () {
+        yield* connect(2);
+        const failed = { status: 500, body: { message: "busy" } };
+        const rules = rulesOf(false, "0");
+        const harness = yield* openHarness([
+          ...opening,
+          ...create(0, rules),
+          ...addT3(0, "0"),
+          ...addDemo("0"),
+          ...prompt(0),
+          execOk(session(0)),
+          ...create(1, rules),
+          ...addT3(1, "0", failed),
+          ...remove("t3-code-0", failed),
+          ...addDemo("0"),
+          ...req("session.update", {
+            sessionID: session(1),
+            permissions: [
+              ...rules.slice(0, 4),
+              rule("t3-code-0_*", "*", "deny"),
+              ...rules.slice(4),
+            ],
+          }),
+          ...prompt(1),
+          execOk(session(1)),
+          // Its own add may still have arrived.
+          ...remove("t3-code-0"),
+          ...remove("t3-code-0"),
+          ...remove("t3u-0-demo"),
+        ]);
+        for (const index of [0, 1]) {
+          const opened = yield* harness.ensureThread({ threadId: thread(index) });
+          yield* (yield* start(opened)).awaitTerminal();
+        }
+      }),
+    );
+  });
 
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
