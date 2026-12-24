@@ -39,6 +39,8 @@
     "./tools-matrix": "./src/toolsMatrix.ts",
     "./acp-agents": "./src/acpAgents.ts",
     "./environment-form": "./src/environmentForm.ts",
+    "./scoped-switch": "./src/scopedSwitch.ts",
+    "./source-control-hosts": "./src/sourceControlHosts.ts",
     "./source-control-accounts": "./src/sourceControlAccounts.ts",
     "./version-control": "./src/versionControl.ts",
     "./version-control-icons": "./src/versionControlIcons.ts",

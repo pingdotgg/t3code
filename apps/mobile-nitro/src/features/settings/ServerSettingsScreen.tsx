@@ -77,7 +77,8 @@ import { VersionControlSection } from "./VersionControlSection.tsx";
 import { saveSettingsWrites } from "./saveSettingsWrites.ts";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
-import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
+import { IssueTrackerSection } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -912,8 +913,10 @@ export function ServerSettingsScreen() {
 
         {page === "source-control" ? (
           <>
-            {!projectSelected && firstTarget !== null ? (
-              <SourceControlSections target={firstTarget} canWrite={canWrite} />
+            {projectSelected ? null : <SourceControlProviderList environments={selectedTargets} />}
+            {!projectSelected &&
+            firstTarget?.serverConfig.environment.capabilities.issues === true ? (
+              <IssueTrackerSection target={firstTarget} />
             ) : null}
             {projectSelected ? (
               <ProjectAccountSection

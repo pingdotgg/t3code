@@ -1,0 +1,177 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type {
+  SourceControlDiscoveryResult,
+  SourceControlProviderDiscoveryItem,
+  SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { type M, msg, type Msg } from "gt-i18n";
+
+import type { EnvironmentServerConfig } from "./connection/presentation.ts";
+import type { MatrixEnvironment } from "./environmentMatrix.ts";
+import { isSourceControlProviderOffered } from "./operations/projects.ts";
+import type { SwitchTarget } from "./scopedSwitch.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
+
+export interface SourceControlEnvironment extends MatrixEnvironment {
+  readonly serverConfig: EnvironmentServerConfig;
+}
+
+type Discovery = AsyncResult.AsyncResult<SourceControlDiscoveryResult, unknown>;
+
+type HostState = "ready" | "signed-out" | "off" | "missing" | "unverified" | "failed" | "checking";
+
+export interface SourceControlHostCell {
+  readonly environment: SourceControlEnvironment;
+  readonly state: HostState;
+  readonly account: string | null;
+  /** What its server reported, once it has. */
+  readonly item: SourceControlProviderDiscoveryItem | undefined;
+}
+
+/** One forge, with how it is doing on every environment. */
+export interface SourceControlHostRow {
+  readonly kind: SourceControlProviderKind;
+  readonly label: string;
+  readonly cells: ReadonlyArray<SourceControlHostCell>;
+}
+
+function hostCell(
+  environment: SourceControlEnvironment,
+  item: SourceControlProviderDiscoveryItem | undefined,
+  discovery: Discovery | undefined,
+): SourceControlHostCell {
+  if (item === undefined) {
+    const read = discovery !== undefined && AsyncResult.isSuccess(discovery);
+    return {
+      environment,
+      state: read ? "missing" : discovery?._tag === "Failure" ? "failed" : "checking",
+      account: null,
+      item,
+    };
+  }
+  const { auth } = item;
+  return {
+    environment,
+    state:
+      item.status !== "available"
+        ? "missing"
+        : auth.status === "authenticated"
+          ? "ready"
+          : auth.status === "unknown"
+            ? "unverified"
+            : auth.accounts?.some(({ authenticated }) => authenticated)
+              ? "off"
+              : "signed-out",
+    account: auth.status === "authenticated" ? Option.getOrNull(auth.account) : null,
+    item,
+  };
+}
+
+/** Every forge the environments know, once each. */
+export function sourceControlHostRows(
+  environments: ReadonlyArray<SourceControlEnvironment>,
+  discoveries: ReadonlyMap<EnvironmentId, Discovery>,
+): ReadonlyArray<SourceControlHostRow> {
+  const read = environments.map((environment) => {
+    const discovery = discoveries.get(environment.environmentId);
+    const data = discovery === undefined ? null : AsyncResult.getOrElse(discovery, () => null);
+    return { environment, discovery, items: data?.sourceControlProviders ?? [] };
+  });
+  const labels = new Map(
+    read.flatMap(({ items }) => items.map(({ kind, label }) => [kind, label] as const)),
+  );
+  return [...labels].map(([kind, label]) => ({
+    kind,
+    label,
+    cells: read.map(({ environment, discovery, items }) =>
+      hostCell(
+        environment,
+        items.find((item) => item.kind === kind),
+        discovery,
+      ),
+    ),
+  }));
+}
+
+const STATE_TEXT: Record<HostState, string | Msg> = {
+  ready: msg("Signed in"),
+  "signed-out": msg("Not signed in"),
+  off: msg("Turned off"),
+  missing: msg("Not available"),
+  unverified: msg("Couldn't verify"),
+  failed: msg("Couldn't check"),
+  checking: msg("Checking…"),
+};
+
+/** How a forge is doing on one environment, in a few words. */
+export const sourceControlHostState = (
+  { state, account }: SourceControlHostCell,
+  resolve: M,
+): string =>
+  account === null ? resolve(STATE_TEXT[state]) : resolve(msg`Signed in as ${{ account }}`);
+
+/** How a forge is doing, in one line: the same everywhere, or where it differs. */
+export function sourceControlHostStatus({ cells }: SourceControlHostRow, resolve: M): string {
+  const [first] = cells;
+  if (first === undefined) return "";
+  const byState = new Map<HostState, SourceControlHostCell[]>();
+  for (const cell of cells) byState.set(cell.state, [...(byState.get(cell.state) ?? []), cell]);
+  if (byState.size === 1) {
+    return cells.every(({ account }) => account === first.account)
+      ? sourceControlHostState(first, resolve)
+      : resolve(STATE_TEXT[first.state]);
+  }
+  // What it still needs somewhere says more than where it works.
+  const odd = [...byState.values()].filter((group) => group.length === 1).map(([cell]) => cell!);
+  const differing = odd.find(({ state }) => state !== "ready") ?? odd[0];
+  if (byState.size === 2 && differing !== undefined) {
+    const environment = differing.environment.label;
+    switch (differing.state) {
+      case "ready":
+        return resolve(msg`Mixed · signed in on ${{ environment }}`);
+      case "signed-out":
+        return resolve(msg`Mixed · not signed in on ${{ environment }}`);
+      case "off":
+        return resolve(msg`Mixed · turned off on ${{ environment }}`);
+      case "missing":
+        return resolve(msg`Mixed · not available on ${{ environment }}`);
+      case "checking":
+        return resolve(msg`Checking ${{ environment }}…`);
+      case "unverified":
+      case "failed":
+        return resolve(msg`Mixed · couldn't check ${{ environment }}`);
+    }
+  }
+  return resolve(
+    msg`Mixed · signed in on ${{ count: byState.get("ready")?.length ?? 0 }} of ${{ total: cells.length }}`,
+  );
+}
+
+/** Whether the project pickers offer a forge on each environment, for one switch over all of them. */
+export const sourceControlOfferTargets = (
+  kind: SourceControlProviderKind,
+  environments: ReadonlyArray<SourceControlEnvironment>,
+  canWrite: (environmentId: EnvironmentId) => boolean,
+): ReadonlyArray<SwitchTarget<SourceControlEnvironment>> =>
+  environments.map((environment) => {
+    const { settings, managedPolicy } = environment.serverConfig;
+    const reason = isManagedSettingPath(managedPolicy, "offeredSourceControlProviders")
+      ? msg`Managed by ${{ organization: managedPolicy?.organization }}.`
+      : canWrite(environment.environmentId)
+        ? null
+        : msg("No permission to change it");
+    return {
+      environment,
+      on: isSourceControlProviderOffered(settings.offeredSourceControlProviders, kind),
+      blocked: { on: reason, off: reason },
+    };
+  });
+
+/** Whether this app has credentials or logins to set for a forge. */
+export const hasSourceControlHostSettings = (kind: SourceControlProviderKind): boolean => {
+  const definition = sourceControlClients.find(kind);
+  return definition?.credentials !== undefined || definition?.settings !== undefined;
+};

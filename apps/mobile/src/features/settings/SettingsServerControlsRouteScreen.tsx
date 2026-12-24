@@ -44,7 +44,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
-import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
+import { SourceControlProviderList } from "./components/SourceControlProviderList";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import {
   SourceControlWritingSections,
@@ -571,10 +571,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {props.page === "source-control" ? (
               <>
                 {projectSelected ? null : (
-                  <SourceControlProvidersSection
-                    environments={selectedTargets}
-                    canWrite={(environmentId) => writableEnvironments.has(environmentId)}
-                  />
+                  <SourceControlProviderList environments={selectedTargets} />
                 )}
                 {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
                 {projectSelected ? (

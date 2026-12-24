@@ -1,5 +1,4 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import {
   boundIssueTrackerScopes,
   hasIssueTrackerTeams,
@@ -15,7 +14,6 @@ import {
   readHostCredentialSettings,
   sourceControlClients,
   sourceControlHostSettingsFields,
-  sourceControlProviderReady,
   sourceControlProviderSummary,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
@@ -23,10 +21,14 @@ import {
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { hasSourceControlHostSettings } from "@t3tools/client-runtime/source-control-hosts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
+import type {
+  SourceControlProviderKind,
+  SourceControlSignInPrompt,
+} from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
@@ -49,8 +51,13 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
-import { Note, SETTINGS_SECTION_GAP, SettingsPage, Switch, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { Note, SETTINGS_SECTION_GAP, SettingsPage, TextBlock } from "./controls.tsx";
+import {
+  type SettingsTarget,
+  settingsTargetsAtom,
+  useSettingsScopeFilter,
+} from "./EnvironmentPicker.tsx";
+import { SourceControlHostSections } from "./SourceControlProviderList.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
@@ -97,7 +104,7 @@ export function Mark(props: {
   );
 }
 
-/** One integration in a list: a status dot, its state, an optional switch, and its own page. */
+/** One integration in a list: a status dot, its state and its own page. */
 function IntegrationRow(props: {
   readonly icon: ReactNode;
   readonly label: string;
@@ -105,11 +112,6 @@ function IntegrationRow(props: {
   readonly description: string;
   readonly ready: boolean;
   readonly onPress?: () => void;
-  readonly toggle?: {
-    readonly value: boolean;
-    readonly disabled: boolean;
-    readonly onChange: (value: boolean) => void;
-  };
 }) {
   const theme = useTheme();
   const summary = (
@@ -165,20 +167,7 @@ function IntegrationRow(props: {
       ) : (
         <View layout={{ flex: 1 }}>{summary}</View>
       )}
-      {props.onPress && props.toggle ? (
-        <View
-          layout={{ width: 1, height: 24 }}
-          style={{ background: theme.iconMuted, opacity: 0.6 }}
-        />
-      ) : null}
-      {props.toggle ? (
-        <Switch
-          value={props.toggle.value}
-          disabled={props.toggle.disabled}
-          onChange={props.toggle.onChange}
-        />
-      ) : null}
-      {props.onPress && !props.toggle ? (
+      {props.onPress ? (
         <Pressable
           onPress={props.onPress}
           layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}
@@ -273,97 +262,8 @@ function ActionLine(props: {
   );
 }
 
-/**
- * Every hosting integration the environment knows: whether it works there, whether the project
- * pickers offer it, and its credentials where the app can set them. Then its issue trackers.
- */
-export function SourceControlSections(props: {
-  readonly target: SettingsTarget;
-  readonly canWrite: boolean;
-}) {
-  // One page block, so it spaces its own sections like SettingsPage does.
-  return (
-    <View layout={{ gap: 28 }}>
-      <EnvironmentProviders target={props.target} canWrite={props.canWrite} />
-      {props.target.serverConfig.environment.capabilities.issues === true ? (
-        <EnvironmentTrackers target={props.target} />
-      ) : null}
-    </View>
-  );
-}
-
-function EnvironmentProviders(props: {
-  readonly target: SettingsTarget;
-  readonly canWrite: boolean;
-}) {
-  const navigation = useNavigation<Navigation>();
-  const m = useMessages();
-  const { environmentId } = props.target;
-  const discovery = useQuery(sourceControlEnvironment.discovery({ environmentId, input: {} }));
-  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
-  const [failure, setFailure] = useState<string | null>(null);
-  const items = discovery.data?.sourceControlProviders ?? [];
-  const offered = props.target.serverConfig.settings.offeredSourceControlProviders;
-  const disabled = !props.canWrite || !canUpdate;
-  if (items.length === 0) {
-    return discovery.error ? (
-      <GroupedSection title={m(msg("Source control providers"))} footer={discovery.error}>
-        <ActionLine
-          icon="arrow.clockwise"
-          title={m(msg("Scan again"))}
-          onPress={discovery.refresh}
-        />
-      </GroupedSection>
-    ) : null;
-  }
-  const setOffered = (kind: string, value: boolean) => {
-    setFailure(null);
-    void runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      {
-        environmentId,
-        input: { patch: { offeredSourceControlProviders: { [kind]: value } } },
-      },
-      { label: "save source control providers" },
-    ).then((result) => {
-      if (result._tag !== "Success") setFailure(saveFailure(result));
-    });
-  };
-  return (
-    <>
-      <GroupedSection title={m(msg("Source control providers"))}>
-        {items.map((item) => {
-          const definition = sourceControlClients.find(item.kind);
-          return (
-            <IntegrationRow
-              key={item.kind}
-              icon={<Mark mark={item.kind} fallback="arrow.triangle.branch" />}
-              label={item.label}
-              detail={Option.getOrNull(item.version)}
-              description={sourceControlProviderSummary(item, m)}
-              ready={sourceControlProviderReady(item)}
-              {...(definition?.credentials || definition?.settings
-                ? {
-                    onPress: () =>
-                      navigation.push("SourceControlProvider", { environmentId, kind: item.kind }),
-                  }
-                : {})}
-              toggle={{
-                value: isSourceControlProviderOffered(offered, item.kind),
-                disabled,
-                onChange: (value) => setOffered(item.kind, value),
-              }}
-            />
-          );
-        })}
-      </GroupedSection>
-      {failure === null ? null : <Note tone="danger">{failure}</Note>}
-    </>
-  );
-}
-
-function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
+/** The issue trackers of an environment, where its server has them. */
+export function IssueTrackerSection(props: { readonly target: SettingsTarget }) {
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const { environmentId } = props.target;
@@ -422,8 +322,12 @@ function Unavailable() {
   return <Note>{m(msg("Connect this environment to change its settings."))}</Note>;
 }
 
-export function SourceControlProviderScreen() {
-  const { environmentId, kind } = useRoute().params as SettingsRoutes["SourceControlProvider"];
+/** One forge on one environment: how it is doing, its credentials and its logins. */
+function SourceControlProviderSettings(props: {
+  readonly environmentId: EnvironmentId;
+  readonly kind: SourceControlProviderKind;
+}) {
+  const { environmentId, kind } = props;
   const m = useMessages();
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const definition = sourceControlClients.find(kind);
@@ -434,15 +338,9 @@ export function SourceControlProviderScreen() {
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
   const policy = environment?.serverConfig.managedPolicy;
-  if (!environment || !definition) {
-    return (
-      <SettingsPage lazy>
-        <Unavailable />
-      </SettingsPage>
-    );
-  }
+  if (!environment || !definition) return <Unavailable />;
   return (
-    <SettingsPage lazy>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {item ? (
         <Note>
           {[Option.getOrNull(item.version), sourceControlProviderSummary(item, m)]
@@ -504,6 +402,38 @@ export function SourceControlProviderScreen() {
           />
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** One forge for everything the Settings filter selects. */
+export function SourceControlHostScreen() {
+  const { kind } = useRoute().params as SettingsRoutes["SourceControlHost"];
+  const { selectedTargets } = useSettingsScopeFilter();
+  const [only, ...others] = selectedTargets;
+  return (
+    <SettingsPage lazy>
+      {only === undefined ? (
+        <Unavailable />
+      ) : (
+        <SourceControlHostSections kind={kind} environments={selectedTargets} />
+      )}
+      {only !== undefined && others.length === 0 && hasSourceControlHostSettings(kind) ? (
+        <SourceControlProviderSettings
+          key={only.environmentId}
+          environmentId={only.environmentId}
+          kind={kind}
+        />
+      ) : null}
+    </SettingsPage>
+  );
+}
+
+export function SourceControlProviderScreen() {
+  const { environmentId, kind } = useRoute().params as SettingsRoutes["SourceControlProvider"];
+  return (
+    <SettingsPage lazy>
+      <SourceControlProviderSettings environmentId={environmentId} kind={kind} />
     </SettingsPage>
   );
 }

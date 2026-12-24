@@ -56,7 +56,11 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import {
+  IssueTrackerScreen,
+  SourceControlHostScreen,
+  SourceControlProviderScreen,
+} from "./SourceControlScreens.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
@@ -97,6 +101,7 @@ const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardVoiceAdvancedScreen = standardSettings(VoiceAdvancedScreen);
 const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
+const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
@@ -310,6 +315,15 @@ export function SettingsTab() {
         name="WritingInstructions"
         component={WritingInstructionsScreen}
         options={{ title: m(msg("Instructions")) }}
+      />
+      <SettingsStack.Screen
+        name="SourceControlHost"
+        component={StandardSourceControlHostScreen}
+        options={({ route }) => ({
+          title:
+            sourceControlClients.find(route.params.kind)?.label ??
+            m(msg({ context: "settings page of one source control provider" })`Provider`),
+        })}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"

@@ -118,6 +118,7 @@ export type SettingsLinkScreen =
         | "AddProviderVariable"
         | "AddProviderSignIn"
         | "SourceControlProvider"
+        | "SourceControlHost"
         | "WritingInstructions"
         | "VoiceModels"
         | "CloudVoice"
