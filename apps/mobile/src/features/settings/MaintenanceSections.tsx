@@ -8,19 +8,28 @@ import {
   resolveBackgroundActivityProfileOption,
 } from "@t3tools/client-runtime/background-activity";
 import {
+  AGENT_FEEDBACK_MODE_DESCRIPTIONS,
+  AGENT_FEEDBACK_MODE_LABELS,
+} from "@t3tools/client-runtime/contract-labels";
+import {
   hasStorageCleanupRules,
   parseStorageRetentionDays,
   STORAGE_RETENTION_DAYS,
   storageCleanupConfirmation,
   storageCleanupProblem,
   storageCleanupRunDetails,
-  storageCleanupRunLine,
+  storageCleanupRunLabel,
   storageRetentionConfirmation,
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch, StorageCleanupSettings } from "@t3tools/contracts/settings";
+import {
+  AgentFeedbackMode,
+  type ServerSettingsPatch,
+  type StorageCleanupSettings,
+} from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -36,6 +45,8 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
+
+const isAgentFeedbackMode = Schema.is(AgentFeedbackMode);
 
 interface SectionProps {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -61,12 +72,8 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
     resolveBackgroundActivityProfileOption(target.settings),
   );
   const managed = managedSettingReason(targets, ["backgroundActivity"], m);
-  const description =
-    option === undefined || option === "advanced"
-      ? undefined
-      : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[option]);
   return (
-    <SettingsSection footer={managed ?? description}>
+    <SettingsSection footer={managed}>
       <SettingsSelectRow
         icon="timer"
         label={gt`Background activity`}
@@ -79,6 +86,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
             : BACKGROUND_ACTIVITY_PROFILES.map((profile) => ({
                 id: profile,
                 title: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[profile]),
+                subtitle: m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[profile]),
                 state: profile === option ? "on" : "off",
               }))
         }
@@ -297,31 +305,61 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     }),
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
-  if (report !== null) {
-    return (
-      <ListRow
-        icon="server.rack"
-        label={environment.label}
-        description={storageCleanupRunLine(report, nowMs, m)}
-        oneLine
-        onPress={() => Dialog.alert(environment.label, storageCleanupRunDetails(report, m))}
-      />
-    );
-  }
   return (
-    <ListActionRow
+    <ListRow
       icon="server.rack"
       label={environment.label}
-      description={
+      detail={
         AsyncResult.isFailure(query)
-          ? gt`Could not load the last run.`
+          ? gt`Unavailable`
           : AsyncResult.isSuccess(query)
-            ? gt`Cleanup hasn't run yet.`
-            : gt`Loading last run…`
+            ? storageCleanupRunLabel(report, nowMs, m)
+            : gt`Loading…`
       }
-      oneLine
-      disabled
-      onPress={() => {}}
+      disabled={report === null}
+      onPress={() => {
+        if (report !== null)
+          Dialog.alert(environment.label, storageCleanupRunDetails(report, nowMs, m));
+      }}
     />
+  );
+}
+
+/** Which feedback agents send about T3 Code, on every selected environment that offers it. */
+export function AgentFeedbackSection({ targets, disabled, write }: SectionProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const supported = targets.filter(
+    (target) => target.environment.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  if (supported.length === 0) return null;
+  const mode = shared(supported, (target) => target.settings.agentFeedback.mode);
+  const managed = managedSettingReason(supported, ["agentFeedback"], m);
+  return (
+    <SettingsSection
+      footer={
+        managed ??
+        gt`Reports go to the T3 team. Ones you ask for include an outline of recent turns.`
+      }
+    >
+      <SettingsSelectRow
+        icon="bubble.left"
+        label={gt`Agent feedback`}
+        value={mode === undefined ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+        actions={
+          disabled || managed !== undefined
+            ? []
+            : AgentFeedbackMode.literals.map((choice) => ({
+                id: choice,
+                title: m(AGENT_FEEDBACK_MODE_LABELS[choice]),
+                subtitle: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[choice]),
+                state: choice === mode ? "on" : "off",
+              }))
+        }
+        onSelect={(id) => {
+          if (isAgentFeedbackMode(id)) write({ agentFeedback: { mode: id } });
+        }}
+      />
+    </SettingsSection>
   );
 }

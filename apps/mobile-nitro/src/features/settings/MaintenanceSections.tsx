@@ -9,20 +9,29 @@ import {
   resolveBackgroundActivityProfileOption,
 } from "@t3tools/client-runtime/background-activity";
 import {
+  AGENT_FEEDBACK_MODE_DESCRIPTIONS,
+  AGENT_FEEDBACK_MODE_LABELS,
+} from "@t3tools/client-runtime/contract-labels";
+import {
   hasStorageCleanupRules,
   parseStorageRetentionDays,
   STORAGE_RETENTION_DAYS,
   storageCleanupConfirmation,
   storageCleanupProblem,
   storageCleanupRunDetails,
-  storageCleanupRunLine,
+  storageCleanupRunLabel,
   storageRetentionConfirmation,
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { ServerSettingsPatch, StorageCleanupSettings } from "@t3tools/contracts/settings";
+import {
+  AgentFeedbackMode,
+  type ServerSettingsPatch,
+  type StorageCleanupSettings,
+} from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState, useSyncExternalStore } from "react";
@@ -38,6 +47,8 @@ import { alert, confirm, prompt } from "../../ui/uikit.ts";
 import { ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+
+const isAgentFeedbackMode = Schema.is(AgentFeedbackMode);
 
 interface SectionProps {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -62,14 +73,9 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
     resolveBackgroundActivityProfileOption(target.settings),
   );
   const managed = managedSettingReason(targets, ["backgroundActivity"], m);
-  const description =
-    option === undefined || option === "advanced"
-      ? undefined
-      : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[option]);
-  const footer = managed ?? description;
   const title = m(msg("Background activity"));
   return (
-    <GroupedSection {...(footer === undefined ? {} : { footer })}>
+    <GroupedSection {...(managed === undefined ? {} : { footer: managed })}>
       <ValueRow
         label={title}
         value={
@@ -85,6 +91,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
             items={BACKGROUND_ACTIVITY_PROFILES.map((profile) => ({
               id: profile,
               title: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[profile]),
+              subtitle: m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[profile]),
               group: "profile",
               on: profile === option,
             }))}
@@ -287,28 +294,65 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     }),
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
-  if (report === null) {
-    return (
-      <GroupedRow
-        icon="server.rack"
-        title={environment.label}
-        subtitle={
-          AsyncResult.isFailure(query)
-            ? m(msg("Could not load the last run."))
-            : AsyncResult.isSuccess(query)
-              ? m(msg("Cleanup hasn't run yet."))
-              : m(msg("Loading last run…"))
-        }
-      />
-    );
-  }
   return (
     <GroupedRow
       icon="server.rack"
       title={environment.label}
-      chevron
-      subtitle={storageCleanupRunLine(report, nowMs, m)}
-      onPress={() => alert(environment.label, storageCleanupRunDetails(report, m))}
+      detail={
+        AsyncResult.isFailure(query)
+          ? m(msg("Unavailable"))
+          : AsyncResult.isSuccess(query)
+            ? storageCleanupRunLabel(report, nowMs, m)
+            : m(msg("Loading…"))
+      }
+      {...(report === null
+        ? {}
+        : {
+            chevron: true,
+            onPress: () => alert(environment.label, storageCleanupRunDetails(report, nowMs, m)),
+          })}
     />
+  );
+}
+
+/** Which feedback agents send about T3 Code, on every selected environment that offers it. */
+export function AgentFeedbackSection({ targets, disabled, write }: SectionProps) {
+  const m = useMessages();
+  const supported = targets.filter(
+    (target) => target.environment.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  if (supported.length === 0) return null;
+  const mode = shared(supported, (target) => target.settings.agentFeedback.mode);
+  const managed = managedSettingReason(supported, ["agentFeedback"], m);
+  const title = m(msg("Agent feedback"));
+  return (
+    <GroupedSection
+      footer={
+        managed ??
+        m(msg("Reports go to the T3 team. Ones you ask for include an outline of recent turns."))
+      }
+    >
+      <ValueRow
+        label={title}
+        value={mode === undefined ? m(msg("Mixed")) : m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+        chevron="down"
+        disabled={disabled || managed !== undefined}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={title}
+            items={AgentFeedbackMode.literals.map((id) => ({
+              id,
+              title: m(AGENT_FEEDBACK_MODE_LABELS[id]),
+              subtitle: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[id]),
+              group: "mode",
+              on: id === mode,
+            }))}
+            onSelect={(id) => {
+              if (isAgentFeedbackMode(id)) write({ agentFeedback: { mode: id } });
+            }}
+          />
+        }
+      />
+    </GroupedSection>
   );
 }
