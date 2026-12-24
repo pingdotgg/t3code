@@ -226,7 +226,7 @@ export class IssueService extends Context.Service<
     readonly summaries: (
       input: IssueSummariesInput,
     ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
-    /** A `brief` detail may lack reactions and events, which some trackers answer sooner without. */
+    /** A `brief` detail may lack reactions, events and permissions, for a faster answer. */
     readonly detail: (
       input: IssueDetailInput & { readonly brief?: boolean },
     ) => Effect.Effect<IssueDetail, IssueError>;

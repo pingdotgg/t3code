@@ -265,7 +265,7 @@ query IssueDetail(
     login
   }
   repository(owner: $owner, name: $name) {
-    viewerPermission
+    viewerPermission @include(if: $page)
     issue(number: $number) {
       ...IssueDetailFields
     }
@@ -516,7 +516,7 @@ query IssueDetailWithStatus(
     login
   }
   repository(owner: $owner, name: $name) {
-    viewerPermission
+    viewerPermission @include(if: $page)
     planningStatuses(first: 50) {
       nodes {
         ...PlanningStatusFields

@@ -143,7 +143,7 @@ export interface IssueTrackerApi {
 
   /**
    * The issue with its first page of conversation, in one read where the tracker allows. A `brief`
-   * read may leave out reactions and events, which only the issue page shows.
+   * read may leave out reactions, events and permissions, which only the issue page uses.
    */
   readonly getIssue: (
     input: IssueTarget & { readonly brief?: boolean },
