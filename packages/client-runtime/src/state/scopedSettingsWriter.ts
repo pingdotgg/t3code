@@ -330,7 +330,11 @@ export function createScopedSettingsWriter(options: {
         ),
       ),
     );
-    const outcomes = sent.map((entry) => ({ ...entry.write, message: failureMessage(entry, m) }));
+    const outcomes = sent.map((entry) => ({
+      ...entry.write,
+      result: entry.result,
+      message: failureMessage(entry, m),
+    }));
     return {
       unavailableReason: planned.unavailableReason,
       leftOut: planned.leftOut,

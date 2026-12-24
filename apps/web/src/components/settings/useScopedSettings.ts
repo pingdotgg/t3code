@@ -1,5 +1,4 @@
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ProjectScopedServerSettingKey,
@@ -17,33 +16,16 @@ import {
   type ScopedSettingsTarget,
   type SettingField,
 } from "@t3tools/client-runtime/state/scoped-server-settings";
-import {
-  createScopedSettingsWriter,
-  scopedSettingsSaveFailure,
-} from "@t3tools/client-runtime/state/scoped-settings-writer";
+import { scopedSettingsSaveFailure } from "@t3tools/client-runtime/state/scoped-settings-writer";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { readEnvironmentScope } from "../../state/session";
 import { useMessages, msg } from "gt-react";
 
 import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
 
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readEnvironment } from "../../state/environments";
-import { serverEnvironment } from "../../state/server";
-import { resolveVersionMismatch } from "../../versionSkew";
+import { saveScopedSettings } from "../../state/settingsWriter";
 import { toastManager } from "../ui/toast";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { targetsLackingModel } from "./useScopedModelAvailability";
-
-const readSettings = (environmentId: EnvironmentId) =>
-  readEnvironment(environmentId)?.serverConfig?.settings ?? null;
-const saveScopedSettings = createScopedSettingsWriter({
-  registry: appAtomRegistry,
-  updateSettings: serverEnvironment.updateSettings,
-  readSettings,
-  hasScope: readEnvironmentScope,
-  isServerCurrent: (serverVersion) => resolveVersionMismatch(serverVersion) === null,
-});
 
 export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
@@ -62,7 +44,8 @@ export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) 
   return scopedSettingsSource(targets, keys);
 }
 
-function useRunScopedPlan() {
+/** Saves planned changes, and says which environments did not save. */
+export function useRunScopedPlan() {
   const m = useMessages();
   return (
     environments: Parameters<typeof saveScopedSettings>[0],

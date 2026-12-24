@@ -30,6 +30,7 @@ import {
 } from "../../projectScripts";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
@@ -61,7 +62,6 @@ export function useProjectScriptSettings(
   const projects = useProjects();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, "project actions update");
   const upsertKeybinding = useAtomCommand(
     serverEnvironment.upsertKeybinding,
     "action shortcut update",
@@ -117,37 +117,33 @@ export function useProjectScriptSettings(
     keybinding: string | null | undefined,
     onSettingsSaved: (() => void) | undefined,
   ): Promise<AtomCommandResult<void, unknown>> {
-    const savedSettings = new Map<EnvironmentId, ServerSettings>();
-    for (const { environmentId, keybindings, project, settings: snapshot } of targets) {
-      let settings = savedSettings.get(environmentId) ?? snapshot;
-      const current = project
-        ? resolveProjectScripts(settings, project)
-        : settings.defaultProjectScripts;
-      const nextScripts = transform(current);
-      const effectiveScripts = nextScripts ?? settings.defaultProjectScripts;
-      const result = await updateSettings({
+    for (const { environmentId, keybindings, project } of targets) {
+      const scriptsIn = (settings: ServerSettings) =>
+        project ? resolveProjectScripts(settings, project) : settings.defaultProjectScripts;
+      const result = await saveEnvironmentSettings(
         environmentId,
-        input: {
-          patch: project
-            ? {
-                projectSettingsOverrides: {
-                  [project.id]:
-                    nextScripts === null
-                      ? clearProjectSettingsOverrides(settings, project.id, [
-                          "defaultProjectScripts",
-                        ])
-                      : {
-                          ...settings.projectSettingsOverrides[project.id],
-                          defaultProjectScripts: nextScripts,
-                        },
-                },
-              }
-            : { defaultProjectScripts: nextScripts ?? [] },
+        (latest) => {
+          const nextScripts = transform(scriptsIn(latest));
+          if (!project) return { defaultProjectScripts: nextScripts ?? [] };
+          return {
+            projectSettingsOverrides: {
+              [project.id]:
+                nextScripts === null
+                  ? clearProjectSettingsOverrides(latest, project.id, ["defaultProjectScripts"])
+                  : {
+                      ...latest.projectSettingsOverrides[project.id],
+                      defaultProjectScripts: nextScripts,
+                    },
+            },
+          };
         },
-      });
+        m,
+      );
       if (result._tag === "Failure") return reportScriptFailure(result, m);
-      settings = result.value;
-      savedSettings.set(environmentId, settings);
+      const { settings, previous: before } = result.value;
+      const current = scriptsIn(before);
+      const nextScripts = transform(current);
+      const effectiveScripts = nextScripts ?? before.defaultProjectScripts;
       onSettingsSaved?.();
       const changedIds = scriptId
         ? [scriptId]

@@ -8,7 +8,9 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { NewProjectScriptInput } from "../projectScriptEditor";
@@ -19,6 +21,9 @@ const commands = vi.hoisted(() => ({
   removeKeybinding: vi.fn(),
 }));
 const mocked = vi.hoisted(() => ({
+  /** What the environment has; this window's copy is `copy`, which no push updates. */
+  stored: null as ServerSettings | null,
+  copy: null as ServerSettings | null,
   projects: [] as readonly {
     environmentId: EnvironmentId;
     id: ProjectId;
@@ -30,6 +35,15 @@ vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
 }));
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  readEnvironment: ((id: EnvironmentId) => ({
+    environmentId: id,
+    label: "Remote",
+    connection: { phase: "connected" },
+    serverConfig: { settings: mocked.copy },
+  })) as never,
+}));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => mocked.projects as never,
@@ -40,7 +54,14 @@ vi.mock(import("../../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      updateSettings: "updateSettings",
+      updateSettings: {
+        label: "update settings",
+        run: (_registry: unknown, request: { input: { patch: ServerSettingsPatch } }) =>
+          Effect.sync(() => {
+            commands.updateSettings(request);
+            return (mocked.stored = applyServerSettingsPatch(mocked.stored!, request.input.patch));
+          }),
+      },
       upsertKeybinding: "upsertKeybinding",
       removeKeybinding: "removeKeybinding",
     } as unknown as typeof actual.serverEnvironment,
@@ -51,6 +72,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: ((command: keyof typeof commands) => commands[command]) as never,
 }));
 
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
 
 const environmentId = EnvironmentId.make("remote");
@@ -101,15 +123,16 @@ async function renderSettings(
   scripts: readonly ProjectScript[] = [lint],
 ) {
   let settings: ProjectScriptSettings | undefined;
+  const snapshot = serve({
+    ...DEFAULT_SERVER_SETTINGS,
+    defaultProjectScripts: scope === "environment" ? scripts : [],
+  });
   const screen = await render(
     <Probe
       targets={[
         {
           environmentId,
-          settings: {
-            ...DEFAULT_SERVER_SETTINGS,
-            defaultProjectScripts: scope === "environment" ? scripts : [],
-          },
+          settings: snapshot,
           keybindings,
           ...(scope === "project" ? { project: { id: ProjectId.make("project"), scripts } } : {}),
         },
@@ -134,6 +157,11 @@ async function submitInAct(
     result = await submit(lint.id, { ...input, ...changes });
   });
   return result!;
+}
+function serve(settings: ServerSettings) {
+  mocked.stored = settings;
+  mocked.copy = settings;
+  return settings;
 }
 function setup() {
   vi.clearAllMocks();
@@ -169,6 +197,28 @@ describe("useProjectScriptSettings", () => {
     },
   );
 
+  it("keeps a project setting saved while the action was on its way", async () => {
+    setup();
+    await using screen = await renderSettings([]);
+    const project = ProjectId.make("project");
+    const autoPull = saveEnvironmentSettings(
+      environmentId,
+      (latest) => ({
+        projectSettingsOverrides: {
+          [project]: { ...latest.projectSettingsOverrides[project], defaultAutoPull: true },
+        },
+      }),
+      mSource,
+    );
+    await submitInAct(screen.settings.submit, { command: "vp lint --fix" });
+    await autoPull;
+
+    expect(mocked.stored?.projectSettingsOverrides[project]).toEqual({
+      defaultAutoPull: true,
+      defaultProjectScripts: [expect.objectContaining({ command: "vp lint --fix" })],
+    });
+  });
+
   it.each(["delete", "reset"] as const)(
     "removes the shortcut once when %s clears the action from every checkout",
     async (change) => {
@@ -180,11 +230,7 @@ describe("useProjectScriptSettings", () => {
           checkouts.map((id) => [id, { defaultProjectScripts: [lint] }]),
         ),
       };
-      let saved: ServerSettings = settings;
-      commands.updateSettings.mockImplementation(
-        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
-          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
-      );
+      serve(settings);
       let hook: ProjectScriptSettings | undefined;
       await using _screen = await render(
         <Probe
@@ -226,11 +272,7 @@ describe("useProjectScriptSettings", () => {
         defaultProjectScripts: [lint],
         projectSettingsFolded: folded,
       };
-      let saved: ServerSettings = settings;
-      commands.updateSettings.mockImplementation(
-        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
-          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
-      );
+      serve(settings);
       let hook: ProjectScriptSettings | undefined;
       await using _screen = await render(
         <Probe
