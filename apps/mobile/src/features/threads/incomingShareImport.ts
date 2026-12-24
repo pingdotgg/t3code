@@ -344,8 +344,10 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
         // The sweep skips files a draft still holds.
         if (entry.consumed) deps.releaseUnusedAttachments(merged.attachments);
       }
-      if (entry.reservedFor) {
-        await deps.release(shareId, entry.reservedFor);
+      // A reservation an interrupted import left behind made this one fail; free it too.
+      const reservedFor = entry.reservedFor ?? deps.getShare(shareId)?.destination;
+      if (reservedFor) {
+        await deps.release(shareId, reservedFor);
         entry.reservedFor = null;
       }
       advance(entry, "cancelled");
