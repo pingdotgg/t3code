@@ -1223,6 +1223,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           );
           const closing =
             input.deviceId === undefined ? inScope : sessionsOpenedBy(inScope, input.deviceId);
+          if (input.shutdown && closing.length === 0)
+            return yield* new DeviceOperationError({
+              operation: "shutdown",
+              reason: "session_not_open",
+              cause: { hostId: input.hostId, deviceId: input.deviceId },
+            });
           const ending = input.shutdown
             ? state.sessions.filter((session) =>
                 closing.some(
