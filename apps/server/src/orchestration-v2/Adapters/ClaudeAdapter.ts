@@ -18896,17 +18896,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* Ref.get(pendingBackgroundTasksByNativeThread),
                 nativeThreadId,
               );
-              const running = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
-              const matched = awaited
-                ? running.filter((taskId) => {
-                    const owner = roster.get(taskId)?.parentTaskId;
-                    return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
-                  })
-                : running;
+              const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
               if (matched.length === 0) {
-                if (running.length > 0) {
-                  return { matched, unmatchedKind: "foreground_subagent" as const };
-                }
                 const listed = yield* Ref.get(listedBackgroundTaskIds);
                 if (taskIds.some((taskId) => listed.has(taskId))) {
                   return { matched, unmatchedKind: "finished" as const };
@@ -18951,7 +18942,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 active?.nativeThreadId === nativeThreadId ? active : null,
               );
-              return { matched };
+              if (!awaited) return { matched };
+              // Marked above like any other, so the user still sees a wait that needs them. But these
+              // tasks stop when their subagent ends its turn, so they cannot wake it.
+              const wakes = matched.filter((taskId) => {
+                const owner = roster.get(taskId)?.parentTaskId;
+                return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
+              });
+              return wakes.length > 0
+                ? { matched: wakes }
+                : { matched: wakes, unmatchedKind: "foreground_subagent" as const };
             },
             (effect) => sdkMessageLock.withPermits(1)(effect),
           ),

@@ -438,7 +438,7 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
         return "Failed to update the awaited background work.";
       case "unmatched":
         if (this.unmatchedKind === "foreground_subagent") {
-          return "This wait cannot work, so none was registered: these tasks belong to a subagent whose caller is waiting for it, and they are stopped as soon as that subagent ends its turn. If you are that subagent, do not end your turn yet: wait for the tasks to finish within this turn, read their output, then report.";
+          return "The thread shows this wait, but it cannot wake you: Claude Code stops these tasks as soon as the subagent that started them ends its turn. If you are that subagent, do not end your turn yet. Wait for them within this turn, read their output, then report.";
         }
         return "None of these IDs is running background work on this thread, so this request registers no wait for them. If the task already finished, read its output now. Otherwise pass the task ID of a background command or Monitor you started. Subagent, Agent tool, and Workflow runs already keep the thread working until they finish, and delegate_task IDs don't go here either.";
     }

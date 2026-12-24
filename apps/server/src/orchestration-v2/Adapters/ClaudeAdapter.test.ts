@@ -8765,6 +8765,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       const refused = { matched: [], unmatchedKind: "foreground_subagent" as const };
       assert.deepStrictEqual(yield* waitOnForegroundOwned, refused);
 
+      // The subagent waits in its turn instead, so the user must still see that it needs them.
+      assert.deepStrictEqual(
+        yield* h.runtime.awaitBackgroundTasks!({
+          providerThread: h.providerThread,
+          taskIds: ["foreground-owned-shell"],
+          awaited: true,
+          needsUserAction: true,
+        }),
+        refused,
+      );
+      yield* h.harness.awaitEventOf("provider_thread.updated", (e) =>
+        (e.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "foreground-owned-shell" && task.needsUserAction === true,
+        ),
+      );
+
       // A steer moves the subagent to the background, but its tasks still stop with it.
       yield* h.claude.emitAndWait(
         F.raw({

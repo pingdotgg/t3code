@@ -1068,8 +1068,9 @@ export interface ProviderAdapterSessionRuntime {
     {
       readonly matched: ReadonlyArray<string>;
       /**
-       * Why nothing matched. `foreground_subagent`: the tasks run, but stop when the subagent that
-       * owns them ends. The others are for analytics: whether this session ever listed one of the ids.
+       * Why nothing matched. `foreground_subagent`: the tasks run and were marked, but stop when the
+       * subagent that owns them ends its turn, so they cannot wake it. The others are for analytics:
+       * whether this session ever listed one of the ids.
        */
       readonly unmatchedKind?: "finished" | "never_listed" | "foreground_subagent";
     },
