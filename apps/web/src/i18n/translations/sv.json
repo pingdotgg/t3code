@@ -12674,6 +12674,7 @@
   "b647f53a6b1b9128": "Icon",
   "175993820f6c905c": "Körs när en worktree skapas",
   "dc4df3b83a0432c8": "Körs när en tråd markeras som klar",
+  "deb41defe99b5896": "Anslut alla datorer med det här projektet för att ändra detta.",
   "000f723dab4e0e40": ["Importerar ", ["number"], " av ", ["total"]],
   "525603dc416d480d": [["number"], " importerades inte"],
   "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " tråd tillagd"], "other": [["count"], " trådar tillagda"] }]],

@@ -13,11 +13,13 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, mSource, msg, part, plural } from "gt-i18n";
 
+import { errorDisplayMessage } from "./errors/index.ts";
 import { distinctFolderNames } from "./projectFolders.ts";
 import { findProjectByPath, normalizeProjectPathForComparison } from "./state/projects.ts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "./state/runtime.ts";
 
@@ -265,7 +267,8 @@ export async function importProject(input: {
     result: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
   ): ImportOutcome => {
     if (isAtomCommandInterrupted(result)) return { status: "interrupted" };
-    attempts.delete(candidate.key);
+    // The project may exist although its reply got lost, so a retry sends the same command.
+    if (!isAtomCommandOutcomeUnknown(result)) attempts.delete(candidate.key);
     return { status: "failed", error: squashAtomCommandFailure(result) };
   };
   let projectId = resolveOnboardingProjectId(input.projects, environmentId, candidate);
@@ -317,8 +320,8 @@ export interface ProjectImportRun {
   readonly result: {
     readonly threads: number;
     readonly skippedThreads: number;
-    /** Why a project was not imported, by candidate key. */
-    readonly failures: ReadonlyMap<string, string>;
+    /** Why a project was not imported, by candidate key; null for a dropped connection. */
+    readonly failures: ReadonlyMap<string, unknown>;
   } | null;
   /** Nothing was picked since the last run ended. */
   readonly justRan: boolean;
@@ -354,8 +357,6 @@ export async function runProjectImport(input: {
   readonly newProjectId: () => ProjectId;
   readonly commands: ProjectImportCommands;
   readonly hasAccess: () => boolean;
-  /** `null` stands for a dropped connection. */
-  readonly errorText: (error: unknown) => string;
   readonly refreshScan: () => void;
 }): Promise<void> {
   const { registry, rows } = input;
@@ -364,8 +365,11 @@ export async function runProjectImport(input: {
   if (registry.get(runAtom).running !== null || selection.length === 0) return;
   const update = (patch: Partial<ProjectImportRun>) =>
     registry.set(runAtom, { ...registry.get(runAtom), ...patch });
-  update({ known: new Set(rows.map((row) => row.candidate.key)) });
-  const failures = new Map<string, string>();
+  update({
+    picked: new Set(selection.map(({ key }) => key)),
+    known: new Set(rows.map((row) => row.candidate.key)),
+  });
+  const failures = new Map<string, unknown>();
   const unfinished = new Set<string>();
   let threads = 0;
   let skippedThreads = 0;
@@ -391,10 +395,7 @@ export async function runProjectImport(input: {
     }
     unfinished.add(candidate.key);
     if (outcome.status !== "stopped") {
-      failures.set(
-        candidate.key,
-        input.errorText(outcome.status === "failed" ? outcome.error : null),
-      );
+      failures.set(candidate.key, outcome.status === "failed" ? outcome.error : null);
     }
   }
   if (failures.size > 0) input.refreshScan();
@@ -404,6 +405,19 @@ export async function runProjectImport(input: {
     result: { threads, skippedThreads, failures },
     justRan: true,
   });
+}
+
+/** Why projects were not imported, each reason once, in the language shown now. */
+export function projectImportReasons(
+  failures: ReadonlyMap<string, unknown>,
+  resolve: M = mSource,
+): string {
+  const reasons = [...failures.values()].map((error) =>
+    error === null
+      ? resolve(msg("The connection dropped before this finished."))
+      : (errorDisplayMessage(error, resolve) ?? resolve(msg("An error occurred."))),
+  );
+  return [...new Set(reasons)].join("\n\n");
 }
 
 export interface ProjectImportRow {
