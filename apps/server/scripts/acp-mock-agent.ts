@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
@@ -42,7 +43,6 @@ const newSessionErrorData =
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const initializeDelayMs = Number(process.env.T3_ACP_INITIALIZE_DELAY_MS ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
-const supportsPromptMedia = process.env.T3_ACP_PROMPT_MEDIA === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
 const supportsHttpMcp = process.env.T3_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T3_ACP_V2_MANAGEMENT === "1";
@@ -224,6 +224,8 @@ function modelState(): AcpCompat.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  const supportsPromptMedia =
+    (yield* Config.String("T3_ACP_PROMPT_MEDIA").pipe(Config.withDefault(""))) === "1";
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();

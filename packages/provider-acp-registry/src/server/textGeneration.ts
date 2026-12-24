@@ -90,8 +90,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         }
       }
       const mediaBlocks = yield* buildAcpInlineMediaBlocks({
-        // A new worktree's agent waits for its branch name, so only background titles carry media.
-        attachments: request.operation === "generateThreadTitle" ? request.attachments : undefined,
+        attachments: TextGenerationOperations.voiceTitleAttachments(request),
         resolveAttachmentPath: input.resolveAttachmentPath,
         promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
         decodeVoice,

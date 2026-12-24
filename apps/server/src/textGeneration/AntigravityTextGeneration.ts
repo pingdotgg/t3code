@@ -256,8 +256,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             }
 
             const mediaBlocks = yield* buildAntigravityInlineMediaBlocks({
-              // A new worktree's agent waits for its branch name, so only background titles carry media.
-              attachments: operation === "generateThreadTitle" ? input.attachments : undefined,
+              attachments: TextGenerationOperations.voiceTitleAttachments(input),
               resolveAttachmentPath: options.resolveAttachmentPath,
               promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
             }).pipe(Effect.provideService(FileSystem.FileSystem, fs));

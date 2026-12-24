@@ -360,7 +360,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     { name: "capable", promptCapabilities: { audio: true, image: true }, forwardsMedia: true },
     { name: "text-only", promptCapabilities: { audio: false, image: false }, forwardsMedia: false },
   ])(
-    "forwards inline audio and image attachments only when negotiated ($name)",
+    "forwards a recording and its images only when negotiated ($name)",
     ({ promptCapabilities, forwardsMedia }) =>
       Effect.gen(function* () {
         const fixture = yield* makeFixture({ promptCapabilities });
@@ -413,6 +413,14 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
             : [{ type: "text", text: expect.stringContaining("recording-1734300000000.wav") }],
         );
         yield* fixture.assertCleaned;
+
+        yield* fixture.textGeneration.generateThreadTitle({
+          ...fixture.titleInput,
+          attachments: [imageAttachment],
+        });
+        expect(fixture.state.prompts[1]?.prompt).toEqual([
+          { type: "text", text: expect.stringContaining("screen.png") },
+        ]);
       }),
   );
 

@@ -7,6 +7,7 @@ import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
@@ -49,6 +50,18 @@ export interface Request<S extends Schema.Top> {
       }
     | undefined;
 }
+
+/**
+ * Attachments a title needs sent inline because a recording holds the request. Other titles use the
+ * text, and a new worktree's agent waits for its branch name, so neither pays for media.
+ */
+export const voiceTitleAttachments = (
+  request: Pick<Request<Schema.Top>, "operation" | "attachments">,
+) =>
+  request.operation === "generateThreadTitle" &&
+  request.attachments?.some((attachment) => voiceMessageDuration(attachment) !== null)
+    ? request.attachments
+    : undefined;
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
 
