@@ -691,6 +691,7 @@ it.live.each(["pooled", "exclusive"] as const)(
             Stream.runDrain,
             Effect.forkScoped,
           );
+        const caller = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
         // What t3_worktree_handoff dispatches while the calling turn is still running.
         const bound = yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -700,7 +701,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           worktreePath: handoffCwd,
           continuation: {
             messageId: MessageId.make("message:workspace-handoff:continuation"),
-            text: "continue in the worktree",
+            resumeRunId: caller.id,
           },
         });
         // The detach can settle the run at once, so its follow-up must exist in the same commit.
@@ -726,6 +727,11 @@ it.live.each(["pooled", "exclusive"] as const)(
       assert.equal(projection.thread.worktreePath, handoffCwd);
       assert.equal(projection.runs[0]?.status, "completed");
       assert.isNotNull(projection.runs[0]?.checkpointId ?? null);
+      assert.equal(projection.runs[1]?.providerThreadId, projection.runs[0]?.providerThreadId);
+      assert.deepEqual(
+        projection.turnItems.filter((item) => item.type === "user_message").map(({ text }) => text),
+        ["move to a worktree"],
+      );
       assert.isFalse(
         projection.turnItems.some(
           (item) => item.type === "run_interrupt_result" || item.type === "error",

@@ -3764,12 +3764,9 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
   checkQueueAndStopReads,
 );
 
-it.effect.each([
-  { callerEnded: "stopped", continued: false },
-  { callerEnded: "completed", continued: true },
-] as const)(
-  "a worktree handoff prompt runs unless its caller was stopped ($callerEnded)",
-  ({ callerEnded, continued }) =>
+it.effect.each(["stopped", "completed"] as const)(
+  "a worktree handoff that lands after its caller %s moves the thread without resuming it",
+  (callerEnded) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -3835,13 +3832,12 @@ it.effect.each([
         worktreePath: "/worktrees/handoff",
         continuation: {
           messageId: MessageId.make(`continue-handoff-${callerEnded}`),
-          text: "Keep going",
           resumeRunId: caller.id,
         },
       });
       const after = yield* projections.getThreadProjection(threadId);
       assert.equal(after.thread.worktreePath, "/worktrees/handoff");
-      assert.lengthOf(after.runs, continued ? 2 : 1);
+      assert.lengthOf(after.runs, 1);
     }).pipe(Effect.provide(layerTest)),
 );
 

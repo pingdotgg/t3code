@@ -44,6 +44,7 @@ const environmentId = EnvironmentId.make("environment-worktree-test");
 const threadId = ThreadId.make("thread-worktree-test");
 const projectId = ProjectId.make("project-worktree-test");
 const workspaceRoot = "/repo/project";
+const callerRunId = RunId.make("run:caller");
 
 const makeScope = (
   capabilities: ReadonlySet<McpInvocationContext.McpCapability>,
@@ -134,8 +135,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
       readonly type: "thread.metadata.update";
       readonly continuation?: {
         readonly messageId: string;
-        readonly text?: string;
-        readonly resumeRunId?: RunId;
+        readonly resumeRunId: RunId;
       };
     };
     return (options.dispatchGate ?? Effect.void).pipe(
@@ -154,7 +154,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
                 ) as never)
               : options.dispatchFails
                 ? (Effect.fail("simulated dispatch failure") as never)
-                : metadataCommand.continuation?.resumeRunId !== undefined
+                : metadataCommand.continuation !== undefined &&
+                    metadataCommand.continuation.resumeRunId !== callerRunId
                   ? (Effect.fail(
                       new OrchestratorCommandRejectedError({
                         commandId: metadataCommand.commandId,
@@ -165,7 +166,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
                   : (Effect.succeed({
                       sequence: 1,
                       storedEvents:
-                        metadataCommand.continuation?.text !== undefined
+                        metadataCommand.continuation !== undefined
                           ? [
                               {
                                 event: {
@@ -441,28 +442,6 @@ const runStatus = (harness: ReturnType<typeof makeHarness>) =>
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
 describe("t3_worktree_handoff", () => {
-  it.effect("ties a handoff prompt to the run that asked for it", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      const callerRunId = RunId.make("run:caller");
-      yield* Effect.exit(
-        runHandoff(
-          harness,
-          { branch: "feature/prompted", continuationPrompt: "Keep going." },
-          callerRunId,
-        ),
-      );
-      expect(harness.dispatch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          continuation: expect.objectContaining({
-            text: "Keep going.",
-            resumeRunId: callerRunId,
-          }),
-        }),
-      );
-    });
-  });
-
   it.effect("rolls back a late handoff when another run has taken over the thread", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -483,17 +462,14 @@ describe("t3_worktree_handoff", () => {
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
-      const result = yield* runHandoff(harness, {
-        branch: "feature/continue",
-        continuationPrompt: "Keep going.",
-      });
+      const result = yield* runHandoff(harness, { branch: "feature/continue" }, callerRunId);
       expect(result.continuation).toEqual({ status: "scheduled", delivery: "queued" });
       expect(harness.dispatch).toHaveBeenCalledTimes(1);
       expect(harness.dispatch).toHaveBeenCalledWith(
         expect.objectContaining({
           type: "thread.metadata.update",
           worktreePath: "/worktrees/project/feature/continue",
-          continuation: expect.objectContaining({ text: "Keep going." }),
+          continuation: expect.objectContaining({ resumeRunId: callerRunId }),
         }),
       );
     });
@@ -740,12 +716,7 @@ describe("t3_worktree_handoff", () => {
       const gate = yield* Deferred.make<void>();
       const harness = makeHarness({ dispatchGate: Deferred.await(gate) });
 
-      const fiber = yield* Effect.forkChild(
-        runHandoff(harness, {
-          branch: "feature/interrupted",
-          continuationPrompt: "Keep going in the worktree.",
-        }),
-      );
+      const fiber = yield* Effect.forkChild(runHandoff(harness, { branch: "feature/interrupted" }));
       yield* Effect.yieldNow;
       const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
       yield* Effect.yieldNow;
