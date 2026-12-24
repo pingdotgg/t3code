@@ -35,7 +35,7 @@ Choose **Edit from here** on web or desktop. **Revert and keep changes** rewinds
 
 ## Commands and skills
 
-Type `/` for commands or `$` for [skills](./tools.md). Use `:skill-name` to insert editable local instructions. Start provider commands at the beginning of a message.
+Type `/` for commands or `$` for [skills](./tools.md). Use `:skill-name` to insert editable local instructions. Start provider commands at the beginning of a message, except the Claude commands that `/` still offers after other text, such as `/code-review`.
 
 - `/compact` reduces context where supported. `/clear` starts a new session with earlier messages still visible.
 - `/fork` starts another thread through the last completed reply. Use [side chats](./thread-sidebar.md#side-chats) for a quick question.
