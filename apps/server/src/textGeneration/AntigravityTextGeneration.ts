@@ -1,5 +1,7 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,6 +17,7 @@ import { type AcpError, AcpRequestError } from "effect-acp/errors";
 import {
   antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
+  buildAntigravityPrompt,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
@@ -59,6 +62,7 @@ type AntigravityTextRuntime = Pick<
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
+  readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
@@ -252,19 +256,31 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
-            const prompt = runtime.prompt({
-              prompt: [
-                {
-                  type: "text",
-                  text: [
-                    "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
-                    "Return only the requested JSON object.",
-                    "",
-                    input.prompt,
-                  ].join("\n"),
-                },
-              ],
-            });
+            const text = [
+              "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
+              "Return only the requested JSON object.",
+              "",
+              input.prompt,
+            ].join("\n");
+            // Branch names stay text-only: a new worktree's first turn waits for them.
+            const recordings =
+              operation === "generateThreadTitle"
+                ? input.attachments?.filter(
+                    (attachment) => voiceMessageDuration(attachment) !== null,
+                  )
+                : undefined;
+            const blocks = yield* buildAntigravityPrompt({
+              input: text,
+              attachments: recordings,
+              resolveAttachmentPath: options.resolveAttachmentPath,
+              promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
+              // A recording that is gone should not cost the thread its title.
+              Effect.orElseSucceed(() => [{ type: "text" as const, text }]),
+            );
+            const prompt = runtime.prompt({ prompt: blocks });
             const result = yield* prompt.pipe(
               Effect.onInterrupt(() =>
                 runtime.cancel.pipe(Effect.timeoutOption(2_000), Effect.ignore),

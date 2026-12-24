@@ -4207,7 +4207,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
+  // Most title models cannot hear a voice message, so a thread opened by one is named from metadata
   // alone. Once the first reply shows what was asked, title the thread again from the conversation.
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
     threadId: ThreadId,

@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -55,6 +56,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly audio?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -122,7 +124,10 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             yield* fs.writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact");
             return {
               sessionId: nativeSessionId,
-              initializeResult: { protocolVersion: 1 },
+              initializeResult: {
+                protocolVersion: 1,
+                agentCapabilities: { promptCapabilities: { audio: options.audio === true } },
+              },
               sessionSetupResult: { sessionId: nativeSessionId },
               modelConfigId: "model",
             };
@@ -253,6 +258,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     profileDirectory,
     makeRuntime,
     withProcess,
+    resolveAttachmentPath: (attachment) => path.join(root, attachment.name),
   });
   const titleInput = { cwd: projectDirectory, message: "Repair Google login", modelSelection };
   const assertCleaned = Effect.gen(function* () {
@@ -272,6 +278,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   return {
     fs,
     path,
+    root,
     profileDirectory,
     projectDirectory,
     sessionBase,
@@ -339,6 +346,40 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         { type: "text", text: expect.stringContaining("+handleRemoteCallback()") },
       ]);
       yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect.each([
+    { name: "sends it when the model hears audio", audio: true, saved: true, sent: true },
+    { name: "omits it when the model does not", audio: false, saved: true, sent: false },
+    { name: "still titles when the file is gone", audio: true, saved: false, sent: false },
+  ])("titles a voice message: $name", ({ audio, saved, sent }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({ audio });
+      const wav = encodeSpeechWav(new Float32Array(160));
+      const recording = {
+        type: "file" as const,
+        id: "voice",
+        name: "recording-1734300000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: wav.byteLength,
+      };
+      if (saved) yield* fixture.fs.writeFile(fixture.path.join(fixture.root, recording.name), wav);
+      const result = yield* fixture.textGeneration.generateThreadTitle({
+        ...fixture.titleInput,
+        message: "",
+        attachments: [
+          { type: "image", id: "shot", name: "shot.png", mimeType: "image/png", sizeBytes: 9 },
+          recording,
+        ],
+      });
+      expect(result.title).toBe("Repair login");
+      expect(fixture.state.prompts[0]?.prompt).toEqual([
+        { type: "text", text: expect.stringContaining(recording.name) },
+        ...(sent
+          ? [{ type: "audio", data: Buffer.from(wav).toString("base64"), mimeType: "audio/wav" }]
+          : []),
+      ]);
     }),
   );
 
