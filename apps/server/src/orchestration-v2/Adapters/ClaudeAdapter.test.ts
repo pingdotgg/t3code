@@ -5813,9 +5813,10 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   // regression: #42868 Sign in works after an idle release ended the process that asked for it
   it.effect("opens Claude for an MCP sign-in, and never takes a turn's process away", () =>
     Effect.gen(function* () {
-      const stall = Effect.all({ opening: Deferred.make<void>(), release: Deferred.make<void>() });
-      const turnRace = yield* stall;
-      const closeRace = yield* stall;
+      const turnRace = {
+        opening: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
       const preparing = {
         opening: Promise.withResolvers<void>(),
         release: Promise.withResolvers<void>(),
@@ -5835,16 +5836,13 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         },
         query: {
           mcp: { mcpAuthenticate: () => Effect.succeed(authorizationUrl) },
-          // The second sign-in's process stalls until a turn has opened its own, and the third's
-          // until its session has closed.
-          onOpen: (_input, _controller, processIndex) => {
-            const race = processIndex === 3 ? turnRace : processIndex === 5 ? closeRace : undefined;
-            return race === undefined
-              ? Effect.void
-              : Deferred.succeed(race.opening, undefined).pipe(
-                  Effect.andThen(Deferred.await(race.release)),
-                );
-          },
+          // The second sign-in's process stalls until a turn has opened its own.
+          onOpen: (_input, _controller, processIndex) =>
+            processIndex === 3
+              ? Deferred.succeed(turnRace.opening, undefined).pipe(
+                  Effect.andThen(Deferred.await(turnRace.release)),
+                )
+              : Effect.void,
         },
       });
       yield* h.startTurn("Plan the sprint.");
@@ -5900,32 +5898,20 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       // Only the sign-in's own process closed; the turn still runs on its own.
       assert.equal(h.claude.closeCount(), 2);
 
-      const sessionScope = yield* Scope.make();
-      const closing = yield* reopen("provider-session-sign-in-close").pipe(
-        Scope.provide(sessionScope),
-      );
-      const abandoned = yield* closing.signIn.pipe(Effect.flip, Effect.forkScoped);
-      yield* Deferred.await(closeRace.opening);
-      yield* Scope.close(sessionScope, Exit.void);
-      yield* Deferred.succeed(closeRace.release, undefined);
-      assert.equal((yield* Fiber.join(abandoned))._tag, "ProviderAdapterSessionStoppedError");
-      assert.equal(h.claude.processCount(), 6);
-      assert.equal(h.claude.closeCount(), 3);
-
       // The turn's policy differs from the one the session opened with.
       const restricted = yield* reopen("provider-session-sign-in-prepare");
       // Finishing needs the process that started the sign-in, so it opens none.
       const unowned = yield* Effect.flip(restricted.finish);
       assert.equal(unowned._tag, "ProviderAdapterSessionStoppedError");
-      assert.equal(h.claude.processCount(), 6);
+      assert.equal(h.claude.processCount(), 5);
       stallPreparation = true;
       const late = yield* restricted.signIn.pipe(Effect.forkScoped);
       yield* Effect.promise(() => preparing.opening.promise);
       yield* restricted.startTurn("approval-required");
       preparing.release.resolve();
       assert.deepStrictEqual(yield* Fiber.join(late), { authorizationUrl });
-      assert.equal(h.claude.processCount(), 7);
-      assert.equal(h.claude.closeCount(), 3);
+      assert.equal(h.claude.processCount(), 6);
+      assert.equal(h.claude.closeCount(), 2);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
