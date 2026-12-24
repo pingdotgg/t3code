@@ -58,6 +58,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {

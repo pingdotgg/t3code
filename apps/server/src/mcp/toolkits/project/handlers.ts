@@ -966,7 +966,17 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         const commandId = yield* newCommandId();
         const created = yield* projects
-          .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
+          .create({
+            ...input,
+            workspaceRoot,
+            commandId,
+            projectId: ProjectId.make(commandId),
+            // The agent named these, so they stay added when a scan finds them too.
+            trackedFolders: input.trackedFolders?.map((folder) => ({
+              ...folder,
+              discovered: false,
+            })),
+          })
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),
@@ -978,7 +988,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
       const updated = yield* projects
-        .update({ ...input, commandId: yield* newCommandId() })
+        .update({
+          ...input,
+          commandId: yield* newCommandId(),
+          trackFolders: input.trackedFolders,
+        })
         .pipe(Effect.mapError(projectFailure));
       return (yield* withSavedProjectSettings)(updated);
     }),
