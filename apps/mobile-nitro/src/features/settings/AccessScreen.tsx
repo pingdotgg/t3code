@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   type AccessClientRow,
   accessColumns,
@@ -38,7 +39,6 @@ import {
 import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 
 /** Settings → Sharing & access: who can reach the environments the Settings filter shows. */
 export function AccessScreen() {
@@ -192,6 +192,7 @@ function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvi
           items={props.environments.map((environment) => ({
             id: environment.environmentId,
             title: environment.label,
+            systemImage: MACHINE_SYMBOLS[environment.machine],
             group: "",
             on: false,
           }))}

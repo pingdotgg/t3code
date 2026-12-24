@@ -216,6 +216,7 @@ function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvi
       actions={props.environments.map((environment) => ({
         id: environment.environmentId,
         title: environment.label,
+        image: ENVIRONMENT_MACHINE_SYMBOLS[environment.machine],
       }))}
       onPressAction={({ nativeEvent }) => {
         const picked = props.environments.find(
