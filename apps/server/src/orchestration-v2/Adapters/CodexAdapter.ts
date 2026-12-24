@@ -10821,19 +10821,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       (candidate) => candidate.providerThread.id === turnInput.providerThread.id,
                     )
                   : undefined);
+              // Subagents whose root turn ended have no other turn to confirm Stop for them.
+              const outlivingSubagents =
+                requestedInput.requestRuntimeRestart === true
+                  ? activeTurnContexts.filter(
+                      (context) =>
+                        isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
+                        !activeTurnContexts.includes(rootCodexTurn(context).owner),
+                    )
+                  : [];
               const lineageRoots = Array.from(
                 new Set([
                   ...(activeTurn === undefined ? [] : [activeTurn]),
                   ...(startingRetry === undefined ? [] : [startingRetry.context]),
                   ...goalTurns,
-                  // Subagents whose root turn ended have no other turn to confirm Stop for them.
-                  ...(requestedInput.requestRuntimeRestart === true
-                    ? activeTurnContexts.filter(
-                        (context) =>
-                          isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
-                          !activeTurnContexts.includes(rootCodexTurn(context).owner),
-                      )
-                    : []),
+                  ...outlivingSubagents,
                 ]),
               );
               const inLineage = (context: ActiveCodexTurnContext) =>
@@ -11246,7 +11248,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   );
                   // A rejected delayed interrupt can outlive its caller. The native turn
                   // still needs to confirm completion, just as for a repeated Stop.
-                  return Cause.hasInterruptsOnly(exit.cause) || joinedPendingStop || waitingForStart
+                  return Cause.hasInterruptsOnly(exit.cause) ||
+                    joinedPendingStop ||
+                    waitingForStart ||
+                    outlivingSubagents.length > 0
                     ? Effect.flatMap(deferToActiveRoots, (deferred) =>
                         deferred ? Effect.void : abandon,
                       )
