@@ -98,9 +98,12 @@ const makeA = (
 
 /**
  * Routes TCP connections for `host` to 127.0.0.1 while keeping the original Host header.
- * `beforeToken` runs before each sign-in there asks for its token.
+ * `beforeRequest` runs before each request there, with its path.
  */
-const layerRouteHostToLoopback = (host: string, beforeToken: Effect.Effect<void>) =>
+const layerRouteHostToLoopback = (
+  host: string,
+  beforeRequest: (path: string) => Effect.Effect<void>,
+) =>
   Layer.effect(
     HttpClient.HttpClient,
     Effect.gen(function* () {
@@ -132,9 +135,7 @@ const layerRouteHostToLoopback = (host: string, beforeToken: Effect.Effect<void>
       return HttpClient.transform(base, (effect, request) => {
         const url = new URL(request.url);
         return Effect.provideService(
-          url.hostname === host && url.pathname === "/oauth/mcp/token"
-            ? Effect.andThen(beforeToken, effect)
-            : effect,
+          url.hostname === host ? Effect.andThen(beforeRequest(url.pathname), effect) : effect,
           FetchHttpClient.Fetch,
           routedFetch,
         );
@@ -667,17 +668,19 @@ it.effect(
         const asleepEncrypted = yield* serveApart(box);
         const port = new URL(b.url).port;
         const lan = `http://192.168.1.20:${port}`;
+        const lanRequests = yield* Ref.make(0);
         const tokenAsked = yield* Queue.unbounded<void>();
         const tokenGate = yield* Ref.make(Effect.void);
         const a = yield* makeA(
           laptop,
           undefined,
-          layerRouteHostToLoopback(
-            "192.168.1.20",
-            Queue.offer(tokenAsked, undefined).pipe(
-              Effect.andThen(Ref.get(tokenGate)),
-              Effect.flatten,
-            ),
+          layerRouteHostToLoopback("192.168.1.20", (path) =>
+            Effect.gen(function* () {
+              yield* Ref.update(lanRequests, (count) => count + 1);
+              if (path !== "/oauth/mcp/token") return;
+              yield* Queue.offer(tokenAsked, undefined);
+              yield* yield* Ref.get(tokenGate);
+            }),
           ),
         );
 
@@ -717,7 +720,9 @@ it.effect(
         expect(yield* Ref.get(b.probes)).toBe(0);
         expect((yield* linkedSessions(b)).length).toBe(sessionsBeforeFallback);
 
-        // Upgrading a LAN link when an encrypted address answers drops the LAN route.
+        // Upgrading a LAN link when an encrypted address answers drops the LAN route,
+        // and ends the old session without sending its token there again.
+        yield* Ref.set(lanRequests, 0);
         const upgraded = yield* a.links.link({
           url: lan,
           alternateUrls: [b.url],
@@ -726,6 +731,8 @@ it.effect(
           expectedEnvironmentId: box.environmentId,
         });
         expect(upgraded.urls).toEqual([b.url]);
+        expect(yield* Ref.get(lanRequests)).toBe(0);
+        expect((yield* linkedSessions(b)).length).toBe(1);
         expect((yield* a.links.resolve(box.environmentId)).url).toBe(b.url);
 
         // Renewing an encrypted link over plain http is refused even when
