@@ -91,6 +91,8 @@ const make = Effect.gen(function* () {
   const threadLock = yield* KeyedLock.make<ThreadId>();
   // A reconnecting client opens many threads at once, and each history read holds a SQLite reader.
   const historyReads = yield* Semaphore.make(1);
+  // Only opening a thread trusts this: a publish or removal always checks the stored history.
+  const openedWithoutArtifacts = new Set<ThreadId>();
 
   /** The thread's artifacts, reading its history first if needed. The caller holds its lock. */
   const scannedArtifacts = Effect.fn("ThreadArtifactService.scannedArtifacts")(function* (
@@ -99,9 +101,9 @@ const make = Effect.gen(function* () {
     if (thread.artifactsScannedAt !== undefined) return thread.artifacts ?? [];
     const inherited = yield* sourceArtifacts(thread);
     const items = yield* historyReads.withPermit(projections.getArtifactToolItems(thread.id));
-    const artifacts = replayArtifacts(inherited, items ?? []);
-    // Without a tool call the next open costs one index read, less than an event for each thread.
-    if ((items === null && artifacts.length === 0) || thread.deletedAt !== null) return artifacts;
+    const artifacts = replayArtifacts(inherited, items);
+    // Most threads never publish: an event for each would reach every client that opens one.
+    if (artifacts.length === 0 || thread.deletedAt !== null) return artifacts;
     yield* orchestrator.dispatch({
       type: "thread.artifacts.record",
       commandId: CommandId.make(`server:artifact-scan:${thread.id}`),
@@ -141,7 +143,13 @@ const make = Effect.gen(function* () {
 
   const scan: ThreadArtifactService["Service"]["scan"] = Effect.fn("ThreadArtifactService.scan")(
     function* (threadId) {
-      yield* withThread(threadId, scannedArtifacts);
+      yield* withThread(threadId, (thread) =>
+        openedWithoutArtifacts.has(threadId)
+          ? Effect.void
+          : Effect.map(scannedArtifacts(thread), (artifacts) => {
+              if (artifacts.length === 0) openedWithoutArtifacts.add(threadId);
+            }),
+      );
     },
     (effect, threadId) =>
       Effect.catchCause(effect, logFailure("reading a thread's artifacts failed", threadId)),
@@ -187,12 +195,14 @@ const make = Effect.gen(function* () {
       }
       yield* scannedArtifacts(thread);
       // Sent even when the scan listed this publish: its receipt keeps a redelivered item from
-      // restoring a row removed since.
+      // restoring a row removed since. It also marks the scan done, which a scan that found
+      // nothing (the artifact is already deleted) leaves to it.
       yield* orchestrator.dispatch({
         type: "thread.artifacts.record",
         commandId: CommandId.make(`server:artifact:${thread.id}:${item.id}`),
         threadId: thread.id,
         artifacts: [artifactOf(item, change)],
+        scanned: true,
       });
     });
 

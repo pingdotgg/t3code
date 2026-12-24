@@ -70,6 +70,7 @@ const deletion = (thread: string, item: string, minute: number, artifact: string
 const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
   const commands = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
   let cursor = 0;
+  let historyReads = 0;
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-artifacts" },
     ProviderAdapterRegistry.layerFromAdapters([]),
@@ -88,9 +89,22 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
       }),
     ),
   );
+  const layerProjections = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (real) =>
+      ProjectionStore.ProjectionStoreV2.of({
+        ...real,
+        getArtifactToolItems: (threadId) =>
+          Effect.suspend(() => {
+            historyReads++;
+            return real.getArtifactToolItems(threadId);
+          }),
+      }),
+    ),
+  );
   const context = yield* Layer.build(
     ThreadArtifactService.layer.pipe(
-      Layer.provide(layerOrchestrator),
+      Layer.provide(Layer.merge(layerOrchestrator, layerProjections)),
       Layer.provideMerge(layerRuntime),
     ),
   );
@@ -128,6 +142,7 @@ const makeHarness = Effect.fn("makeThreadArtifactHarness")(function* () {
         Effect.map((taken) => taken.map(({ commandId }) => String(commandId))),
       ),
     pendingCommands: Queue.size(commands),
+    historyReads: Effect.sync(() => historyReads),
     read: (id: string) => projections.getThread(ThreadId.make(id)),
   };
 });
@@ -232,21 +247,37 @@ describe("ThreadArtifactService", () => {
     ),
   );
 
-  it.effect("marks a thread scanned only when it has tool calls to read", () =>
+  it.effect("reads a thread without artifacts once and writes nothing until it publishes", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness();
-        yield* harness.thread("empty");
+        const threadId = ThreadId.make("top");
         yield* harness.thread("top");
         yield* harness.items(toolItem("top", "search", 1, { toolName: "Grep" }));
+        yield* harness.listen;
 
         yield* harness.artifacts.scan(ThreadId.make("missing"));
-        yield* harness.artifacts.scan(ThreadId.make("empty"));
+        yield* harness.artifacts.scan(threadId);
+        yield* harness.artifacts.scan(threadId);
         assert.equal(yield* harness.pendingCommands, 0);
+        assert.equal(yield* harness.historyReads, 1);
 
-        yield* harness.artifacts.scan(ThreadId.make("top"));
-        assert.deepEqual(yield* harness.commandIds(1), ["server:artifact-scan:top"]);
-        assert.isDefined((yield* harness.read("top")).artifactsScannedAt);
+        // Both are stored before the publish is handled, so its scan finds nothing to list.
+        yield* harness.items(
+          publish("top", "short-lived", 2, "A1"),
+          deletion("top", "deleted", 3, "A1"),
+        );
+        assert.deepEqual(yield* harness.commandIds(2), [
+          "server:artifact:top:short-lived",
+          "server:artifact-delete:top:deleted",
+        ]);
+        assert.deepEqual((yield* harness.read("top")).artifacts, []);
+
+        yield* harness.items(publish("top", "kept", 4, "A2"));
+        yield* harness.commandIds(1);
+        const thread = yield* harness.read("top");
+        assert.deepEqual(thread.artifacts, [row("A2", 4)]);
+        assert.isDefined(thread.artifactsScannedAt);
       }),
     ),
   );

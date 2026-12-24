@@ -1098,12 +1098,12 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
   /**
    * Finished Claude artifact tool calls of a thread and its subagents, oldest first and without the
-   * page bodies they sent. Null when none of them finished any tool call, which reads no payload.
+   * page bodies they sent. Reads no payload when none of them finished any tool call.
    */
   readonly getArtifactToolItems: (
     threadId: ThreadId,
   ) => Effect.Effect<
-    ReadonlyArray<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>> | null,
+    ReadonlyArray<Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>>,
     ProjectionStoreV2Error
   >;
   /** Titles of the given threads that exist, archived ones included. */
@@ -14171,7 +14171,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND item.type = 'dynamic_tool' AND item.status = 'completed'
           )
         `;
-        if (threads.length === 0) return null;
+        if (threads.length === 0) return [];
         const rows = yield* sql<PayloadRow>`
           SELECT json_remove(item.payload_json, '$.input.content', '$.input.edits') AS payload_json
           FROM json_each(${encodeIdList(threads.map((row) => row.thread_id))}) AS wanted

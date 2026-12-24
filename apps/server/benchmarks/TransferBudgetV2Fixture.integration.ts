@@ -61,8 +61,6 @@ export function threadCreated(
       forkedFrom: null,
       createdBy: "user",
       creationSource: "web",
-      // Unscanned, the first open writes one event, once ever, into whichever scenario opens it.
-      artifactsScannedAt: DateTime.formatIso(now),
       createdAt: now,
       updatedAt: now,
       archivedAt: null,
