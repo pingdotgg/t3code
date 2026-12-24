@@ -622,8 +622,6 @@ export const layer = Layer.effect(
     const webhookPermits = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
-    // Include creation time so late deliveries cannot decrement a recreated task's count.
-    const webhookQueued = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const webhookRateWindows = yield* Ref.make<ReadonlyMap<ScheduledTaskId, RateWindow>>(new Map());
     const webhookRejectedRateWindows = yield* Ref.make<ReadonlyMap<ScheduledTaskId, RateWindow>>(
       new Map(),
@@ -2695,7 +2693,7 @@ export const layer = Layer.effect(
           d.delivery_id, d.task_id, d.received_at, d.method, d.headers_json,
           d.body_bytes, d.outcome, d.signature_verified, d.missing_fields_json, d.error,
           EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
-            WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
+            WHERE p.delivery_id = d.delivery_id AND p.coalesce_key <> '' AND p.state IN ('pending', 'dispatching')) AS pending_window
         FROM scheduled_task_webhook_deliveries d WHERE task_id = ${input.id}
         ORDER BY received_at DESC, rowid DESC
       `.pipe(
@@ -2717,7 +2715,7 @@ export const layer = Layer.effect(
     )(function* (input) {
       const rows = yield* sql<WebhookDeliveryRow>`
           SELECT d.*, EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
-            WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
+            WHERE p.delivery_id = d.delivery_id AND p.coalesce_key <> '' AND p.state IN ('pending', 'dispatching')) AS pending_window
           FROM scheduled_task_webhook_deliveries d WHERE task_id = ${input.id} AND delivery_id = ${input.deliveryId}
         `.pipe(
         NodeSqliteClient.readOnly,
@@ -2942,8 +2940,26 @@ export const layer = Layer.effect(
           yield* sql`DELETE FROM scheduled_task_webhook_relay_deliveries WHERE relay_delivery_id = ${deliveryId.slice("delivery:relay:".length)}`.pipe(
             Effect.mapError(dedupeError),
           );
+        // A relay redelivery admitted by this release reuses the id, so the old row goes with it.
+        yield* sql`DELETE FROM scheduled_task_webhook_pending WHERE delivery_id = ${deliveryId}`.pipe(
+          Effect.mapError(dedupeError),
+        );
       },
       (effect) => sql.withTransaction(effect).pipe(Effect.mapError(dedupeError)),
+    );
+
+    // Skips 'queued': a redelivery may already have reused a released delivery's id.
+    const removeFinishedDelivery = (deliveryId: string) =>
+      sql`DELETE FROM scheduled_task_webhook_pending WHERE delivery_id = ${deliveryId} AND state <> 'queued'`;
+
+    // Rows an earlier process accepted but never started. Cached, and run before this process
+    // queues its first delivery, so it can never take a row that a live fiber owns.
+    const adoptQueuedDeliveries = yield* Effect.cached(
+      sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'queued'`.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not recover queued webhook deliveries", { cause }),
+        ),
+      ),
     );
 
     const runWebhookDelivery = Effect.fn("ScheduledTaskService.runWebhookDelivery")(function* (
@@ -3251,16 +3267,12 @@ export const layer = Layer.effect(
           const reserve = takeRateSlot(task.id, DateTime.toEpochMillis(now)).pipe(
             Effect.flatMap((slot) => (slot === "allowed" ? Effect.void : Effect.fail(slot))),
           );
-          const queueKey = `${task.id}\u0000${task.createdAt}`;
           const checkCapacity = Effect.gen(function* () {
             const [row] = yield* sql<{
               count: number;
             }>`SELECT COUNT(*) AS count FROM scheduled_task_webhook_pending
-              WHERE task_id = ${task.id} AND state IN ('pending', 'dispatching', 'running')`;
-            if (
-              (row?.count ?? 0) + ((yield* Ref.get(webhookQueued)).get(queueKey) ?? 0) >=
-              WEBHOOK_MAX_QUEUED_PER_TASK
-            )
+              WHERE task_id = ${task.id} AND state IN ('queued', 'pending', 'dispatching', 'running')`;
+            if ((row?.count ?? 0) >= WEBHOOK_MAX_QUEUED_PER_TASK)
               return yield* Effect.fail("queue_full" as const);
           }).pipe(
             Effect.mapError((cause) => (cause === "queue_full" ? cause : dedupeError(cause))),
@@ -3352,27 +3364,7 @@ export const layer = Layer.effect(
           // Bound the deliveries one task holds, so steady traffic to a stuck
           // task cannot pile up parked fibers.
           yield* refundRejectionSlot;
-          let queueReserved = false;
-          const release = Effect.suspend(() => {
-            if (!queueReserved) return Effect.void;
-            queueReserved = false;
-            return Ref.update(webhookQueued, (counts) => {
-              const next = new Map(counts);
-              const count = (next.get(queueKey) ?? 1) - 1;
-              if (count <= 0) next.delete(queueKey);
-              else next.set(queueKey, count);
-              return next;
-            });
-          });
-          // Serialize immediate reservations with persisted window admission.
-          const reserveImmediate = Effect.gen(function* () {
-            yield* checkCapacity;
-            yield* reserve;
-            yield* Ref.update(webhookQueued, (counts) =>
-              new Map(counts).set(queueKey, (counts.get(queueKey) ?? 0) + 1),
-            );
-            queueReserved = true;
-          });
+          yield* adoptQueuedDeliveries;
           const admitted = yield* admit(
             Effect.gen(function* () {
               const outcome = yield* acceptImmediateWebhookDedupe(
@@ -3380,7 +3372,7 @@ export const layer = Layer.effect(
                 request,
                 deliveryId,
                 DateTime.toEpochMillis(now),
-                reserveImmediate,
+                Effect.andThen(checkCapacity, reserve),
               ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
               if (outcome === "duplicate") {
                 if (yield* takeDedupeLogSlot(task.id, DateTime.toEpochMillis(now)))
@@ -3393,9 +3385,8 @@ export const layer = Layer.effect(
                 });
               return outcome;
             }),
-          ).pipe(Effect.onError(() => release));
+          );
           if (typeof admitted !== "string") {
-            yield* release;
             if (admitted.log) yield* log("rate_limited");
             yield* observe(admitted.outcome);
             return yield* releaseClaim({
@@ -3404,7 +3395,6 @@ export const layer = Layer.effect(
             } as const);
           }
           if (admitted === "duplicate") {
-            yield* release;
             yield* observe("duplicate");
             return yield* releaseClaim({
               _tag: "accepted",
@@ -3415,8 +3405,13 @@ export const layer = Layer.effect(
           yield* observe("accepted");
           const permit = yield* webhookPermit(task.id);
           yield* runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(
+            Effect.flatMap((finished) =>
+              finished ? removeFinishedDelivery(deliveryId) : Effect.void,
+            ),
             permit.withPermits(1),
-            Effect.ensuring(release),
+            Effect.catch((cause) => Effect.logWarning("Webhook delivery failed", { cause })),
+            // Bookkeeping that failed leaves its row for the next tick.
+            Effect.ensuring(pendingWebhooks.invalidate),
             // A relay-delivered webhook is traced to the relay; the run it starts is local work
             // whose spans carry workspace paths.
             withLocalTracing,
@@ -3445,6 +3440,7 @@ export const layer = Layer.effect(
       const now = yield* Clock.currentTimeMillis;
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
+      yield* adoptQueuedDeliveries;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;
       const tasks = yield* sql<{ task_id: ScheduledTaskId }>`
         SELECT DISTINCT task_id FROM scheduled_task_webhook_pending WHERE state IN ('dispatching', 'running', 'completed', 'failed')
@@ -3461,8 +3457,10 @@ export const layer = Layer.effect(
         ({ task_id: taskId }) => {
           // One worker per task waits on its permit, then drains persisted rows in order.
           // Other tasks remain independent and ticks never reload an active task's payloads.
-          const dispatch = Effect.gen(function* () {
+          const dispatch = Effect.fnUntraced(function* (permit: Semaphore.Semaphore) {
             while (true) {
+              // Deleting and recreating the task swaps the permit; its new rows have another owner.
+              if ((yield* Ref.get(webhookPermits)).get(taskId) !== permit) return;
               const [entry] = yield* sql<{
                 delivery_id: string;
                 task_json: string;
@@ -3473,7 +3471,7 @@ export const layer = Layer.effect(
               WHERE task_id = ${taskId} AND state IN ('dispatching', 'running', 'completed', 'failed') ORDER BY due_at, rowid LIMIT 1
             `.pipe(NodeSqliteClient.readOnly);
               if (entry === undefined) return;
-              const remove = sql`DELETE FROM scheduled_task_webhook_pending WHERE delivery_id = ${entry.delivery_id}`;
+              const remove = removeFinishedDelivery(entry.delivery_id);
               if (entry.state === "completed" || entry.state === "failed") {
                 if (entry.state === "failed") {
                   yield* markDeliveryFailed(entry.delivery_id, "The run failed to start.");
@@ -3575,7 +3573,7 @@ export const layer = Layer.effect(
             (reserved) =>
               reserved
                 ? webhookPermit(taskId).pipe(
-                    Effect.flatMap((permit) => dispatch.pipe(permit.withPermits(1))),
+                    Effect.flatMap((permit) => dispatch(permit).pipe(permit.withPermits(1))),
                     Effect.catch((cause) =>
                       Effect.logWarning("Pending webhook dispatch failed", { cause }),
                     ),

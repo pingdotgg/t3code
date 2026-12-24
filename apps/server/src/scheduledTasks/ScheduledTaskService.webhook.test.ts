@@ -700,6 +700,41 @@ it.effect("an accepted delivery queued behind a launch still runs after a restar
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a scheduler tick does not launch a live delivery a second time", () =>
+  Effect.gen(function* () {
+    const gate = yield* Deferred.make<void>();
+    const workers = new Map<string, Effect.Effect<void>>();
+    yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(yield* webhookTaskInput());
+          const trigger = service
+            .triggerWebhook(requestFor(task))
+            .pipe(
+              Effect.map(
+                (result) =>
+                  `scheduled-task:${task.id}:webhook:${result._tag === "accepted" ? result.deliveryId : ""}`,
+              ),
+            );
+          const first = yield* trigger;
+          assert.equal((yield* Queue.take(launches)).commandId, first);
+          // The tick's worker now waits on the task ahead of the next two deliveries.
+          yield* workers.get("webhook-coalescing")!;
+          const accepted = [yield* trigger, yield* trigger];
+          yield* Deferred.succeed(gate, undefined);
+          const launched = [yield* Queue.take(launches), yield* Queue.take(launches)];
+          assert.deepEqual(
+            launched.map((launch) => launch.commandId),
+            accepted,
+          );
+          const last = yield* trigger;
+          assert.equal((yield* Queue.take(launches)).commandId, last);
+        }),
+      { gate, workers },
+    );
+  }),
+);
+
 it.effect("queue-full deliveries release replay keys so a later retry runs", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
