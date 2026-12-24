@@ -3,8 +3,14 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type ConnectionAttemptError,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import type { EnvironmentProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
@@ -14,6 +20,18 @@ import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } fro
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
 
+/** Trouble on this device, in T3 Connect or with an outdated server has its own message. */
+function isMachineUnreachable({
+  _tag,
+  reason,
+  hop,
+  failureCause,
+}: ConnectionAttemptError): boolean {
+  if (failureCause === "not_linked" || failureCause === "different_install") return true;
+  if (_tag === "ConnectionBlockedError" || hop === "relay") return false;
+  return reason !== "session-pending" && reason !== "approval-pending";
+}
+
 export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly snapshotAtom: (
@@ -22,7 +40,22 @@ export function createEnvironmentProjectAtoms(input: {
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
+  readonly connectionStateAtom?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
 }) {
+  const environmentOfflineAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const target = get(input.catalogValueAtom).entries.get(environmentId)?.target;
+      if (!input.connectionStateAtom || target?._tag === "PrimaryConnectionTarget") return false;
+      const { network, lastFailure } = AsyncResult.getOrElse(
+        get(input.connectionStateAtom(environmentId)),
+        () => AVAILABLE_CONNECTION_STATE,
+      );
+      return network !== "offline" && lastFailure !== null && isMachineUnreachable(lastFailure);
+    }).pipe(Atom.withLabel(`environment-offline:${environmentId}`)),
+  );
+
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
       (get): ReadonlyArray<OrchestrationProjectShell> =>
@@ -70,7 +103,12 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      if (source === previousSource && scratch === previousIsScratch) {
+      const offline = source !== null && get(environmentOfflineAtom(ref.environmentId));
+      if (
+        source === previousSource &&
+        scratch === previousIsScratch &&
+        offline === (previousValue?.offline ?? false)
+      ) {
         return previousValue;
       }
       previousSource = source;
@@ -81,6 +119,7 @@ export function createEnvironmentProjectAtoms(input: {
           : {
               ...scopeProject(ref.environmentId, source),
               ...(scratch ? { isScratch: true as const } : {}),
+              ...(offline ? { offline } : {}),
             };
       return previousValue;
     }).pipe(Atom.withLabel(`environment-project:${key}`));

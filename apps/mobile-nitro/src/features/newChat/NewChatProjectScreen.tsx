@@ -75,6 +75,7 @@ function PickerRow(props: {
   readonly leading: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
+  readonly detail?: string | undefined;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
@@ -115,6 +116,11 @@ function PickerRow(props: {
           {middleEllipsis(props.subtitle, SUBTITLE_MAX_CHARS)}
         </Text>
       </View>
+      {props.detail === undefined ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {props.detail}
+        </Text>
+      )}
       <Icon name="chevron.right" size={12} color={theme.chevron} />
     </View>
   );
@@ -331,6 +337,9 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                           )}`,
                         )
                       : project.workspaceRoot
+                  }
+                  detail={
+                    scope.offline ? m(msg({ context: "connection status" })`Offline`) : undefined
                   }
                   onPress={() => choose(project)}
                 />

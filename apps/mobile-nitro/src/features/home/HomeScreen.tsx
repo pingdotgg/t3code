@@ -769,7 +769,11 @@ function ChatsContent() {
         m(msg({ context: "filter menu heading" })`Project`),
         [
           { value: "all", label: m(msg("All projects")) },
-          ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
+          ...projectOptions.map((scope) => ({
+            value: scope.key,
+            label: scope.title,
+            subtitle: scope.offline ? m(msg({ context: "connection status" })`Offline`) : undefined,
+          })),
         ],
         projectFilter,
         (value) => saveFilters({ projectKey: value === "all" ? null : value }),

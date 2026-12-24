@@ -10062,6 +10062,7 @@
   "fc1af5f5b59bca35": "Ten checkout nie jest już dostępny w wybranym projekcie i środowisku.",
   "d2ad2df4c015f417": "Reguła grupowania decyduje, jak każdy checkout dołącza do grup projektów na pasku bocznym. Jej zmiana może przenieść checkout do innego projektu.",
   "0bdf6ae2117b6c23": "Nie możesz znaleźć ustawienia? Zostaw wybrany powyżej projekt i przejdź do dowolnej innej strony ustawień.",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " nie jest połączone."],
   "3310e10f1efdc9bd": "Wybierz ikonę",
   "c2a156c79373dce9": "Polecenie tworzenia",
   "bdcdd717b7d6bdb4": "Polecenie usuwania",

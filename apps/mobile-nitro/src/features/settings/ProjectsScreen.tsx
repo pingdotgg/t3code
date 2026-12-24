@@ -172,6 +172,7 @@ export function ProjectsScreen() {
         icon={group.pinned ? "pin" : "folder"}
         title={group.label}
         subtitle={checkoutCount(group.members.length, m)}
+        {...(group.offline ? { detail: m(msg({ context: "connection status" })`Offline`) } : {})}
         chevron
         onPress={() => navigation.push("Project", { groupKey: group.key })}
       />
@@ -327,9 +328,22 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
     };
   };
   const trimmed = name.trim();
+  const offline = members.find((member) => member.offline);
 
   return (
     <SettingsPage lazy>
+      {offline === undefined ? null : (
+        <GroupedSection
+          footer={m(msg`${{ host: labelOf(offline) ?? m(msg("Environment")) }} is not connected.`)}
+        >
+          <GroupedRow
+            icon="desktopcomputer"
+            title={m(msg("Manage environments"))}
+            chevron
+            onPress={() => navigation.push("Environments", undefined)}
+          />
+        </GroupedSection>
+      )}
       <GroupedSection title={m(msg("Project"))} footer={checkoutCount(members.length, m)}>
         <FieldRow
           placeholder={m(msg("Project name"))}

@@ -7,10 +7,10 @@ import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
@@ -51,6 +51,7 @@ import {
   scopeProjectSettingsGroup,
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
+import { textDirection } from "../../textDirection";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
@@ -264,10 +265,16 @@ function ProjectDetail({
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
   );
-  const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+  const editableIds = useEnvironmentsWithScope(
+    allMembers.filter((member) => !member.offline),
+    AuthOrchestrationOperateScope,
+  );
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+  const offlineMember = group.memberProjects.find((member) => member.offline);
+  const offlineLabel = offlineMember?.environmentLabel ?? gt`Environment`;
+  const offlineName = <bdi dir={textDirection(offlineLabel)}>{offlineLabel}</bdi>;
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -467,7 +474,18 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {!canEditGroup ? (
+          {offlineMember ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+              <p className="text-sm text-muted-foreground">
+                <T>
+                  <Var>{offlineName}</Var> is not connected.
+                </T>
+              </p>
+              <Button size="xs" variant="outline" render={<Link to="/settings/connections" />}>
+                <T>Open Environments</T>
+              </Button>
+            </div>
+          ) : !canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
                 ? gt`Shared settings require permission to change every checkout in this group.`

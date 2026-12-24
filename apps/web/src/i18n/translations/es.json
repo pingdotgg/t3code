@@ -9405,6 +9405,7 @@
   "fc1af5f5b59bca35": "Este checkout ya no está disponible en el proyecto y entorno seleccionados.",
   "d2ad2df4c015f417": "La regla de agrupación decide cómo se une cada checkout a los grupos de proyectos de la barra lateral. Cambiarla puede mover un checkout a otro proyecto.",
   "0bdf6ae2117b6c23": "¿No encuentras un ajuste? Mantén este proyecto seleccionado arriba y ve a cualquier otra página de ajustes.",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " no está conectado."],
   "3310e10f1efdc9bd": "Elegir icono",
   "c2a156c79373dce9": "Comando de creación",
   "bdcdd717b7d6bdb4": "Comando de eliminación",
