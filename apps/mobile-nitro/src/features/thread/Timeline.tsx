@@ -82,7 +82,11 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  liveTextAtom,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -975,7 +979,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && itemId !== undefined
-      ? environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId)
+      ? liveTextAtom(environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId))
       : noStreamingText,
   );
   const onCite = useCiteSelection(message.id);

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { makeLiveTextAtomFamily } from "@t3tools/client-runtime/state/live-text";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createSteadyShellAtoms,
@@ -102,6 +103,10 @@ export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId
   deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
 
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
+export const liveTextAtom = makeLiveTextAtomFamily({
+  isActive: () => currentAppState() === "active",
+  subscribe: onAppStateChange,
+});
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
