@@ -1511,6 +1511,8 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Worktree branch naming"),
     to: "/settings/worktrees",
     searchTerms: [
+      msg("Branch prefix"),
+      msg("Branch naming instructions"),
       msg("Branches"),
       msg("static semantic prefix custom prompt instructions feat fix refactor chore"),
     ],
