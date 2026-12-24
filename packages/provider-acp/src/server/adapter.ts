@@ -2296,7 +2296,7 @@ interface ActiveAcpSubagent {
   wakeTranscript: "pending" | "retry" | undefined;
   assistantText: string;
   /** Messages sent without an id that a later step closed. */
-  closedUnnamedMessages: { count: number; text: string };
+  closedUnnamedMessages: { count: number; text: string; pendingWhitespace: string };
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
@@ -4782,12 +4782,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (messageId == null && closed.count > 0 && previous === undefined && !text.trim()) {
             // Whitespace between two steps belongs to the result but is no message of its own.
             closed.text += text;
+            closed.pendingWhitespace += text;
             return;
           }
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
-          subagent.assistantMessages.set(nativeItemId, messageText);
+          const assistantMessageText =
+            messageId == null && previous !== undefined
+              ? messageText.startsWith(closed.pendingWhitespace)
+                ? messageText.slice(closed.pendingWhitespace.length)
+                : messageText
+              : messageText;
+          const emittedMessageText =
+            messageId == null && previous === undefined
+              ? `${closed.pendingWhitespace}${messageText}`
+              : messageText;
+          subagent.assistantMessages.set(nativeItemId, emittedMessageText);
           // The text can stand in for the subagent's result, so it spans every unnamed message.
-          subagent.assistantText = messageId == null ? closed.text + messageText : messageText;
+          subagent.assistantText =
+            messageId == null ? closed.text + assistantMessageText : messageText;
           if (mode === "append" && previous !== undefined) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
@@ -4934,10 +4946,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const text = subagent.assistantMessages.get(subagentMessageNativeId(subagent));
             if (text !== undefined && !acpUnnamedTextEndsInsideCode(text)) {
               const closed = subagent.closedUnnamedMessages;
+              const textAfterBufferedWhitespace = text.startsWith(closed.pendingWhitespace)
+                ? text.slice(closed.pendingWhitespace.length)
+                : text;
               subagent.closedUnnamedMessages = {
                 count: closed.count + 1,
-                text: closed.text + text,
+                text: closed.text + textAfterBufferedWhitespace,
+                pendingWhitespace: "",
               };
+            } else {
+              subagent.closedUnnamedMessages.pendingWhitespace = "";
             }
           }
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
@@ -5605,7 +5623,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             childSessionId: null,
             wakeTranscript: undefined,
             assistantText: "",
-            closedUnnamedMessages: { count: 0, text: "" },
+            closedUnnamedMessages: { count: 0, text: "", pendingWhitespace: "" },
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
             childItemOrdinals: new Map(),
@@ -5908,6 +5926,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             child.subagent.closedUnnamedMessages = {
               count: child.subagent.closedUnnamedMessages.count + 1,
               text: "",
+              pendingWhitespace: "",
             };
             child.subagent.assistantMessages.clear();
             child.subagent.pendingAssistantMessages.clear();
