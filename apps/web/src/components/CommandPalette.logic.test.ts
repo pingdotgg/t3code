@@ -12,7 +12,9 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteActionItem,
+  type CommandPaletteSubmenuItem,
   type CommandPaletteUiState,
+  buildNestedSearchItems,
   holdCommandPaletteActions,
 } from "./CommandPalette.logic";
 
@@ -446,4 +448,20 @@ it("held actions keep their selectable order when rows appear, go, or turn on or
     ["archive", false, true],
   ]);
   expect(holdCommandPaletteActions(null, live)).toBe(live);
+
+  // A held submenu that turned off must not run through its search suggestions either.
+  const snooze = (disabled: boolean): CommandPaletteSubmenuItem => ({
+    kind: "submenu",
+    value: "snooze",
+    searchTerms: [],
+    title: "Snooze",
+    icon: null,
+    addonIcon: null,
+    ...(disabled ? { disabled } : {}),
+    groups: [{ value: "snooze", label: "Snooze", items: [row("custom")] }],
+  });
+  const heldSnooze = holdCommandPaletteActions([snooze(false)], [snooze(true)]);
+  expect(buildNestedSearchItems(heldSnooze, "snooze: custom")).toMatchObject([
+    { title: "Snooze: custom", unavailable: true },
+  ]);
 });

@@ -833,7 +833,15 @@ export function buildNestedSearchItems(
         if (topLevelNames.has(title)) return [];
         const { searchTitle: _searchTitle, ...rest } = child;
         // Only the combined title: child keywords like "theme" would list every theme.
-        return [{ ...rest, title, titlePrefix: prefix, searchTerms: [title] }];
+        return [
+          {
+            ...rest,
+            title,
+            titlePrefix: prefix,
+            searchTerms: [title],
+            ...(parent.unavailable ? { unavailable: true } : {}),
+          },
+        ];
       }),
     );
   });

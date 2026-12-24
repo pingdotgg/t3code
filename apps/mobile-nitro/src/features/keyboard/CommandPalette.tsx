@@ -328,7 +328,8 @@ function OpenCommandPaletteContent() {
       : NO_THREAD_SHELL,
   );
   // Actions that need an idle thread stay as they were for this search, so a run that starts or
-  // ends does not put another row under the selection or a tap. They run only while still idle.
+  // ends does not put another row under the selection or a tap. They run only while still idle,
+  // read when chosen: a row on screen can hold an older item.
   const threadIdle = activeThread != null && threadRuntimeCanArchive(activeThread.runtime);
   const [idleForSearch, setIdleForSearch] = useState(activeThread != null ? threadIdle : null);
   const listsIdleActions = idleForSearch ?? threadIdle;
@@ -601,7 +602,10 @@ function OpenCommandPaletteContent() {
           title: m(msg("Move to project…")),
           searchTerms: ["move", "project", "workspace", "folder"],
           run: () => {
-            if (threadIdle) {
+            const shell = appAtomRegistry.get(
+              environmentThreadShells.threadShellAtom(activeThreadRef),
+            );
+            if (threadRuntimeCanArchive(shell?.runtime)) {
               openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" });
             }
           },
@@ -673,7 +677,6 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     listsIdleActions,
-    threadIdle,
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,

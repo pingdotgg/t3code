@@ -273,7 +273,8 @@ export function CommandPalette(props: {
   const [selection, setSelection] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
   // Actions that need an idle thread stay as they were for this search, so a run that starts or
-  // ends does not put another row under the selection or a tap. They run only while still idle.
+  // ends does not put another row under the selection or a tap. They run only while still idle,
+  // read when chosen: a row on screen can hold an older item.
   const threadIdle = activeThread != null && threadRuntimeCanArchive(activeThread.runtime);
   const [idleForSearch, setIdleForSearch] = useState(activeThread != null ? threadIdle : null);
   const listsIdleActions = idleForSearch ?? threadIdle;
@@ -516,7 +517,7 @@ export function CommandPalette(props: {
           title: gt`Move to project…`,
           searchTerms: ["move", "project", "workspace", "folder"],
           run: () => {
-            if (threadIdle) {
+            if (threadRuntimeCanArchive(readThreadShell(activeThreadRef)?.runtime)) {
               navigation.navigate("ThreadWorkspace", { ...activeThreadRef, mode: "project" });
             }
           },
@@ -534,7 +535,9 @@ export function CommandPalette(props: {
           title: gt`Continue on another machine`,
           searchTerms: ["continue", "move", "hand off", "handoff", "machine", "environment"],
           run: () => {
-            if (threadIdle) navigation.navigate("ThreadHandoff", activeThreadRef);
+            if (threadRuntimeCanArchive(readThreadShell(activeThreadRef)?.runtime)) {
+              navigation.navigate("ThreadHandoff", activeThreadRef);
+            }
           },
         });
       }
@@ -613,7 +616,6 @@ export function CommandPalette(props: {
     canMoveThreads,
     canMoveWorkspace,
     listsIdleActions,
-    threadIdle,
     navigation,
     projects,
     sidebarOrderedProjects,
