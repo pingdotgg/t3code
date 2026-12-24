@@ -29,6 +29,7 @@ import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
+import { DiffsScreen } from "./DiffsScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
@@ -107,6 +108,7 @@ const StandardAboutScreen = standardSettings(AboutScreen);
 const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
+const StandardDiffsScreen = standardSettings(DiffsScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
@@ -304,6 +306,12 @@ export function SettingsTab() {
         component={ServerSettingsScreen}
         getId={({ params }) => params.page}
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
+      />
+      <SettingsStack.Screen
+        name="Diffs"
+        component={StandardDiffsScreen}
+        getId={() => "Diffs"}
+        options={{ title: m(msg("Diffs")) }}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"

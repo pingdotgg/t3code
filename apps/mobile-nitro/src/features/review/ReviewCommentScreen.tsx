@@ -21,7 +21,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { PrimaryButton } from "../pull-requests/PullRequestUI.tsx";
-import { createNativeReviewDiffTheme } from "./nativeReviewDiffAdapter.ts";
+import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
   reviewCommentSelectionAtom,
@@ -36,12 +36,11 @@ const PREVIEW_MAX_LINES = 8;
 export function ReviewCommentScreen() {
   const m = useMessages();
   const theme = useTheme();
-  const dark = theme.appearance === "dark";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
   const [comment, setComment] = useState("");
-  const diffTheme = createNativeReviewDiffTheme(theme, dark);
+  const diffTheme = useNativeReviewDiffTheme();
 
   if (target === null) {
     return (
