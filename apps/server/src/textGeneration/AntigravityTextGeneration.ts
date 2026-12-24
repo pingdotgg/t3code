@@ -1,3 +1,4 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import * as Deferred from "effect/Deferred";
@@ -15,6 +16,7 @@ import { type AcpError, AcpRequestError } from "effect-acp/errors";
 import {
   antigravityThinkingConfig,
   applyAntigravityAcpModelSelection,
+  buildAntigravityInlineMediaBlocks,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 import {
@@ -59,6 +61,7 @@ type AntigravityTextRuntime = Pick<
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
+  readonly resolveAttachmentPath?: ((attachment: ChatAttachment) => string | null) | undefined;
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
@@ -252,6 +255,15 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
+            const mediaBlocks =
+              options.resolveAttachmentPath && input.attachments?.length
+                ? yield* buildAntigravityInlineMediaBlocks({
+                    attachments: input.attachments,
+                    resolveAttachmentPath: options.resolveAttachmentPath,
+                    promptCapabilities:
+                      started.initializeResult.agentCapabilities?.promptCapabilities,
+                  }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+                : [];
             const prompt = runtime.prompt({
               prompt: [
                 {
@@ -263,6 +275,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                     input.prompt,
                   ].join("\n"),
                 },
+                ...mediaBlocks,
               ],
             });
             const result = yield* prompt.pipe(

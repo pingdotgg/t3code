@@ -4207,8 +4207,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
-  // alone. Once the first reply shows what was asked, title the thread again from the conversation.
+  // When a text-generation model cannot hear a voice recording, a thread opened by one starts
+  // with a metadata title. Retitle it from the conversation once the first reply shows what was asked.
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
     threadId: ThreadId,
     run: OrchestrationV2Run,
@@ -4224,20 +4224,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       message === undefined ||
       message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
+      !message.attachments.some((attachment) => voiceMessageDuration(attachment) !== null)
     )
       return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
+    // The composer puts an inline chip for each attachment in the text; only those count as empty.
+    const attachmentIds = new Set(message.attachments.map((attachment) => attachment.id));
+    const attachmentChips = new Set(
       (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
+        (record.kind === "file" || record.kind === "image") &&
+        "attachmentId" in record &&
+        attachmentIds.has(record.attachmentId)
           ? [record.contextId]
           : [],
       ),
     );
     const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
+      (reference.kind === "file" || reference.kind === "image") &&
+      attachmentChips.has(reference.contextId)
+        ? ""
+        : reference.source,
     ).trim();
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||

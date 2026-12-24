@@ -4074,12 +4074,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
-    { name: "blank", text: "blank", settled: false },
-    { name: "chip", text: "chip", settled: false },
-    { name: "settled", text: "blank", settled: true },
+    { name: "blank", text: "blank", settled: false, withImage: false },
+    { name: "chip", text: "chip", settled: false, withImage: false },
+    { name: "settled", text: "blank", settled: true, withImage: false },
+    { name: "voice-with-image", text: "chip", settled: false, withImage: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
-    ({ name, text, settled }) =>
+    "titles a voice thread again once its first turn completes ($name)",
+    ({ name, text, settled, withImage }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -4092,11 +4093,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           mimeType: "audio/wav",
           sizeBytes: 32_044,
         };
+        const screenshot = {
+          type: "image" as const,
+          id: createAttachmentId(threadId)!,
+          name: "screenshot.png",
+          mimeType: "image/png",
+          sizeBytes: 1_024,
+        };
         const chip = {
           kind: "file" as const,
           contextId: ComposerContextId.make(`file_${recording.id}`),
           label: "Voice",
         };
+        const imageChip = {
+          kind: "image" as const,
+          contextId: ComposerContextId.make(`image_${screenshot.id}`),
+          label: screenshot.name,
+        };
+        const attachments = withImage ? [recording, screenshot] : [recording];
 
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -4123,7 +4137,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...(text === "blank"
             ? { text: "" }
             : {
-                text: formatComposerContextReference(chip),
+                text: withImage
+                  ? `${formatComposerContextReference(chip)} ${formatComposerContextReference(imageChip)}`
+                  : formatComposerContextReference(chip),
                 context: {
                   version: 1,
                   records: [
@@ -4135,10 +4151,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                       mimeType: recording.mimeType,
                       sizeBytes: recording.sizeBytes,
                     },
+                    ...(withImage
+                      ? [
+                          {
+                            ...imageChip,
+                            version: 1 as const,
+                            attachmentId: screenshot.id,
+                            name: screenshot.name,
+                            mimeType: screenshot.mimeType,
+                            sizeBytes: screenshot.sizeBytes,
+                          },
+                        ]
+                      : []),
                   ],
                 },
               }),
-          attachments: [recording],
+          attachments,
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });

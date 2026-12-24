@@ -42,6 +42,7 @@ const newSessionErrorData =
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const initializeDelayMs = Number(process.env.T3_ACP_INITIALIZE_DELAY_MS ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
+const supportsPromptMedia = process.env.T3_ACP_PROMPT_MEDIA === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
 const supportsHttpMcp = process.env.T3_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T3_ACP_V2_MANAGEMENT === "1";
@@ -275,6 +276,7 @@ const program = Effect.gen(function* () {
         capabilities: {
           session: {
             ...(supportsSessionLifecycle ? { fork: {}, additionalDirectories: {} } : {}),
+            ...(supportsPromptMedia ? { prompt: { image: {}, audio: {} } } : {}),
             ...(supportsV2Management ? { delete: {} } : {}),
             ...(supportsAcpMcp || supportsHttpMcp
               ? {

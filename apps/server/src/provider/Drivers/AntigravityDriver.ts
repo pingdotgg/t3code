@@ -1268,6 +1268,7 @@ export const AntigravityDriver: ProviderDriver<
           makeAntigravityTextGeneration({
             profileDirectory,
             defaultModel,
+            resolveAttachmentPath: host.resolveAttachmentPath,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
               makeRuntime({

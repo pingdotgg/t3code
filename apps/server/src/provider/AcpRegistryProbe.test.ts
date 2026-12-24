@@ -5,6 +5,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
@@ -381,20 +382,36 @@ describe("ACP Registry probe", () => {
   );
 
   it.live.each([
-    { model: "default", writes: 0 },
-    { model: "composer-2", writes: 1 },
-  ])("generates text and deletes its session with $model", ({ model, writes }) =>
+    { model: "default", writes: 0, promptMedia: true },
+    { model: "composer-2", writes: 1, promptMedia: false },
+  ])("generates text and deletes its session with $model", ({ model, writes, promptMedia }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-" });
       const requestLogPath = NodePath.join(directory, "requests.ndjson");
+      const wavBytes = Buffer.from(
+        "524946462600000057415645666d74201000000001000100803e0000007d00000200100064617461020000000000",
+        "hex",
+      );
+      const voicePath = NodePath.join(directory, "recording-1734300000000.wav");
+      yield* fs.writeFile(voicePath, wavBytes);
+      const voiceAttachment: ChatAttachment = {
+        type: "file",
+        id: ChatAttachmentId.make("thread-00000000-0000-4000-8000-000000000021-wav"),
+        name: "recording-1734300000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: wavBytes.length,
+      };
       const textGeneration = yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: localMockSettings,
+        resolveAttachmentPath: (attachment) =>
+          attachment.id === voiceAttachment.id ? voicePath : null,
         environment: {
           ...process.env,
           T3_ACP_SESSION_LIFECYCLE: "1",
           T3_ACP_V2_MANAGEMENT: "1",
+          ...(promptMedia ? { T3_ACP_PROMPT_MEDIA: "1" } : {}),
           T3_ACP_REQUEST_LOG_PATH: requestLogPath,
           T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
         },
@@ -403,6 +420,7 @@ describe("ACP Registry probe", () => {
       const result = yield* textGeneration.generateThreadTitle({
         cwd: process.cwd(),
         message: "Move session storage from Redis to Postgres",
+        attachments: [voiceAttachment],
         modelSelection: { instanceId, model },
       });
 
@@ -427,6 +445,15 @@ describe("ACP Registry probe", () => {
         .split("\n")
         .filter((line) => line.length > 0)
         .map((line) => JSON.parse(line));
+      const promptRequest = requests.find((request) => request.method === "session/prompt");
+      const audioBlocks = (promptRequest?.params?.prompt ?? []).filter(
+        (block: { type?: string }) => block.type === "audio",
+      );
+      expect(audioBlocks).toEqual(
+        promptMedia
+          ? [{ type: "audio", data: wavBytes.toString("base64"), mimeType: "audio/wav" }]
+          : [],
+      );
       expect(
         requests.filter((request) => request.method === "session/set_config_option"),
       ).toHaveLength(writes);

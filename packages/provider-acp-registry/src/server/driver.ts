@@ -1350,6 +1350,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               instanceId,
               settings: effectiveConfig,
               environment: processEnvironment,
+              resolveAttachmentPath: host.resolveAttachmentPath,
             }),
           ),
         ),

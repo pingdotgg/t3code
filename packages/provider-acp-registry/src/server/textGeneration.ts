@@ -1,4 +1,6 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
@@ -8,7 +10,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
+import {
+  buildAcpInlineMediaBlocks,
+  findModelConfigOption,
+} from "@t3tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -21,11 +26,14 @@ const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
-  input: Omit<AcpRegistryConfigurationProbeInput, "cwd">,
+  input: Omit<AcpRegistryConfigurationProbeInput, "cwd"> & {
+    readonly resolveAttachmentPath?: ((attachment: ChatAttachment) => string | null) | undefined;
+  },
 ) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
+  const decodeVoice = yield* makeVoiceDecoder;
   const run: TextGenerationOperations.Runner = Effect.fn("AcpRegistryTextGeneration.run")(
     function* (request) {
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
@@ -83,9 +91,18 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           yield* runtime.setSessionModel(model);
         }
       }
+      const mediaBlocks =
+        input.resolveAttachmentPath && request.attachments?.length
+          ? yield* buildAcpInlineMediaBlocks({
+              attachments: request.attachments,
+              resolveAttachmentPath: input.resolveAttachmentPath,
+              promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
+              decodeVoice,
+            })
+          : [];
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime
-        .prompt({ prompt: [{ type: "text", text: request.prompt }] })
+        .prompt({ prompt: [{ type: "text", text: request.prompt }, ...mediaBlocks] })
         .pipe(TextGenerationOperations.timeoutResponse(request));
       const text = [...(yield* Ref.get(messages)).values()].join("").trim();
       if (text.length === 0) {

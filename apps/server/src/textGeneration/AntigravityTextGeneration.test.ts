@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
@@ -16,6 +17,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import { expect } from "vite-plus/test";
 
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
 
 import {
@@ -55,6 +57,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly promptCapabilities?: AcpSchema.AgentCapabilities["promptCapabilities"];
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -62,11 +65,13 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-test-" });
   const profileDirectory = path.join(root, "profile");
   const projectDirectory = path.join(root, "project");
+  const attachmentsDir = path.join(root, "attachments");
   const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
   const nativeSessionId = options.sessionId ?? SESSION_ID;
   const sessionBase = path.join(conversations, SESSION_ID);
   const brainDirectory = path.join(profileDirectory, "antigravity-acp", "brain", SESSION_ID);
   yield* fs.makeDirectory(projectDirectory, { recursive: true });
+  yield* fs.makeDirectory(attachmentsDir, { recursive: true });
   yield* fs.makeDirectory(conversations, { recursive: true });
   yield* fs.writeFileString(path.join(projectDirectory, "keep.txt"), "untouched");
   yield* fs.writeFileString(path.join(conversations, "user-session.db"), "keep native history");
@@ -122,7 +127,12 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             yield* fs.writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact");
             return {
               sessionId: nativeSessionId,
-              initializeResult: { protocolVersion: 1 },
+              initializeResult: {
+                protocolVersion: 1,
+                ...(options.promptCapabilities === undefined
+                  ? {}
+                  : { agentCapabilities: { promptCapabilities: options.promptCapabilities } }),
+              },
               sessionSetupResult: { sessionId: nativeSessionId },
               modelConfigId: "model",
             };
@@ -249,8 +259,11 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       } satisfies TextRuntime;
     });
 
+  const resolveAttachment = (attachment: ChatAttachment) =>
+    resolveAttachmentPath({ attachmentsDir, attachment });
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    resolveAttachmentPath: resolveAttachment,
     makeRuntime,
     withProcess,
   });
@@ -274,6 +287,8 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     path,
     profileDirectory,
     projectDirectory,
+    attachmentsDir,
+    resolveAttachment,
     sessionBase,
     brainDirectory,
     state,
@@ -340,6 +355,66 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       ]);
       yield* fixture.assertCleaned;
     }),
+  );
+
+  it.effect.each([
+    { name: "capable", promptCapabilities: { audio: true, image: true }, forwardsMedia: true },
+    { name: "text-only", promptCapabilities: { audio: false, image: false }, forwardsMedia: false },
+  ])(
+    "forwards inline audio and image attachments only when negotiated ($name)",
+    ({ promptCapabilities, forwardsMedia }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ promptCapabilities });
+        const wavBytes = Buffer.from(
+          "524946462600000057415645666d74201000000001000100803e0000007d00000200100064617461020000000000",
+          "hex",
+        );
+        const pngBytes = Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY9kAAAAASUVORK5CYII=",
+          "base64",
+        );
+        const voiceAttachment: ChatAttachment = {
+          type: "file",
+          id: ChatAttachmentId.make("thread-00000000-0000-4000-8000-000000000011-wav"),
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: wavBytes.length,
+        };
+        const imageAttachment: ChatAttachment = {
+          type: "image",
+          id: ChatAttachmentId.make("thread-00000000-0000-4000-8000-000000000012"),
+          name: "screen.png",
+          mimeType: "image/png",
+          sizeBytes: pngBytes.length,
+        };
+        const missingAttachment: ChatAttachment = {
+          type: "file",
+          id: ChatAttachmentId.make("thread-00000000-0000-4000-8000-000000000013-wav"),
+          name: "recording-1734300000001.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 128,
+        };
+        yield* fixture.fs.writeFile(fixture.resolveAttachment(voiceAttachment)!, wavBytes);
+        yield* fixture.fs.writeFile(fixture.resolveAttachment(imageAttachment)!, pngBytes);
+
+        expect(
+          yield* fixture.textGeneration.generateThreadTitle({
+            ...fixture.titleInput,
+            message: "",
+            attachments: [voiceAttachment, imageAttachment, missingAttachment],
+          }),
+        ).toEqual({ title: "Repair login" });
+        expect(fixture.state.prompts[0]?.prompt).toEqual(
+          forwardsMedia
+            ? [
+                { type: "text", text: expect.stringContaining("recording-1734300000000.wav") },
+                { type: "audio", data: wavBytes.toString("base64"), mimeType: "audio/wav" },
+                { type: "image", data: pngBytes.toString("base64"), mimeType: "image/png" },
+              ]
+            : [{ type: "text", text: expect.stringContaining("recording-1734300000000.wav") }],
+        );
+        yield* fixture.assertCleaned;
+      }),
   );
 
   it.effect("aborts on tool_call even without a permission request", () =>

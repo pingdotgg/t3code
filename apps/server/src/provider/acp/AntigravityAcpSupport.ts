@@ -1,4 +1,5 @@
 import {
+  type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
@@ -591,6 +592,92 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   }
   return blocks;
 });
+
+/**
+ * Inline image and audio blocks for helper prompts (such as title generation) where unreadable
+ * or oversized attachments should be skipped instead of failing the request.
+ */
+export const buildAntigravityInlineMediaBlocks = Effect.fn("buildAntigravityInlineMediaBlocks")(
+  function* (input: {
+    readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
+    readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+    readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
+  }): Effect.fn.Return<ReadonlyArray<EffectAcpSchema.ContentBlock>, never, FileSystem.FileSystem> {
+    if (!input.attachments?.length) return [];
+    const fileSystem = yield* FileSystem.FileSystem;
+    const blocks: Array<EffectAcpSchema.ContentBlock> = [];
+    let inlineMediaBytes = 0;
+
+    for (const attachment of input.attachments) {
+      const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+      const image =
+        attachment.type === "image" &&
+        IMAGE_MIME_TYPES.has(mimeType) &&
+        input.promptCapabilities?.image === true;
+      const isPastedText =
+        attachment.type === "file" &&
+        "source" in attachment &&
+        attachment.source?._tag === "pasted-text";
+      const audio =
+        attachment.type === "file" &&
+        !isPastedText &&
+        AUDIO_MIME_TYPES.has(mimeType) &&
+        input.promptCapabilities?.audio === true;
+      if (!image && !audio) continue;
+
+      const attachmentPath = input.resolveAttachmentPath(attachment);
+      if (!attachmentPath) continue;
+      const info = yield* fileSystem.stat(attachmentPath).pipe(Effect.orElseSucceed(() => null));
+      if (!info || info.type !== "File") continue;
+
+      const size = Number(info.size);
+      const limit = image
+        ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        : ANTIGRAVITY_MAX_AUDIO_ATTACHMENT_BYTES;
+      if (
+        size <= 0 ||
+        size > limit ||
+        inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+      ) {
+        continue;
+      }
+
+      const bytes = yield* fileSystem.stream(attachmentPath, { bytesToRead: limit + 1 }).pipe(
+        Stream.runCollect,
+        Effect.map((chunks) => Buffer.concat(chunks)),
+        Effect.orElseSucceed(() => null),
+      );
+      if (
+        !bytes ||
+        bytes.length === 0 ||
+        bytes.length > limit ||
+        inlineMediaBytes + bytes.length > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+      ) {
+        continue;
+      }
+
+      if (image) {
+        const detectedMimeType = imageMimeTypeFromBytes(bytes);
+        if (detectedMimeType && !IMAGE_MIME_TYPES.has(detectedMimeType)) continue;
+        inlineMediaBytes += bytes.length;
+        blocks.push({
+          type: "image",
+          data: bytes.toString("base64"),
+          mimeType: detectedMimeType ?? mimeType,
+        });
+      } else {
+        inlineMediaBytes += bytes.length;
+        blocks.push({
+          type: "audio",
+          data: bytes.toString("base64"),
+          mimeType,
+        });
+      }
+    }
+
+    return blocks;
+  },
+);
 
 const decodeAntigravityMcpConfig = Schema.decodeEffect(
   Schema.fromJsonString(
