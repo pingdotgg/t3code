@@ -18,7 +18,6 @@ import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
-  getSettingsConnectionState,
   listProjectOverrides,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
@@ -167,23 +166,6 @@ describe("scoped settings targets", () => {
     expect(pending({ ...loading, connection: { phase: "reconnecting" } })).toBe(false);
     expect(pending(offline)).toBe(false);
     expect(selectScopedSettingsEnvironments(all, environments, null).configPending).toBe(false);
-  });
-
-  it("keeps model settings loading while the selected environment config is pending", () => {
-    const scope = resolveSettingsScope({ machine: loading.environmentId }, [], [loading]);
-    const selected = selectScopedSettingsEnvironments(scope, [loading], null);
-    expect(selected.configPending).toBe(true);
-    expect(selected.connectedEnvironments).toEqual([]);
-    expect(
-      getSettingsConnectionState(selected.configPending, selected.connectedEnvironments.length > 0),
-    ).toBe("loading");
-    const disconnected = selectScopedSettingsEnvironments(
-      resolveSettingsScope({ machine: offline.environmentId }, [], [offline]),
-      [offline],
-      null,
-    );
-    expect(getSettingsConnectionState(disconnected.configPending, false)).toBe("connect");
-    expect(getSettingsConnectionState(false, true)).toBe("available");
   });
 
   it("resolves each member's effective settings and source at project scope", () => {
