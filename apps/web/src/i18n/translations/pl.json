@@ -6163,8 +6163,6 @@
   "e21de5544877528d": [["size"], " · Użyj ", ["shortcut"], ", aby zostawić duże wklejenie w treści."],
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "0fcedfe017ea763a": ["Nie udało się przywrócić ", ["names"], ": kompozytor jest na limicie ", ["limit"], " załączników."],
-  "d9f5bf8eeef91a04": ["Usunąć ", ["name"], " z wiadomości?\nJest przywołany w Twoim tekście; usunięcie usuwa też wszystkie odwołania."],
-  "4d88bf4222a02fd6": "Usunąć ten obraz z wiadomości?\nJest przywołany w Twoim tekście; usunięcie usuwa też wszystkie odwołania.",
   "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",
   "9b670a4e1fb62e4a": "Usuń trochę tekstu albo załącznik, a potem wklej ponownie.",
   "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",

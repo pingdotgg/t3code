@@ -5598,8 +5598,6 @@
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " para manter uma colagem grande no texto."],
   "019717b4c58809c6": ["'", ["name"], "' é grande demais para anexar, mesmo após a compressão."],
   "0fcedfe017ea763a": ["Não foi possível restaurar ", ["names"], ": o editor de mensagens atingiu o limite de ", ["limit"], " anexos."],
-  "d9f5bf8eeef91a04": ["Remover ", ["name"], " da mensagem?\nEle é referenciado no seu texto; removê-lo também remove todas as referências."],
-  "4d88bf4222a02fd6": "Remover esta imagem da mensagem?\nEla é referenciada no seu texto; removê-la também remove todas as referências.",
   "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
   "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
   "76818662686601b1": "O texto colado é grande demais para anexar",

@@ -5818,8 +5818,6 @@
   "e21de5544877528d": [["size"], " · Mit ", ["shortcut"], " bleibt großer eingefügter Text im Text."],
   "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
   "0fcedfe017ea763a": [["names"], " konnte nicht wiederhergestellt werden: Das Eingabefeld hat sein Limit von ", ["limit"], " Anhängen erreicht."],
-  "d9f5bf8eeef91a04": [["name"], " aus der Nachricht entfernen?\nEs wird in deinem Text referenziert; beim Entfernen werden auch alle Referenzen entfernt."],
-  "4d88bf4222a02fd6": "Dieses Bild aus der Nachricht entfernen?\nEs wird in deinem Text referenziert; beim Entfernen werden auch alle Referenzen entfernt.",
   "7761fa9716fb211b": "Der eingefügte Text ist zu groß für diese Nachricht",
   "9b670a4e1fb62e4a": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
   "76818662686601b1": "Der eingefügte Text ist zu groß zum Anhängen",
