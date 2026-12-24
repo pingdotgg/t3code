@@ -46,13 +46,9 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
-import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { useTextRoles } from "../../ui/typography.ts";
 import {
   TreeBranch,
   TreeCard,
@@ -61,6 +57,7 @@ import {
   type TreeRowStop,
 } from "../../ui/TreeRow.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
+import { ThreadPill } from "./ThreadPill.tsx";
 import {
   buildSubagentProviderLookup,
   MetaElapsed,
@@ -667,40 +664,25 @@ export function ThreadStatusPills(props: {
   readonly hasSubagents: boolean;
   readonly onOpenAgents?: (() => void) | undefined;
 }) {
-  const theme = useTheme();
-  const size = useTextRoles();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
   const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
-  if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  if (agents === null && props.queuedCount === 0) return null;
   return (
-    <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-      <Pressable
-        onPress={() =>
-          props.onOpenAgents !== undefined
-            ? props.onOpenAgents()
-            : navigation.push("ThreadAgents", props.threadRef)
-        }
-      >
-        <GlassSurface
-          cornerRadius={22}
-          interactive
-          layout={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-          }}
-        >
-          <Icon name="person.2" size={13} color={theme.foreground} />
-          <Text fontSize={size("caption")} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
-          </Text>
-        </GlassSurface>
-      </Pressable>
+    <View layout={{ flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 8 }}>
+      {agents === null ? null : (
+        <ThreadPill
+          variant="status"
+          icon="person.2"
+          label={agents.label}
+          onPress={() =>
+            props.onOpenAgents !== undefined
+              ? props.onOpenAgents()
+              : navigation.push("ThreadAgents", props.threadRef)
+          }
+        />
+      )}
       <QueuedPill target={props.threadRef} count={props.queuedCount} />
     </View>
   );

@@ -632,7 +632,8 @@ export const Composer = memo(function Composer(props: {
   const fontSize = appearance.baseFontSize;
   const lineHeight = bodyLineHeight(fontSize);
   const textInset = (BUTTON - lineHeight) / 2;
-  const minMeasurableWidth = 3 * fontSize;
+  // Compact attachments can leave a valid 48 pt slot even at the largest text size.
+  const minMeasurableWidth = Math.min(3 * fontSize, 48);
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();

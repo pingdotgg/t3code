@@ -50,13 +50,12 @@ import {
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { useTextRoles } from "../../ui/typography.ts";
+import { ThreadPill } from "./ThreadPill.tsx";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
@@ -424,33 +423,16 @@ export function openQueueSheet(target: QueueTarget): void {
 
 /** apps/mobile's queue pill above the composer: "N queued", opening the queue sheet. */
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
-  const theme = useTheme();
-  const size = useTextRoles();
   const m = useMessages();
   if (props.count === 0) return null;
   return (
-    <View layout={{ alignItems: "center" }}>
-      <Pressable onPress={() => openQueueSheet(props.target)}>
-        <GlassSurface
-          cornerRadius={22}
-          interactive
-          layout={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-          }}
-        >
-          <Icon name="list.number" size={13} color={theme.foreground} />
-          <Text fontSize={size("caption")} fontWeight="medium" color={theme.foreground}>
-            {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-            )}
-          </Text>
-        </GlassSurface>
-      </Pressable>
-    </View>
+    <ThreadPill
+      variant="status"
+      icon="list.number"
+      label={m(
+        msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+      )}
+      onPress={() => openQueueSheet(props.target)}
+    />
   );
 }

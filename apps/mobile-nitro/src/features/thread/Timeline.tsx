@@ -84,13 +84,13 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
+import { ThreadPill } from "./ThreadPill.tsx";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -2279,21 +2279,18 @@ export function LoadEarlier(props: {
   const theme = useTheme();
   const m = useMessages();
   const { loadEarlier } = useActions();
-  const { appearance } = useAppearanceTypography();
   return (
     <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
       {props.hasMore ? (
-        <View>
-          <Button
-            label={
-              props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
-            }
-            fontSize={appearance.baseFontSize}
-            icon="chevron.up"
-            disabled={props.loading}
-            onPress={loadEarlier}
-          />
-        </View>
+        <ThreadPill
+          variant="history"
+          label={
+            props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
+          }
+          icon="chevron.up"
+          disabled={props.loading}
+          onPress={loadEarlier}
+        />
       ) : null}
       {props.error === null ? null : (
         <Text fontSize={12} color={theme.iconSubtle} textAlign="center">
