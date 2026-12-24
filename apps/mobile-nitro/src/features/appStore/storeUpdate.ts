@@ -8,6 +8,7 @@ import { Platform } from "nitro-ui-core";
 
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
+import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 
 export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
@@ -35,7 +36,8 @@ export function installStoreUpdateChecks(): () => void {
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
-  check();
+  // The lookup is a network call, so the first one stays out of cold launch.
+  void whenLaunchSettled().then(check);
   return onAppStateChange((state) => {
     if (state === "active") check();
   });
