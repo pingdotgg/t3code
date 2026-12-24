@@ -796,13 +796,14 @@ export function NewTaskDraftScreen(props: {
       }
     }
 
-    message ??= flow.buildPendingTaskMessage(creationMetadata, {
-      currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
-    });
-    if (!message) return giveUp();
+    const outgoing =
+      message ??
+      flow.buildPendingTaskMessage(creationMetadata, {
+        currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
+      });
+    if (!outgoing) return giveUp();
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
-    const outgoing = message;
     const queued = await settlePromise(() => enqueueThreadOutboxMessage(outgoing));
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
@@ -817,7 +818,7 @@ export function NewTaskDraftScreen(props: {
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
-        submittedThreadParams(String(message.environmentId), String(message.threadId)),
+        submittedThreadParams(String(outgoing.environmentId), String(outgoing.threadId)),
       ),
     );
     // The composer has moved to the submitted thread; a pick still converting
@@ -832,7 +833,7 @@ export function NewTaskDraftScreen(props: {
       deferAttachmentCleanup: true,
     });
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
-    return message.messageId;
+    return outgoing.messageId;
   }
 
   const settleMove = useEffectEvent((projectKey: string | null) => {
