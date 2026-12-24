@@ -1,4 +1,5 @@
 import type * as Html from "effect/ui/html/Html";
+import { MULTIPLE_ACCOUNTS_FAQ_URL } from "@t3tools/client-runtime/new-provider";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { Check, ChevronDown, Info } from "lucide";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -69,8 +70,6 @@ export { ACP_REGISTRY_DRIVER, ADD_STEPS };
 export const WIZARD_DRIVERS = ADDABLE_DRIVERS.filter(
   (definition) => definition.driverKind !== ACP_REGISTRY_DRIVER,
 );
-const MULTIPLE_ACCOUNTS_FAQ_URL =
-  "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
 const MULTIPLE_ACCOUNT_DRIVERS: Record<string, string> = { codex: "Codex", claudeAgent: "Claude" };
 
 export const driverLabelOf = (driver: string) =>
@@ -78,12 +77,7 @@ export const driverLabelOf = (driver: string) =>
 
 export const addInstanceIdOf = (model: ProvidersSettingsModel, environment: AgentsEnvironment) => {
   if (model.addInstanceId !== null) return model.addInstanceId;
-  const label = model.addLabel;
-  // apps/web: a nameless ACP instance is `acpRegistry_custom`, not the bare driver id.
-  return model.addDriver === ACP_REGISTRY_DRIVER &&
-    (!label.trim() || label === driverLabelOf(model.addDriver))
-    ? addDialogInstanceId(model.addDriver, "custom", "", environment)
-    : addDialogInstanceId(model.addDriver, label, driverLabelOf(model.addDriver), environment);
+  return addDialogInstanceId(model.addDriver, model.addLabel, environment);
 };
 
 // apps/web's ProviderOptionGrid: a radio card per driver. The kit RadioGroup owns the checked

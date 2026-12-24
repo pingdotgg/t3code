@@ -1,3 +1,4 @@
+import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
@@ -121,7 +122,6 @@ import {
 } from "./AgentsProviderUpdates.ts";
 import { AgentsBanner, MONO_SLOT, MonoText } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { PROVIDER_PRESENTATION } from "../usage/usagePresentation.ts";
 import { usageAccessReadsText } from "../usage/UsageAccess.ts";
 import {
@@ -571,38 +571,31 @@ const planCreateProvider = (
   if (acpSelectionError(model, m) !== null) return { kind: "blocked", step: 0 };
   const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === model.addDriver);
   if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 2 };
-  const label = model.addLabel.trim();
   // A picked registry agent's config is already what apps/web saves.
   const drafted =
     model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === null
       ? model.addConfig
       : draftConfig(definition, model.addConfig);
   const local = model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === "local";
-  const config =
-    model.addDriver === "codex"
-      ? { ...drafted, setupMode: "existing" }
-      : local
-        ? { ...drafted, commandArgs: model.addCommandArgs }
-        : drafted;
+  const config = local ? { ...drafted, commandArgs: model.addCommandArgs } : drafted;
   // apps/web publishes only rows with a valid name.
   const variables = local
     ? model.addVariables.flatMap((variable) =>
         isVariableName(variable.name) ? [{ ...variable, name: variable.name.trim() }] : [],
       )
     : [];
-  const accentColor = normalizeProviderAccentColor(model.addAccentColor);
   return {
     kind: "create",
     // addDialogInstanceIdError has checked the typed or derived id.
     instanceId: ProviderInstanceId.make(typed),
-    instance: {
+    instance: newProviderInstance({
       driver: ProviderDriverKind.make(model.addDriver),
-      enabled: true,
-      ...(label.length > 0 ? { displayName: label } : {}),
-      ...(accentColor ? { accentColor } : {}),
-      ...(Object.keys(config).length > 0 ? { config } : {}),
-      ...(variables.length > 0 ? { environment: variables } : {}),
-    },
+      label: model.addLabel,
+      accentColor: model.addAccentColor,
+      instanceIdOverride: model.addInstanceId,
+      config,
+      environment: variables,
+    }),
   };
 };
 
@@ -2607,7 +2600,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addAcpMode: null,
         addAcpAgent: agent,
         addLabel: agent.name,
-        addInstanceId: addDialogInstanceId(ACP_REGISTRY_DRIVER, agent.name, "", environment),
+        addInstanceId: addDialogInstanceId(ACP_REGISTRY_DRIVER, agent.name, environment),
         addConfig: {
           agentId: agent.id,
           distribution: "auto",
