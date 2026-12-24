@@ -2984,13 +2984,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           >(),
         );
         const pendingCompactions = yield* Ref.make(
-          new Map<string, ProviderAdapter.ProviderAdapterV2TurnInput>(),
+          new Map<string, ProviderAdapter.ProviderAdapterTurnInput>(),
         );
         const heldTurnStarts = new Map<
           string,
           {
             readonly threadId: string;
-            readonly turn: CodexSchema.V2TurnStartedNotification__Turn;
+            readonly turn: CodexSchema.V2TurnStartedNotification["turn"];
             latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
           }
         >();
