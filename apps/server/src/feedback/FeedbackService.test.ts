@@ -4,21 +4,22 @@ import * as NodeOS from "node:os";
 
 import { expect, it } from "@effect/vitest";
 import {
-  type AgentFeedbackMode,
   CommandId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  type ServerProvider,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,7 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
@@ -45,6 +46,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
 import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
@@ -336,18 +338,15 @@ const withHarness = <A, E>(
     ).pipe(Layer.provide(Providers.layerEmpty));
     const layerAnalytics = Layer.succeed(
       Analytics.AnalyticsService,
-      Analytics.AnalyticsService.of({
-        record: (event, properties) =>
-          Ref.get(telemetry).pipe(
-            Effect.tap((on) =>
-              on
-                ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
-                : Effect.void,
-            ),
+      makeTestAnalytics((event, properties) =>
+        Ref.get(telemetry).pipe(
+          Effect.tap((on) =>
+            on
+              ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
+              : Effect.void,
           ),
-        flush: Effect.void,
-        recordOwners: () => Effect.void,
-      }),
+        ),
+      ),
     );
     const layerBase = Layer.mergeAll(
       layerCore,
@@ -587,7 +586,7 @@ it.effect("stores nothing and fails when agent feedback is off", () =>
       const feedback = yield* Feedback.FeedbackService;
       const error = yield* Effect.flip(feedback.submit(input, fromThread));
       expect(error._tag).toBe("FeedbackOffError");
-      expect(error.message).toContain("Settings > Labs");
+      expect(error.message).toContain("Settings > Maintenance");
       expect((yield* Effect.flip(listFeedbackReports))._tag).toBe("FeedbackOffError");
       expect(yield* Ref.get(events)).toEqual([]);
     }),

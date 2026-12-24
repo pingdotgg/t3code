@@ -37,10 +37,19 @@ export function shouldRebuildFileTree(
   return batchWork > REBUILD_COST_IN_FOLDER_OPERATIONS * rebuildWork;
 }
 
+function pathDepth(path: string) {
+  let depth = 0;
+  for (let start = 0; start < path.length;) {
+    const slash = path.indexOf("/", start);
+    if (slash !== start) depth++;
+    if (slash === -1) break;
+    start = slash + 1;
+  }
+  return depth;
+}
+
 function byDepth(paths: string[]) {
-  return paths
-    .map((path) => ({ path, depth: path.split("/").filter(Boolean).length }))
-    .sort((a, b) => a.depth - b.depth);
+  return paths.map((path) => ({ path, depth: pathDepth(path) })).sort((a, b) => a.depth - b.depth);
 }
 
 function isInsideRemovedDirectory(path: string, removedRoots: ReadonlySet<string>): boolean {

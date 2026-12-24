@@ -1,24 +1,23 @@
-import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
-import type {
-  CheckpointId,
-  MessageId,
-  NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
-  OrchestrationV2TurnItem,
-  OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts";
+import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
+import {
+  isIntermediateCheckpointBaseline,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2TurnItemStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
   commandIndicatesFailure,
@@ -27,7 +26,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
-import { graphemePrefix } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -38,8 +37,9 @@ const COMPACT_REASONING_THRESHOLD_CHARS = 240;
 const COMPACT_REASONING_PREVIEW_CHARS = 200;
 const COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS = 280;
 const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
-// Same link shape clients strip from subagent card text.
-const MARKDOWN_LINK = /!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g;
+// Same link shape clients strip from subagent card text. It also matches brackets that are no link,
+// with no destination group, because retrying from each `[` is quadratic.
+const MARKDOWN_LINK = /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
@@ -139,7 +139,9 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
   ) {
     // A long link destination would otherwise fill the preview and cut the text after it.
     nextResult = compactSingleLinePreview(
-      value.result.replace(MARKDOWN_LINK, "$1"),
+      value.result.replace(MARKDOWN_LINK, (match, label: string, destination?: string) =>
+        destination === undefined ? match : label,
+      ),
       COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
     );
     nextResultOmitted = true;
@@ -401,10 +403,8 @@ function summarizeDynamicValue(value: unknown): unknown {
     pendingSpace = false;
     if (firstLine.length > 160) break;
   }
-  const last = firstLine.charCodeAt(158);
-  const end = last >= 0xd800 && last <= 0xdbff ? 158 : 159;
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, end).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
   };
 }
@@ -442,6 +442,14 @@ function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint) {
 export function capProjectionCheckpointFilesForWire(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadProjection {
+  // A fork can inherit a checkpoint through visible rows without a local checkpoint record.
+  if (
+    projection.checkpoints.length === 0 &&
+    !projection.turnItems.some((item) => item.type === "checkpoint") &&
+    !projection.visibleTurnItems.some((row) => row.item.type === "checkpoint")
+  ) {
+    return projection;
+  }
   const checkpoints = projection.checkpoints.map(projectRewindCheckpoint);
   const turnItems = projection.turnItems.map(capCheckpointItemFiles);
   const visibleTurnItems = projection.visibleTurnItems.map((row) => {
@@ -475,14 +483,14 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       return projected;
     }
     case "command_execution": {
-      const { output, ...projected } = item;
+      const { output, savedOutputPath: _savedOutputPath, ...projected } = item;
       // A successful search can print "ENOENT" or "exit code 2", so output text
       // decides only when the provider reported no exit code.
       const failed = commandIndicatesFailure(item);
       return {
         ...projected,
         ...(failed ? { outputIndicatesFailure: true } : {}),
-        ...(output?.trim() ? { outputOmitted: true } : {}),
+        ...(output?.trim() || item.savedOutputPath !== undefined ? { outputOmitted: true } : {}),
       };
     }
     case "file_change": {
@@ -505,7 +513,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ...projected,
         input: summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
-        ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
+        ...(hasDynamicValue(rawOutput) || item.outputExpired ? { outputOmitted: true } : {}),
       };
     }
     default:
@@ -563,13 +571,65 @@ function boundToolOutput(output: unknown): unknown {
   const app =
     MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
   if (app === undefined) return boundToolResult(output);
-  // The app receives this result, so its image data stays unless it is too large to send.
-  const fits = boundDynamicValue(output.result) === output.result;
-  return {
-    [MCP_APP_OUTPUT_KEY]: app,
-    result: fits ? output.result : boundToolResult(output.result),
-  };
+  return { [MCP_APP_OUTPUT_KEY]: app, result: boundMcpAppResult(output.result) };
 }
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+
+/** The app receives this result, so it stays an object: only the model-facing text is cut. */
+function boundMcpAppResult(result: unknown): unknown {
+  if (boundDynamicValue(result) === result) return result;
+  if (!Predicate.isObject(result) || !Array.isArray(result.content)) {
+    return boundToolResult(result);
+  }
+  const { content, ...rest } = result;
+  let remaining = MAX_ON_DEMAND_BYTES - jsonBytes({ ...rest, content: [] });
+  if (remaining < 0) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Tool result is too large to show here (over ${MAX_ON_DEMAND_BYTES} bytes).`,
+        },
+      ],
+      isError: true,
+    };
+  }
+  const bounded: unknown[] = [];
+  for (const block of omitToolOutputImageData(content) as ReadonlyArray<unknown>) {
+    // A comma separates every block after the first.
+    if (bounded.length > 0) remaining -= 1;
+    const bytes = jsonBytes(block);
+    if (bytes <= remaining) {
+      bounded.push(block);
+      remaining -= bytes;
+      continue;
+    }
+    if (Predicate.isObject(block) && block.type === "text" && typeof block.text === "string") {
+      // JSON escaping can grow text up to sixfold: find the longest cut whose encoding fits.
+      let low = TRUNCATION_MARKER_BYTES;
+      let high = Math.min(remaining, Buffer.byteLength(block.text, "utf8"));
+      let fitting: unknown;
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2);
+        const truncated = { ...block, text: truncateDetail(block.text, middle) };
+        if (jsonBytes(truncated) <= remaining) {
+          fitting = truncated;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      if (fitting !== undefined) bounded.push(fitting);
+    }
+    break;
+  }
+  return { ...rest, content: bounded };
+}
+
+/** A detail request for one of these gets no item, which clients show as no longer available. */
+export const isToolOutputExpired = (item: OrchestrationV2TurnItem): boolean =>
+  item.type === "dynamic_tool" && item.outputExpired === true;
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
@@ -632,7 +692,7 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery, ...projected } = handoff;
+  const { history: _history, bodyOmitted: _bodyOmitted, delivery, ...projected } = handoff;
   // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
   return {
     ...projected,

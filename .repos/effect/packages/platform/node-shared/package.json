@@ -1,7 +1,7 @@
 {
   "name": "@effect/platform-node-shared",
   "type": "module",
-  "version": "4.1.6",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "Unified interfaces for common platform-specific services",
   "homepage": "https://effect.website",
@@ -69,14 +69,14 @@
     "effect": "workspace:^"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "effect": "workspace:^",
-    "tar": "^7.5.23",
+    "tar": "^7.5.24",
     "testcontainers": "^12.2.2",
-    "tinybench": "^6.2.4"
+    "tinybench": "^6.2.5"
   },
   "dependencies": {
     "@types/ws": "^8.18.2",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   }
 }

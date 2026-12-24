@@ -1,0 +1,207 @@
+---
+import { Image } from "astro:assets";
+import desktopScreenshot from "../../assets/app-desktop.webp";
+import { messagesFor } from "../../i18n";
+import { type Locale, templateParts } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import { MACSTORIES_AWARD } from "../../lib/macstories";
+import DownloadButtons from "./DownloadButtons.astro";
+import FloatingLogos from "./FloatingLogos.astro";
+import Laurel from "./Laurel.astro";
+import Phone from "./Phone.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+
+<section class="hero">
+  <FloatingLogos />
+  <div class="hero-copy">
+    <h1 data-rise style={`--fit: ${fitLines(t.heroTitle, messagesFor("en").home.heroTitle)}`}>
+      {t.heroTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+    </h1>
+    <p data-rise style="--d:90ms">{templateParts(t.heroSub).map((part) => (typeof part === "string" ? part : <strong>{t.heroSubs}</strong>))}</p>
+    <div class="actions">
+      <div data-rise style="--d:180ms"><DownloadButtons locale={locale} withSource /></div>
+      <div class="award" data-rise style="--d:240ms">
+        <span class="wreath">
+          <Laurel side="left" />
+          <span>
+            <strong>{t.appOfTheYear}</strong>
+            <a href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">{MACSTORIES_AWARD.name}</a>
+          </span>
+          <Laurel side="right" />
+        </span>
+        <span class="said">
+          <q lang="en">{MACSTORIES_AWARD.heroQuote}</q>
+          <a class="who" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
+            <img src="/pfps/viticci.webp" alt="" width="22" height="22" />
+            Federico Viticci, MacStories
+          </a>
+        </span>
+      </div>
+    </div>
+  </div>
+  <div class="hero-stage">
+    <div class="hero-desktop tilt">
+      <Image
+        src={desktopScreenshot}
+        alt={t.screenshotAlt}
+        widths={[864, 1180, 1728, 2360, 2880]}
+        sizes="(max-width: 900px) 135vw, 1040px"
+        format="webp"
+        quality={90}
+        loading="eager"
+        decoding="async"
+      />
+    </div>
+    <div class="hero-phone tilt">
+      <Phone screen="threads" alt={t.phoneAlt} sizes="(max-width: 560px) 50vw, (max-width: 900px) 39vw, 290px" eager />
+    </div>
+  </div>
+</section>
+
+<style>
+  /* One unit is 1px at 1440px wide, so the whole hero scales as one picture. */
+  .hero {
+    --u: min(0.0695vw, 1px);
+    height: calc(var(--u) * 1010);
+    padding: 0;
+  }
+
+  .hero-copy {
+    position: absolute;
+    z-index: 2;
+    top: calc(var(--u) * 52);
+    left: calc(50% - var(--u) * 604);
+  }
+
+  h1 {
+    width: calc(var(--u) * 740);
+    font-size: calc(var(--u) * 86 * var(--fit));
+  }
+
+  h1 span { display: block; width: max-content; }
+
+  .hero-copy p {
+    width: max(calc(var(--u) * 430), 316px);
+    margin: 30px 0 28px;
+    color: var(--fg-muted);
+    font-size: 18px;
+    line-height: 1.5;
+  }
+
+  /* On narrow laptops the last button sits on top of the app window. */
+  .hero-copy :global(.dl-btn:not(.dl-btn--main)) { background: #000; }
+
+  /* The buttons set the width of this block, and the award is centered under them. */
+  .actions { display: grid; width: max-content; min-width: calc(var(--u) * 430); }
+
+  @media (min-width: 481px) {
+    .actions :global(.dl) { display: grid; grid-template-columns: repeat(3, auto); }
+    .actions :global(.dl-btn--main) { grid-column: 1 / -1; }
+  }
+
+  .award {
+    display: grid;
+    justify-items: center;
+    justify-self: center;
+    gap: 20px;
+    max-width: 100%;
+    margin-top: calc(var(--u) * 52);
+  }
+
+  .wreath { display: flex; align-items: center; gap: 12px; }
+  .wreath > span { display: grid; gap: 6px; text-align: center; }
+  .award :global(.laurel) { height: 112px; }
+  .award strong { font-size: 38px; letter-spacing: -0.035em; line-height: 1.05; }
+  .wreath a { color: var(--fg-muted); font-size: 17px; }
+  .award a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+  .said { display: grid; justify-items: center; gap: 12px; text-align: center; }
+  .award q { font-size: 22px; font-weight: 500; letter-spacing: -0.025em; line-height: 1.25; quotes: "“" "”"; white-space: pre-line; text-wrap: balance; }
+  .who { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 14px; }
+  .who img { border-radius: 50%; }
+
+  .hero-desktop {
+    --r: -4deg;
+    position: absolute;
+    top: calc(var(--u) * 318);
+    left: calc(50% - var(--u) * 52);
+    width: calc(var(--u) * 1040);
+  }
+
+  .hero-phone {
+    --r: 6.5deg;
+    position: absolute;
+    top: calc(var(--u) * 88);
+    left: calc(50% + var(--u) * 372);
+    width: calc(var(--u) * 286);
+  }
+
+  .hero-desktop :global(img) {
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+    /* The screenshot is true black like the page, so this edge defines the window. */
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+
+  @media (max-width: 1240px) {
+    .award { gap: 16px; margin-top: 34px; }
+    .award :global(.laurel) { height: 78px; }
+    .award strong { font-size: 23px; }
+    .wreath a { font-size: 14px; }
+    .award q { font-size: 18px; }
+  }
+
+  /* Here the window leaves less height, so only the award stays. */
+  @media (min-width: 901px) and (max-width: 1240px) {
+    .said { display: none; }
+    .award { margin-top: 24px; }
+  }
+
+  /* The buttons stand next to the phone or the window. */
+  @media (min-width: 561px) and (max-width: 1080px) {
+    .hero-copy .actions :global(.dl) { gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .actions :global(.dl-btn--source) { grid-column: 1 / -1; }
+    .hero-copy :global(.dl-btn) { height: 44px; padding: 0 13px; gap: 7px; font-size: 14px; }
+  }
+
+  @media (max-width: 900px) {
+    .hero { height: auto; padding: 22px 20px 0; }
+    .hero-copy { position: static; }
+    h1 { width: auto; margin-top: 16px; }
+    .hero-copy p { width: auto; margin: 22px 0 26px; }
+    .actions { min-width: 0; }
+  }
+
+  /* Foldables and tablets: one unit is 1px at 670px wide. The phone stands next to the copy. */
+  @media (min-width: 561px) and (max-width: 900px) {
+    .hero { --v: calc(100vw / 670); padding: 26px 24px 0; }
+    .hero-copy { width: calc(var(--v) * 418); }
+    h1 { font-size: calc(var(--v) * 61 * var(--fit)); }
+    .hero-copy p { max-width: 440px; margin-right: calc(var(--v) * 26); font-size: 17px; }
+    .hero-phone { top: calc(var(--v) * 132); left: calc(var(--v) * 466); width: calc(var(--v) * 256); }
+
+    .hero-desktop {
+      position: relative;
+      top: 0;
+      left: 0;
+      width: 125vw;
+      margin-top: calc(var(--v) * 34);
+    }
+  }
+
+  @media (max-width: 560px) {
+    h1 { font-size: calc(clamp(38px, 11.6vw, 92px) * var(--fit)); }
+    .actions { width: auto; }
+    .award { margin-top: 40px; }
+    .hero-stage { position: relative; height: 128vw; margin-top: 30px; }
+    .hero-desktop { top: 15%; left: -6vw; width: 135vw; }
+    .hero-phone { top: 0; right: 2vw; left: auto; width: 50vw; }
+  }
+</style>

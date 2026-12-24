@@ -64,6 +64,7 @@ export function createTranscriptJsonReader(
   const tokenize = jsonParser({ packValues: false });
   const assembler = new Assembler();
   let key: string | null = null;
+  let keySelected = false;
   let value = "";
   let depth = 0;
   let complete = false;
@@ -172,12 +173,16 @@ export function createTranscriptJsonReader(
         }
         if (token.name === "startKey") {
           key = "";
+          keySelected = stack.at(-1)?.selected !== false;
         } else if (token.name === "stringChunk" && key !== null) {
-          reserve(token.value.length * 2);
-          key += token.value;
+          if (keySelected) {
+            reserve(token.value.length * 2);
+            key += token.value;
+          }
         } else if (token.name === "endKey") {
           selectToken({ name: "keyValue", value: key ?? "" });
           key = null;
+          keySelected = false;
         } else {
           selectToken(token);
         }

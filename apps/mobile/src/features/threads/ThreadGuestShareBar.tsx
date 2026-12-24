@@ -5,14 +5,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type ScopedThreadRef,
-  type ThreadGuestMessage,
-  type ThreadGuestShare,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import * as Atom from "effect/reactivity/Atom";
 import { type M, useMessages, msg, useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
@@ -32,7 +29,7 @@ function guestShareAtom(ref: ScopedThreadRef) {
   let previous: ThreadGuestShare | null = null;
   return Atom.make((get) => {
     const next =
-      get(environmentThreadDetails.threadAtom(ref))?.projection.thread.guestShare ?? null;
+      get(environmentThreadDetails.quietThreadAtom(ref))?.projection.thread.guestShare ?? null;
     // The thread record is replaced on unrelated updates; only share changes matter here.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
     return previous;

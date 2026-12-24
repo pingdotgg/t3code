@@ -1,5 +1,6 @@
 import { deriveProjectIdentity } from "../../projectIdentity";
-import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
+import type { ProjectIconColor, ProjectIconOverride } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import { SearchIcon } from "lucide-react";
 import { createElement, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -509,7 +510,9 @@ function ProjectIconPickerBody({
                 />
               </span>
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{projectName}</div>
+                <div className="truncate text-sm font-medium" dir={textDirection(projectName)}>
+                  {projectName}
+                </div>
                 <div className="truncate text-xs text-muted-foreground">
                   {shown.kind === "lucide"
                     ? iconLabel(shown.name)
