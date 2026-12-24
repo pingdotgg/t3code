@@ -67,11 +67,13 @@ import {
   ProviderEnvironmentSection,
   ProviderSetupSections,
 } from "./ProviderFields";
+import { ProviderModelsRow } from "./ProviderModelsRow";
 import { ProviderSecretSheet, ProviderVariableSheet } from "./ProviderSecretSheets";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage, pushSettingsPage } from "./settings-navigation";
 import { ProviderAccount } from "./ProviderAccount";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram";
+import { ProviderUsageAccess } from "./ProviderUsageAccess";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 export function SettingsProviderRouteScreen({
@@ -96,14 +98,19 @@ export function SettingsProviderRouteScreen({
       navigation.dispatch(data.action);
       return;
     }
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      {
-        text: gt`Discard changes`,
-        style: "destructive",
-        onPress: () => navigation.dispatch(data.action),
-      },
-    ]);
+    Dialog.alert(
+      gt`Discard changes?`,
+      gt`Your unsaved changes will be lost.`,
+      [
+        { text: gt`Keep editing`, style: "cancel" },
+        {
+          text: gt`Discard changes`,
+          style: "destructive",
+          onPress: () => navigation.dispatch(data.action),
+        },
+      ],
+      { cancelable: true },
+    );
   });
   if (!environment) {
     return (
@@ -456,6 +463,11 @@ function ProviderDetail(props: {
         {!locked && provider && canManageProviderAccount(provider) ? (
           <ProviderAccount environment={environment} provider={provider} />
         ) : null}
+        <ProviderUsageAccess
+          instance={instance}
+          disabled={disabled}
+          onApply={(next) => void saveNow(next)}
+        />
         {provider?.nativeSessions?.canList === true ? (
           <SettingsSection>
             <SettingsRow
@@ -527,6 +539,11 @@ function ProviderDetail(props: {
             onApply={(next) => void saveNow(next)}
           />
         )}
+        <ProviderModelsRow
+          environment={environment}
+          description={description}
+          providers={providers}
+        />
         <ProviderEnvironmentSection
           description={description}
           disabled={disabled}
