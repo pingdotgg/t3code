@@ -39,12 +39,17 @@ it("reads the signed-in Azure account and says when az is signed out", () => {
 it.effect("asks the azure-devops extension for a sign-in when az has no account", () =>
   Effect.gen(function* () {
     const commands: Array<string> = [];
-    yield* probeSourceControlProvider({
+    const item = yield* probeSourceControlProvider({
       spec: AzureDevOpsSourceControlProvider.discovery,
       cwd: "/repo",
       process: {
-        run: ({ args }) => {
+        run: ({ args, env }) => {
           commands.push(args[0] ?? "");
+          if (args[0] === "devops") {
+            // A background probe must not make az install the extension.
+            assert.strictEqual(env?.AZURE_EXTENSION_USE_DYNAMIC_INSTALL, "no");
+            return Effect.succeed(processOutput('{ "providerDisplayName": "José Admin" }\n'));
+          }
           return Effect.succeed(
             args[0] === "account"
               ? processOutput("", {
@@ -57,6 +62,9 @@ it.effect("asks the azure-devops extension for a sign-in when az has no account"
       },
     });
     assert.include(commands, "devops");
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.account, Option.some("José Admin"));
+    assert.deepStrictEqual(item.auth.host, Option.none());
   }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
 );
 

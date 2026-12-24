@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as AzureDevOpsChangeRequestTemplate from "./azureDevOpsChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -19,6 +20,10 @@ import {
   type SourceControlCliDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
 
+const decodeExtensionUser = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ providerDisplayName: Schema.String })),
+);
+
 function parseAzureAuth(input: SourceControlAuthProbeInput) {
   const account = input.stdout.trim().split(/\r?\n/)[0]?.trim();
 
@@ -27,6 +32,15 @@ function parseAzureAuth(input: SourceControlAuthProbeInput) {
       status: "unauthenticated",
       detail:
         firstSafeAuthLine(combinedAuthOutput(input)) ?? "Run `az login` to authenticate Azure CLI.",
+    });
+  }
+
+  // `authArgs` prints a bare name; the `az devops` retry prints JSON and may be for any server.
+  const extensionUser = decodeExtensionUser(input.stdout);
+  if (Option.isSome(extensionUser)) {
+    return providerAuth({
+      status: "authenticated",
+      account: extensionUser.value.providerDisplayName,
     });
   }
 
@@ -54,6 +68,27 @@ export const discovery = {
   // (~0.25 s), and its YAML starts with the `azure-cli: <version>` line discovery shows.
   versionArgs: ["version", "--output", "yaml"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
+  // Azure DevOps Server has no `az login` account, only the token `az devops login` stores. The
+  // extension uses it on the default organization; a server older than this version negotiates down.
+  authRetryArgs: () => [
+    [
+      "devops",
+      "invoke",
+      "--area",
+      "Location",
+      "--resource",
+      "connectionData",
+      "--api-version",
+      "6.0-preview",
+      "--query",
+      "authenticatedUser",
+      "--output",
+      "json",
+    ],
+  ],
+  authRetryTimeoutMs: 15_000,
+  // Without the extension, `az devops` would download and install it.
+  probeEnv: () => ({ AZURE_EXTENSION_USE_DYNAMIC_INSTALL: "no" }),
   probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:
