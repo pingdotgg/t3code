@@ -16,6 +16,9 @@ import {
   type SourceControlDefinition,
 } from "./sourceControlClients.ts";
 
+type Settings = Pick<ServerSettings, "sourceControlHosts">;
+type CredentialPatch = (latest: Settings) => ServerSettingsPatch;
+
 /** One saved login detail of a forge, edited in its own form: a host's token, or a named field. */
 export interface SourceControlCredential {
   readonly id: string;
@@ -28,11 +31,9 @@ export interface SourceControlCredential {
   readonly saved: string | SecretReference | undefined;
   readonly stored: boolean;
   readonly acceptsReference: boolean;
-  /** An empty value clears it. */
-  readonly patch: (value: string | SecretReference) => ServerSettingsPatch;
+  /** An empty value clears it. Built from the settings as they are when it is sent. */
+  readonly patch: (value: string | SecretReference) => CredentialPatch;
 }
-
-type Settings = Pick<ServerSettings, "sourceControlHosts">;
 
 const savedParts = (value: unknown, secret: boolean) => ({
   saved: isSecretReference(value)
@@ -59,8 +60,15 @@ export function hostTokenCredential(
     ...savedParts(Object.hasOwn(tokens, host) ? tokens[host] : undefined, true),
     acceptsReference: true,
     // The whole map; the other tokens' redaction markers keep their values.
-    patch: (value) => ({
-      sourceControlHosts: { [definition.kind]: { tokens: { ...tokens, [host]: value } } },
+    patch: (value) => (latest) => ({
+      sourceControlHosts: {
+        [definition.kind]: {
+          tokens: {
+            ...readHostCredentialSettings(latest, definition.kind).tokens,
+            [host]: value,
+          },
+        },
+      },
     }),
   };
 }
@@ -93,7 +101,7 @@ export function sourceControlCredentials(
       secret,
       ...savedParts(values[field.key], secret),
       acceptsReference: field.acceptsSecretReference === true,
-      patch: (value: string | SecretReference) => ({
+      patch: (value: string | SecretReference) => () => ({
         sourceControlHosts: { [definition.kind]: { [field.key]: value } },
       }),
     };
@@ -128,7 +136,7 @@ export function settleCredential(
   /** Adding one needs a value, even where the host already has one. */
   adding: boolean,
   resolve: M = mSource,
-): { readonly patch: ServerSettingsPatch | null } | { readonly problem: string } {
+): { readonly patch: CredentialPatch | null } | { readonly problem: string } {
   if (credential.secret && isBlankSecretDraft(draft)) {
     return isCredentialSet(credential) && !adding
       ? { patch: null }

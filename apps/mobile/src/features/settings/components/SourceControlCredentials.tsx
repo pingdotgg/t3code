@@ -12,7 +12,7 @@ import {
   settingSecretSources,
 } from "@t3tools/client-runtime/secret-request";
 import type { SourceControlDefinition } from "@t3tools/client-runtime/source-control-clients";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -25,6 +25,7 @@ import { ListSection } from "../../../components/ui/ListSection";
 import { Sheet } from "../../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { serverEnvironment } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SecretCheckSection, SecretValueSections } from "../ProviderSecretSheets";
@@ -111,10 +112,14 @@ export function SourceControlCredentialSheet(props: {
   const sources = credential.acceptsReference
     ? settingSecretSources(serverConfig, credential.saved, m)
     : [];
-  const send = async (patch: ServerSettingsPatch) => {
+  const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
-    const result = await updateSettings({ environmentId, input: { patch } });
+    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
+    const result = await updateSettings({
+      environmentId,
+      input: { patch: patchOf(latest ?? settings) },
+    });
     setBusy(false);
     if (result._tag !== "Success") {
       setProblem(saveFailure(result, m));
