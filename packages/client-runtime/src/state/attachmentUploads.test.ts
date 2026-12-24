@@ -168,6 +168,11 @@ describe("attachment upload registry", () => {
       queue.sync(requests);
       yield* Effect.yieldNow;
       expect(runs.slice(4).map((run) => run.id)).toEqual(["broken"]);
+      // The new transfer has lost nothing, so a live move does not cut it off.
+      address = "http://lan";
+      queue.sync(requests);
+      yield* Effect.yieldNow;
+      expect(aborted).toEqual(["broken"]);
       runs[4]!.resolve("uploaded");
       expect(yield* Fiber.join(send)).toBe("uploaded");
       yield* Effect.promise(() => queue.settled());
@@ -204,7 +209,13 @@ describe("attachment upload registry", () => {
       expect(runs).toHaveLength(1);
       yield* pass(11_000);
       expect(runs).toHaveLength(2);
-      runs[1]!.resolve("uploaded");
+      // The old route can also fail the transfer before it counts as stalled.
+      address = "http://relay";
+      queue.sync([local]);
+      runs[1]!.reject(new ConnectionTransientError({ reason: "transport", detail: "Lost" }));
+      yield* pass(0);
+      expect(runs).toHaveLength(3);
+      runs[2]!.resolve("uploaded");
       expect(yield* Fiber.join(send)).toBe("uploaded");
       queue.dispose();
     }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers()))),

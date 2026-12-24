@@ -149,8 +149,10 @@ export function createAttachmentUploadRegistry<Request>(options: {
   // Whoever waits for the entry, a send included, gets the result of the transfer that lands.
   const transfer = (key: UploadKey<Request>, owner: Owner) => {
     const request = key.request!;
+    const isLost = () => lost.has(options.environmentId(request));
     return Effect.suspend(() => {
       owner.started = true;
+      owner.lostConnection = isLost();
       owner.address = options.address?.(request);
       owner.moved = Deferred.makeUnsafe();
       setOwnStatus(owner, key.id, uploading(0, key.retry));
@@ -166,6 +168,14 @@ export function createAttachmentUploadRegistry<Request>(options: {
         Effect.as(stranded(owner), null),
       );
     }).pipe(
+      // It broke with its connection or address, and there is a new one to start over on.
+      Effect.catchIf(
+        (error) =>
+          (owner.lostConnection || Deferred.isDoneUnsafe(owner.moved)) &&
+          !isLost() &&
+          shouldRetryThreadOutboxDelivery(error),
+        () => Effect.succeed(null),
+      ),
       Effect.repeat({ until: (uploadedId): uploadedId is string => uploadedId !== null }),
       Semaphore.withPermits(permitsFor(options.environmentId(request)), 1),
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
@@ -174,11 +184,11 @@ export function createAttachmentUploadRegistry<Request>(options: {
         Effect.sync(() => {
           owner.started = false;
           if (
-            (owner.lostConnection || Deferred.isDoneUnsafe(owner.moved)) &&
+            owner.lostConnection &&
             owners.get(key.id) === owner &&
             shouldRetryThreadOutboxDelivery(error)
           ) {
-            // It broke with its connection or address, so it starts over, now or on the next one.
+            // It broke with its connection, so it starts over on the next one.
             restart(key.id);
             return;
           }
