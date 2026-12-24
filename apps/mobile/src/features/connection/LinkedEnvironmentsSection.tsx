@@ -147,7 +147,7 @@ export function LinkedEnvironmentsSection(props: {
   return (
     <SettingsSection
       title={gt`Linked environments`}
-      footer={gt`Agents on ${{ environment: props.environmentLabel }} can launch and drive threads on linked machines.`}
+      footer={gt`Agents on ${{ environment: props.environmentLabel }} can work with threads there.`}
     >
       {links.error ? (
         <ProblemRow title={gt`Could not load linked environments`} reason={links.error} />
