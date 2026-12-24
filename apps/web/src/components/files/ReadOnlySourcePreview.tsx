@@ -75,17 +75,21 @@ export default function ReadOnlySourcePreview(props: {
       if (shadowRoot) selection.sync(shadowRoot, rows);
     };
     // A drag that autoscrolls is usually released outside the preview.
-    const release = () => {
+    const release = (event: PointerEvent) => {
       const shadowRoot = root();
-      if (shadowRoot) selection.release(shadowRoot, rows);
+      if (shadowRoot) selection.release(event, shadowRoot, rows);
     };
     // The preview's own document: a thread pop-out is another one.
     const doc = wrapper.current?.ownerDocument ?? document;
     const view = doc.defaultView ?? window;
+    const element = wrapper.current;
+    const allowCopy = (event: Event) => selection.allowCopy(event);
+    element?.addEventListener("beforecopy", allowCopy);
     doc.addEventListener("selectionchange", sync);
     view.addEventListener("pointerup", release, true);
     view.addEventListener("pointercancel", release, true);
     return () => {
+      element?.removeEventListener("beforecopy", allowCopy);
       doc.removeEventListener("selectionchange", sync);
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", release, true);
@@ -174,7 +178,8 @@ export default function ReadOnlySourcePreview(props: {
         if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
           return;
         }
-        selection.press(event.button !== 0 || event.shiftKey);
+        const root = event.currentTarget.querySelector("diffs-container")?.shadowRoot;
+        selection.press(event.nativeEvent, root ?? undefined, rows);
       }}
       // Scrolling unmounts rows, and a selection made in the same task has not been reported yet.
       onScrollCapture={(event) => {

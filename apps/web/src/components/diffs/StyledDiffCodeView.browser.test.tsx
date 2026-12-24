@@ -168,20 +168,24 @@ it("finds a header's file when its shadow root belongs to a pop-out's window", (
   expect(getDiffHeaderFileKey(header)).toBe("a.ts");
 });
 
-/** Chromium before 137 has no composed ranges. */
-function withoutComposedRanges() {
+/** Chromium before 137 has no composed ranges, and Safari 16.4 no shadow selection at all. */
+function withoutSelectionApis(shadowSelection: boolean) {
   const { getComposedRanges } = Selection.prototype;
   Reflect.deleteProperty(Selection.prototype, "getComposedRanges");
+  const own = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "getSelection");
+  if (!shadowSelection) Reflect.deleteProperty(ShadowRoot.prototype, "getSelection");
   return {
     [Symbol.dispose]: () => {
       Selection.prototype.getComposedRanges = getComposedRanges;
+      if (own) Object.defineProperty(ShadowRoot.prototype, "getSelection", own);
     },
   };
 }
 
 it.each([
   ["with composed ranges", () => null],
-  ["without composed ranges", withoutComposedRanges],
+  ["without composed ranges", () => withoutSelectionApis(true)],
+  ["without shadow selections", () => withoutSelectionApis(false)],
 ])("copies split diff rows after their whole file has scrolled away, %s", async (_, engine) => {
   using _engine = engine();
   const contents = (prefix: string) =>
@@ -210,26 +214,17 @@ it.each([
       ])
       .find((candidate) => candidate.textContent.trimEnd() === text);
   await vi.waitFor(() => expect(row("additions", "new 40")).toBeDefined());
-  await userEvent.click(row("additions", "new 1")!);
-  const end = row("additions", "same 41")!;
-  const selected = new Promise((resolve) =>
-    document.addEventListener("selectionchange", resolve, { once: true }),
-  );
-  document
-    .getSelection()!
-    .setBaseAndExtent(row("additions", "new 1")!, 0, end, end.childNodes.length);
-  await selected;
+  // A drag, because Safari 16.4 leaves only the pointer to go by.
+  await userEvent.dragAndDrop(row("additions", "new 1")!, row("additions", "same 5")!, {
+    sourcePosition: { x: 1, y: 8 },
+    targetPosition: { x: 200, y: 8 },
+  });
   screen.container.querySelector(".diff-render-surface")!.scrollTop = 5000;
   await vi.waitFor(() => expect(row("additions", "new 1")).toBeUndefined());
 
   const clipboardData = new DataTransfer();
-  document.body.dispatchEvent(
+  document.activeElement!.dispatchEvent(
     new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
   );
-  // The unchanged lines hidden between the two changes are not part of the selection.
-  expect(clipboardData.getData("text/plain")).toBe(
-    ["new 1", "same 2", "same 3", "same 4", "same 5"]
-      .concat("same 36", "same 37", "same 38", "same 39", "new 40", "same 41")
-      .join("\n"),
-  );
+  expect(clipboardData.getData("text/plain")).toBe("new 1\nsame 2\nsame 3\nsame 4\nsame 5");
 });

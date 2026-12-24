@@ -16,47 +16,48 @@ const LINE = 2 ** 30;
 /** A split diff lists its old column before its new one, which is the order of its elements. */
 const NEW_COLUMN = 2 ** 22;
 
-/** Every line a diff shows, in the order of its elements. Walks the whole file, so only for a copy. */
+/** The lines a diff shows from `first` to `last`, in the order of its elements. */
 function shownLines<LAnnotation>(
   instance: DiffInstance<LAnnotation>,
   diff: FileDiffMetadata,
   unified: boolean,
+  first: number,
+  last: number,
 ) {
   const expanded = instance["hunksRenderer"].getExpandedHunksMap();
+  const { expandUnchanged = false, collapsedContextThreshold = 1 } = instance.options;
   const lines: { readonly line: number; readonly text: string }[] = [];
   const add = (side: "old" | "new", lineIndex: number, rowIndex: number, count: number) => {
     const source = side === "old" ? diff.deletionLines : diff.additionLines;
-    const column = side === "new" && !unified ? NEW_COLUMN : 0;
-    for (let index = 0; index < count; index++) {
-      lines.push({ line: column + rowIndex + index, text: source[lineIndex + index] ?? "" });
+    const line = rowIndex + (side === "new" && !unified ? NEW_COLUMN : 0);
+    const end = Math.min(count, last - line + 1);
+    for (let index = Math.max(0, first - line); index < end; index++) {
+      lines.push({ line: line + index, text: source[lineIndex + index] ?? "" });
     }
   };
   const addColumn = (side: "old" | "new") => {
-    // Unchanged lines around the hunks: both ends of a gap can be expanded, never its middle.
-    const addGap = (lineIndex: number, rowIndex: number, count: number) => {
-      const hidden = (index: number) =>
-        instance.isLineInCollapsedContext(
-          lineIndex + index + 1,
-          side === "old" ? "deletions" : "additions",
-          expanded,
-        );
-      let top = 0;
-      while (top < count && !hidden(top)) top++;
-      let bottom = count;
-      while (bottom > top && !hidden(bottom - 1)) bottom--;
+    // Unchanged lines before a hunk can be expanded from both ends, and after the last from its start.
+    const addGap = (hunkIndex: number, lineIndex: number, rowIndex: number, count: number) => {
+      const region = expanded.get(hunkIndex);
+      const top = region?.fromStart ?? 0;
+      const bottom = hunkIndex < diff.hunks.length ? (region?.fromEnd ?? 0) : 0;
+      if (expandUnchanged || count <= collapsedContextThreshold || top + bottom >= count) {
+        return add(side, lineIndex, rowIndex, count);
+      }
       add(side, lineIndex, rowIndex, top);
-      add(side, lineIndex + bottom, rowIndex + bottom, count - bottom);
+      add(side, lineIndex + count - bottom, rowIndex + count - bottom, bottom);
     };
     const source = side === "old" ? diff.deletionLines : diff.additionLines;
     let nextLine = 0;
     let nextRow = 0;
-    for (const hunk of diff.hunks) {
+    for (const [hunkIndex, hunk] of diff.hunks.entries()) {
       const start = side === "old" ? hunk.deletionStart : hunk.additionStart;
       const count = side === "old" ? hunk.deletionCount : hunk.additionCount;
       const firstLine = count === 0 ? start : start - 1;
       let row = unified ? hunk.unifiedLineStart : hunk.splitLineStart;
       if (!diff.isPartial) {
-        addGap(firstLine - hunk.collapsedBefore, row - hunk.collapsedBefore, hunk.collapsedBefore);
+        const gap = hunk.collapsedBefore;
+        addGap(hunkIndex, firstLine - gap, row - gap, gap);
       }
       for (const content of hunk.hunkContent) {
         const lineIndex = side === "old" ? content.deletionLineIndex : content.additionLineIndex;
@@ -76,7 +77,7 @@ function shownLines<LAnnotation>(
       nextRow = row;
     }
     if (!diff.isPartial && diff.hunks.length > 0 && diff.additionLines.length > 0) {
-      addGap(nextLine, nextRow, Math.max(0, source.length - nextLine));
+      addGap(diff.hunks.length, nextLine, nextRow, Math.max(0, source.length - nextLine));
     }
   };
   if (!unified) addColumn("old");
@@ -101,8 +102,6 @@ function diffRows<LAnnotation>(instance: DiffInstance<LAnnotation>): DiffRows | 
     if (unified) return unifiedIndex;
     return row.closest("[data-deletions]") ? splitIndex : NEW_COLUMN + splitIndex;
   };
-  const between = (first: number, last: number) =>
-    shownLines(instance, diff, unified).filter(({ line }) => line >= first && line <= last);
   return {
     diff,
     unified,
@@ -115,11 +114,12 @@ function diffRows<LAnnotation>(instance: DiffInstance<LAnnotation>): DiffRows | 
       return lineOf(row) * LINE + (text.endsWith("\n") ? text.length - 1 : text.length);
     },
     end: Infinity,
-    distance: (first, last) => between(first, last).length - 1,
+    // Each column of a split diff has its own run of mounted rows.
+    sameRun: (first, last) => first < NEW_COLUMN === last < NEW_COLUMN,
     slice: (start, end) => {
       const first = Math.floor(start / LINE);
       const last = Math.floor(end / LINE);
-      return between(first, last)
+      return shownLines(instance, diff, unified, first, last)
         .map(({ line, text }, index, all) => {
           // The last line of a file without a final line break can be followed by other rows.
           const whole = index < all.length - 1 && !text.endsWith("\n") ? text + "\n" : text;
@@ -155,8 +155,10 @@ function lightNode(node: Node): Node {
  */
 export class DiffTextSelection<LAnnotation> {
   #selection = new SourceSelection();
-  #hosts = new Map<HTMLElement, DiffInstance<LAnnotation>>();
+  #files = new WeakMap<HTMLElement, DiffInstance<LAnnotation>>();
   #file: DiffInstance<LAnnotation> | undefined;
+  /** The element that shows `#file`, unless it is scrolled away. */
+  #host: HTMLElement | undefined;
   #unlisten: (() => void) | undefined;
 
   #listen(viewer: HTMLElement) {
@@ -171,15 +173,20 @@ export class DiffTextSelection<LAnnotation> {
       if (elsewhere && !this.#root()) this.stop();
     };
     // A drag that autoscrolls is usually released outside the viewer.
-    const release = () => this.#release(viewer);
+    const release = (event: PointerEvent) => this.#release(viewer, event);
+    const allowCopy = (event: Event) => {
+      if (this.#answers(viewer, event)) this.#selection.allowCopy(event);
+    };
     const copy = (event: ClipboardEvent) => this.#copy(viewer, event);
     doc.addEventListener("selectionchange", sync);
+    doc.addEventListener("beforecopy", allowCopy);
     doc.addEventListener("copy", copy);
     view.addEventListener("pointerdown", press, true);
     view.addEventListener("pointerup", release, true);
     view.addEventListener("pointercancel", release, true);
     this.#unlisten = () => {
       doc.removeEventListener("selectionchange", sync);
+      doc.removeEventListener("beforecopy", allowCopy);
       doc.removeEventListener("copy", copy);
       view.removeEventListener("pointerdown", press, true);
       view.removeEventListener("pointerup", release, true);
@@ -194,10 +201,7 @@ export class DiffTextSelection<LAnnotation> {
   }
 
   #root() {
-    for (const [host, instance] of this.#hosts) {
-      if (instance === this.#file) return host.shadowRoot ?? undefined;
-    }
-    return undefined;
+    return this.#host?.shadowRoot ?? undefined;
   }
 
   /** Reads the browser's selection. */
@@ -215,6 +219,7 @@ export class DiffTextSelection<LAnnotation> {
       return;
     }
     const range = readRange(root);
+    if (range === null && !this.#selection.held) return;
     if (range) {
       const { startContainer, startOffset, endContainer, endOffset } = range;
       const caret = startContainer === endContainer && startOffset === endOffset;
@@ -235,12 +240,16 @@ export class DiffTextSelection<LAnnotation> {
 
   onPostRender(host: HTMLElement, instance: DiffInstance<LAnnotation>, phase: PostRenderPhase) {
     if (phase === "unmount") {
-      if (this.#hosts.get(host) === instance) this.#hosts.delete(host);
-      if (instance === this.#file) this.#selection.park();
+      this.#files.delete(host);
+      if (instance !== this.#file) return;
+      this.#host = undefined;
+      this.#selection.park();
       return;
     }
-    this.#hosts.set(host, instance);
-    if (instance !== this.#file || !this.#selection.held || !host.shadowRoot) return;
+    this.#files.set(host, instance);
+    if (instance !== this.#file) return;
+    this.#host = host;
+    if (!this.#selection.held || !host.shadowRoot) return;
     const rows = diffRows(instance);
     if (rows) this.#selection.render(host.shadowRoot, rows);
   }
@@ -250,14 +259,15 @@ export class DiffTextSelection<LAnnotation> {
     if (!isElementOfAnyWindow(target)) return;
     // Dragging the scrollbar keeps the selection.
     if (target.matches(".diff-render-surface, [data-search-panel]")) return;
-    const extending = event.button !== 0 || event.shiftKey;
-    if (!extending || !this.#selection.held) {
-      const host = target.closest<HTMLElement>("diffs-container");
-      const file = host ? this.#hosts.get(host) : undefined;
-      if (file !== this.#file || !this.#root()) this.#selection.forget();
+    if ((event.button === 0 && !event.shiftKey) || !this.#selection.held) {
+      const host = target.closest<HTMLElement>("diffs-container") ?? undefined;
+      const file = host && this.#files.get(host);
+      if (file !== this.#file || !this.#host) this.#selection.forget();
       this.#file = file;
+      this.#host = file && host;
     }
-    this.#selection.press(extending);
+    const rows = this.#file && diffRows(this.#file);
+    if (rows) this.#selection.press(event, this.#root(), rows);
     this.#listen(viewer);
   }
 
@@ -275,28 +285,31 @@ export class DiffTextSelection<LAnnotation> {
     return true;
   }
 
-  #release(viewer: HTMLElement) {
+  #release(viewer: HTMLElement, event: PointerEvent) {
     this.#sync(viewer);
     const root = this.#root();
     const rows = this.#file && diffRows(this.#file);
-    if (root && rows && this.#selection.held) this.#selection.release(root, rows);
+    if (root && rows) this.#selection.follow(event, root, rows);
+    if (root && rows && this.#selection.held) this.#selection.release(event, root, rows);
     else this.#selection.endPress();
+  }
+
+  /** Whether a copy event is for this viewer. */
+  #answers(viewer: HTMLElement, event: Event) {
+    if (viewer.contains(event.target as Node)) return true;
+    // Removing the selected rows leaves the document without a selection, and then `body` is asked.
+    const { activeElement, body } = viewer.ownerDocument;
+    if (this.#root() || viewer.ownerDocument.getSelection()?.anchorNode?.isConnected) return false;
+    return activeElement === body || viewer.contains(activeElement);
   }
 
   #copy(viewer: HTMLElement, event: ClipboardEvent) {
     if (event.defaultPrevented || isEditableOrSearchTarget(event)) return;
     this.#sync(viewer);
     if (!this.#file || !this.#selection.held) return;
-    const root = this.#root();
-    if (!viewer.contains(event.target as Node)) {
-      // Removing the selected rows leaves the document without a selection, and then `body` is asked.
-      const { activeElement, body } = viewer.ownerDocument;
-      const unselected = !viewer.ownerDocument.getSelection()?.anchorNode?.isConnected;
-      if (root || !unselected) return;
-      if (activeElement !== body && !viewer.contains(activeElement)) return;
-    }
+    if (!this.#answers(viewer, event)) return;
     const rows = diffRows(this.#file);
-    const copied = rows && this.#selection.copy(root, rows);
+    const copied = rows && this.#selection.copy(this.#root(), rows);
     if (copied === undefined) return;
     event.clipboardData?.setData("text/plain", copied);
     event.preventDefault();
