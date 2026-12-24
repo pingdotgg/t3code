@@ -7655,5 +7655,5 @@
   "8dd709b3f5480f2a": "Least busy machine",
   "4d30492b2a57572e": "Moved to a less busy machine",
   "87acec7c6a16d463": "It is still loading the project. Send again to start there.",
-  "22058f3072bf495b": "New threads start on the project's machine with the most free CPU and memory."
+  "dd86157bde66a373": "New threads start on the project's least busy machine."
 }

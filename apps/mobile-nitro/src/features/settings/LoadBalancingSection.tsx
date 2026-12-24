@@ -21,9 +21,7 @@ export function LoadBalancingSection(props: {
   return (
     <GroupedSection
       title={m(msg("Load balancing"))}
-      footer={m(
-        msg("New threads start on the project's machine with the most free CPU and memory."),
-      )}
+      footer={m(msg("New threads start on the project's least busy machine."))}
     >
       <ToggleRow
         title={m(msg("Automatically balance load"))}

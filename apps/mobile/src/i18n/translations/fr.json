@@ -8167,5 +8167,5 @@
   "8dd709b3f5480f2a": "Machine la moins chargée",
   "4d30492b2a57572e": "Déplacé vers une machine moins chargée",
   "87acec7c6a16d463": "Le projet s’y charge encore. Renvoyez pour y démarrer.",
-  "22058f3072bf495b": "Les nouveaux fils démarrent sur la machine du projet la plus disponible."
+  "dd86157bde66a373": "Les nouveaux fils démarrent sur la machine la moins chargée du projet."
 }
