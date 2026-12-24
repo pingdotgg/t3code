@@ -394,6 +394,7 @@ const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
       layerProviderSessionManagerProvided,
     ),
   ),
+  Layer.provide(layerRuntimePolicyProvided),
 );
 
 const layerMcpSignInProvided = McpSignIn.layer.pipe(

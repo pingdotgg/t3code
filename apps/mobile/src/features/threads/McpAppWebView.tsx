@@ -337,7 +337,10 @@ export function ThreadMcpApp(props: {
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
-        const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
+        const info = await latest.current.toolInfo({
+          environmentId,
+          input: { ...input, name, forCall: true },
+        });
         requireCurrentDocument();
         if (info._tag !== "Success") throw commandFailure(info);
         if (!info.value.callable)
