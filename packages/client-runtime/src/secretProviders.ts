@@ -285,6 +285,9 @@ export interface SecretProviderRow extends MatrixRow {
   readonly accountsDiffer: boolean;
 }
 
+const isUnsupported = (config: SecretProviderConfig | undefined) =>
+  config !== undefined && classifySecretProvider(config).kind === "unsupported";
+
 const configuredProviders = ({ config }: ProvidersEnvironment) =>
   config?.settings.secretProviders ?? {};
 
@@ -362,36 +365,47 @@ export function secretProviderForm(
   environments: ReadonlyArray<ProvidersEnvironment>,
   draft: SecretProviderDraft,
   choice: SecretProviderFormChoice,
+  /** The id an earlier try of this draft used, so a retry never picks another one. */
+  sentId: SecretProviderId | null,
   resolve: M = mSource,
 ) {
   const { attempt } = choice;
-  const sent =
-    attempt !== null && sameSecretProviderDraft(draft, attempt.draft) ? attempt.outcome.failed : [];
+  const retried = attempt !== null && sameSecretProviderDraft(draft, attempt.draft);
+  const sent = retried ? attempt.outcome.failed : [];
+  const fixedId = id ?? (retried ? sentId : null);
+  const configOf = (environment: ProvidersEnvironment) =>
+    fixedId === null ? undefined : configuredProviders(environment)[fixedId];
+  const hasDraft = (config: SecretProviderConfig | undefined) =>
+    config !== undefined && sameSecretProviderDraft(draftFromSecretProvider(config), draft);
   // The connection can drop after a write lands, so an environment that has the draft is saved.
   const landed = sent.flatMap(({ environment: { environmentId } }) => {
     const now = environments.find((entry) => entry.environmentId === environmentId);
-    return now !== undefined &&
-      Object.values(configuredProviders(now)).some((config) =>
-        sameSecretProviderDraft(draftFromSecretProvider(config), draft),
-      )
-      ? [environmentId]
-      : [];
+    return now !== undefined && hasDraft(configOf(now)) ? [environmentId] : [];
   });
   const targets = environmentFormTargets({
     environments,
     choice,
     landed,
     ready: ({ config }) => config !== null,
-    lock: secretProviderLock,
+    lock: (environment) =>
+      secretProviderLock(environment) ??
+      (isUnsupported(configOf(environment)) ? msg("This app can't edit it there.") : null),
     lists: ({ environmentId }, { usable, doubted }) =>
       usable || doubted || choice.picked.has(environmentId),
   });
-  const result = secretProviderFromDraft(
-    draft,
-    new Set(targets.chosen.flatMap((environment) => Object.keys(configuredProviders(environment)))),
-    id === null ? { mode: "add" } : { mode: "edit", id },
-    resolve,
+  const taken =
+    id === null &&
+    targets.chosen.some((environment) => {
+      const config = configOf(environment);
+      return config !== undefined && !hasDraft(config);
+    });
+  const existing = new Set(
+    targets.chosen.flatMap((environment) => Object.keys(configuredProviders(environment))),
   );
+  const result =
+    fixedId === null || taken
+      ? secretProviderFromDraft(draft, existing, { mode: "add" }, resolve)
+      : secretProviderFromDraft(draft, existing, { mode: "edit", id: fixedId }, resolve);
   return { targets, result };
 }
 

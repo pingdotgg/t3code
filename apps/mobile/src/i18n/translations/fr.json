@@ -3226,6 +3226,7 @@
   "5207923ffaa3ba45": ["Voix · ", ["provider"]],
   "ca93748c6174daf2": "Mettez d'abord T3 Code à jour là-bas.",
   "d99cb2581eb7dc00": "Cette connexion ne peut pas le modifier là-bas.",
+  "663d705def9eac8b": "Cette app ne peut pas le modifier là-bas.",
   "9664f8c1deb81b2d": "Aucun réglage ne l'utilise. Les secrets restent intacts.",
   "22580e4e50b5aaa5": [["setting"], " sera effacé. Les secrets restent intacts."],
   "46e8aff29e5041b6": [["setting"], " et ", ["count"], " de plus seront effacés. Les secrets restent intacts."],
