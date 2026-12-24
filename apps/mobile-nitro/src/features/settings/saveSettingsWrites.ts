@@ -17,7 +17,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
-const queueSave = createSettingsSaveQueue((environmentId) =>
+/** Every save that sends a setting whole goes through this, so none is built from older settings. */
+export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
   appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
 );
 
@@ -38,7 +39,7 @@ export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarg
     writes.map(async (write) => {
       const { environmentId } = write;
       let sent: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
-      const result = await queueSave(
+      const result = await queueSettingsSave(
         environmentId,
         (settings) => {
           const patch = replanScopedWrite(targets, plan, write, settings);

@@ -72,6 +72,8 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
+import { VersionControlSection } from "./VersionControlSection.tsx";
 import { saveSettingsWrites } from "./saveSettingsWrites.ts";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
@@ -913,6 +915,12 @@ export function ServerSettingsScreen() {
             {!projectSelected && firstTarget !== null ? (
               <SourceControlSections target={firstTarget} canWrite={canWrite} />
             ) : null}
+            {projectSelected ? (
+              <ProjectAccountSection
+                targets={targets}
+                disabled={!canWrite || managed("sourceControlHosts") !== undefined}
+              />
+            ) : null}
             <SourceControlWritingSections
               targets={displayTargets}
               projectSelected={projectSelected}
@@ -989,6 +997,7 @@ export function ServerSettingsScreen() {
                 {toggle("ghqCloneLayout", m(msg("Clone into host folders")))}
               </GroupedSection>
             )}
+            {projectSelected ? null : <VersionControlSection environments={selectedTargets} />}
           </>
         ) : null}
 

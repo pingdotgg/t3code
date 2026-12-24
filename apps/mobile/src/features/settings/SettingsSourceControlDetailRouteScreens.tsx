@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -29,6 +30,7 @@ import {
   IssueTrackerCredentialForm,
   IssueTrackerProjectRows,
 } from "./components/IssueTrackerSection";
+import { SourceControlAccountSections } from "./components/SourceControlAccounts";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import {
@@ -97,6 +99,7 @@ export function SettingsSourceControlProviderRouteScreen({
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
+  const policy = environment?.serverConfig.managedPolicy;
   return (
     <DetailPage
       title={
@@ -156,6 +159,22 @@ export function SettingsSourceControlProviderRouteScreen({
                 onSaved={discovery.refresh}
               />
             </SettingsSection>
+          ) : null}
+          {credentials && item?.status === "available" ? (
+            <SourceControlAccountSections
+              environment={environment}
+              definition={definition}
+              credentials={credentials}
+              auth={item.auth}
+              scanning={discovery.isPending}
+              managed={
+                isManagedSettingPath(policy, "sourceControlHosts")
+                  ? gt`Managed by ${{ organization: policy?.organization }}.`
+                  : undefined
+              }
+              disabled={disabled}
+              onScan={discovery.refresh}
+            />
           ) : null}
         </>
       )}

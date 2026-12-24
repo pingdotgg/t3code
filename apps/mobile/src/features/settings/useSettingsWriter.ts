@@ -23,7 +23,8 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 
-const queueSave = createSettingsSaveQueue((environmentId) =>
+/** Every save that sends a setting whole goes through this, so none is built from older settings. */
+export const queueSettingsSave = createSettingsSaveQueue((environmentId) =>
   appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
 );
 
@@ -50,7 +51,7 @@ export function useSettingsWriter() {
     const outcomes = await Promise.all(
       plan(targets).map(async (entry) => {
         let write: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
-        const result = await queueSave(
+        const result = await queueSettingsSave(
           entry.environmentId,
           (settings) => {
             const patch = replanScopedWrite(targets, plan, entry, settings);
