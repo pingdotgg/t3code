@@ -170,6 +170,17 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   assert.isUndefined(
     knownProviderFailureMessage(sessionOpenFailure(-32603, details, "session/prompt")),
   );
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        sessionOpenFailure(
+          -32603,
+          "sqlite:open:Could not locate the bindings file. Tried:\n → /home/private/build/better_sqlite3.node",
+        ),
+      ),
+    }).message,
+    "The agent could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.",
+  );
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

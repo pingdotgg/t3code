@@ -29,6 +29,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+import { appendRequestErrorDetails } from "./auth.ts";
 import {
   findModelConfigOption,
   parseSessionModeState,
@@ -374,7 +375,7 @@ export function acpRegistryProbeFailure(
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
       ? "The ACP agent could not complete authentication."
-      : "The ACP agent could not create a test session.",
+      : appendRequestErrorDetails("The ACP agent could not create a test session.", error),
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),

@@ -512,6 +512,18 @@ describe("ACP Registry probe", () => {
     expect(genericFailure.cause).toBe(genericCause);
     expect(
       acpRegistryProbeFailure(
+        new EffectAcpErrors.AcpRequestError({
+          method: "session/new",
+          code: -32603,
+          errorMessage: "Internal error",
+          data: { details: "sqlite:open:Could not locate the bindings file" },
+        }),
+      ).message,
+    ).toBe(
+      "The ACP agent could not create a test session. sqlite:open:Could not locate the bindings file",
+    );
+    expect(
+      acpRegistryProbeFailure(
         new EffectAcpErrors.AcpTransportError({
           detail: "Failed while logging request",
           cause: "logging failed",

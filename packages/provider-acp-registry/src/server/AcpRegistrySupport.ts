@@ -1694,7 +1694,16 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     if (distribution === "npx") {
       yield* runCommand(
         managerPath,
-        ["install", "--global", packageSpec, "--prefix", packageRoot],
+        // npm 12 skips dependency install scripts by default and still exits 0, leaving an agent
+        // without its native modules. A user's own `ignore-scripts` still wins over this flag.
+        [
+          "install",
+          "--global",
+          packageSpec,
+          "--prefix",
+          packageRoot,
+          "--dangerously-allow-all-scripts",
+        ],
         {
           env: installEnvironment,
           timeout: PACKAGE_INSTALL_TIMEOUT,

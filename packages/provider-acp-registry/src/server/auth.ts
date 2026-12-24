@@ -50,16 +50,19 @@ const formatFailureDetail = (detail: string, cause?: unknown): string => {
 
 // JSON-RPC leaves `data` open. The ACP SDKs put the reason behind a generic message there, as a
 // string or as `details`. It stays in the cause and is only read to present the failed state.
-const describeFailure = (error: ProviderSetupError): string => {
-  const data = requestError(error.cause)?.data;
+export const appendRequestErrorDetails = (detail: string, cause: unknown): string => {
+  const data = requestError(cause)?.data;
   const details =
     typeof data === "string"
       ? data
       : Predicate.hasProperty(data, "details") && typeof data.details === "string"
         ? data.details
         : "";
-  return error.detail.includes(details.trim()) ? error.detail : appendDetail(error.detail, details);
+  return detail.includes(details.trim()) ? detail : appendDetail(detail, details);
 };
+
+const describeFailure = (error: ProviderSetupError): string =>
+  appendRequestErrorDetails(error.detail, error.cause);
 
 const MAX_LOGIN_OUTPUT_LINES = 5;
 

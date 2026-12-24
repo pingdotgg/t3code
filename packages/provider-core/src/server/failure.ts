@@ -249,6 +249,14 @@ function curatedCauseMessages(cause: unknown): {
                 category: categoryMessage(),
               };
             }
+            // The `bindings` loader's text for a native module that was never built or downloaded.
+            if (details?.includes("Could not locate the bindings file")) {
+              return {
+                known:
+                  "The agent could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.",
+                category: categoryMessage(),
+              };
+            }
           }
           if (request.code !== -32000) break;
           return {
