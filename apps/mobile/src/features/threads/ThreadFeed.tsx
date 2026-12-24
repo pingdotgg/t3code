@@ -328,6 +328,7 @@ import {
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
   findAgentReplyFile,
   needsWorkspaceBasenameLookup,
@@ -3732,6 +3733,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             searchRoot,
           )) ??
           caseInsensitiveMatch() ??
+          // A folder Git only ran in never replaces a file the workspace has under another case.
+          (await findAgentReplyFile(
+            relativePath,
+            [() => agentGitDirectories(items, reply, workspaceRoot, [workspaceRoot, ...visited])],
+            literalFile,
+            searchRoot,
+          )) ??
           relativePath
         );
       }

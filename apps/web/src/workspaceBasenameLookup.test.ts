@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
@@ -318,6 +319,35 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+});
+
+// regression: #63956 a path the agent cited after running Git in another checkout with `git -C`
+describe("agentGitDirectories", () => {
+  const directories = (...commands: ReadonlyArray<string>) =>
+    agentGitDirectories(
+      [...commands, "the reply", "git -C /work/later status"].map((input, index) => ({
+        sourceThreadId: "thread",
+        sourceItemId: `item-${index}`,
+        item: { type: "command_execution", input },
+      })),
+      { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+      "/home/user/project",
+      ["/home/user/project", "/work/visited/"],
+    );
+
+  it("lists the folders git -C named above the reply, the latest first", () => {
+    expect(
+      directories(
+        "git -C /work/repo-a log --stat && git -C /work/visited status",
+        "git -c core.pager=cat -C '/work/my repo' --no-pager diff",
+        `bash -lc "GIT_PAGER=cat /usr/bin/git -C ~/repo-b status"`,
+        "git -C /work/first -C /work/repo-c status",
+        "git -C /work/base -C nested status",
+        "git log -C /work/not-global; git -C ../relative status; git -C $REPO status",
+        "cd /work/changed-into && git status",
+      ),
+    ).toEqual(["/work/repo-c", "/home/user/repo-b", "/work/my repo", "/work/repo-a"]);
   });
 });
 
