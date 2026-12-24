@@ -36,7 +36,34 @@ export function sanitizeBranchFragment(raw: string): string {
 }
 
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
-  if (naming?.mode === "custom") return raw.trim();
+  if (naming?.mode === "custom") {
+    const name = raw.trim();
+    const encoder = new TextEncoder();
+    if (
+      name !== "" &&
+      name !== "HEAD" &&
+      name !== "@" &&
+      encoder.encode(name).length <= 1024 &&
+      !name.startsWith("-") &&
+      !name.endsWith(".") &&
+      !name.includes("..") &&
+      !name.includes("@{") &&
+      !/[ ~^:?*[\\]/.test(name) &&
+      !Array.from(name).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
+      name
+        .split("/")
+        .every(
+          (part, index, parts) =>
+            part !== "" &&
+            !part.startsWith(".") &&
+            !part.endsWith(".lock") &&
+            encoder.encode(part).length <= (index === parts.length - 1 ? 250 : 255),
+        )
+    ) {
+      return name;
+    }
+    return sanitizeBranchFragment(name);
+  }
   const branch = sanitizeBranchFragment(raw);
   if (naming?.mode !== "static") return branch;
   const prefix = naming.prefix

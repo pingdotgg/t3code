@@ -359,6 +359,33 @@ describe("branchNameFromTitle", () => {
 });
 
 describe("formatGeneratedBranchName", () => {
+  it.each([
+    ["Feature/Fix-Login", "Feature/Fix-Login"],
+    ["HEAD", "head"],
+    ["feature/HEAD", "feature/HEAD"],
+    ["a".repeat(250), "a".repeat(250)],
+    ["a".repeat(251), "a".repeat(64)],
+    ["é".repeat(126), "e".repeat(64)],
+    [`${"a".repeat(255)}/b`, `${"a".repeat(255)}/b`],
+    [`${"a".repeat(256)}/b`, "a".repeat(64)],
+    [`${"a/".repeat(511)}ab`, `${"a/".repeat(511)}ab`],
+    [`${"a/".repeat(512)}a`, "a/".repeat(32).slice(0, -1)],
+    ["  Équipe/Fix.Login  ", "Équipe/Fix.Login"],
+    ["Fix Login", "fix-login"],
+    ["feature/.hidden", "feature/-hidden"],
+    ["feature/bad.lock", "feature/bad-lock"],
+    ["feature//name", "feature/name"],
+    ["foo..bar", "foo-bar"],
+    ["bug@{1}", "bug-1"],
+    ["-bug", "bug"],
+    ["foo/hello world", "foo/hello-world"],
+    ["bad\u007fname", "bad-name"],
+    ["@", "update"],
+  ])("formats custom branch %s", (input, expected) => {
+    expect(formatGeneratedBranchName(input, { mode: "custom", prefix: "", instructions: "" })).toBe(
+      expected,
+    );
+  });
   it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
     "normalizes invalid static prefix %s",
     (prefix, expected) => {
