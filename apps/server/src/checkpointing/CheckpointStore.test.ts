@@ -676,9 +676,11 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const hook = NodePath.join(hooks, "reference-transaction");
         yield* writeTextFile(hook, `#!/bin/sh\necho "$1" >> '${marker}'\n`);
         yield* fileSystem.chmod(hook, 0o755);
-        // Git 2.54 also runs hooks named in config.
-        yield* git(tmp, ["config", "hook.audit.event", "reference-transaction"]);
-        yield* git(tmp, ["config", "hook.audit.command", `echo "$1" >> '${marker}'`]);
+        // Git 2.54 also runs hooks named in config, and the name may be empty.
+        for (const name of ["audit", ""]) {
+          yield* git(tmp, ["config", `hook.${name}.event`, "reference-transaction"]);
+          yield* git(tmp, ["config", `hook.${name}.command`, `echo "$1" >> '${marker}'`]);
+        }
         const ref = (name: string) => CheckpointRef.make(`refs/t3/test/hooks/${name}`);
 
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: ref("captured") });

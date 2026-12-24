@@ -1640,7 +1640,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
    * Asked with hooks on and not through `execute`, as the hooks directory is below.
    */
   const readConfiguredHooks = Effect.fnUntraced(function* (cwd: string) {
-    const args = ["config", "--null", "--get-regexp", "^hook\\..+\\.(command|event|enabled)$"];
+    const args = ["config", "--null", "--get-regexp", "^hook\\..*\\.(command|event|enabled)$"];
     // `git config` alone reads only the file `GIT_CONFIG` names, and a push reads all of them.
     const env = { GIT_CONFIG: undefined };
     const command = { operation: "GitVcsDriver.configuredHooks", cwd, args, env };
@@ -1657,11 +1657,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (listed.exitCode !== 0 || listed.stdoutTruncated) return yield* unreadable;
     const sections = new Map<string, { command: string; events: Array<string>; off: boolean }>();
     // One `key\nvalue` per record, or the key alone for a valueless one. A key holds no newline,
-    // but a hook name may hold any other character, U+2028 and \r too.
+    // but a hook name may be empty or hold any other character, U+2028 too.
     for (const record of listed.stdout.split("\0")) {
       if (record === "") continue;
       const end = record.indexOf("\n");
-      const key = /^hook\.([^]+)\.(command|event|enabled)$/.exec(
+      const key = /^hook\.([^]*)\.(command|event|enabled)$/.exec(
         end === -1 ? record : record.slice(0, end),
       );
       if (key === null) return yield* unreadable;

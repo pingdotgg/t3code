@@ -1504,10 +1504,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
     }
     // Git 2.55's switch for the event and each hook Git 2.54 runs by name; env takes "=" in names.
-    // A key ends at its first newline; a name may hold any other character, U+2028 and \r too.
+    // A key ends at its first newline; a name may be empty or hold any other character, U+2028 too.
     const named = config.stdout
       .split("\0")
-      .flatMap((record) => /^hook\.([^]+)\.event$/.exec(record.split("\n", 1)[0]!)?.[1] ?? []);
+      .flatMap((record) => /^hook\.([^]*)\.event$/.exec(record.split("\n", 1)[0]!)?.[1] ?? []);
     const env: NodeJS.ProcessEnv = {};
     for (const name of new Set(["reference-transaction", ...named])) {
       const key = `hook.${name}.enabled`;
