@@ -45,7 +45,7 @@ describe("detectComposerMenuTrigger", () => {
 });
 
 describe("mobile slash commands", () => {
-  it("offers only Claude's inline skills after the start of a message", () => {
+  it("offers only Claude's inline commands after the start of a message", () => {
     const names = (driver: string, atMessageStart: boolean) =>
       buildComposerSlashCommandItems({
         query: "",
