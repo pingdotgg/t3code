@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as PlatformError from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
@@ -46,7 +47,7 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; swapKb: number };
-    readonly runtimeDir: { freeBytes: number };
+    readonly runtimeDir: { freeBytes: number; writable: boolean };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -75,7 +76,7 @@ const withFakeSystemd = <A, E>(
     const failingVerbs = new Set<string>();
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
-    const runtimeDir = { freeBytes: GiB };
+    const runtimeDir = { freeBytes: GiB, writable: true };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -133,6 +134,16 @@ const withFakeSystemd = <A, E>(
       }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
+        access: (path, options) =>
+          path === "/run/user/1/systemd/transient" && !runtimeDir.writable
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "access",
+                }),
+              )
+            : fileSystem.access(path, options),
         // Synchronous, so TestClock.adjust runs a stop from its sleep to its next one.
         readFileString: (path) =>
           Effect.sync(() => {
@@ -469,7 +480,13 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect("launches without a scope only while the runtime directory is almost full", () => {
+  it.effect.each([
+    { reason: "XDG_RUNTIME_DIR is almost full", broken: { freeBytes: 4096 } },
+    {
+      reason: "systemd's transient unit directory is not writable",
+      broken: { writable: false },
+    },
+  ])("launches without a scope only while $reason", ({ reason, broken }) => {
     const logged: Array<unknown> = [];
     return withFakeSystemd(({ scope, units, runtimeDir }) =>
       Effect.gen(function* () {
@@ -478,21 +495,18 @@ describe("AgentScope service", () => {
         units.set(unitOf(scoped), { activeState: "failed", result: "oom-kill" });
         expect(yield* scope.oomKilled("a")).toBe(true);
 
-        runtimeDir.freeBytes = 4096;
+        Object.assign(runtimeDir, broken);
         const unscoped = yield* launch;
         const agentPath = String(scoped.args.at(-2));
         expect(unscoped).toEqual(
           agentScopeCommand({ command: agentPath, args: ["go"], shell: "/bin/sh" }),
         );
-        expect(logged).toContainEqual([
-          expect.any(String),
-          { name: "t", threadId: "a", reason: "XDG_RUNTIME_DIR is almost full" },
-        ]);
+        expect(logged).toContainEqual([expect.any(String), { name: "t", threadId: "a", reason }]);
         // Nothing may still answer for the thread's earlier, scoped agent.
         expect(yield* scope.oomKilled("a")).toBe(false);
         expect(yield* scope.kill("a")).toBe(false);
 
-        runtimeDir.freeBytes = GiB;
+        Object.assign(runtimeDir, { freeBytes: GiB, writable: true });
         const recovered = yield* launch;
         expect(recovered.unit).toBe(unitOf(recovered));
         expect(recovered.unit).toMatch(/^t3code-t-/);
