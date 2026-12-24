@@ -218,6 +218,23 @@ it.effect(
     }).pipe(Effect.provide(clientsApp)),
 );
 
+it.effect(
+  "the clients view follows each environment live, so a device let in elsewhere shows",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* openClients(play);
+      const table = HtmlLocator.role("table", { name: "Clients on every environment" });
+      yield* play.expect(Locator.inside(table, Locator.text("Lobby kiosk"))).toExist();
+      yield* play.expect(Locator.inside(table, Locator.text("Hall phone"))).toHaveCount(0);
+      // Another client approves a device on the build box; nothing here asks again.
+      yield* (yield* PlayServers)
+        .get(BUILD_BOX)
+        .access.connect(connectDevice("hall-phone-key", "Hall phone", "2026-11-28T00:00:00Z"));
+      yield* play.expect(Locator.inside(table, Locator.text("Hall phone"))).toExist();
+    }).pipe(Effect.provide(clientsApp)),
+);
+
 it.effect("a session without a device key is revoked on its own environment", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
