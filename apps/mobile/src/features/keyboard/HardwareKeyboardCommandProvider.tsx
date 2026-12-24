@@ -1,3 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  isTerminalControlKey,
+  nativeHardwareShortcuts,
+} from "@t3tools/client-runtime/hardware-shortcuts";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -34,6 +40,8 @@ import {
   type HardwareKeyboardCommand,
 } from "./hardwareKeyboardCommands";
 import { threadJumpHints } from "./threadKeyboardShortcuts";
+import { SHORTCUT_PLATFORM, shortcutRecorder } from "./shortcutRecorder";
+import { hardwareShortcutsAtom } from "../../state/preferences";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 
 const EMPTY_COPY_FEEDBACK: GitActionProgress = {
@@ -128,6 +136,10 @@ export function HardwareKeyboardCommandProvider({
       commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
+    if (Platform.OS === "ios" && !Platform.isPad) {
+      commands.delete("commandPalette");
+      for (const command of THREAD_JUMP_KEYBINDING_COMMANDS) commands.delete(command);
+    }
     return [...commands];
   }, [activeThreadRef, pathname, registeredCommands, navigation]);
 
@@ -207,9 +219,27 @@ export function HardwareKeyboardCommandProvider({
     [closePalette, onCommand, paletteOpen, pathname],
   );
 
+  const recording = useSyncExternalStore(
+    shortcutRecorder.subscribe,
+    shortcutRecorder.isRecording,
+    shortcutRecorder.isRecording,
+  );
+  const overrides = useAtomValue(hardwareShortcutsAtom);
+  const inAndroidTerminal = Platform.OS === "android" && pathname.split("/")[4] === "terminal";
+  const shortcuts = useMemo(() => {
+    if (recording || overrides === null) return [];
+    const all = nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, messages);
+    return inAndroidTerminal ? all.filter((shortcut) => !isTerminalControlKey(shortcut)) : all;
+  }, [recording, enabledCommands, overrides, messages, inAndroidTerminal]);
+
   return (
     <CommandPaletteContext value={palette}>
-      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
+      <T3KeyboardCommands
+        shortcuts={shortcuts}
+        onCommand={onCommand}
+        recording={recording}
+        onRecordKey={shortcutRecorder.deliver}
+      >
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />

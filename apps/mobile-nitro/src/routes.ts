@@ -343,6 +343,7 @@ export type SettingsRoutes = {
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;
+  KeyboardShortcuts: undefined;
   Voice: undefined;
   VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };

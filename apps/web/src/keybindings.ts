@@ -13,6 +13,8 @@ import {
   createKeybindingShortcutMatcher,
   duplicateSymbolLetterKey,
   EVENT_CODE_SHORTCUT_KEYS,
+  formatShortcutKeyParts as sharedFormatShortcutKeyParts,
+  formatShortcutLabel as sharedFormatShortcutLabel,
   isMacPlatform,
   matchesKeybindingShortcutModifiers,
   normalizeEventKey,
@@ -22,6 +24,7 @@ import {
   type ShortcutModifierStateLike,
   type ShortcutKeyboardLayoutMap,
   shiftedBracketKey,
+  shortcutConflictKey as sharedShortcutConflictKey,
   shortcutKeyFromEvent as sharedShortcutKeyFromEvent,
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
@@ -30,6 +33,19 @@ import { projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 
 export type { ShortcutModifierStateLike } from "@t3tools/shared/keybindings";
+export { formatShortcutKeyLabel } from "@t3tools/shared/keybindings";
+
+export const shortcutConflictKey = (shortcut: KeybindingShortcut, platform = navigator.platform) =>
+  sharedShortcutConflictKey(shortcut, platform);
+
+export const formatShortcutKeyParts = (
+  shortcut: KeybindingShortcut,
+  platform = navigator.platform,
+) => sharedFormatShortcutKeyParts(shortcut, platform);
+
+export const formatShortcutLabel = (shortcut: KeybindingShortcut, platform = navigator.platform) =>
+  sharedFormatShortcutLabel(shortcut, platform);
+
 export function shortcutKeyFromEvent(
   event: Pick<ShortcutEventLike, "key" | "code" | "shiftKey" | "altKey">,
   platform: string,
@@ -120,22 +136,6 @@ function matchesWhenClause(
 ): boolean {
   if (!whenAst) return true;
   return evaluateWhenNode(whenAst, context);
-}
-
-export function shortcutConflictKey(
-  shortcut: KeybindingShortcut,
-  platform = navigator.platform,
-): string {
-  const useMetaForMod = isMacPlatform(platform);
-  const metaKey = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
-  const ctrlKey = shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod);
-  return [
-    shortcut.key,
-    metaKey ? "meta" : "",
-    ctrlKey ? "ctrl" : "",
-    shortcut.shiftKey ? "shift" : "",
-    shortcut.altKey ? "alt" : "",
-  ].join("|");
 }
 
 export function shortcutForContext(
@@ -351,45 +351,6 @@ export function resolveChatShortcutCommand(
   const { matchCommand: _, ...unfiltered } = options ?? {};
   const shadow = primaryCommand ?? resolveShortcutCommand(event, primaryKeybindings, unfiltered);
   return shadow !== null && projectScriptIdFromCommand(shadow) === null ? shadow : activeCommand;
-}
-
-export function formatShortcutKeyLabel(key: string): string {
-  if (key === " ") return "Space";
-  if (key.length === 1) return key.toUpperCase();
-  if (key === "escape") return "Esc";
-  if (key === "arrowup") return "Up";
-  if (key === "arrowdown") return "Down";
-  if (key === "arrowleft") return "Left";
-  if (key === "arrowright") return "Right";
-  if (key === "pageup") return "PageUp";
-  if (key === "pagedown") return "PageDown";
-  return key.slice(0, 1).toUpperCase() + key.slice(1);
-}
-
-export function formatShortcutKeyParts(
-  shortcut: KeybindingShortcut,
-  platform = navigator.platform,
-): readonly string[] {
-  const useMetaForMod = isMacPlatform(platform);
-  const showCtrl = shortcut.ctrlKey || (shortcut.modKey && !useMetaForMod);
-  const showAlt = shortcut.altKey;
-  const showShift = shortcut.shiftKey;
-  const showMeta = shortcut.metaKey || (shortcut.modKey && useMetaForMod);
-  const parts: string[] = [];
-  if (showCtrl) parts.push(useMetaForMod ? "\u2303" : "Ctrl");
-  if (showAlt) parts.push(useMetaForMod ? "\u2325" : "Alt");
-  if (showShift) parts.push(useMetaForMod ? "\u21e7" : "Shift");
-  if (showMeta) parts.push(useMetaForMod ? "\u2318" : "Meta");
-  parts.push(formatShortcutKeyLabel(shortcut.key));
-  return parts;
-}
-
-export function formatShortcutLabel(
-  shortcut: KeybindingShortcut,
-  platform = navigator.platform,
-): string {
-  const parts = formatShortcutKeyParts(shortcut, platform);
-  return isMacPlatform(platform) ? parts.join("") : parts.join("+");
 }
 
 const PLATFORM_WHEN_IDENTIFIERS = new Set(["isMac", "isDesktop", "isWeb"]);

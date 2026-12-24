@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  isTerminalControlKey,
+  nativeHardwareShortcuts,
+} from "@t3tools/client-runtime/hardware-shortcuts";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
+import { Platform } from "nitro-ui-core";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -18,7 +23,15 @@ import {
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import {
+  copyText,
+  hideToast,
+  recordHardwareKeys,
+  setHardwareKeyboardCommands,
+  showToast,
+} from "../../ui/uikit.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
+import { SHORTCUT_PLATFORM, shortcutRecorder } from "./shortcutRecorder.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -172,11 +185,29 @@ export function HardwareKeyboardCommandProvider() {
     return () => registerCommandPaletteCommandRunner(null);
   }, [onCommand]);
 
+  const recording = useSyncExternalStore(
+    shortcutRecorder.subscribe,
+    shortcutRecorder.isRecording,
+    shortcutRecorder.isRecording,
+  );
+  const overrides = useAtomValue(preferencesAtom, (preferences) => preferences.hardwareShortcuts);
+  const inAndroidTerminal = Platform.OS === "android" && activeRoute.name === "ThreadTerminal";
+  const shortcuts = useMemo(() => {
+    if (recording) return [];
+    const all = nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, m);
+    return inAndroidTerminal ? all.filter((shortcut) => !isTerminalControlKey(shortcut)) : all;
+  }, [recording, enabledCommands, overrides, m, inAndroidTerminal]);
   useEffect(() => {
-    setHardwareKeyboardCommands(enabledCommands, (raw) => {
+    setHardwareKeyboardCommands(shortcuts, (raw) => {
       onCommand(raw as HardwareKeyboardCommand);
     });
-  }, [enabledCommands, onCommand]);
+  }, [shortcuts, onCommand]);
+
+  useEffect(() => {
+    if (!recording) return;
+    recordHardwareKeys(shortcutRecorder.deliver);
+    return () => recordHardwareKeys(undefined);
+  }, [recording]);
 
   useEffect(() => () => setHardwareKeyboardCommands([], undefined), []);
 

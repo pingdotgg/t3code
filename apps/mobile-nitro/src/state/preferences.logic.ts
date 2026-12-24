@@ -1,3 +1,4 @@
+import { readHardwareShortcutOverrides } from "@t3tools/client-runtime/hardware-shortcuts";
 import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
@@ -254,6 +255,8 @@ const Preferences = Schema.Struct({
   followUpBehavior: FollowUpBehavior,
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
+  /** Hardware keyboard shortcuts changed on this device, by command. */
+  hardwareShortcuts: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
@@ -329,6 +332,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
+  hardwareShortcuts: {},
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
@@ -475,6 +479,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.reviewDefaultSection,
       DEFAULT_PREFERENCES.reviewDefaultSection,
     ),
+    hardwareShortcuts: readHardwareShortcutOverrides(record.hardwareShortcuts),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
       record.composerEnterBehavior,

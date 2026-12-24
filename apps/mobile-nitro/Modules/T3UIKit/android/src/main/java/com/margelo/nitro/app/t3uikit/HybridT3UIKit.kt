@@ -1437,11 +1437,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   override fun setHardwareKeyboardCommands(
-    enabledCommands: Array<String>,
+    shortcuts: Array<HardwareShortcut>,
     onCommand: Callback<(command: String) -> Unit>?,
   ) {
-    enabledHardwareCommands = enabledCommands.toSet()
+    hardwareShortcuts = shortcuts
     hardwareCommandCallback = onCommand
+  }
+
+  override fun recordHardwareKeys(onKey: Callback<(key: HardwareKeyPress) -> Unit>?) {
+    hardwareKeyCallback = onKey
   }
 
   // Like apps/mobile's dictation pill: 16 dp above a composer's height over the navigation bar, or
@@ -1618,7 +1622,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var fabLifter: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
     private var voicePillView: LinearLayout? = null
-    private var enabledHardwareCommands: Set<String> = emptySet()
+    private var hardwareShortcuts: Array<HardwareShortcut> = emptyArray()
+    private var hardwareKeyCallback: Callback<(key: HardwareKeyPress) -> Unit>? = null
     private var hardwareCommandCallback: Callback<(command: String) -> Unit>? = null
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
@@ -1628,11 +1633,19 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
       trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+      val key = keyName(event) ?: return false
+      val mod = event.isCtrlPressed || event.isMetaPressed
+      hardwareKeyCallback?.let {
+        it.callAndForget(
+          HardwareKeyPress(key, mod, ctrl = false, shift = event.isShiftPressed, alt = event.isAltPressed)
+        )
+        return true
+      }
       val callback = hardwareCommandCallback ?: return false
-      if (enabledHardwareCommands.isEmpty()) return false
-      val command = hardwareCommandFor(event) ?: return false
-      if (!enabledHardwareCommands.contains(command)) return false
-      callback.callAndForget(command)
+      val shortcut = hardwareShortcuts.firstOrNull {
+        it.key == key && (it.mod || it.ctrl) == mod && it.shift == event.isShiftPressed && it.alt == event.isAltPressed
+      } ?: return false
+      callback.callAndForget(shortcut.command)
       return true
     }
 
@@ -1647,7 +1660,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val modifierAlone = ctrl != meta && !event.isShiftPressed && !event.isAltPressed
       when {
         event.action == KeyEvent.ACTION_DOWN && modifierKey && modifierAlone -> {
-          if (jumpModifierReported || !enabledHardwareCommands.contains("thread.jump.1")) return
+          if (jumpModifierReported || hardwareShortcuts.none { it.command == "thread.jump.1" }) return
           val callback = hardwareCommandCallback ?: return
           jumpModifierReported = true
           callback.callAndForget("threadJumpHold")
@@ -1674,45 +1687,22 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       KeyEvent.KEYCODE_META_RIGHT,
     )
 
-    private fun hardwareCommandFor(event: KeyEvent): String? {
-      if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
-        return when (event.keyCode) {
-          KeyEvent.KEYCODE_DPAD_DOWN -> "paletteNext"
-          KeyEvent.KEYCODE_DPAD_UP -> "palettePrevious"
-          KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "paletteSubmit"
-          KeyEvent.KEYCODE_ESCAPE -> "paletteDismiss"
-          else -> null
-        }
+    /** The key's name in a saved shortcut, or null for a modifier and keys with no character. */
+    private fun keyName(event: KeyEvent): String? =
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP -> "arrowup"
+        KeyEvent.KEYCODE_DPAD_DOWN -> "arrowdown"
+        KeyEvent.KEYCODE_DPAD_LEFT -> "arrowleft"
+        KeyEvent.KEYCODE_DPAD_RIGHT -> "arrowright"
+        KeyEvent.KEYCODE_ESCAPE -> "escape"
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "enter"
+        KeyEvent.KEYCODE_TAB -> "tab"
+        KeyEvent.KEYCODE_DEL -> "backspace"
+        // By position, as AZERTY types these digits only with Shift.
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> (event.keyCode - KeyEvent.KEYCODE_0).toString()
+        // Without modifiers, so Ctrl and Shift leave the key's own character.
+        else -> event.getUnicodeChar(0).takeIf { it >= 0x20 }?.toChar()?.lowercase()
       }
-      if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
-        return when (event.keyCode) {
-          KeyEvent.KEYCODE_I -> "toggleInspector"
-          else -> null
-        }
-      }
-      val primaryMod = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
-      if (!primaryMod) return null
-      if (event.isShiftPressed) {
-        return when (event.keyCode) {
-          KeyEvent.KEYCODE_F -> "files"
-          KeyEvent.KEYCODE_T -> "terminal"
-          KeyEvent.KEYCODE_R -> "review"
-          KeyEvent.KEYCODE_C -> "copyThreadReference"
-          KeyEvent.KEYCODE_H -> "cycleHost"
-          else -> null
-        }
-      }
-      return when (event.keyCode) {
-        KeyEvent.KEYCODE_K -> "commandPalette"
-        KeyEvent.KEYCODE_N -> "newTask"
-        KeyEvent.KEYCODE_F -> "focusSearch"
-        KeyEvent.KEYCODE_LEFT_BRACKET -> "back"
-        KeyEvent.KEYCODE_BACKSLASH -> "toggleSidebar"
-        in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
-          "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
-        else -> null
-      }
-    }
 
     internal fun styleTabBar(activity: FragmentActivity) {
       AndroidNavigationChrome.applyWindowChrome(activity)

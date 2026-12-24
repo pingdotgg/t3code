@@ -1,4 +1,5 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import type { HardwareShortcutOverrides } from "@t3tools/client-runtime/hardware-shortcuts";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -131,6 +132,23 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;
   return preferences.value.usageLimitsShowUsed === true;
 });
+
+const NO_SHORTCUT_OVERRIDES: HardwareShortcutOverrides = {};
+/** Null until the preferences are read: a shortcut the user removed must not run before that. */
+export const hardwareShortcutsAtom = Atom.make((get): HardwareShortcutOverrides | null => {
+  const preferences = get(mobilePreferencesAtom);
+  if (AsyncResult.isInitial(preferences)) return null;
+  return (
+    (AsyncResult.isSuccess(preferences) && preferences.value.hardwareShortcuts) ||
+    NO_SHORTCUT_OVERRIDES
+  );
+}).pipe(
+  // Every preference save reads them again; the native shortcuts are only rebuilt when they changed.
+  Atom.withEquality(
+    (left: HardwareShortcutOverrides | null, right: HardwareShortcutOverrides | null) =>
+      left === right || JSON.stringify(left) === JSON.stringify(right),
+  ),
+);
 
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,

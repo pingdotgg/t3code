@@ -126,6 +126,7 @@ export type SettingsLinkScreen =
         | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"
+        | "KeyboardShortcuts"
         | "Project"
         | "LicenseDetail"
         | "OverflowChats"

@@ -50,6 +50,28 @@ export interface PickedAttachment {
   readonly thumbnailPath: string;
 }
 
+/** A key with its modifiers. `mod` is Command on iOS, and Ctrl or Meta on Android. */
+export interface HardwareKeyPress {
+  /** A lowercase character, or a name such as `arrowup`, `enter` and `escape`. */
+  readonly key: string;
+  readonly mod: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}
+
+/** One of the app's shortcuts for {@linkcode T3UIKit.setHardwareKeyboardCommands}. */
+export interface HardwareShortcut {
+  readonly command: string;
+  /** Its name in the iPad's list of shortcuts. */
+  readonly title: string;
+  readonly key: string;
+  readonly mod: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}
+
 /** One field of {@linkcode T3UIKit.promptSecrets}. */
 export interface SecretPromptField {
   /** Read by VoiceOver. */
@@ -328,15 +350,14 @@ export declare class T3UIKit extends HybridObject {
   /** Resolves once no native List is dragging or decelerating and the main run loop is idle. */
   waitForScrollIdle(): Promise<void>;
 
-  /**
-   * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
-   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
-   * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
-   */
+  /** Runs `onCommand` for these keys on a hardware keyboard, from any screen or text field. */
   setHardwareKeyboardCommands(
-    enabledCommands: string[],
+    shortcuts: HardwareShortcut[],
     onCommand: ((command: string) => void) | undefined,
   ): void;
+
+  /** Reports each key pressed on a hardware keyboard, until called with undefined. */
+  recordHardwareKeys(onKey: ((key: HardwareKeyPress) => void) | undefined): void;
 
   /**
    * Shows or updates the floating edge-docked dictation pill above navigation bars and sheets
