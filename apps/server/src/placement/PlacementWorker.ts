@@ -28,11 +28,15 @@ import {
   placementAcceptsNewWork,
   placementAccountKey,
   placementBankedReset,
+  PLACEMENT_SESSION_MS,
   placementEntryKey,
+  type PlacementExpiringReset,
+  placementExpiringResets,
   placementMoveTarget,
   placementProfileOfTags,
   placementReading,
   placementSelectionOutOfUsage,
+  placementSessionIdle,
   placementWaitsForReset,
   sameEntry,
 } from "@t3tools/shared/placement";
@@ -102,6 +106,14 @@ const BANKED_RESET_HOLD_MS = 90_000;
 const BANKED_RESET_RECHECK_MS = 2 * 60_000;
 /** The same once a reset was used, and for a refusal that no reading confirmed. */
 const BANKED_RESET_RETRY_MS = 10 * 60_000;
+
+/** How long before it expires a banked reset is used, whatever usage is left. */
+const BANKED_RESET_EXPIRY_LEAD_MS = 30_000;
+/** Before one the provider did not answer for is tried again. */
+const EXPIRING_RESET_RETRY_MS = 10_000;
+
+/** Before the next try to start a session window that did not start. */
+const SESSION_START_RETRY_MS = 15 * 60_000;
 
 /** The models the profiles may place work on. */
 const enabledSelections = (settings: ServerSettingsData): ReadonlyArray<ModelSelection> =>
@@ -797,7 +809,13 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
 
   const { pendingResets, nextResetWait } = book;
 
-  const resetWaitOver = (nowMs: number) =>
+  /** When each banked reset about to expire is tried again; never once the provider answered. */
+  const expiringResetTries = new Map<string, number>();
+  let nextExpiringResetAt = Infinity;
+
+  /** Whether banked resets need a sweep now instead of at the next interval. */
+  const resetWorkDue = (nowMs: number) =>
+    nowMs >= nextExpiringResetAt ||
     [...pendingResets.values()].some((pending) => nowMs >= pending.until);
 
   /** Whether a banked reset is about to bring the stopped thread's account back, so it stays there. */
@@ -818,6 +836,15 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (instance?.consumeResetCredit === undefined) return "noCredit" as const;
     return yield* instance.consumeResetCredit(input.creditId);
   });
+
+  /** Null when the provider did not answer. */
+  const redeemForRule = (account: string, input: ProviderConsumeResetCreditInput) =>
+    redeem(input).pipe(
+      Effect.tap((outcome) => Effect.logInfo("placement.banked-reset", { account, outcome })),
+      Effect.catchCause((cause) =>
+        Effect.as(Effect.logWarning("placement.banked-reset-failed", { account, cause }), null),
+      ),
+    );
 
   /**
    * Uses a banked reset on each account that ran out, where its rule says so. A credit cannot be
@@ -904,12 +931,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           const reset = Date.parse(window.resetsAt ?? "");
           return isUsageSpent(window.usedPercent) && Number.isFinite(reset) ? [reset] : [];
         });
-        const outcome = yield* redeem(due.input).pipe(
-          Effect.catchCause((cause) =>
-            Effect.as(Effect.logWarning("placement.banked-reset-failed", { account, cause }), null),
-          ),
-        );
-        if (outcome !== null) yield* Effect.logInfo("placement.banked-reset", { account, outcome });
+        const outcome = yield* redeemForRule(account, due.input);
         providers = yield* registry.getProviders;
         book.sources = yield* usageSources.current;
         const at = yield* currentTime;
@@ -928,6 +950,132 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       }
     }
     return providers;
+  });
+
+  /**
+   * Uses each banked reset just before it expires, where its account's rule says so. It would be
+   * lost anyway and is redeemed by its id, so unlike at 0% this needs no fresh reading: one that
+   * another machine used first is answered as such.
+   */
+  const useExpiringResets = Effect.fnUntraced(function* (
+    selections: ReadonlyArray<ModelSelection>,
+    settings: ServerSettingsData,
+    providers: ReadonlyArray<ServerProvider>,
+    nowMs: number,
+  ) {
+    const scheduled = new Map<string, PlacementExpiringReset & { readonly account: string }>();
+    for (const selection of selections) {
+      const account = placementAccountKey(selection);
+      if (settings.placementRules[account]?.useBankedResets !== true) continue;
+      for (const reset of placementExpiringResets(selection, providers, book.sources, nowMs)) {
+        const { input } = reset;
+        const holder =
+          "sourceId" in input ? `${input.sourceId}\n${input.accountId}` : input.instanceId;
+        scheduled.set(`${holder}\n${input.creditId}`, { ...reset, account });
+      }
+    }
+    for (const key of expiringResetTries.keys()) {
+      if (!scheduled.has(key)) expiringResetTries.delete(key);
+    }
+    const dueAt = (key: string, expiresAt: number) =>
+      Math.max(expiresAt - BANKED_RESET_EXPIRY_LEAD_MS, expiringResetTries.get(key) ?? 0);
+    let used = false;
+    for (const [key, { account, input, expiresAt }] of scheduled) {
+      if (nowMs < dueAt(key, expiresAt)) continue;
+      const outcome = yield* redeemForRule(account, input);
+      used ||= outcome !== null;
+      expiringResetTries.set(
+        key,
+        outcome === null ? (yield* currentTime) + EXPIRING_RESET_RETRY_MS : Infinity,
+      );
+    }
+    nextExpiringResetAt = Math.min(
+      ...[...scheduled].map(([key, { expiresAt }]) => dueAt(key, expiresAt)),
+    );
+    if (!used) return providers;
+    book.sources = yield* usageSources.current;
+    return yield* registry.getProviders;
+  });
+
+  /** When this server started each account's session window, until a reading shows it running. */
+  const sessionStarts = new Map<string, number>();
+  /** When a session window that did not start may be tried again. */
+  const sessionStartRetries = new Map<string, number>();
+
+  /**
+   * Starts the session window of each account whose rule asks for it and has none running, with a
+   * request as small as T3 Code sends: a window's reset counts from its first request, so work
+   * that begins later finds part of the wait already over.
+   */
+  const startSessionWindows = Effect.fnUntraced(function* (
+    selections: ReadonlyArray<ModelSelection>,
+    settings: ServerSettingsData,
+    loadedProviders: ReadonlyArray<ServerProvider>,
+    nowMs: number,
+  ) {
+    /** The reading of an account that can start a window now; null while one runs or nothing may. */
+    const idleReading = (
+      selection: ModelSelection,
+      providers: ReadonlyArray<ServerProvider>,
+      at: number,
+    ) => {
+      const account = placementAccountKey(selection);
+      const reading = placementReading(selection, providers, book.sources, at);
+      if (reading === null) return null;
+      if (!placementSessionIdle(reading, at)) {
+        sessionStarts.delete(account);
+        return null;
+      }
+      // The usage can show the window late, or never when a gateway sent the request elsewhere.
+      return at < (sessionStarts.get(account) ?? -Infinity) + PLACEMENT_SESSION_MS ||
+        placementLimitedUntil(book, selection, at) !== null ||
+        placementSelectionOutOfUsage(selection, providers, book.sources, at)
+        ? null
+        : reading;
+    };
+    const start = Effect.fnUntraced(function* (
+      { instanceId, model }: ModelSelection,
+      fromHub: boolean,
+    ) {
+      const refresh = fromHub
+        ? usageSources.refresh
+        : registry.refreshUsageLimits(instanceId, { fresh: true });
+      yield* refresh;
+      book.sources = yield* usageSources.current;
+      const selection = { instanceId, model };
+      const account = placementAccountKey(selection);
+      if (idleReading(selection, yield* registry.getProviders, yield* currentTime) === null) {
+        sessionStartRetries.delete(account);
+        return;
+      }
+      const instance = yield* instances.getInstance(instanceId);
+      if (instance === undefined) return;
+      yield* instance.textGeneration.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "Hi",
+        modelSelection: selection,
+      });
+      sessionStarts.set(account, yield* currentTime);
+      yield* Effect.logInfo("placement.session-started", { account });
+      yield* refresh;
+    });
+    const seen = new Set<string>();
+    for (const selection of selections) {
+      const account = placementAccountKey(selection);
+      if (seen.has(account) || settings.placementRules[account]?.autoStartSession !== true)
+        continue;
+      seen.add(account);
+      if (nowMs < (sessionStartRetries.get(account) ?? 0)) continue;
+      const reading = idleReading(selection, loadedProviders, nowMs);
+      if (reading === null) continue;
+      sessionStartRetries.set(account, nowMs + SESSION_START_RETRY_MS);
+      yield* start(selection, reading.fromHub).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("placement.session-start-failed", { account, cause }),
+        ),
+        Effect.forkIn(scope),
+      );
+    }
   });
 
   /**
@@ -1142,7 +1290,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (
       fingerprint === lastProfileFingerprint &&
       nowMs - lastSweepMs < SWEEP_EVERY_MS &&
-      !resetWaitOver(nowMs)
+      !resetWorkDue(nowMs)
     ) {
       yield* settleQueuedMoves(shell.threads, settings, nowMs);
       return;
@@ -1153,6 +1301,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     if (Object.keys(settings.placementProfiles).length === 0) {
       queuedMoves.clear();
       pendingResets.clear();
+      nextExpiringResetAt = Infinity;
       return;
     }
     const entries = new Map<string, ModelSelection>();
@@ -1164,12 +1313,15 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     }
     book.sources = yield* usageSources.current;
     // Before anything moves: a thread whose account comes back stays there.
-    const providers = yield* useBankedResets(
-      enabledSelections(settings),
+    const enabled = enabledSelections(settings);
+    const providers = yield* useExpiringResets(
+      enabled,
       settings,
-      yield* registry.getProviders,
+      yield* useBankedResets(enabled, settings, yield* registry.getProviders, nowMs),
       nowMs,
     );
+
+    yield* startSessionWindows(enabled, settings, providers, nowMs);
 
     yield* settleQueuedMoves(shell.threads, settings, nowMs, providers);
 
@@ -1544,7 +1696,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     heartbeat: lock.withPermits(1)(
       Effect.gen(function* () {
         const now = options?.nowMs?.() ?? DateTime.toEpochMillis(yield* DateTime.now);
-        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS || resetWaitOver(now)) {
+        if (lastSweepMs === 0 || now - lastSweepMs >= SWEEP_EVERY_MS || resetWorkDue(now)) {
           yield* sweepOnce();
         }
       }),
