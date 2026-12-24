@@ -40,6 +40,10 @@ vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async ()
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
 }));
+vi.mock("../../state/preferences", async () => ({
+  mobilePreferencesAtom: Atom.make((await import("effect/reactivity/AsyncResult")).success({})),
+}));
+vi.mock("../../state/projects", () => ({ environmentProjects: {} }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
     presentationAtom: Atom.family((id: string) => {

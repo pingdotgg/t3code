@@ -180,19 +180,25 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
       };
     }),
   ),
-  postProcessEnvironmentTranscript: (
-    prepared: PreparedConnection,
-    transcript: string,
-    draft: unknown,
-    options: SpeechPostProcessingOptions,
-  ) =>
-    Effect.sync(() => {
-      mocks.cleanupCalls.push(prepared.environmentId);
-      mocks.cleanupDraft(draft);
-      mocks.cleanupOptions.push(options);
-      return { text: `Cleaned ${transcript}` };
-    }),
 }));
+vi.mock(
+  "../../../../packages/client-runtime/src/voice-input/environment.ts",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    postProcessEnvironmentTranscript: (
+      prepared: PreparedConnection,
+      transcript: string,
+      draft: unknown,
+      options: SpeechPostProcessingOptions,
+    ) =>
+      Effect.sync(() => {
+        mocks.cleanupCalls.push(prepared.environmentId);
+        mocks.cleanupDraft(draft);
+        mocks.cleanupOptions.push(options);
+        return { text: `Cleaned ${transcript}` };
+      }),
+  }),
+);
 vi.mock("./appleSpeech", () => ({
   useAppleSpeechLocales: () => (mocks.appleSpeech ? ["en-US"] : []),
 }));

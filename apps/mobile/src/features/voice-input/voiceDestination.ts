@@ -2,14 +2,20 @@ import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
 
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceDestinationEnvironment } from "@t3tools/client-runtime/voice-destination-menu";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import {
   type CloudSpeechModelId,
   type CloudSpeechProvider,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
 import {
+  cleanUpTranscript,
+  type TranscriptCleanup,
+  type VoiceInputControllerDependencies,
   getEnvironmentSpeechModels,
   getCloudSpeechKeys,
   getCloudSpeechModels,
@@ -23,7 +29,17 @@ import {
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  DEFAULT_SPEECH_PREFERENCES,
+  resolveSpeechOptions,
+  speechLocales,
+} from "@t3tools/client-runtime/speech-preferences";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  cloudSpeechLanguages,
+  effectiveSpeechLanguage,
+  voiceM4aMode,
+} from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -34,7 +50,9 @@ import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
+import { environmentProjects } from "../../state/projects";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
@@ -127,6 +145,21 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
 
+/** Every environment dictation could be transcribed on, and what with. */
+export const voiceDestinationEnvironmentsAtom = Atom.make(
+  (get): ReadonlyArray<VoiceDestinationEnvironment> =>
+    [...get(environmentPresentations.presentationsAtom)].map(
+      ([environmentId, { entry, connection, serverConfig }]) => ({
+        environmentId,
+        label: entry.target.label,
+        machine: resolveEnvironmentMachineKind(serverConfig),
+        connected: connection.phase === "connected",
+        local: get(voiceConnectionAtom(environmentId)) !== null,
+        cloud: get(cloudVoiceConnectionAtom(environmentId)) !== null,
+      }),
+    ),
+).pipe(Atom.withLabel("mobile:voice-destination-environments"));
+
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(
   effect: Effect.Effect<A, E, HttpClient.HttpClient>,
@@ -170,6 +203,80 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: 
   );
 }
 
+export const speechPreferencesAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    (AsyncResult.isSuccess(preferences) ? preferences.value.speech : undefined) ??
+    DEFAULT_SPEECH_PREFERENCES
+  );
+});
+
+/** Where the draft being dictated into lives: cleanup runs there, and its project has words. */
+export interface VoiceDraftContext {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+}
+
+const cleanupConnectionAtom = Atom.family((id: EnvironmentId) =>
+  Atom.make((get) => {
+    const environment = get(environmentPresentations.presentationAtom(id));
+    const capabilities = environment?.serverConfig?.environment.capabilities;
+    return environment?.connection.phase === "connected" &&
+      (capabilities?.voiceTranscription || capabilities?.cloudVoiceTranscription) &&
+      sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationOperateScope)
+      ? Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)))
+      : null;
+  }),
+);
+
+/** What the current recording started with. Retrying a failed transcription keeps it. */
+let recording: {
+  readonly transcription: SpeechTranscriptionOptions;
+  readonly cleanup: TranscriptCleanup | null;
+} = { transcription: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, cleanup: null };
+
+export function beginSpeechRecording(draft: VoiceDraftContext | undefined) {
+  const preferences = appAtomRegistry.get(speechPreferencesAtom);
+  const prepared = draft ? appAtomRegistry.get(cleanupConnectionAtom(draft.environmentId)) : null;
+  const settings =
+    draft &&
+    appAtomRegistry.get(environmentPresentations.presentationAtom(draft.environmentId))
+      ?.serverConfig?.settings;
+  const project = draft?.projectId
+    ? appAtomRegistry.get(
+        environmentProjects.projectAtom({
+          environmentId: draft.environmentId,
+          projectId: draft.projectId,
+        }),
+      )
+    : null;
+  const options = resolveSpeechOptions({
+    preferences,
+    projectWords: settings
+      ? resolveProjectSettings(settings, draft.projectId).settings.speechProjectCustomWords
+      : [],
+    projectName: project?.title ?? null,
+    cleanup: preferences.speechCleanup,
+    cleanupAvailable: prepared !== null,
+  });
+  recording = {
+    transcription: options.transcription,
+    cleanup: options.cleanup && { options: options.cleanup, prepared },
+  };
+}
+
+export const cleanUpRecording: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
+  transcript,
+  { draft, signal },
+) =>
+  cleanUpTranscript({
+    cleanup: recording.cleanup,
+    transcript,
+    draft,
+    canSend: () => appAtomRegistry.get(speechPreferencesAtom).speechCleanup,
+    run: (effect) => runSpeech(effect, signal),
+  });
+
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
@@ -183,8 +290,9 @@ function environmentTranscriber(
     canSend,
     prepare: async (signal) => {
       if (provider) {
+        const { speechLanguage } = recording.transcription;
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
-        return "auto";
+        return effectiveSpeechLanguage(cloudSpeechLanguages, speechLanguage);
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported)
@@ -198,15 +306,7 @@ function environmentTranscriber(
             ),
           ),
         });
-      return status.languages
-        ? effectiveSpeechLanguage(
-            {
-              languages: status.languages,
-              supportsLanguageDetection: status.supportsLanguageDetection ?? false,
-            },
-            "auto",
-          )
-        : "auto";
+      return speechLocales(status, recording.transcription).written;
     },
     readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
     decode: decodeRecording,
@@ -214,20 +314,8 @@ function environmentTranscriber(
       (
         await runSpeech(
           provider
-            ? transcribeCloudPcm(
-                prepared,
-                provider,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-                model,
-              )
-            : transcribeEnvironmentPcm(
-                prepared,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
+            ? transcribeCloudPcm(prepared, provider, pcm, recording.transcription, canSend, model)
+            : transcribeEnvironmentPcm(prepared, pcm, recording.transcription, canSend),
           signal,
           canSend,
         )
@@ -254,8 +342,8 @@ const speechAtom = <A, E>(
       : Effect.succeed(null);
   });
 
-export const voiceSpeechStatusAtom = Atom.family((id: EnvironmentId) =>
-  speechAtom(id, getEnvironmentSpeechStatus),
+export const voiceSpeechStatusAtom = Atom.family((id: EnvironmentId | null) =>
+  id === null ? Atom.make(Effect.succeed(null)) : speechAtom(id, getEnvironmentSpeechStatus),
 );
 export const cloudVoiceKeysAtom = Atom.family((id: EnvironmentId) =>
   speechAtom(id, getCloudSpeechKeys, cloudVoiceConnectionAtom),

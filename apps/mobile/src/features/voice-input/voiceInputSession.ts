@@ -8,6 +8,7 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 
+import type { VoiceDraftContext } from "./voiceDestination";
 import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
@@ -27,6 +28,7 @@ export type VoiceInputTarget = {
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
+  readonly context?: VoiceDraftContext | undefined;
 };
 
 export type VoiceInputSnapshot = {
@@ -194,6 +196,16 @@ export class VoiceInputSession {
 
   get label(): string | null {
     return this.target?.label ?? null;
+  }
+
+  get draftContext(): VoiceDraftContext | undefined {
+    return this.target?.context;
+  }
+
+  /** Finishes recording, or keeps the transcript as it is while it is being cleaned up. */
+  stop(): void {
+    void this.controller.stop();
+    this.controller.skipPostProcessing();
   }
 
   openDraft(): void {

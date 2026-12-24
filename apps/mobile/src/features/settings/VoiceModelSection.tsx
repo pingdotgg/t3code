@@ -1,4 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  SPEECH_UNLOAD_LABELS,
+  SPEECH_UNLOAD_TIMEOUTS,
+  speechHardware,
+} from "@t3tools/client-runtime/speech-engine";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -8,10 +13,17 @@ import {
   installEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
   unloadEnvironmentSpeechModel,
+  updateEnvironmentSpeechAcceleration,
+  updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts/speech";
+import type {
+  EnvironmentSpeechModel,
+  SpeechAcceleration,
+  SpeechBenchmarkTier,
+  SpeechModelUnloadTimeout,
+} from "@t3tools/contracts/speech";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactNode, useEffect, useState } from "react";
@@ -27,8 +39,10 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { usePickedValues } from "../../lib/usePickedValues";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import {
   runSpeech,
   voiceConnectionAtom,
@@ -65,12 +79,15 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     return () => clearInterval(timer);
   }, [downloading, refreshModels]);
 
+  /** Resolves whether it worked; a failure has been shown by then. */
   const run = async (title: string, work: () => Promise<unknown>, downloadId?: string) => {
+    let done = true;
     if (downloadId) setRequested(downloadId);
     else setBusy(true);
     try {
       await work();
     } catch (error) {
+      done = false;
       Dialog.alert(
         title,
         error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error),
@@ -80,6 +97,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     else setBusy(false);
     refreshModels();
     refreshStatus();
+    return done;
   };
   const ready = connection !== null && status?.supported === true;
   return {
@@ -124,9 +142,22 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     },
     refreshStatus,
     statusWaiting: statusResult.waiting,
-    unload: () => {
+    /** Resolves whether it was saved, like `setUnloadTimeout`. */
+    setHardware: async (acceleration: SpeechAcceleration) => {
+      if (!ready) return false;
+      return run(gt`Could not change transcription hardware`, () =>
+        runSpeech(updateEnvironmentSpeechAcceleration(connection, acceleration)),
+      );
+    },
+    setUnloadTimeout: async (timeout: SpeechModelUnloadTimeout) => {
+      if (!ready) return false;
+      return run(gt`Could not change when the model unloads`, () =>
+        runSpeech(updateEnvironmentSpeechModelUnloadTimeout(connection, timeout)),
+      );
+    },
+    unload: async () => {
       if (!ready) return;
-      void run(gt`Could not unload the model`, () =>
+      await run(gt`Could not unload the model`, () =>
         runSpeech(unloadEnvironmentSpeechModel(connection)),
       );
     },
@@ -350,42 +381,86 @@ export function LocalModelChoice(props: {
   );
 }
 
-/** Frees the environment's loaded model on demand; it stays installed and reloads on next use. */
-export function ModelMemorySection(props: {
+/** What the environment transcribes on, and how long its model stays in memory. */
+export function SpeechEngineSection(props: {
   readonly environmentId: EnvironmentId;
   readonly label: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const voice = useVoiceModels(props.environmentId, props.label);
   const focused = useIsFocused();
   const { status, refreshStatus, statusWaiting } = voice;
-  const disabled = !voice.canManage || voice.busy || voice.downloading;
+  // A save doesn't grey the rows: they show the pick at once.
+  const disabled = !voice.canManage || voice.downloading;
+  const { shown: engine, pick } = usePickedValues(status?.supported ? status : null);
+  const [unloading, setUnloading] = useState(false);
   const loadState = status?.supported ? status.modelLoadState : undefined;
   const tracked = status?.supported === true && status.modelLoadState !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
   useEffect(() => {
-    if (!tracked || disabled || !focused || statusWaiting) return;
+    if (!tracked || disabled || voice.busy || !focused || statusWaiting) return;
     // Wait for each request to finish: refreshing cancels a pending one.
     const timer = setTimeout(refreshStatus, 1_000);
     return () => clearTimeout(timer);
-  }, [tracked, disabled, focused, statusWaiting, refreshStatus]);
-  if (!voice.connection || !tracked) return null;
+  }, [tracked, disabled, voice.busy, focused, statusWaiting, refreshStatus]);
+  if (!voice.connection || engine === null) return null;
+  const hardware = speechHardware(engine, m);
   return (
-    <SettingsSection title={gt`Model memory`}>
-      <ListActionRow
-        icon="brain"
-        label={gt`Unload now`}
-        description={
-          loadState === "busy"
-            ? gt`The speech engine is busy.`
-            : loadState === "unloaded"
-              ? gt`No speech model is loaded.`
-              : gt`The model reloads the next time you transcribe.`
+    <SettingsSection title={gt`Performance`}>
+      <SettingsSelectRow
+        label={gt`Hardware`}
+        value={hardware.label}
+        actions={
+          disabled
+            ? []
+            : hardware.choices.map(({ value, label }) => ({
+                id: value,
+                title: label,
+                state: value === engine.acceleration ? "on" : "off",
+              }))
         }
-        loading={voice.busy}
-        disabled={disabled || loadState !== "loaded"}
-        onPress={voice.unload}
+        onSelect={(id) => {
+          const acceleration = id as SpeechAcceleration;
+          void pick({ acceleration }, () => voice.setHardware(acceleration));
+        }}
       />
+      <SettingsSelectRow
+        label={gt`Unload model`}
+        value={m(SPEECH_UNLOAD_LABELS[engine.modelUnloadTimeout])}
+        actions={
+          disabled
+            ? []
+            : SPEECH_UNLOAD_TIMEOUTS.map((timeout) => ({
+                id: timeout,
+                title: m(SPEECH_UNLOAD_LABELS[timeout]),
+                state: timeout === engine.modelUnloadTimeout ? "on" : "off",
+              }))
+        }
+        onSelect={(id) => {
+          const modelUnloadTimeout = id as SpeechModelUnloadTimeout;
+          void pick({ modelUnloadTimeout }, () => voice.setUnloadTimeout(modelUnloadTimeout));
+        }}
+      />
+      {tracked ? (
+        <ListActionRow
+          icon="brain"
+          label={gt`Unload now`}
+          description={
+            loadState === "busy"
+              ? gt`The speech engine is busy.`
+              : loadState === "unloaded"
+                ? gt`No speech model is loaded.`
+                : gt`The model reloads the next time you transcribe.`
+          }
+          loading={unloading}
+          disabled={disabled || loadState !== "loaded"}
+          onPress={() => {
+            setUnloading(true);
+            void voice.unload().finally(() => setUnloading(false));
+          }}
+        />
+      ) : null}
     </SettingsSection>
   );
 }
