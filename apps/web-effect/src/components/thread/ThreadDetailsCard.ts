@@ -258,6 +258,8 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branchLabel: Schema.optional(Schema.String),
   /** A new-thread draft owns its branch: a picked ref is reported, not checked out here. */
   draftPicksBranch: Schema.optional(Schema.Boolean),
+  /** A draft whose new worktree doesn't exist yet: `cwd` is the checkout, whose changes it won't get. */
+  awaitsNewWorktree: Schema.optional(Schema.Boolean),
   /** apps/web's workspace mutation id: a move reads the Changes totals again. */
   workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
@@ -988,7 +990,7 @@ export const ThreadDetailsCard = Html.component({
     update: {
       ReceivedStatus: ($) => {
         const status = valueOf($.queries.vcs);
-        if (status === null || !status.isRepo) return $;
+        if (status === null || !status.isRepo || $.props.awaitsNewWorktree === true) return $;
         const revision = branchChangesStatusRevision(status) ?? null;
         return revision === $.model.branchChangesRevision
           ? $
@@ -1582,6 +1584,7 @@ export const ThreadDetailsCard = Html.component({
                 })),
           isRepo &&
             visible.changes &&
+            props.awaitsNewWorktree !== true &&
             (status !== null
               ? changesRow(h, m, resolveChanges(status, model.branchChanges))
               : !model.statusFailed && changesRow(h, m, null)),

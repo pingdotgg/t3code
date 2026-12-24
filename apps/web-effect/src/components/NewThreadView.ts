@@ -4975,6 +4975,7 @@ export const NewThreadViewNoDeps = Html.component({
                 projectId: project.id,
                 ...(startsNewWorktree ? { branchLabel } : {}),
                 draftPicksBranch: true,
+                ...(startsNewWorktree || extraModels.length > 0 ? { awaitsNewWorktree: true } : {}),
               },
               onEmit: (event) =>
                 event._tag === "PickedDraftBranch"

@@ -396,3 +396,46 @@ it("leaves out forks the tag filter hides, as apps/web (#29053)", () => {
     "fork-open",
   ]);
 });
+
+it.effect(
+  "a draft for a new worktree leaves out the checkout's changes, as apps/web (#64014)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadDetailsCard, {
+        ...props,
+        threadId: null,
+        draftPicksBranch: true,
+        awaitsNewWorktree: true,
+      });
+      s.shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .expectMount(FitDetailsDensity({ density: "full" }));
+      s.shared(I18n, { locale: "en" })
+        .keepPending("access")
+        .keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
+        .keepPending("settings")
+        .loaded("vcs", {
+          isRepo: true,
+          hasPrimaryRemote: false,
+          isDefaultRef: true,
+          refName: "main",
+          hasWorkingTreeChanges: true,
+          workingTree: {
+            files: [{ path: "src/app.ts", insertions: 5, deletions: 1 }],
+            insertions: 5,
+            deletions: 1,
+          },
+          hasUpstream: false,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        })
+        .expect(HtmlLocator.role("button", { name: /^Changes/ }))
+        .toBeAbsent()
+        .expect(Locator.text("+5"))
+        .toBeAbsent();
+    }),
+);
