@@ -1371,7 +1371,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const clientTurnId = event.type === "user.message" ? event.data.clientTurnId : undefined;
         if (clientTurnId !== undefined && state.droppedSteers.delete(clientTurnId)) {
           // T3 has already sent this message again, as a turn of its own.
-          if (state.turn?.prompted) return;
+          if (state.turn?.prompted && !state.turn.compacting) return;
           const { session } = state;
           state.discarding = true;
           if (session !== null && state.turn === null) {

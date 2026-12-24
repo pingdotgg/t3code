@@ -565,8 +565,8 @@ describe("CopilotAdapter", () => {
         ),
     );
 
-    it.effect.each(["before", "after"])(
-      "finishes the next turn when Copilot echoes a cancelled steer %s its prompt",
+    it.effect.each(["before send", "before acknowledgement", "after acknowledgement"])(
+      "finishes the next turn when Copilot echoes a cancelled steer %s",
       (timing) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -586,14 +586,21 @@ describe("CopilotAdapter", () => {
             assert.equal(steer.status, "cancelled");
 
             const echo = { content: "Also this", clientTurnId: messageId };
-            if (timing === "before") {
+            if (timing === "before send") {
+              const aborted = Promise.withResolvers<void>();
+              copilot.onAbort = () => aborted.resolve();
               copilot.session.emit("user.message", echo);
               copilot.session.say("Late answer");
               copilot.session.idle();
+              yield* Effect.promise(() => aborted.promise);
             }
             copilot.onSend = (session, message) => {
+              if (timing === "before acknowledgement") {
+                session.emit("user.message", echo);
+                session.say("Late answer");
+              }
               session.readPrompt(message);
-              if (timing === "after") session.emit("user.message", echo);
+              if (timing === "after acknowledgement") session.emit("user.message", echo);
               session.say("Real answer");
               session.idle();
             };
