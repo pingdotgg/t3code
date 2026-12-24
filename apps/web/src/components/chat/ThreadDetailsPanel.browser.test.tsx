@@ -480,42 +480,10 @@ it("names the Changes row's line counts in words for screen readers", async () =
 });
 
 it.each([
-  { name: "restores a commit that failed off the page", branch: "feature", left: true, kept: true },
-  { name: "restores it on the branch it created", branch: "feature/new", left: true, kept: true },
-  {
-    name: "restores it once an old status names the branch it created",
-    branch: "feature/new",
-    oldStatus: true,
-    left: true,
-    kept: true,
-  },
-  {
-    name: "keeps it for later if the message changed under an old status",
-    branch: "feature/new",
-    oldStatus: true,
-    edit: "message",
-    left: true,
-    kept: false,
-  },
-  {
-    name: "keeps it for later if the files changed under an old status",
-    branch: "feature/new",
-    oldStatus: true,
-    edit: "files",
-    left: true,
-    kept: false,
-  },
-  { name: "leaves it out on another branch", branch: "other", left: true, kept: false },
-  {
-    name: "takes it back once an old status names another branch",
-    branch: "other",
-    oldStatus: true,
-    left: true,
-    kept: false,
-  },
-  { name: "keeps a commit that failed on the page", branch: "feature", left: false, kept: true },
-])("commit dialog: $name", async ({ name, branch, left, kept, oldStatus = false, edit }) => {
-  const folder = `/work/${name}`;
+  { name: "the left-out file on the branch it created", returnsOn: "feature", branch: "new" },
+  { name: "every file on another branch", returnsOn: "other", branch: "other" },
+])("a commit that failed off the page reopens with its message and $name", async (row) => {
+  const folder = `/work/${row.branch}`;
   const open = (currentBranch: string) =>
     setup({
       workspaceRoot: folder,
@@ -538,7 +506,8 @@ it.each([
     </StrictMode>
   );
   const message = page.getByPlaceholder("Leave empty to auto-generate");
-  const createsBranch = branch === "feature/new";
+  const excluded = page.getByText("Excluded", { exact: true });
+  const createsBranch = row.branch === "new";
 
   using _before = open("feature");
   await using screen = await render(gitActions);
@@ -554,36 +523,28 @@ it.each([
 
   using toast = vi.spyOn(toastManager, "add");
   const { commitHook } = state;
-  if (left) await screen.unmount();
-  commitHook.resolve(createsBranch ? { createdBranch: branch } : {});
+  await screen.unmount();
+  commitHook.resolve(createsBranch ? { createdBranch: row.branch } : {});
   await vi.waitFor(() => expect(toast).toHaveBeenCalled());
 
-  using _after = open(oldStatus ? "feature" : branch);
-  await using _returned = left ? await render(gitActions) : undefined;
+  using _after = open(row.returnsOn);
+  await using _returned = await render(gitActions);
   await openCommitDialog();
-  if (oldStatus) {
-    await expect.element(message).toHaveValue(createsBranch ? "" : "Explain the change");
-    if (edit === "message") {
-      await message.fill("Typed and cleared");
-      await message.fill("");
-    }
-    if (edit === "files") {
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await page.getByRole("checkbox", { name: "Include now.txt" }).click();
-    }
-    appAtomRegistry.update(
-      state.statusAtom as Atom.Writable<AsyncResult.AsyncResult<{ refName: string }, never>>,
-      AsyncResult.map((status) => ({ ...status, refName: branch })),
-    );
-    await expect.element(page.getByRole("dialog").getByText(branch)).toBeInTheDocument();
-  }
-  await expect.element(message).toHaveValue(kept ? "Explain the change" : "");
-  await expect.element(page.getByText("Excluded", { exact: true })).toHaveLength(kept ? 1 : 0);
+  await expect.element(message).toHaveValue("Explain the change");
+  await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
+
+  appAtomRegistry.update(
+    state.statusAtom as Atom.Writable<AsyncResult.AsyncResult<{ refName: string }, never>>,
+    AsyncResult.map((status) => ({ ...status, refName: row.branch })),
+  );
+  await expect.element(page.getByRole("dialog").getByText(row.branch)).toBeInTheDocument();
+  await expect.element(message).toHaveValue("Explain the change");
+  await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
 
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(message).not.toBeInTheDocument();
   await openCommitDialog();
-  await expect.element(message).toHaveValue(edit ? "Explain the change" : "");
+  await expect.element(message).toHaveValue("");
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {

@@ -1000,12 +1000,13 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
 }
 
 interface FailedCommit {
-  readonly branch: string | null;
   readonly message: string;
   readonly excludedFiles: ReadonlySet<string>;
+  readonly selectionBranch: string | null;
+  readonly createdBranch: string | undefined;
 }
 
-// Commits that failed after their dialog left the page, one per environment and folder.
+// Dialog state of commits that failed after their control left the page, one per environment and folder.
 const failedCommits = new Map<string, FailedCommit>();
 
 // Local state belongs to one checkout; a new key drops it when the target changes.
@@ -1060,7 +1061,6 @@ function CheckoutGitActionsControl({
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
-  const [failedCommit, setFailedCommit] = useState<FailedCommit | null>(null);
   const isOnPageRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a commit that outlives this control that its state is gone
   useEffect(() => {
@@ -1174,9 +1174,7 @@ function CheckoutGitActionsControl({
     setSelectionBranch(commitFilesStatus.refName);
     setFeatureCommitSelection(null);
     if (featureCommitSelection?.createdBranch !== commitFilesStatus.refName) {
-      const restored = failedCommit?.branch === commitFilesStatus.refName ? failedCommit : null;
-      if (failedCommit) setDialogCommitMessage(restored?.message ?? "");
-      setExcludedFiles(restored?.excludedFiles ?? new Set());
+      setExcludedFiles(new Set());
     }
   }
   const rawCommitFilesError = isCommitDialogOpen
@@ -1351,7 +1349,7 @@ function CheckoutGitActionsControl({
     }
 
     if (result._tag === "Failure") {
-      onFailed?.(createdBranch);
+      onFailed?.(submittedSelection ? createdBranch : undefined);
       if (isAtomCommandInterrupted(result)) {
         if (featureBranch && createdBranch && gitCwd !== null && branchFollower?.canFollow()) {
           const status = await refreshVcsStatus({
@@ -1427,24 +1425,13 @@ function CheckoutGitActionsControl({
     });
   };
 
-  // An edit or a close ends the restoration, and uses the saved commit up only if it was shown.
-  const releaseFailedCommit = () => {
-    if (failedCommit?.branch === selectionBranch) failedCommits.delete(failedCommitKey);
-    setFailedCommit(null);
-  };
-
-  const closeCommitDialog = () => {
-    releaseFailedCommit();
-    setIsCommitDialogOpen(false);
-    setDialogCommitMessage("");
-    setIsEditingFiles(false);
-  };
-
   const runDialogAction = async (featureBranch: boolean) => {
     if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
     const commitMessage = dialogCommitMessage.trim();
 
-    closeCommitDialog();
+    setIsCommitDialogOpen(false);
+    setDialogCommitMessage("");
+    setIsEditingFiles(false);
 
     const committed = await runGitActionWithToast({
       action: "commit",
@@ -1457,9 +1444,10 @@ function CheckoutGitActionsControl({
       onFailed: (createdBranch) => {
         if (isOnPageRef.current) return;
         failedCommits.set(failedCommitKey, {
-          branch: createdBranch ?? commitFilesStatus?.refName ?? null,
           message: commitMessage,
           excludedFiles,
+          selectionBranch,
+          createdBranch,
         });
       },
     });
@@ -1537,12 +1525,14 @@ function CheckoutGitActionsControl({
       return;
     }
     const saved = failedCommits.get(failedCommitKey);
+    failedCommits.delete(failedCommitKey);
     if (saved && !dialogCommitMessage && excludedFiles.size === 0) {
-      setFailedCommit(saved);
-      if (saved.branch === selectionBranch) {
-        setDialogCommitMessage(saved.message);
-        setExcludedFiles(saved.excludedFiles);
-      }
+      setDialogCommitMessage(saved.message);
+      setExcludedFiles(saved.excludedFiles);
+      setSelectionBranch(saved.selectionBranch);
+      setFeatureCommitSelection(
+        saved.createdBranch ? { createdBranch: saved.createdBranch } : null,
+      );
     }
     setIsEditingFiles(false);
     setIsCommitDialogOpen(true);
@@ -1950,8 +1940,10 @@ function CheckoutGitActionsControl({
         open={isCommitDialogOpen}
         onOpenChange={(open) => {
           if (!open) {
-            closeCommitDialog();
+            setIsCommitDialogOpen(false);
+            setDialogCommitMessage("");
             setExcludedFiles(new Set());
+            setIsEditingFiles(false);
           }
         }}
       >
@@ -1992,7 +1984,6 @@ function CheckoutGitActionsControl({
                         checked={allSelected}
                         indeterminate={!allSelected && !noneSelected}
                         onCheckedChange={() => {
-                          releaseFailedCommit();
                           setExcludedFiles(
                             allSelected ? new Set(allFiles.map((f) => f.path)) : new Set(),
                           );
@@ -2055,7 +2046,6 @@ function CheckoutGitActionsControl({
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
                             const toggleExcluded = () => {
-                              releaseFailedCommit();
                               setExcludedFiles((prev) => {
                                 const next = new Set(prev);
                                 if (next.has(file.path)) {
@@ -2156,10 +2146,7 @@ function CheckoutGitActionsControl({
               </p>
               <Textarea
                 value={dialogCommitMessage}
-                onChange={(event) => {
-                  releaseFailedCommit();
-                  setDialogCommitMessage(event.target.value);
-                }}
+                onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={gt`Leave empty to auto-generate`}
                 size="sm"
               />
@@ -2170,8 +2157,10 @@ function CheckoutGitActionsControl({
               variant="outline"
               size="sm"
               onClick={() => {
-                closeCommitDialog();
+                setIsCommitDialogOpen(false);
+                setDialogCommitMessage("");
                 setExcludedFiles(new Set());
+                setIsEditingFiles(false);
               }}
             >
               <T>Cancel</T>
