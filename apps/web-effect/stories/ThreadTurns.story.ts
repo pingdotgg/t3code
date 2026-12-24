@@ -10,6 +10,8 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { OrchestrationV2ContextTransfer } from "@t3tools/contracts/orchestrationV2";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -430,6 +432,60 @@ it.effect(
                         ? { ...row, item: { ...row.item, savedOutputPath: "/tmp/claude/ls.log" } }
                         : row,
                     ),
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+const decodeTransfer = Schema.decodeSync(OrchestrationV2ContextTransfer);
+
+it.effect(
+  "a fork merged back into the thread says so on the thread at once, as apps/web (#63806)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play
+        .expect(Locator.text("Context merged back. Your next message will include it."))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    contextTransfers: [
+                      decodeTransfer({
+                        id: "transfer-1",
+                        type: "merge_back",
+                        sourceThreadId: "fork-1",
+                        targetThreadId: THREAD,
+                        sourcePoint: { threadId: "fork-1" },
+                        basePoint: null,
+                        sourceProviderInstanceId: null,
+                        targetProviderInstanceId: null,
+                        targetRunId: null,
+                        status: "pending",
+                        resolution: null,
+                        createdBy: "user",
+                        error: null,
+                        createdAt: Timeline.at(0),
+                        updatedAt: Timeline.at(0),
+                        consumedAt: null,
+                      }),
+                    ],
                   },
                 },
               },

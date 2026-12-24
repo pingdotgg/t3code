@@ -445,10 +445,12 @@ function panelRow(
       (subagent && subagent.prompt.trim().length > 0 ? promptTitle(subagent.prompt) : null) ??
       m(msg("Subagent")),
   );
-  const childSelection =
-    subagent?.origin === "app_owned" ? childShell?.modelSelection : subagent?.modelSelection;
+  // A recorded model names the subagent even when its catalog no longer lists it; the child
+  // thread's selection stands in only when none was recorded.
+  const metadataSelection =
+    subagent?.modelSelection ?? (subagent?.model?.trim() ? undefined : childShell?.modelSelection);
   const providerInstanceId =
-    childSelection?.instanceId ??
+    metadataSelection?.instanceId ??
     subagent?.providerInstanceId ??
     childShell?.modelSelection.instanceId ??
     null;
@@ -490,8 +492,7 @@ function panelRow(
     childCount: row.childCount,
     model: subagent?.model ?? null,
     // A subagent that reports its own model is not described by the child thread's selection.
-    modelSelection:
-      childSelection ?? (subagent?.model ? undefined : childShell?.modelSelection) ?? null,
+    modelSelection: metadataSelection ?? null,
     providerInstanceId,
     driver,
     branch:

@@ -97,6 +97,7 @@ import {
   Download,
   Eye,
   GitFork,
+  GitMerge,
   GitPullRequest,
   Hammer,
   LayoutGrid,
@@ -792,9 +793,10 @@ function copyButton(
     );
 }
 
-// apps/web ACTIONS_REVEAL_CLASS_NAME: row actions show on hover, focus or touch.
+// apps/web ACTIONS_REVEAL_CLASS_NAME: row actions show on hover, focus or touch, and while one's
+// tooltip is open: hovering its portaled popup ends the row's hover.
 const ACTIONS_REVEAL =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[data-popup-open]]:opacity-100";
 const hoverActions = `flex ${ACTIONS_REVEAL}`;
 
 // apps/web's SNAP_SHOT_ATTACHMENT_FRAME_CLASS: a capture beside the message's words.
@@ -2910,12 +2912,7 @@ function threadReadLabel(
           )
           .attr("dir", dir)
           .children(read.title)
-      : // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-        // scroll container's text at the wrong offset, so this clips without scrolling.
-        h.span
-          .class("min-w-0 overflow-clip text-ellipsis whitespace-nowrap")
-          .attr("dir", dir)
-          .children(read.title);
+      : h.span.class("min-w-0 truncate").attr("dir", dir).children(read.title);
   return h.span
     .class("flex min-w-0")
     .children(
@@ -3134,10 +3131,29 @@ function liveActivityRow(
           .class(
             "block min-w-0 truncate",
             highlighted ? "text-foreground" : "text-secondary-label",
-            options.active && !options.shimmer ? "live-tool-shine" : "",
+            options.active && !options.shimmer ? "live-tool-shine relative" : "",
           )
           .attr("dir", options.dir)
-          .children(options.labelContent?.() ?? options.label),
+          .children(
+            options.labelContent?.() ?? options.label,
+            // apps/web ActivityShimmerOverlay over the label alone: a sweep moved by transform,
+            // where a `background-clip: text` shine repainted the text on every step.
+            options.active &&
+              !options.shimmer &&
+              h.span
+                .key("shimmer")
+                .attr("aria-hidden", "true")
+                .class("live-activity-focus pointer-events-none absolute inset-y-0 select-none")
+                .children(
+                  h.span
+                    .class("live-activity-focus-counter block")
+                    .children(
+                      h.span
+                        .class("live-activity-focus-aligned block truncate text-foreground")
+                        .children(options.labelContent?.() ?? options.label),
+                    ),
+                ),
+          ),
         options.failureMark === true &&
           h.span
             .attr("aria-hidden", "true")
@@ -4595,6 +4611,7 @@ const DIVIDER_ICONS = {
   eraser: Eraser,
   monitorUp: MonitorUp,
   handoff: ArrowRightLeft,
+  merged: GitMerge,
 } as const;
 
 /** A provider instance a handoff names: its driver's mark and its display name. */
@@ -4655,7 +4672,7 @@ function modelSwitchNote<Msg>(
 function systemDivider<Msg, R>(
   h: Html.H<Msg>,
   options: {
-    readonly icon: Extract<ThreadRow, { _tag: "Divider" }>["icon"];
+    readonly icon: keyof typeof DIVIDER_ICONS | "none";
     readonly label: string;
     /** Text, or the endpoint chips a handoff centers beside its label. */
     readonly detail: string | View.Content<Msg, R> | null;
@@ -4812,6 +4829,17 @@ export function pendingHandoffDivider<Msg>(
       modelNames,
       instances,
     ),
+    failed: false,
+    action: null,
+  });
+}
+
+/** apps/web PendingMergeBackRow: a fork's merged context, until the next message takes it along. */
+export function pendingMergeBackDivider<Msg>(h: Html.H<Msg>, m: M) {
+  return systemDivider<Msg, never>(h, {
+    icon: "merged",
+    label: m(msg("Context merged back. Your next message will include it.")),
+    detail: null,
     failed: false,
     action: null,
   });

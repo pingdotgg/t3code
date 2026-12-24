@@ -238,7 +238,7 @@ import {
   ThreadTimeline,
   type ThreadTimelineEvents,
 } from "./thread/ThreadTimeline.ts";
-import { pendingHandoffDivider } from "./thread/TimelineRow.ts";
+import { pendingHandoffDivider, pendingMergeBackDivider } from "./thread/TimelineRow.ts";
 import { ThreadNow, ThreadSyncStatus } from "./thread/ThreadNow.ts";
 import {
   closedFind,
@@ -330,6 +330,7 @@ import {
 } from "../lib/keybindings.ts";
 import {
   openEscapeLayer,
+  isShortcutBlockedByOpenLayer,
   openFloatingLayer,
   queryOnScreen,
 } from "./composer/promptEditor/typeToFocus.ts";
@@ -4126,6 +4127,7 @@ const ThreadViewBase = Html.component({
                 threadShortcutValues(props, snapshot),
               ),
             });
+            if (command !== null && isShortcutBlockedByOpenLayer(command)) return undefined;
             switch (command) {
               case "threadPanel.toggle":
                 return ThreadViewMessage.ToggledDetailsCard();
@@ -4471,6 +4473,11 @@ const ThreadViewBase = Html.component({
                 providerInstancesOf(serverConfig),
               ),
             ),
+        // A send in flight is already taking the merged context along.
+        meta?.mergeBackPending === true &&
+          !h.isRunning(SendMessage) &&
+          h.reads.directSends.length === 0 &&
+          h.div.key("pending-merge-back").children(pendingMergeBackDivider(h, m)),
         ThreadNow(h, {
           key: "thread-now",
           props: {
@@ -5182,6 +5189,10 @@ const ThreadViewBase = Html.component({
                             projectId: h.props.fallbackThread?.projectId,
                             threadPullRequests: h.props.fallbackThread?.pullRequests,
                             hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
+                            // The shell reads `waiting` while background work holds the run open.
+                            owesWork:
+                              (meta?.queued.length ?? 0) > 0 ||
+                              h.props.fallbackThread?.status === "waiting",
                             pendingQuestion: meta?.pendingQuestions[0] ?? null,
                             answeringQuestion:
                               h.isRunning(RespondUserInput) || h.isRunning(DismissUserInput),

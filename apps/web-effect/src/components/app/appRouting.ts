@@ -55,13 +55,22 @@ export function redirectOf(route: AppRoute): AppRoute | null {
 
 /**
  * apps/web's unreachable thread route: once the registry has reported, a thread on an
- * environment this app has no enabled connection to.
+ * environment this app has no enabled connection to. Lists leave some threads out, and only a
+ * live list proves one is gone, so a saved conversation the list left out still opens.
  */
 export const environmentUnreachable = (
   environments: ReadonlyArray<EnvironmentEntry>,
   thread: ScopedThreadRef,
+  unlisted: Pick<UnlistedThread, "environmentId" | "threadId" | "status"> | null,
 ) => {
   if (environments.length === 0) return false;
+  if (
+    unlisted?.status === "ready" &&
+    unlisted.environmentId === thread.environmentId &&
+    unlisted.threadId === thread.threadId
+  ) {
+    return false;
+  }
   const env = environments.find((entry) => entry.environmentId === thread.environmentId);
   return env === undefined || env.enabled === false;
 };

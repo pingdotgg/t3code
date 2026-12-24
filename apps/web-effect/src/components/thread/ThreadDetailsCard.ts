@@ -258,6 +258,8 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branchLabel: Schema.optional(Schema.String),
   /** A new-thread draft owns its branch: a picked ref is reported, not checked out here. */
   draftPicksBranch: Schema.optional(Schema.Boolean),
+  /** A draft whose new worktree doesn't exist yet: `cwd` is the checkout, whose changes it won't get. */
+  awaitsNewWorktree: Schema.optional(Schema.Boolean),
   /** apps/web's workspace mutation id: a move reads the Changes totals again. */
   workspaceRevision: Schema.optional(Schema.NullOr(Schema.String)),
 });
@@ -988,7 +990,7 @@ export const ThreadDetailsCard = Html.component({
     update: {
       ReceivedStatus: ($) => {
         const status = valueOf($.queries.vcs);
-        if (status === null || !status.isRepo) return $;
+        if (status === null || !status.isRepo || $.props.awaitsNewWorktree === true) return $;
         const revision = branchChangesStatusRevision(status) ?? null;
         return revision === $.model.branchChangesRevision
           ? $
@@ -1485,16 +1487,15 @@ export const ThreadDetailsCard = Html.component({
           },
           fallback: () => h.div.class("hidden"),
         });
-      // apps/web ThreadDetailsPanel: compact drops the environment, the git action row and the
-      // thread's servers, automations and lineage; essential also drops Open in and repositories.
+      // apps/web ThreadDetailsPanel: compact drops the git action row and the thread's servers,
+      // automations and lineage; essential also drops repositories.
       const density = model.density;
       const full = density === "full";
       const blocks = {
         // apps/web shows the workspace row for a folder that offers worktrees, or when the
         // machine row is hidden; otherwise the machine row's icon carries the workspace mode.
         environment: [
-          full &&
-            visible.environment &&
+          visible.environment &&
             environmentRow(
               h,
               m,
@@ -1505,12 +1506,11 @@ export const ThreadDetailsCard = Html.component({
             ),
         ],
         workspace: [
-          full &&
-            visible.workspace &&
+          visible.workspace &&
             (isRepo || !visible.environment) &&
             workspaceRow(h, m, props.worktreePath, isRepo),
         ],
-        openIn: [density !== "essential" && visible.openIn && editorRow(h, m, model)],
+        openIn: [visible.openIn && editorRow(h, m, model)],
         scripts: [
           visible.scripts &&
             scriptsRow(
@@ -1584,6 +1584,7 @@ export const ThreadDetailsCard = Html.component({
                 })),
           isRepo &&
             visible.changes &&
+            props.awaitsNewWorktree !== true &&
             (status !== null
               ? changesRow(h, m, resolveChanges(status, model.branchChanges))
               : !model.statusFailed && changesRow(h, m, null)),
@@ -1691,7 +1692,7 @@ export const ThreadDetailsCard = Html.component({
             .children(
               // Built here, not in a helper, so each block keeps its own requirements.
               units.map((unit) => {
-                const shell = unitShell(h, m, unit, density);
+                const shell = unitShell(h, m, unit);
                 const rows = unit.blocks.map((block) => {
                   const parts = blockShell(
                     h,
@@ -1839,7 +1840,6 @@ const rendersSomething = (children: ReadonlyArray<unknown>) =>
 // rule follows only a unit that shows. The sections' own top rules give way to these.
 const UNIT =
   "border-border/65 not-has-[section]:hidden [&_section]:border-t-0 [&_section+section]:border-t";
-// apps/web ThreadDetailsBlocks: below full density the version control group joins the rows above.
 const UNIT_RULE = "[[data-thread-details-unit]:has(section)~&]:border-t";
 const GRIP =
   "absolute z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden";
@@ -1881,11 +1881,8 @@ function blockUnits(
   });
 }
 
-const unitShell = (h: H, m: M, unit: BlockUnit, density: ThreadDetailsDensity) => ({
-  root: h.div
-    .key(`unit:${unit.key}`)
-    .attr("data-thread-details-unit", "")
-    .class(UNIT, (unit.group !== "versionControl" || density === "full") && UNIT_RULE),
+const unitShell = (h: H, m: M, unit: BlockUnit) => ({
+  root: h.div.key(`unit:${unit.key}`).attr("data-thread-details-unit", "").class(UNIT, UNIT_RULE),
   section:
     unit.group === null
       ? null

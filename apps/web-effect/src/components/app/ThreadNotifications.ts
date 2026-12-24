@@ -26,7 +26,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { LucideIcon, Toast } from "../../ui/index.ts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ThreadItem, threadRefOf } from "../../model.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import { tagFilterOf, tagFilterShows } from "./appState.ts";
@@ -53,22 +53,28 @@ export const ThreadNotification = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
   kind: ThreadNotificationKind,
+  /** A side chat's parent, whose panel shows it as a tab. */
+  sideChatOf: Schema.optional(ThreadId),
 });
 export type ThreadNotification = typeof ThreadNotification.Type;
 
 const KINDS = ThreadNotificationKind.literals;
 
-// Toast ids carry the kind so the provider's view can draw the leading icon from the id alone.
-const toastId = (kind: ThreadNotificationKind, thread: ScopedThreadRef) =>
-  `${kind}|${threadKey(thread)}`;
+// Toast ids carry the kind so the provider's view can draw the leading icon from the id alone,
+// and a side chat's parent so its action opens the chat in that thread's panel.
+const toastId = (kind: ThreadNotificationKind, thread: ScopedThreadRef, sideChatOf?: ThreadId) =>
+  `${kind}|${threadKey(thread)}${sideChatOf === undefined ? "" : `|${sideChatOf}`}`;
 
 /** The thread and kind of a thread notification's toast, or null for any other toast. */
 export const parseThreadToastId = (id: string) => {
-  const at = id.indexOf("|");
-  const kind = id.slice(0, at);
-  return at === -1 || !(KINDS as ReadonlyArray<string>).includes(kind)
+  const [kind = "", key, sideChatOf] = id.split("|");
+  return key === undefined || !(KINDS as ReadonlyArray<string>).includes(kind)
     ? null
-    : { kind: kind as ThreadNotificationKind, thread: parseThreadKey(id.slice(at + 1)) };
+    : {
+        kind: kind as ThreadNotificationKind,
+        thread: parseThreadKey(key),
+        ...(sideChatOf === undefined ? {} : { sideChatOf: ThreadId.make(sideChatOf) }),
+      };
 };
 
 /** apps/web's ThreadNotificationCoordinator leading icons. */
@@ -87,7 +93,7 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   ReceivedShells: {},
   CheckedPageInView: { notification: ThreadNotification, inView: Schema.Boolean },
   OpenedThread: { thread: ScopedThreadRef },
-  ClickedSystemNotification: { thread: ScopedThreadRef },
+  ClickedSystemNotification: { thread: ScopedThreadRef, sideChatOf: Schema.optional(ThreadId) },
   FocusedWindow: {},
   Interacted: {},
   LeftProjectScope: { thread: ScopedThreadRef },
@@ -120,7 +126,9 @@ export const notificationKindOf = (
   thread: ThreadItem,
   prev: SeenThread,
 ): ThreadNotificationKind | null => {
-  const request = pendingRequestOf(thread);
+  // A side chat's requests notify through its parent, so only its result is its own.
+  const sideChat = thread.sideChatParentId !== undefined;
+  const request = sideChat ? null : pendingRequestOf(thread);
   // A wait only the user can finish still asks for them, as apps/web's coordinator announces it.
   if (request !== null && !prev.approval) return request === "action" ? "input" : request;
   // apps/web's coordinator also announces a run that failed or hit a usage limit, and a guest's
@@ -128,7 +136,7 @@ export const notificationKindOf = (
   if (threadFailed(thread) && !prev.failed) {
     return thread.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
-  if ((thread.pendingGuestMessageCount ?? 0) > prev.guestMessages) return "request";
+  if (!sideChat && (thread.pendingGuestMessageCount ?? 0) > prev.guestMessages) return "request";
   // A run that newly completed, as apps/web's coordinator hears it; marking unread is no news.
   const completed =
     thread.latestRunCompletedAt != null &&
@@ -144,7 +152,8 @@ export const notificationKindOf = (
 type ThreadNotificationsMessage = typeof ThreadNotificationsMessage.Type;
 
 export const ThreadNotificationsEvents = UiSchema.TaggedEnum({
-  RequestedOpenThread: { thread: ScopedThreadRef },
+  /** `sideChatOf` names the thread whose panel shows it as a tab. */
+  RequestedOpenThread: { thread: ScopedThreadRef, sideChatOf: Schema.optional(ThreadId) },
 });
 
 const notificationTitle = (m: ReturnType<typeof messagesFor>, kind: ThreadNotificationKind) =>
@@ -259,6 +268,7 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
       title: Schema.String,
       body: Schema.String,
       kind: ThreadNotificationKind,
+      sideChatOf: Schema.optional(ThreadId),
     },
     success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
   },
@@ -267,7 +277,7 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
     Effect.map(
       SystemNotifications,
       (notifications) =>
-        ({ thread, title, body, kind }) =>
+        ({ thread, title, body, kind, sideChatOf }) =>
           Effect.callback<ThreadNotificationsMessage | Component.Noop>((resume) => {
             const shown = notifications.show({
               title,
@@ -277,7 +287,12 @@ export class ShowSystemNotification extends Command.Service<ShowSystemNotificati
               sticky: kind === "completion",
               onClick: () =>
                 resume(
-                  Effect.succeed(ThreadNotificationsMessage.ClickedSystemNotification({ thread })),
+                  Effect.succeed(
+                    ThreadNotificationsMessage.ClickedSystemNotification({
+                      thread,
+                      ...(sideChatOf === undefined ? {} : { sideChatOf }),
+                    }),
+                  ),
                 ),
               onClose: () => resume(Effect.succeed(Component.noop)),
             });
@@ -298,6 +313,8 @@ const ThreadNotificationsDef = Html.component({
     /** The environments whose threads it hears about. */
     environments: Schema.Array(Schema.Struct({ environmentId: EnvironmentId })),
     activeThread: Schema.NullOr(ScopedThreadRef),
+    /** The side chat in front of the open thread's panel, which the main window shows too. */
+    shownSideChat: Schema.optional(Schema.NullOr(ScopedThreadRef)),
     /** Threads in their own window: the main window has only a placeholder for them. */
     poppedOut: Schema.optional(Schema.Array(ScopedThreadRef)),
     /** The sidebar filter's projects, as apps/web: other projects' threads stay quiet. */
@@ -316,6 +333,8 @@ const ThreadNotificationsDef = Html.component({
       Schema.Struct({
         thread: ScopedThreadRef,
         projectId: ProjectId,
+        /** A side chat's parent, part of its toast's id. */
+        sideChatOf: Schema.optional(ThreadId),
         /** A tag filter now hides its thread, so it closes. */
         hidden: Schema.optional(Schema.Boolean),
       }),
@@ -360,18 +379,19 @@ const alertModeFor = (
 
 /** Closes the thread's toasts and system notification. */
 const closeThreadToasts = (thread: ScopedThreadRef) =>
-  ThreadNotificationsDef.update(($) =>
-    $.evolve({
+  ThreadNotificationsDef.update(($) => {
+    const side = $.model.toasted.find((entry) => sameThreadRef(entry.thread, thread))?.sideChatOf;
+    return $.evolve({
       toasted: (toasted) => toasted.filter((entry) => !sameThreadRef(entry.thread, thread)),
     })
-      .send(Toast.Owner, Toast.close(toastId("completion", thread)))
-      .send(Toast.Owner, Toast.close(toastId("approval", thread)))
-      .send(Toast.Owner, Toast.close(toastId("input", thread)))
-      .send(Toast.Owner, Toast.close(toastId("failed", thread)))
-      .send(Toast.Owner, Toast.close(toastId("limited", thread)))
-      .send(Toast.Owner, Toast.close(toastId("request", thread)))
-      .run(CloseThreadNotification.make({ thread })),
-  );
+      .send(Toast.Owner, Toast.close(toastId("completion", thread, side)))
+      .send(Toast.Owner, Toast.close(toastId("approval", thread, side)))
+      .send(Toast.Owner, Toast.close(toastId("input", thread, side)))
+      .send(Toast.Owner, Toast.close(toastId("failed", thread, side)))
+      .send(Toast.Owner, Toast.close(toastId("limited", thread, side)))
+      .send(Toast.Owner, Toast.close(toastId("request", thread, side)))
+      .run(CloseThreadNotification.make({ thread }));
+  });
 
 export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
   init: ($) => $.set({ audioUnlocked: false, seen: {}, toasted: [] }),
@@ -381,11 +401,16 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
         AsyncResult.isSuccess(result) ? [[args.environmentId, result.value] as const] : [],
       );
       const filter = tagFilterOf(shells);
-      const threads = shells.flatMap(([, shell]) =>
-        filter === null
-          ? shell.threads
-          : shell.threads.filter((thread) => tagFilterShows(filter, thread)),
-      );
+      // Side chats are no sidebar rows, yet a finished one notifies like any thread, as apps/web.
+      const threads = shells.flatMap(([, shell]) => {
+        const listed = [
+          ...shell.threads,
+          ...(shell.unlistedThreads ?? []).filter(
+            (thread) => thread.sideChatParentId !== undefined,
+          ),
+        ];
+        return filter === null ? listed : listed.filter((thread) => tagFilterShows(filter, thread));
+      });
       const seen: Record<string, SeenThread> = {};
       for (const thread of threads) {
         seen[threadKey(threadRefOf(thread))] = {
@@ -428,7 +453,8 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
       const notifications = threads.flatMap((thread) => {
         const ref = threadRefOf(thread);
         const shownHere =
-          sameThreadRef(ref, $.props.activeThread) &&
+          (sameThreadRef(ref, $.props.activeThread) ||
+            sameThreadRef(ref, $.props.shownSideChat ?? null)) &&
           !($.props.poppedOut ?? []).some((popped) => sameThreadRef(popped, ref));
         if (shownHere || !inScope($.props.scopedProjects, thread)) {
           return [];
@@ -437,7 +463,17 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
         const kind = prev === undefined ? null : notificationKindOf(thread, prev);
         return kind === null
           ? []
-          : [{ thread: ref, projectId: thread.projectId, title: thread.title, kind }];
+          : [
+              {
+                thread: ref,
+                projectId: thread.projectId,
+                title: thread.title,
+                kind,
+                ...(thread.sideChatParentId === undefined
+                  ? {}
+                  : { sideChatOf: thread.sideChatParentId }),
+              },
+            ];
       });
       return step.run(
         ...notifications.flatMap((notification) => [
@@ -460,11 +496,20 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
           toasted: (toasted) =>
             toasted.some((entry) => sameThreadRef(entry.thread, notification.thread))
               ? toasted
-              : [...toasted, { thread: notification.thread, projectId: notification.projectId }],
+              : [
+                  ...toasted,
+                  {
+                    thread: notification.thread,
+                    projectId: notification.projectId,
+                    ...(notification.sideChatOf === undefined
+                      ? {}
+                      : { sideChatOf: notification.sideChatOf }),
+                  },
+                ],
         }).send(
           Toast.Owner,
           Toast.add({
-            id: toastId(notification.kind, notification.thread),
+            id: toastId(notification.kind, notification.thread, notification.sideChatOf),
             variant:
               notification.kind === "completion"
                 ? "success"
@@ -483,12 +528,20 @@ export const ThreadNotificationsNoDeps = ThreadNotificationsDef.make({
               title,
               body: notification.title,
               kind: notification.kind,
+              ...(notification.sideChatOf === undefined
+                ? {}
+                : { sideChatOf: notification.sideChatOf }),
             }),
           )
         : $;
     },
-    ClickedSystemNotification: ($, { thread }) =>
-      $.emit(ThreadNotificationsEvents.RequestedOpenThread({ thread })),
+    ClickedSystemNotification: ($, { thread, sideChatOf }) =>
+      $.emit(
+        ThreadNotificationsEvents.RequestedOpenThread({
+          thread,
+          ...(sideChatOf === undefined ? {} : { sideChatOf }),
+        }),
+      ),
     FocusedWindow: ($) => $.run(ClearPending.make({})),
     Interacted: ($) => $.evolve({ audioUnlocked: true }).run(UnlockAudio.make({})),
     OpenedThread: ($, { thread }) => $.combine(closeThreadToasts(thread)),

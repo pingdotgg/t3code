@@ -46,8 +46,11 @@ import {
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
+  canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  hasPendingMergeBack,
+  resolveActiveThreadRun,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -939,6 +942,8 @@ export const ThreadMeta = Schema.Struct({
   pendingHandoffSource: Schema.optional(
     Schema.NullOr(Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String })),
   ),
+  /** A fork merged its context back into this thread; the next message takes it along. */
+  mergeBackPending: Schema.optional(Schema.Boolean),
   /**
    * apps/web's model picker lock: a started thread that can't switch providers keeps its own
    * (null while it can switch).
@@ -4011,6 +4016,7 @@ export function projectThreadSnapshot(
       canResume: canResumeThread(projection, resumableRunId, queueHeld),
       handoffActive: !threadCanStartHandoff(projection.thread.handoff),
       pendingHandoffSource: handoffSourceOf(projection),
+      mergeBackPending: hasPendingMergeBack(projection.thread.id, projection.contextTransfers),
       lockedProvider:
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
@@ -4237,6 +4243,8 @@ export function latestForkTarget(
   gaps: ReadonlyArray<ThreadHistoryGapSeam>,
   hasEarlier: boolean,
 ): ThreadMeta["forkTarget"] {
+  const activeRun = resolveActiveThreadRun(projection);
+  if (activeRun && !canForkFromRun(activeRun)) return null;
   const projectedItem = projection.visibleTurnItems.findLast(
     ({ item }) => item.type === "assistant_message" && item.status === "completed",
   );

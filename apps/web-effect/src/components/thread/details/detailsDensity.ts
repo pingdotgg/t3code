@@ -25,6 +25,36 @@ const LISTS =
   "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]";
 
 /**
+ * The environment and workspace rows stay at compact density, reachable by scrolling, so they
+ * don't count against fitting: a card that was compact before they stayed doesn't drop to essential.
+ */
+function retainedWorkspaceHeight(card: HTMLElement) {
+  const counted = new Set<HTMLElement>();
+  let total = 0;
+  for (const block of card.querySelectorAll<HTMLElement>(
+    "[data-thread-details-block-id='environment'], [data-thread-details-block-id='workspace']",
+  )) {
+    const unit = block.closest<HTMLElement>("[data-thread-details-unit]");
+    if (unit && counted.has(unit)) continue;
+    const unitHasOthers =
+      unit !== null &&
+      Array.from(unit.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")).some(
+        (other) =>
+          other.dataset.threadDetailsBlockId !== "environment" &&
+          other.dataset.threadDetailsBlockId !== "workspace" &&
+          other.offsetHeight > 0,
+      );
+    if (unit && !unitHasOthers) {
+      counted.add(unit);
+      total += unit.offsetHeight;
+    } else {
+      total += block.offsetHeight;
+    }
+  }
+  return total;
+}
+
+/**
  * apps/web ThreadDetailsCard's density: the card's height is what the canvas leaves below its
  * top (above a floating preview that overlaps it, `--details-card-pip-top` on the canvas), and
  * each density's content height is measured as it renders, so the card steps down to compact or
@@ -70,10 +100,13 @@ export const FitDetailsDensity = Mount.makeStream(
           }
           if (density !== "essential") {
             const lists = Array.from(card.querySelectorAll<HTMLElement>(LISTS));
-            const fitting =
+            const fitting = Math.max(
+              0,
               card.scrollHeight +
-              (card.offsetHeight - card.clientHeight) -
-              lists.reduce((sum, list) => sum + list.offsetHeight, 0);
+                (card.offsetHeight - card.clientHeight) -
+                lists.reduce((sum, list) => sum + list.offsetHeight, 0) -
+                (density === "compact" ? retainedWorkspaceHeight(card) : 0),
+            );
             heights = { ...heights, [density]: fitting };
           }
           const next = resolveThreadDetailsDensity(height, heights);

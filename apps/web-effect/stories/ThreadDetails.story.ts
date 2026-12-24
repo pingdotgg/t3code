@@ -9,6 +9,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { FitDetailsDensity } from "../src/components/thread/details/detailsDensity.ts";
 import { TrackChatCanvas } from "../src/components/thread/mounts.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
@@ -152,6 +153,46 @@ it.effect(
             threads: { timelines: { [THREAD]: { projection: twoTurns } } },
             // A single checkout, not a multi-repository task folder.
             answers: { [WS_METHODS.workspaceTaskFolder]: () => ({ taskFolder: null }) },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a compact details card keeps the machine, checkout and Open in rows, as apps/web (#61679)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
+      // A short canvas steps the card down to compact.
+      yield* play.mounted(FitDetailsDensity, "compact");
+      yield* play.expect(Locator.text("Local checkout")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: /^Open in/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+            sourceControl: {
+              vcs: {
+                _tag: "snapshot",
+                local: {
+                  isRepo: true,
+                  hasPrimaryRemote: true,
+                  isDefaultRef: false,
+                  refName: GitRefName.make("t3/feature"),
+                  hasWorkingTreeChanges: false,
+                  workingTree: { files: [], insertions: 0, deletions: 0 },
+                },
+                remote: { hasUpstream: true, aheadCount: 0, behindCount: 0, pr: null },
+              },
+            },
           },
         }),
       ),

@@ -396,7 +396,9 @@ export const SubagentHoverCard = Html.component({
       );
       const childSelection =
         member.modelSelection ??
-        (member.origin === "app_owned" ? threadSelection(child) : undefined);
+        (member.origin === "app_owned" && !member.model?.trim()
+          ? threadSelection(child)
+          : undefined);
       const childProject = findProject(childShell, child);
       const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
         {

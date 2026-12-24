@@ -152,3 +152,46 @@ it("a compact row drops the whole model notice for a dotted version, as apps/web
     "Found the bug.",
   );
 });
+
+it("an app-owned subagent keeps the model it recorded, not its child thread's, as apps/web (#62504)", () => {
+  const at = DateTime.makeUnsafe("2026-12-07T10:00:00.000Z");
+  const projection = {
+    thread: { id: ThreadId.make("parent"), branch: null },
+    runs: [{ id: RunId.make("run-1"), status: "completed", ordinal: 1, startedAt: at }] as never,
+    subagents: [
+      {
+        id: NodeId.make("worker"),
+        threadId: ThreadId.make("parent"),
+        runId: RunId.make("run-1"),
+        parentNodeId: NodeId.make("node-1"),
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId: ThreadId.make("child"),
+        nativeTaskRef: null,
+        prompt: "Do the thing",
+        title: "Worker",
+        model: "gpt-legacy",
+        status: "completed" as const,
+        result: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      },
+    ],
+  };
+  const [row] = deriveSubagentsPanel({
+    projection,
+    shell: shell("parent"),
+    descendants: [childOf("child", "parent")],
+    reopenedRemoteTaskIds: new Set(),
+    read: "settled",
+    hidden: new Set(),
+    m: mSource,
+  }).rows;
+  assert.strictEqual(row?.model, "gpt-legacy");
+  // The child's own selection would name a different model.
+  assert.isNull(row?.modelSelection);
+});

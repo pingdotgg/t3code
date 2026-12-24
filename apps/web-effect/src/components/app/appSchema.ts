@@ -1,6 +1,6 @@
 import * as UiSchema from "effect/ui/UiSchema";
 import { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -362,6 +362,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     url: Schema.NullOr(Schema.String),
   },
   RequestedShowSubagents: { thread: ScopedThreadRef },
+  /** A side chat's notification: its parent opens with the chat in front of the right panel. */
+  RequestedOpenSideChat: { thread: ScopedThreadRef, parentThreadId: ThreadId },
   /** A sidebar row's running-terminal badge: the thread opens with that terminal showing. */
   RequestedRevealThreadTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },
   /** A sidebar badge's pull request: the thread opens with it in the right panel. */
