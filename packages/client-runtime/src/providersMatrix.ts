@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { type M, msg, type Msg } from "gt-i18n";
+import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import type {
   EnvironmentPresentation,
@@ -24,7 +24,6 @@ import type {
 import {
   type MatrixEnvironment,
   type MatrixRow,
-  matrixSignInNote,
   matrixState,
   type MatrixState,
   matrixStateLabel,
@@ -262,7 +261,7 @@ const MIXED: MatrixState = {
   text: msg({ context: "on in some checkouts, off in others" })`Mixed`,
 };
 
-function providerCellState(
+export function providerCellState(
   provider: ServerProvider | undefined,
   { enabled, mixed, projectScoped }: ProviderInstanceEnablement,
 ): MatrixState {
@@ -525,23 +524,18 @@ export function providerEnvironmentState(
     : matrixStateLabel(state);
 }
 
-/** What an account needs on one environment, or how it is doing there. */
+/** What an account needs on one environment, or how it is doing there. One line; its page says more. */
 export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote | null {
   const { environment, instance, projectIds, state } = cell;
   const { enablementNote, summary } = describeProviderInstance(
     { config: environment.config, providers: environment.providers, row: instance, projectIds },
     resolve,
   );
-  const lines = (...parts: ReadonlyArray<string | null | undefined>) =>
-    parts.filter(Boolean).join("\n");
   switch (state.kind) {
     case "failed":
-      return {
-        tone: "danger",
-        text: lines(resolve(matrixStateLabel(state)), summary.detail, enablementNote),
-      };
+      return { tone: "danger", text: resolve(matrixStateLabel(state)) };
     case "sign-in":
-      return { tone: "warning", text: lines(resolve(matrixStateLabel(state)), enablementNote) };
+      return { tone: "warning", text: resolve(matrixStateLabel(state)) };
     case "on":
       return {
         tone: "muted",
@@ -554,7 +548,10 @@ export function providerCellNote(cell: ProviderCell, resolve: M): ProviderNote |
   }
 }
 
-/** The second line of a plain row: what needs you and where, or with one environment its status. */
+/**
+ * The second line of a plain row: what needs you, or with one environment its status. The row's
+ * trailing text already names the only environment that has it, or counts them.
+ */
 export function providerRowNote(
   row: ProviderAccountRow,
   environments: ReadonlyArray<ProvidersEnvironment>,
@@ -564,18 +561,41 @@ export function providerRowNote(
   if (online.length === 1) {
     return row.cells[0] === undefined ? null : providerCellNote(row.cells[0], resolve);
   }
-  const failed = online.filter((environment) => matrixState(row, environment).kind === "failed");
+  const single = online.filter(({ environmentId }) => row.added.has(environmentId)).length === 1;
+  const states = online.map((environment) => matrixState(row, environment));
+  const failed = states.filter(({ kind }) => kind === "failed");
   if (failed.length > 0) {
     return {
       tone: "danger",
-      text:
-        failed.length === 1
-          ? `${failed[0]!.label}: ${resolve(matrixStateLabel(matrixState(row, failed[0]!)))}`
-          : resolve(msg`Needs attention on ${{ count: failed.length }} environments`),
+      text: resolve(
+        single
+          ? matrixStateLabel(failed[0]!)
+          : msg`${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} needs attention`,
+                other: part`${{ count: failed.length }} need attention`,
+              },
+            )}`,
+      ),
     };
   }
-  const signIn = matrixSignInNote(row, online);
-  return signIn === null ? null : { tone: "warning", text: resolve(signIn) };
+  const signIn = states.filter(({ kind }) => kind === "sign-in");
+  if (signIn.length === 0) return null;
+  return {
+    tone: "warning",
+    text: resolve(
+      single
+        ? matrixStateLabel(signIn[0]!)
+        : msg`${plural(
+            { count: signIn.length },
+            {
+              one: part`${{ count: signIn.length }} needs sign-in`,
+              other: part`${{ count: signIn.length }} need sign-in`,
+            },
+          )}`,
+    ),
+  };
 }
 
 /** Says which environments this session can only look at. */
