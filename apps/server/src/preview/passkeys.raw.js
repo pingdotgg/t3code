@@ -19,7 +19,11 @@
         }, 30_000);
         try {
           const signals = options.signal ? [options.signal, deadline.signal] : [deadline.signal];
-          return await native.call(this, { ...options, signal: AbortSignal.any(signals) });
+          // A spread would drop inherited and non-enumerable options, which Chromium reads.
+          return await native.call(
+            this,
+            Object.create(options, { signal: { value: AbortSignal.any(signals) } }),
+          );
         } finally {
           clearTimeout(timer);
         }
