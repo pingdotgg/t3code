@@ -1,7 +1,6 @@
 export {
   clampAutoSettleDays,
   managedSettingReason,
-  planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planServerSettingsWrites,
   resolveMobileSettingsTargets,

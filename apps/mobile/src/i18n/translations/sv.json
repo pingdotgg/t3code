@@ -4384,7 +4384,6 @@
   "2766377be360c044": "Kunde inte spara inställningarna",
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
   "fcfd9931dae568c4": "Anslut en miljö för att ändra dess inställningar.",
-  "7baeba88b961ec4c": "Inställning för hela miljön. Välj Alla projekt för att ändra den.",
   "5f4e3704eb9ccb53": [
     "Den här anslutningen kan visa inställningarna för ",
     [
@@ -4405,22 +4404,11 @@
   "87116d3aa4641da2": "Standardbehörigheter",
   "6e01051c277edcf0": "Strömning av svar",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
-  "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "080216bcb7953282": "Förhandsvisningswebbläsare",
   "cc274ca68179cb42": "Agenters webbläsaråtkomst",
-  "f10b70ce3d236ea6": "Låt agenter använda förhandsvisningswebbläsaren i appen.",
   "053874d81eaeaa89": "Användningsgränser",
-  "0b9bf3c26e587da8": "Återuppta efter användningsgränser",
-  "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
-  "f969738f6417c716": "Snooza tills gränserna återställs",
-  "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
   "c3f360650bc87130": "Markera som klar automatiskt",
-  "b30df6c651944a20": "Markera mergade trådar som klara automatiskt",
-  "2cbe9321e5d8acd4": "Markera inaktiva trådar som klara automatiskt",
   "0aa9a814847ee5cd": "Inactive days",
-  "330452831840724c": "Mellan miljöer",
-  "3a974b8cdd5bd597": "Auto-settle defaults differ",
-  "5c596848e31e0797": "Tillämpa standardvärden för automatisk markering som klar",
   "c3634a39f8c033a6": "Återkalla",
   "fffe0c4762768026": "Återställ alla",
   "87fb3f6be3f8e816": [
@@ -4431,31 +4419,14 @@
   ],
   "35aeafc51ae40ad1": "Standardgren",
   "5dd232f61ab522d2": "Pulla automatiskt",
-  "6c4bb78722352f63": "Håll standardgrenen aktuell när det inte finns några lokala ändringar.",
   "0412f6f83f185579": "Kloner",
   "0515115a707117e7": "Klona till värdmappar",
-  "d0e7baa9c0533d59": [
-    "Kloner hamnar i ",
-    [
-      "path"
-    ],
-    " under mappen för Lägg till projekt, som ",
-    [
-      "tool"
-    ],
-    "."
-  ],
   "1a4c5a5a50fc2363": "Nya worktrees",
-  "cddc988a3dec56bf": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas.",
   "c6cf90f7bf8cd51f": "Worktree-submoduler",
   "ce7cbc4e256df670": "Server- och leverantörsuppdateringar",
   "474db3fce8eb73f9": "Uppdateringar",
   "09f80834666668e9": "Sök efter leverantörsuppdateringar",
-  "a3835242b9d3f31e": "Sök efter nyare versioner av installerade leverantörs-CLI:er och hämta uppdateringar av modellkatalogen. När det är avstängt visas nya modeller kanske inte.",
   "c215cdcdd8d10f69": "Fortsätt efter omstart",
-  "cc219dda86f357ab": "Återuppta avbrutna trådar efter en uppdatering eller omstart.",
-  "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
-  "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "b35682794f0edef1": "Anslutningar",
   "e629567149ce1724": "T3-konto",
   "d29aa6295b2ed960": "logga in",
@@ -19560,22 +19531,6 @@
     "."
   ],
   "57a3351e8b33d2a4": "Bifoga filen igen och försök på nytt.",
-  "adb036f0d403a9a7": [
-    "Slå av ",
-    [
-      "label"
-    ],
-    " för valda miljöer"
-  ],
-  "263ba5964fbd81ec": [
-    "Slå på ",
-    [
-      "label"
-    ],
-    " för valda miljöer"
-  ],
-  "53207498f814efe0": "Blandat · Slå av",
-  "fd569def3acc6750": "Blandat · Slå på",
   "8068c7a69e78a089": "Stäng meddelandet",
   "95e2dbc011342486": [
     "Minska ",
@@ -21338,15 +21293,6 @@
   "831c6136a8c83755": "Tiden använder miljöns tidszon, som kan skilja sig från telefonens.",
   "377aa4ea24aa0c3b": "Spara uppgiften för att få dess webhook-URL.",
   "adae883fd7189da7": "Läser in uppgifter…",
-  "9a37cdfacc43fef7": [
-    [
-      "subtitle"
-    ],
-    " ",
-    [
-      "reason"
-    ]
-  ],
   "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
   "9bf3f927c52d0234": "Det här kontot är inte längre konfigurerat på någon ansluten miljö.",
   "44b60fcd0e8fdf12": "Den här anslutningen saknar behörighet att ändra inställningar i den valda miljön.",
@@ -21547,8 +21493,6 @@
       "item"
     ]
   ],
-  "c8c52fccfab3ed12": "Inaktiva dagar",
-  "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "3a260203f2c67208": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "dd96626316161779": [
     "Ladda ned ",
@@ -29358,5 +29302,34 @@
     ],
     " · Pausad"
   ],
-  "bfa75b761a735abb": "Dess färger tas bort från den här enheten."
+  "bfa75b761a735abb": "Dess färger tas bort från den här enheten.",
+  "5997fcc5c240f448": "Blanksteg godtar ett förslag. Varje förslag är en extra cachad begäran i din plan. Öppna trådar kan behöva startas om.",
+  "9ac172353573cf85": "Efter varje omgång",
+  "5d8a9aa50b045cfd": "Låt agenter använda webbläsaren",
+  "d81f994524e1e77b": "Snoozade trådar fortsätter bara om återupptagning är på. Du kan avbryta den i tråden.",
+  "1bf3d8a3564c1e32": "Återuppta trådar",
+  "ad399fa86cd0208d": "När gränserna återställs",
+  "6298c9b9579753ac": "Snooza trådar",
+  "9ea1c61ee470a5d0": "Tills gränserna återställs",
+  "64f91061df466ddd": "Sammanslagna trådar",
+  "8c5f6263e3458e35": "Inaktiva trådar",
+  "469522943f96dd10": "Mänskliga medförfattare finns kvar. Merge-köer och stackmerger behåller krediteringarna.",
+  "2c6c7e7387ca2f69": "När pull requests slås samman",
+  "5dc2d9563f9ec4c4": "Bara utan lokala ändringar",
+  "3a67f6d397da086c": [
+    "Som ",
+    [
+      "path"
+    ]
+  ],
+  "669b44e6b8f47224": "Använder din lokala gren om fjärrgrenen saknas.",
+  "b3ad5317ce198414": "Använd senaste fjärrcommit",
+  "e2c9d2a5b2e9c810": "Utan uppdateringskontroller kanske nya modeller inte visas. En bärbar dator somnar fortfarande när locket stängs.",
+  "7f198163bb2a4a47": "Uppdaterar även modellistor",
+  "6e150cbf1eb01aa9": "Återuppta avbrutna trådar",
+  "8ec6bc89a614341c": "Håll vaken",
+  "005cef68ebbb52f7": "Medan agenter arbetar",
+  "e7431ee50141e23a": "Välj Alla projekt för att ändra",
+  "9ec4c5788463d501": "När pull requesten slås samman",
+  "8c7d0167b103bc16": "Efter dagar utan aktivitet"
 }

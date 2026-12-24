@@ -340,7 +340,8 @@
     "./hardware-shortcuts": "./src/hardwareShortcuts.ts",
     "./server-diagnostics": "./src/server-diagnostics/index.ts",
     "./voice-destination-menu": "./src/voiceDestinationMenu.ts",
-    "./scheduled-task-list": "./src/scheduledTaskList.ts"
+    "./scheduled-task-list": "./src/scheduledTaskList.ts",
+    "./setting-switch": "./src/settingSwitch.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

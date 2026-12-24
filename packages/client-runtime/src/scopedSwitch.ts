@@ -1,6 +1,9 @@
 import { type M, msg, type Msg } from "gt-i18n";
 
-import type { MatrixEnvironment } from "./environmentMatrix.ts";
+/** What a switch needs of an environment: the name its note uses. */
+export interface SwitchEnvironment {
+  readonly label: string;
+}
 
 type SwitchEnvironment = Pick<MatrixEnvironment, "label">;
 
@@ -16,7 +19,7 @@ export interface SwitchTarget<Environment extends SwitchEnvironment> {
 }
 
 /** One switch for several environments. */
-export interface ScopedSwitch<Environment extends SwitchEnvironment> {
+export interface ScopedSwitch<Environment extends SwitchEnvironment = SwitchEnvironment> {
   readonly value: boolean;
   readonly mixed: boolean;
   /** Which environments differ, or can't be changed, in one line. */

@@ -4385,7 +4385,6 @@
   "2766377be360c044": "No se pudieron guardar los ajustes",
   "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
-  "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "5f4e3704eb9ccb53": [
     "Esta conexión puede ver los ajustes de ",
     [
@@ -4406,22 +4405,11 @@
   "87116d3aa4641da2": "Permisos predeterminados",
   "6e01051c277edcf0": "Streaming de respuestas",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
-  "8c876bf61f962449": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno, en los proveedores que lo admiten. Tab lo usa en la web y el escritorio, y Espacio en el móvil. Cada uno es una solicitud extra en caché de tu plan. Los hilos abiertos pueden necesitar reiniciarse para aplicar un cambio.",
   "080216bcb7953282": "Navegador de vista previa",
   "cc274ca68179cb42": "Acceso de agentes al navegador",
-  "f10b70ce3d236ea6": "Permite que los agentes usen el navegador de vista previa de la app.",
   "053874d81eaeaa89": "Límites de uso",
-  "0b9bf3c26e587da8": "Reanudar tras los límites de uso",
-  "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
-  "f969738f6417c716": "Posponer hasta que se restablezcan los límites",
-  "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
   "c3f360650bc87130": "Resolver automáticamente",
-  "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
-  "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
   "0aa9a814847ee5cd": "Días de inactividad",
-  "330452831840724c": "Entre entornos",
-  "3a974b8cdd5bd597": "Los valores predeterminados de resolución automática difieren",
-  "5c596848e31e0797": "Aplicar los valores predeterminados de resolución automática",
   "c3634a39f8c033a6": "Revocar",
   "fffe0c4762768026": "Restablecer todo",
   "87fb3f6be3f8e816": [
@@ -4432,31 +4420,14 @@
   ],
   "35aeafc51ae40ad1": "Rama predeterminada",
   "5dd232f61ab522d2": "Hacer pull automáticamente",
-  "6c4bb78722352f63": "Mantiene actualizada la rama predeterminada cuando no hay cambios locales.",
   "0412f6f83f185579": "Clones",
   "0515115a707117e7": "Clonar en carpetas por host",
-  "d0e7baa9c0533d59": [
-    "Los clones van a ",
-    [
-      "path"
-    ],
-    " dentro de la carpeta de Añadir proyecto, como en ",
-    [
-      "tool"
-    ],
-    "."
-  ],
   "1a4c5a5a50fc2363": "Worktrees nuevos",
-  "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
   "c6cf90f7bf8cd51f": "Submódulos de worktrees",
   "ce7cbc4e256df670": "Actualizaciones del servidor y los proveedores",
   "474db3fce8eb73f9": "Actualizaciones",
   "09f80834666668e9": "Buscar actualizaciones de proveedores",
-  "a3835242b9d3f31e": "Busca versiones más recientes de las CLI de proveedores instaladas y descarga las actualizaciones del catálogo de modelos. Si está desactivado, puede que no aparezcan modelos nuevos.",
   "c215cdcdd8d10f69": "Continuar tras reiniciar",
-  "cc219dda86f357ab": "Reanuda los hilos interrumpidos tras una actualización o un reinicio.",
-  "ed2b58aa84b4ca1c": "Mantener activo mientras trabajan los agentes",
-  "6422aaf10e826a7a": "Evita que el equipo entre en reposo mientras los agentes trabajan. Cerrar la tapa de un portátil lo pone en reposo igualmente.",
   "b35682794f0edef1": "Conexiones",
   "e629567149ce1724": "Cuenta de T3",
   "d29aa6295b2ed960": "iniciar sesión",
@@ -19583,22 +19554,6 @@
     "."
   ],
   "57a3351e8b33d2a4": "Vuelve a adjuntar el archivo y reinténtalo.",
-  "adb036f0d403a9a7": [
-    "Desactivar ",
-    [
-      "label"
-    ],
-    " en los entornos seleccionados"
-  ],
-  "263ba5964fbd81ec": [
-    "Activar ",
-    [
-      "label"
-    ],
-    " en los entornos seleccionados"
-  ],
-  "53207498f814efe0": "Mixto · Desactivar",
-  "fd569def3acc6750": "Mixto · Activar",
   "8068c7a69e78a089": "Descartar mensaje",
   "95e2dbc011342486": [
     "Reducir ",
@@ -21400,15 +21355,6 @@
   "831c6136a8c83755": "La hora usa la zona horaria del entorno, que puede ser distinta de la de tu teléfono.",
   "377aa4ea24aa0c3b": "Guarda la tarea para obtener su URL de webhook.",
   "adae883fd7189da7": "Cargando tareas…",
-  "9a37cdfacc43fef7": [
-    [
-      "subtitle"
-    ],
-    " ",
-    [
-      "reason"
-    ]
-  ],
   "3df28e6504fad0c4": "Usa el filtro de arriba para seleccionar un entorno conectado.",
   "9bf3f927c52d0234": "Esta cuenta ya no está configurada en ningún entorno conectado.",
   "44b60fcd0e8fdf12": "Esta conexión no tiene permiso para cambiar los ajustes del entorno seleccionado.",
@@ -21609,8 +21555,6 @@
       "item"
     ]
   ],
-  "c8c52fccfab3ed12": "Días de inactividad",
-  "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",
   "3a260203f2c67208": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "dd96626316161779": [
     "¿Descargar ",
@@ -29435,5 +29379,34 @@
     ],
     " · En pausa"
   ],
-  "bfa75b761a735abb": "Sus colores se eliminarán de este dispositivo."
+  "bfa75b761a735abb": "Sus colores se eliminarán de este dispositivo.",
+  "5997fcc5c240f448": "La barra espaciadora acepta una sugerencia. Cada una es una solicitud extra en caché de tu plan. Puede que haya que reiniciar los hilos abiertos.",
+  "9ac172353573cf85": "Después de cada turno",
+  "5d8a9aa50b045cfd": "Los agentes pueden usar el navegador",
+  "d81f994524e1e77b": "Los hilos pospuestos solo continúan si la reanudación está activada. Puedes cancelarla en cada hilo.",
+  "1bf3d8a3564c1e32": "Reanudar hilos",
+  "ad399fa86cd0208d": "Cuando se restablezcan sus límites",
+  "6298c9b9579753ac": "Posponer hilos",
+  "9ea1c61ee470a5d0": "Hasta que se restablezcan sus límites",
+  "64f91061df466ddd": "Hilos fusionados",
+  "8c5f6263e3458e35": "Hilos inactivos",
+  "469522943f96dd10": "Los coautores humanos se mantienen. Las colas de fusión y las fusiones de pilas conservan los créditos.",
+  "2c6c7e7387ca2f69": "Al fusionar pull requests",
+  "5dc2d9563f9ec4c4": "Solo sin cambios locales",
+  "3a67f6d397da086c": [
+    "Como ",
+    [
+      "path"
+    ]
+  ],
+  "669b44e6b8f47224": "Usa tu rama local si falta la remota.",
+  "b3ad5317ce198414": "Usar el último commit remoto",
+  "e2c9d2a5b2e9c810": "Sin la búsqueda de actualizaciones, puede que no aparezcan modelos nuevos. Al cerrar la tapa, un portátil se suspende igualmente.",
+  "7f198163bb2a4a47": "También actualiza los modelos",
+  "6e150cbf1eb01aa9": "Reanudar hilos interrumpidos",
+  "8ec6bc89a614341c": "Mantener activo",
+  "005cef68ebbb52f7": "Mientras trabajan los agentes",
+  "e7431ee50141e23a": "Elige Todos los proyectos para cambiarlo",
+  "9ec4c5788463d501": "Cuando se fusiona el pull request",
+  "8c7d0167b103bc16": "Tras días sin actividad"
 }

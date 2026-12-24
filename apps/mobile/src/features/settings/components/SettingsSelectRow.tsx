@@ -17,6 +17,8 @@ export function SettingsSelectRow(props: {
   readonly actions: MenuAction[];
   readonly onSelect: (id: string) => void;
   readonly borderTop?: boolean;
+  /** Lines the label up with the rows above that have an icon. */
+  readonly indented?: boolean;
 }) {
   const gt = useGT();
   const value = (
@@ -51,7 +53,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3"
         }
       >
-        {icon}
+        {props.indented ? <View className="size-6" /> : icon}
         <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
           {props.label}
         </Text>
@@ -73,7 +75,7 @@ export function SettingsSelectRow(props: {
             : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
         }
       >
-        {icon}
+        {props.indented ? <View className="size-6" /> : icon}
         <Text textRole="body" className="shrink text-foreground" numberOfLines={1}>
           {props.label}
         </Text>

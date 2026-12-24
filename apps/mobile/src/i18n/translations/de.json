@@ -4357,7 +4357,6 @@
   "2766377be360c044": "Einstellungen konnten nicht gespeichert werden",
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
   "fcfd9931dae568c4": "Verbinde eine Umgebung, um ihre Einstellungen zu ändern.",
-  "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "5f4e3704eb9ccb53": [
     "Diese Verbindung kann die Einstellungen von ",
     [
@@ -4378,22 +4377,11 @@
   "87116d3aa4641da2": "Standardberechtigungen",
   "6e01051c277edcf0": "Antwort-Streaming",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
-  "8c876bf61f962449": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Im Web und auf dem Desktop übernimmt Tab sie, auf Mobilgeräten die Leertaste. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
   "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
-  "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
   "053874d81eaeaa89": "Nutzungslimits",
-  "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
-  "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
-  "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",
-  "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
   "c3f360650bc87130": "Automatisch erledigen",
-  "b30df6c651944a20": "Gemergte Threads automatisch erledigen",
-  "2cbe9321e5d8acd4": "Inaktive Threads automatisch erledigen",
   "0aa9a814847ee5cd": "Inactive days",
-  "330452831840724c": "Umgebungsübergreifend",
-  "3a974b8cdd5bd597": "Auto-settle defaults differ",
-  "5c596848e31e0797": "Standards für automatisches Erledigen anwenden",
   "c3634a39f8c033a6": "Widerrufen",
   "fffe0c4762768026": "Alle zurücksetzen",
   "87fb3f6be3f8e816": [
@@ -4405,31 +4393,14 @@
   ],
   "35aeafc51ae40ad1": "Standard-Branch",
   "5dd232f61ab522d2": "Automatisch pullen",
-  "6c4bb78722352f63": "Den Standard-Branch aktuell halten, wenn es keine lokalen Änderungen gibt.",
   "0412f6f83f185579": "Klone",
   "0515115a707117e7": "In Host-Ordner klonen",
-  "d0e7baa9c0533d59": [
-    "Klone landen unter ",
-    [
-      "path"
-    ],
-    " im Ordner für „Projekt hinzufügen“, wie bei ",
-    [
-      "tool"
-    ],
-    "."
-  ],
   "1a4c5a5a50fc2363": "Neue Worktrees",
-  "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
   "c6cf90f7bf8cd51f": "Worktree-Submodule",
   "ce7cbc4e256df670": "Server- und Anbieter-Updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Anbieter-Updates prüfen",
-  "a3835242b9d3f31e": "Installierte Anbieter-CLIs auf neuere Versionen prüfen und Aktualisierungen des Modellkatalogs abrufen. Wenn aus, erscheinen neue Modelle eventuell nicht.",
   "c215cdcdd8d10f69": "Nach Neustart fortsetzen",
-  "cc219dda86f357ab": "Unterbrochene Threads nach einem Update oder Neustart fortsetzen.",
-  "ed2b58aa84b4ca1c": "Wach halten, während Agenten arbeiten",
-  "6422aaf10e826a7a": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "b35682794f0edef1": "Verbindungen",
   "e629567149ce1724": "T3-Konto",
   "d29aa6295b2ed960": "anmelden",
@@ -19444,20 +19415,6 @@
     " nicht gefunden."
   ],
   "57a3351e8b33d2a4": "Hänge die Datei erneut an und versuch es noch einmal.",
-  "adb036f0d403a9a7": [
-    [
-      "label"
-    ],
-    " für ausgewählte Umgebungen ausschalten"
-  ],
-  "263ba5964fbd81ec": [
-    [
-      "label"
-    ],
-    " für ausgewählte Umgebungen einschalten"
-  ],
-  "53207498f814efe0": "Gemischt · Ausschalten",
-  "fd569def3acc6750": "Gemischt · Einschalten",
   "8068c7a69e78a089": "Nachricht schließen",
   "95e2dbc011342486": [
     [
@@ -21273,15 +21230,6 @@
   "831c6136a8c83755": "Die Uhrzeit verwendet die Zeitzone der Umgebung, die von der deines Smartphones abweichen kann.",
   "377aa4ea24aa0c3b": "Speichere die Aufgabe, um ihre Webhook-URL zu erhalten.",
   "adae883fd7189da7": "Aufgaben werden geladen…",
-  "9a37cdfacc43fef7": [
-    [
-      "subtitle"
-    ],
-    " ",
-    [
-      "reason"
-    ]
-  ],
   "3df28e6504fad0c4": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
   "9bf3f927c52d0234": "Dieses Konto ist auf keiner verbundenen Umgebung mehr eingerichtet.",
   "44b60fcd0e8fdf12": "Dieser Verbindung fehlt die Berechtigung, Einstellungen in der ausgewählten Umgebung zu ändern.",
@@ -21479,8 +21427,6 @@
     ],
     " entfernen"
   ],
-  "c8c52fccfab3ed12": "Inaktive Tage",
-  "bd1801b4c1402c9f": "Standards für automatisches Erledigen unterscheiden sich",
   "3a260203f2c67208": "Berichte gehen an das T3-Team. Ein von dir angeforderter Bericht wird dir zuerst in einer Karte mit einer Übersicht der letzten Runden angezeigt. Aktiviere dort „Unterhaltung mitsenden“, um die Nachrichten der Runden hinzuzufügen, um die es im Bericht geht.",
   "dd96626316161779": [
     [
@@ -29279,5 +29225,34 @@
     ],
     " · Pausiert"
   ],
-  "bfa75b761a735abb": "Seine Farben werden von diesem Gerät gelöscht."
+  "bfa75b761a735abb": "Seine Farben werden von diesem Gerät gelöscht.",
+  "5997fcc5c240f448": "Die Leertaste übernimmt einen Vorschlag. Jeder ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads müssen eventuell neu gestartet werden.",
+  "9ac172353573cf85": "Nach jeder Runde",
+  "5d8a9aa50b045cfd": "Agenten den Browser nutzen lassen",
+  "d81f994524e1e77b": "Zurückgestellte Threads laufen nur weiter, wenn das Fortsetzen aktiviert ist. Du kannst es im jeweiligen Thread abbrechen.",
+  "1bf3d8a3564c1e32": "Threads fortsetzen",
+  "ad399fa86cd0208d": "Wenn ihre Limits zurückgesetzt werden",
+  "6298c9b9579753ac": "Threads zurückstellen",
+  "9ea1c61ee470a5d0": "Bis ihre Limits zurückgesetzt werden",
+  "64f91061df466ddd": "Gemergte Threads",
+  "8c5f6263e3458e35": "Inaktive Threads",
+  "469522943f96dd10": "Menschliche Co-Autoren bleiben. Merge-Queues und Stack-Merges behalten die Credits.",
+  "2c6c7e7387ca2f69": "Beim Mergen von Pull Requests",
+  "5dc2d9563f9ec4c4": "Nur ohne lokale Änderungen",
+  "3a67f6d397da086c": [
+    "Wie ",
+    [
+      "path"
+    ]
+  ],
+  "669b44e6b8f47224": "Nutzt deinen lokalen Branch, wenn der Remote-Branch fehlt.",
+  "b3ad5317ce198414": "Neuesten Remote-Commit nutzen",
+  "e2c9d2a5b2e9c810": "Ohne Updateprüfung erscheinen neue Modelle eventuell nicht. Ein zugeklappter Laptop schläft trotzdem ein.",
+  "7f198163bb2a4a47": "Aktualisiert auch Modelllisten",
+  "6e150cbf1eb01aa9": "Unterbrochene Threads fortsetzen",
+  "8ec6bc89a614341c": "Wach halten",
+  "005cef68ebbb52f7": "Während Agenten arbeiten",
+  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
+  "9ec4c5788463d501": "Wenn der Pull Request gemergt wird",
+  "8c7d0167b103bc16": "Nach Tagen ohne Aktivität"
 }

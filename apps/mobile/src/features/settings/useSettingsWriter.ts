@@ -70,6 +70,7 @@ export function useSettingsWriter() {
       readonly settings: ServerSettings;
     }) => void,
   ) => {
+    let saved = true;
     const outcomes = await Promise.all(
       writes.map(async (entry) => {
         const result = await updateSettings({
