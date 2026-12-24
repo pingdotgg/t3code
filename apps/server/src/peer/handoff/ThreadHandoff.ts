@@ -29,12 +29,16 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import * as HttpBody from "effect/http/HttpBody";
@@ -67,8 +71,14 @@ import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
-/** Recorded there, so asking again changes nothing. A thread on the move can still take it later. */
-const SEND_REFUSED = /^Unable to send to thread (?!.*This thread is moving to )/;
+/** The thread there moved on, or already took this result with an earlier wording. */
+const SEND_IS_OVER = /: This thread moved to |was already used for a different message/;
+
+/** A machine that is off is asked less and less often. */
+const resendBackoff = Schedule.min([
+  Schedule.exponential("30 seconds"),
+  Schedule.spaced("5 minutes"),
+]);
 
 /** Ended after the move began, so it is sent on its own: the import must not bring it too. */
 const isLate = ({ completedAt }: OrchestrationV2Subagent, began: DateTime.Utc | undefined) =>
@@ -461,7 +471,9 @@ const make = Effect.gen(function* () {
       .getByCommandId(CommandId.make(`command:handoff:${threadId}:${handoffId}:departing`))
       .pipe(
         Effect.map((receipt) => Option.getOrUndefined(receipt)?.acceptedAt),
-        Effect.orElseSucceed(() => undefined),
+        Effect.mapError(
+          (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
+        ),
       );
 
   /** The thread's subagents, newest last, each with the thread it ran in. */
@@ -1083,7 +1095,7 @@ const make = Effect.gen(function* () {
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
-    yield* sendResults(threadId).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(handoffs));
+    yield* sendResults(threadId);
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
     const original = handoff.sentBundle?.attachmentId;
     const rebuilt = recovery.upload?.bundle.attachmentId;
@@ -1099,60 +1111,79 @@ const make = Effect.gen(function* () {
     return departed;
   });
 
-  /** Threads owed a result that got no final answer. The sweep tries each once more. */
-  const owing = new Set<ThreadId>();
-  /** Sends refused because the thread there was moving. The next one needs its own request id. */
+  const sending = yield* FiberMap.make<ThreadId>();
+  const sendSlots = yield* Semaphore.make(4);
+  /** Sends the thread there refused and recorded: the next one needs its own request id. */
   const refusals = new Map<string, number>();
   /**
-   * Sends each result the copy left behind still owes to the thread that continues it, once.
-   * One that can never get there is disposed, which leaves a notice on this copy.
+   * Sends each result the copy left behind still owes to the thread that continues it. Fails while
+   * one is left open. One that can never get there is disposed, which leaves a notice on this copy.
    */
-  const sendResults = Effect.fn("ThreadHandoff.sendResults")(function* (threadId: ThreadId) {
-    owing.delete(threadId);
-    const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+  const sendOpenResults = Effect.fn("ThreadHandoff.sendOpenResults")(function* (id: ThreadId) {
+    const thread = yield* threads.getThreadShell(id);
+    const handoff = thread?.handoff;
+    // Unarchiving comes back here, and a policy that turns links off lasts until a restart.
+    if (!thread || thread.archivedAt || thread.deletedAt || links.disabled) return;
+    if (handoff?.state !== "departed") return;
+    const { runs } = yield* threads.getThreadRecords(id, ["runs"], {
       delegatedDeliveriesOnly: true,
     });
-    const { handoff } = thread;
     const subagentIds = runs.flatMap(({ delegatedCompletion: owed }) =>
       owed?.disposition === "open" ? (owed.delivery?.taskIds ?? []) : [],
     );
-    if (handoff?.state !== "departed" || thread.archivedAt !== null || subagentIds.length === 0)
-      return;
-    const began = yield* moveBegan(threadId, handoff.handoffId);
-    const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"], { subagentIds });
-    for (const task of subagents) {
-      const key = `${task.id}:${task.completedAt?.epochMilliseconds}`;
+    if (subagentIds.length === 0) return;
+    const began = yield* moveBegan(id, handoff.handoffId);
+    const { subagents } = yield* threads.getThreadRecords(id, ["subagents"], { subagentIds });
+    const sendResult = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+      if (task.completedAt === null) return yield* Effect.fail("The task runs again.");
+      const key = `${task.id}:${task.completedAt.epochMilliseconds}`;
       const close = Effect.fnUntraced(function* (outcome: "acknowledge" | "dispose") {
         yield* threads.dispatch({
           type: `delegated_task.completion-delivery.${outcome}`,
           commandId: CommandId.make(`command:handoff:${outcome}:${yield* random.uuidV4()}`),
-          parentThreadId: threadId,
+          parentThreadId: id,
           taskId: task.id,
           observedByRunId: task.runId,
         });
       });
+      if (!isLate(task, began)) return yield* close("acknowledge");
       const scope = { ...scopeFor(thread), requestNamespace: `handoff-result:${key}` };
-      const send = forwarding.call(scope, ThreadSendTool, handoff.environmentId, {
-        threadId: handoff.threadId,
-        mode: "queue",
-        message: resultMessage(task),
-        clientRequestId: String(refusals.get(key) ?? 0),
-      });
-      yield* (isLate(task, began) ? send.pipe(Effect.timeout("1 minute")) : Effect.void).pipe(
-        Effect.andThen(close("acknowledge")),
-        Effect.catchTags({
-          OrchestratorMcpFailure: Effect.fnUntraced(function* (error) {
-            if (error.code !== "orchestration_error" || SEND_REFUSED.test(error.message))
-              return yield* close("dispose");
-            if (error.message.includes("This thread is moving to "))
-              refusals.set(key, (refusals.get(key) ?? 0) + 1);
-            return yield* error;
-          }),
+      const sent = yield* Effect.suspend(() =>
+        forwarding.call(scope, ThreadSendTool, handoff.environmentId, {
+          threadId: handoff.threadId,
+          mode: "queue",
+          message: resultMessage(task),
+          clientRequestId: String(refusals.get(key) ?? 0),
         }),
-        Effect.catchCause(() => Effect.sync(() => owing.add(threadId))),
+      ).pipe(
+        Effect.retry({
+          while: ({ message }) =>
+            message.includes("was previously rejected: ") &&
+            refusals.set(key, (refusals.get(key) ?? 0) + 1).has(key),
+        }),
+        Effect.result,
+        Effect.timeout("1 minute"),
       );
-    }
+      if (sent._tag === "Success") return yield* close("acknowledge");
+      const over =
+        ["thread_not_found", "capability_denied"].includes(sent.failure.code) ||
+        SEND_IS_OVER.test(sent.failure.message) ||
+        Option.isNone(yield* links.get(handoff.environmentId));
+      return yield* over ? close("dispose") : sent.failure;
+    });
+    const settled = yield* Effect.forEach(subagents, (task) => Effect.exit(sendResult(task)));
+    yield* Exit.asVoidAll(settled);
   });
+  /** One run per thread. A newer one takes over under the same request ids, so none lands twice. */
+  const sendResults = (threadId: ThreadId) =>
+    sendOpenResults(threadId).pipe(
+      sendSlots.withPermits(1),
+      Effect.tapError((cause) => Effect.logWarning("A result waits to follow its thread", cause)),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- a machine can be off for weeks; it ends once the link or the thread there is gone
+      Effect.retry(resendBackoff),
+      FiberMap.run(sending, threadId),
+      Effect.asVoid,
+    );
 
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
@@ -1645,10 +1676,14 @@ const make = Effect.gen(function* () {
           (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
-        const owed = yield* projections
+        yield* projections
           .getRecoveryThreadIds("delegated-completions")
-          .pipe(Effect.orElseSucceed(() => []));
-        for (const threadId of owed) owing.add(threadId);
+          .pipe(
+            Effect.flatMap(Effect.forEach(sendResults, { discard: true })),
+            Effect.retry({ schedule: resendBackoff, times: 10 }),
+            Effect.ignoreCause({ log: true }),
+            Effect.forkIn(handoffs),
+          );
         // Turns that ended from the snapshot on, during that sweep included, still settle.
         const ended = Option.match(snapshot, {
           onNone: () => threads.streamReactorEvents("lifecycle"),
@@ -1668,7 +1703,7 @@ const make = Effect.gen(function* () {
           Stream.map((event) => event.threadId),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
-              Stream.flatMap(() => Stream.fromIterable([...recovering.keys(), ...owing])),
+              Stream.flatMap(() => Stream.fromIterable([...recovering.keys()])),
             ),
           ),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.
