@@ -84,7 +84,6 @@ export function ThreadSideChatsRow(props: {
                     if (event.nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
                   }}
                   onPress={() => {
-                    props.onClose?.();
                     openLinkedThread({
                       environmentId: sideChat.environmentId,
                       threadId: sideChat.id,

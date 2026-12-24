@@ -496,6 +496,26 @@ export function selectThreadShell(
   return row;
 }
 
+// Remember explicit expansions for this app session, even while the parent screen is unmounted.
+// Keep only expanded keys alive, not a subscription to every thread the user has visited.
+const expandedSideChatRows = Atom.make(new Set<string>()).pipe(Atom.keepAlive);
+const sideChatRowFamily = Atom.family((key: string | null) =>
+  Atom.writable(
+    (get) => key !== null && get(expandedSideChatRows).has(key),
+    (context, expanded: boolean) => {
+      if (key === null) return;
+      const rows = new Set(context.get(expandedSideChatRows));
+      if (expanded) rows.add(key);
+      else rows.delete(key);
+      context.set(expandedSideChatRows, rows);
+    },
+  ),
+);
+
+export function sideChatRowExpandedAtom(ref: ScopedThreadRef | null) {
+  return sideChatRowFamily(ref === null ? null : threadKey(ref));
+}
+
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly connectionPhaseAtom: (
