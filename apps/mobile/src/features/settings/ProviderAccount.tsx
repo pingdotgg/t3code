@@ -8,6 +8,10 @@ import {
   savedChatGptAccounts,
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
+import {
+  plaintextStorageQuestion,
+  providerSignOutNote,
+} from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -251,22 +255,20 @@ export function ProviderAccount({
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
-    Dialog.alert(
-      gt`Sign out?`,
-      gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Sign out`,
-          style: "destructive",
-          onPress: () => {
-            void run(() => (signOutOfAgent ? logoutAgent(target) : logout(target))).then((done) => {
-              if (done && signOutOfAgent) setSignedOutOfAgent(true);
-            });
-          },
+    const warning = gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`;
+    const note = providerSignOutNote(provider, environment.label);
+    Dialog.alert(gt`Sign out?`, note === null ? warning : `${warning}\n\n${m(note)}`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt`Sign out`,
+        style: "destructive",
+        onPress: () => {
+          void run(() => (signOutOfAgent ? logoutAgent(target) : logout(target))).then((done) => {
+            if (done && signOutOfAgent) setSignedOutOfAgent(true);
+          });
         },
-      ],
-    );
+      },
+    ]);
   }
   function openDocs(url: string) {
     void tryOpenExternalUrl(url).then((opened) => {
@@ -597,6 +599,27 @@ export function ProviderAccount({
               label={gt`Connect`}
               disabled={disabled}
               onPress={() => void send({ type: "credentials", values }).then(clearDraft)}
+            />,
+          ]
+        : null}
+      {interaction?.type === "plaintextStorage"
+        ? [
+            <Text key="question" className="px-4 py-3 text-foreground">
+              {m(plaintextStorageQuestion(name, environment.label))}
+            </Text>,
+            <SettingsActionRow
+              key="allow"
+              icon="doc.text"
+              label={gt`Save without encryption`}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: true })}
+            />,
+            <SettingsActionRow
+              key="decline"
+              icon="xmark"
+              label={gt`Don't save`}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: false })}
             />,
           ]
         : null}
