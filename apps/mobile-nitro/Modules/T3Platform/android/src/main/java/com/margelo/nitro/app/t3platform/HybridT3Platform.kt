@@ -35,6 +35,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Task
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.install.model.UpdateAvailability
+import com.google.android.play.core.review.ReviewManagerFactory
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.margelo.nitro.core.ArrayBuffer
@@ -317,6 +321,28 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       } catch (_: Throwable) {}
     }
   }
+
+  override fun requestReview(): Promise<Unit> =
+    Promise.async {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@async
+      val manager = ReviewManagerFactory.create(activity)
+      val review = manager.requestReviewFlow().await()
+      manager.launchReviewFlow(activity, review).await()
+      Unit
+    }
+
+  override fun readPlayStoreUpdate(): Promise<Double?> =
+    Promise.async {
+      val info = AppUpdateManagerFactory.create(AndroidHost.context).appUpdateInfo.await()
+      if (info.updateAvailability() != UpdateAvailability.UPDATE_AVAILABLE) return@async null
+      info.availableVersionCode().toDouble()
+    }
+
+  private suspend fun <T> Task<T>.await(): T =
+    suspendCancellableCoroutine { cont ->
+      addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+      addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
+    }
 
   override fun copyText(text: String) {
     mainHandler.post {
