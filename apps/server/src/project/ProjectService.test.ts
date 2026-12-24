@@ -1118,13 +1118,44 @@ it.effect("No project does not track repositories cloned inside its threads' fol
     yield* fileSystem.makeDirectory(path.join(scratchRoot, "old-thread/repo/.git"), {
       recursive: true,
     });
-    const service = yield* ProjectService.make;
-    const created = yield* service.create({
-      commandId: CommandId.make("command:scratch:create"),
-      projectId: ProjectId.make("project:scratch"),
-      title: "No project",
-      workspaceRoot: scratchRoot,
+    const syncs = yield* Queue.unbounded<void>();
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (...args) => {
+          end(...args);
+          if (span.name === "ProjectService.syncFolders") Queue.offerUnsafe(syncs, undefined);
+        };
+        return span;
+      },
     });
+    const service = yield* ProjectService.make;
+    const projectId = ProjectId.make("project:scratch");
+    const created = yield* service
+      .create({
+        commandId: CommandId.make("command:scratch:create"),
+        projectId,
+        title: "No project",
+        workspaceRoot: scratchRoot,
+      })
+      .pipe(Effect.withTracer(tracer));
     assert.deepEqual(created.trackedFolders, []);
+    yield* Queue.take(syncs);
+
+    // Earlier versions stored the clone; the next folder sync drops it.
+    const stored = JSON.stringify([
+      { path: path.join(scratchRoot, "old-thread/repo"), name: "repo", discovered: true },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE projection_projects SET tracked_folders_json = ${stored} WHERE project_id = ${projectId}`;
+    yield* TestClock.adjust("30 seconds");
+    const before = Option.getOrThrow(
+      yield* service.getById(projectId).pipe(Effect.withTracer(tracer)),
+    );
+    assert.lengthOf(before.trackedFolders ?? [], 1);
+    yield* Queue.take(syncs);
+    const after = Option.getOrThrow(yield* service.getById(projectId));
+    assert.deepEqual(after.trackedFolders, []);
   }).pipe(Effect.scoped, Effect.provide(layerProjectServiceDependencies)),
 );
