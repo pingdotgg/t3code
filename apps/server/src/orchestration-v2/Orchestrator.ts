@@ -21246,13 +21246,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
-          // An automatic arm never shortens a snooze the user chose.
-          const keepsSnooze =
-            thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
+          const armCommand = { type: "thread.metadata.update", ...input } as const;
+          const snoozedUntilMs =
+            thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+          // An automatic arm never replaces a snooze the user chose after the run ended, nor
+          // shortens an older one. The failure already woke the thread from an older one.
+          let keepsSnooze =
+            snoozedUntilMs !== null && snoozedUntilMs > Date.parse(input.limitRecovery.resetAt);
+          if (
+            !keepsSnooze &&
+            snoozedUntilMs !== null &&
+            snoozedUntilMs > DateTime.toEpochMillis(yield* DateTime.now) &&
+            thread.snoozedAt != null &&
+            thread.limitRecovery?.snooze !== true
+          ) {
+            const run = yield* projectionStore
+              .getRun(input.threadId, input.limitRecovery.runId)
+              .pipe(mapDispatchError(armCommand));
+            keepsSnooze =
+              run?.completedAt != null &&
+              DateTime.toEpochMillis(thread.snoozedAt) >= DateTime.toEpochMillis(run.completedAt);
+          }
           let command = {
-            type: "thread.metadata.update",
-            ...input,
+            ...armCommand,
             limitRecovery: keepsSnooze
               ? { ...input.limitRecovery, snooze: false }
               : input.limitRecovery,

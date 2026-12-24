@@ -29,7 +29,8 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
-  const refills = makeRefillTracker();
+  // Null while no thread waits for a reset, so provider updates cost nothing then.
+  let refills: ReturnType<typeof makeRefillTracker> | null = null;
   let refillsSeen = 0;
   let refillsHandled = 0;
   const due = DueHint.make();
@@ -40,15 +41,12 @@ const makeSweep = Effect.gen(function* () {
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
   yield* forkParked(
-    Stream.fromEffect(registry.getProviders).pipe(
-      Stream.concat(registry.streamChanges),
-      Stream.runForEach((providers) =>
-        Effect.gen(function* () {
-          if (!refills.observe(providers, DateTime.toEpochMillis(yield* DateTime.now))) return;
-          refillsSeen++;
-          yield* due.invalidate;
-        }),
-      ),
+    Stream.runForEach(registry.streamChanges, (providers) =>
+      Effect.gen(function* () {
+        if (!refills?.observe(providers, DateTime.toEpochMillis(yield* DateTime.now))) return;
+        refillsSeen++;
+        yield* due.invalidate;
+      }),
     ),
   );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
@@ -70,6 +68,7 @@ const makeSweep = Effect.gen(function* () {
       // A refused early try waits for the reset it was sent ahead of.
       const refilled =
         checkRefills &&
+        refills !== null &&
         thread.refusedContinuationOfRunId === undefined &&
         refills.hasRefilled(thread, nowMs);
       const command = limitRecoveryCommand(
@@ -107,6 +106,11 @@ const makeSweep = Effect.gen(function* () {
     if (acted) return;
     refillsHandled = refill;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
+    if (wakeAt === null) refills = null;
+    else if (refills === null) {
+      refills = makeRefillTracker();
+      refills.observe(yield* registry.getProviders, nowMs);
+    }
     yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
   });
 });

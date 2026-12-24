@@ -197,8 +197,15 @@ it.effect.each([
     readings: [[100, 100], [0]],
     waits: true,
   },
-])("a thread armed until the reset $name", ({ readings, refusedWithoutReset, newLimit, waits }) =>
+  {
+    name: "waits when the user snoozed it before the automatic arm",
+    readings: [[100], [20]],
+    manualSnooze: true,
+    waits: true,
+  },
+])("a thread armed until the reset $name", (row) =>
   Effect.gen(function* () {
+    const { readings, refusedWithoutReset, newLimit, manualSnooze, waits } = row;
     const now = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
     const driver = ProviderDriverKind.make("codex");
@@ -258,7 +265,7 @@ it.effect.each([
       ),
       layerRegistry,
       Scheduler.layer,
-      ServerSettings.layerTest(),
+      ServerSettings.layerTest({ autoResumeLimitedThreads: true, snoozeLimitedThreads: true }),
     );
     yield* Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
@@ -324,12 +331,24 @@ it.effect.each([
           threadId,
           limitRecovery: { runId, resetAt: armedResetAt, autoResume: true, snooze: true },
         });
-      yield* arm(run.id, resetAt);
+      const snoozedUntil = DateTime.add(now, { hours: 1 });
+      if (manualSnooze) {
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("early-refill:manual-snooze"),
+          threadId,
+          snoozedUntil: DateTime.formatIso(snoozedUntil),
+        });
+      } else yield* arm(run.id, resetAt);
       yield* Layer.build(UsageLimitRecoveryWorker.layer);
       yield* TestClock.adjust("1 minute");
       for (const usedPercents of readings) yield* read(usedPercents);
       const { runs, thread } = yield* getThread;
       assert.lengthOf(runs, waits ? 1 : 2);
+      if (manualSnooze) {
+        assert.deepInclude(thread.limitRecovery, { autoResume: true, snooze: false });
+        assert.deepEqual(thread.snoozedUntil, snoozedUntil);
+      }
       if (waits) return;
       assert.isNull(thread.snoozedUntil);
 
