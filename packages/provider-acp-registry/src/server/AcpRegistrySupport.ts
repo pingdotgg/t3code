@@ -230,6 +230,14 @@ export function toAcpRegistryOperationError(error: AcpRegistryError): AcpRegistr
 
 const isAcpRegistryError = Schema.is(AcpRegistryError);
 
+/** For an agent that starts in another directory than the one its command was found from. */
+export const toAbsoluteCommand = (path: Path.Path, command: string) => {
+  if (path.isAbsolute(command)) return command;
+  const root = path.parse(command).root;
+  // Resolve only the base so symlink/.. segments keep filesystem semantics.
+  return `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+};
+
 export type AcpRegistryPlatformTarget =
   | "darwin-aarch64"
   | "darwin-x86_64"
@@ -2138,14 +2146,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  // The agent may start in another directory than the one its command was found from.
-  const toAbsoluteCommand = (command: string) => {
-    if (path.isAbsolute(command)) return command;
-    const root = path.parse(command).root;
-    // Resolve only the base so symlink/.. segments keep filesystem semantics.
-    return `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
-  };
-
   const validateLocalExecutable = (command: string) =>
     platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
       ? Effect.fail(
@@ -2359,7 +2359,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       agent,
       distribution: distribution.kind,
       spawn: {
-        command: toAbsoluteCommand(command),
+        command,
         args,
         cwd,
         env: spawnEnvironment,
@@ -2390,7 +2390,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         return {
           distribution: "local",
           spawn: {
-            command: toAbsoluteCommand(command),
+            command: toAbsoluteCommand(path, command),
             args: settings.commandArgs,
             cwd,
             env,

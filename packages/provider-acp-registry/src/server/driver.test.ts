@@ -10,6 +10,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -742,7 +743,61 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("probes a local agent whose arguments are relative to the server's directory", () =>
+  it.effect.each([
+    { serverCwd: "a project", keeps: true },
+    { serverCwd: "the home folder", keeps: false },
+    { serverCwd: "a parent of the home folder", keeps: false },
+  ])("runs a local command with arguments started in $serverCwd there: $keeps", (row) =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDirectory = {
+        "a project": yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-home-" }),
+        "the home folder": host.paths.cwd,
+        "a parent of the home folder": path.join(host.paths.cwd, "packages"),
+      }[row.serverCwd]!;
+      const spawns = yield* Queue.unbounded<string>();
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: identity.instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({
+          source: "local",
+          commandPath: "npm",
+          commandArgs: ["run", "acp"],
+        }),
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, homeDirectory),
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "local-agent",
+            version: null,
+            distribution: "local",
+          }),
+          resolve: (_settings, cwd) =>
+            Queue.offer(spawns, cwd).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new AcpRegistrySupport.AcpRegistryError({
+                    reason: "agent_not_configured",
+                    detail: "The test stops before spawning the agent.",
+                  }),
+                ),
+              ),
+            ),
+        }),
+      );
+
+      yield* instance.snapshot.refresh;
+      const cwds = [yield* Queue.take(spawns), yield* Queue.take(spawns)];
+      expect(cwds.map((cwd) => cwd === host.paths.cwd)).toEqual([row.keeps, row.keeps]);
+    }),
+  );
+
+  it.effect("probes a Registry agent whose executable override is relative", () =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const fileSystem = yield* FileSystem.FileSystem;
@@ -751,35 +806,37 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const agentPath = path.join(directory, "agent.mjs");
       const modelsPath = path.join(directory, "models.json");
       yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
-      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["local-model"]));
+      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["override-model"]));
       const instance = yield* AcpRegistryDriver.create({
         instanceId: identity.instanceId,
         displayName: identity.displayName,
         enabled: true,
         environment: [],
-        config: decodeSettings({
-          source: "local",
-          commandPath: process.execPath,
-          commandArgs: [agentPath, modelsPath].map((file) => path.relative(host.paths.cwd, file)),
-        }),
+        config: decodeSettings({ agentId: "test-agent" }),
       }).pipe(
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
           ...catalogWithInspection({
             status: "ready",
-            agentId: "local-agent",
+            agentId: "test-agent",
             version: null,
-            distribution: "local",
+            distribution: "npx",
           }),
-          resolve: (settings, cwd) =>
+          resolve: (_settings, cwd) =>
             Effect.succeed({
-              distribution: "local" as const,
-              spawn: { command: settings.commandPath, args: settings.commandArgs, cwd },
+              distribution: "npx" as const,
+              spawn: {
+                command: path.relative(host.paths.cwd, process.execPath),
+                args: [agentPath, modelsPath],
+                cwd,
+              },
             }),
         }),
       );
 
       const probed = yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "local-model")),
+        Stream.filter((snapshot) =>
+          snapshot.models.some((model) => model.slug === "override-model"),
+        ),
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );

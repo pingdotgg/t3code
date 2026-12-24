@@ -7,7 +7,7 @@ T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automa
 ## Add an agent
 
 - **From the ACP Registry**: Open **Settings → Providers → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it. On mobile, choose **Add provider → ACP Registry**; the agent is downloaded onto each environment you chose when you add it.
-- **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name. Prefer absolute paths for script arguments such as `agent.js`: threads run in their project, while status checks and sign-in run in an empty folder. On mobile, choose **Add provider → Enter manually** and set **ACP source** to **Local command**.
+- **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name. Status checks and sign-in run a command with arguments in the folder T3 Code was started in, so `npm run acp` works from its project. When that is your home folder, as with the desktop app or the background service, they run in an empty folder instead: name the project in the arguments, such as `npm --prefix /path/to/agent run acp` or an absolute script path. On mobile, choose **Add provider → Enter manually** and set **ACP source** to **Local command**.
 
 ## Installation and updates
 

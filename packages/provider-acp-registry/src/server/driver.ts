@@ -656,6 +656,20 @@ export type AcpRegistryDriverEnv =
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
+const containsHomeDirectory = Effect.fn("AcpRegistryDriver.containsHomeDirectory")(function* (
+  directory: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const canonical = (value: string) =>
+    fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
+  const homeFromDirectory = path.relative(
+    yield* canonical(directory),
+    yield* canonical(yield* HostProcess.HomeDirectory),
+  );
+  return homeFromDirectory.split(path.sep)[0] !== ".." && !path.isAbsolute(homeFromDirectory);
+});
+
 export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -694,47 +708,38 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
     // Agents may index their cwd, and the server's own directory is often the whole home folder.
-    const backgroundCwd = path.join(host.paths.stateDir, "acp-registry", "background-cwd");
-    // Local arguments may name files relative to the server's directory, as in `node ./agent.js`.
-    // A bare word such as `acp` stays literal even when a file has that name.
-    const anchorFileArgument = Effect.fn("AcpRegistryDriver.anchorFileArgument")(function* (
-      argument: string,
-    ) {
-      const valueStart = argument.startsWith("-") ? argument.indexOf("=") + 1 : 0;
-      const value = argument.slice(valueStart);
-      const looksLikePath = /[\\/]/u.test(value) || path.extname(value) !== "";
-      if (!looksLikePath || path.isAbsolute(value)) return argument;
-      // Joined without normalizing so symlink/.. segments keep filesystem semantics.
-      const anchored = `${host.paths.cwd}${path.sep}${value}`;
-      const exists = yield* fileSystem.exists(anchored).pipe(Effect.orElseSucceed(() => false));
-      return exists ? `${argument.slice(0, valueStart)}${anchored}` : argument;
+    const emptyCwd = path.join(host.paths.stateDir, "acp-registry", "background-cwd");
+    // Arguments may only make sense in the project the server was started in, as in `npm run acp`.
+    const keepsServerCwd =
+      config.source === "local" &&
+      config.commandArgs.length > 0 &&
+      !(yield* containsHomeDirectory(host.paths.cwd));
+    const backgroundCwd = keepsServerCwd ? host.paths.cwd : emptyCwd;
+    const resolveInEmptyCwd: typeof catalog.resolve = Effect.fn(
+      "AcpRegistryDriver.resolveInEmptyCwd",
+    )(function* (settings, cwd, environment) {
+      const [resolved] = yield* Effect.all(
+        [
+          catalog.resolve(settings, cwd, environment),
+          fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AcpRegistrySupport.AcpRegistryError({
+                  reason: "probe_failed",
+                  detail: "Could not create the working directory for ACP agent checks.",
+                  cause,
+                }),
+            ),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const command = AcpRegistrySupport.toAbsoluteCommand(path, resolved.spawn.command);
+      return { ...resolved, spawn: { ...resolved.spawn, command } };
     });
-    const backgroundCatalog = AcpRegistrySupport.AcpRegistryCatalog.of({
-      ...catalog,
-      resolve: Effect.fn("AcpRegistryDriver.resolveInBackground")(
-        function* (settings, cwd, environment) {
-          const [resolved] = yield* Effect.all(
-            [
-              catalog.resolve(settings, cwd, environment),
-              fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AcpRegistrySupport.AcpRegistryError({
-                      reason: "probe_failed",
-                      detail: "Could not create the working directory for ACP agent checks.",
-                      cause,
-                    }),
-                ),
-              ),
-            ],
-            { concurrency: "unbounded" },
-          );
-          if (resolved.distribution !== "local") return resolved;
-          const args = yield* Effect.forEach(resolved.spawn.args, anchorFileArgument);
-          return { ...resolved, spawn: { ...resolved.spawn, args } };
-        },
-      ),
-    });
+    const backgroundCatalog = keepsServerCwd
+      ? catalog
+      : AcpRegistrySupport.AcpRegistryCatalog.of({ ...catalog, resolve: resolveInEmptyCwd });
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -803,7 +808,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
     // The model a live session reported as current, kept after a fresh probe clears that session's
-    // configuration: the probe runs outside any project, which may not choose the same model.
+    // configuration: the probe runs outside the thread's project, which may not choose the same model.
     const lastLiveModelId = yield* Ref.make<string | null>(null);
     const forgetAcceptedCatalog = Ref.set(lastAcceptedCatalog, null).pipe(
       Effect.andThen(Ref.set(lastLiveModelId, null)),
