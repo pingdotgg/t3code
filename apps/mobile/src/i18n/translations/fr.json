@@ -8918,5 +8918,13 @@
   "8300c6e74a6f9522": "Rechercher des raccourcis",
   "9364990d2398f864": "Aucun raccourci trouvé.",
   "98050d0cc70919b2": "Touchez une commande, puis appuyez sur les touches d’un clavier connecté.",
-  "e3866176494fdaf4": "Réinitialiser tous les raccourcis"
+  "e3866176494fdaf4": "Réinitialiser tous les raccourcis",
+  "4bfcc5874edbfbc4": "Répartition de charge",
+  "f0c9f014a895f63b": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
+  "7cbf6648fc51999c": "Répartir automatiquement la charge",
+  "9920fdb274a59504": "Privilégier",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Moins souvent",
+  "830cff6cd71685a3": "Manuel uniquement",
+  "a31fa8f2c8cf4c54": "Impossible d’enregistrer la répartition de charge"
 }

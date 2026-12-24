@@ -186,6 +186,8 @@ describe("decodePreferences", () => {
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
       projectGroupingOverrides: { "env-1:/work/app": "separate" },
+      loadBalancingEnabled: true,
+      loadBalancingWeights: { "env-1": 25 },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

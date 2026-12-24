@@ -246,6 +246,10 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
   readonly projectGroupingOverrides?: Readonly<Record<string, SidebarProjectGroupingMode>>;
+  /** Unset means off; on, a new thread starts on the project's least busy machine. */
+  readonly loadBalancingEnabled?: boolean;
+  /** How much a machine is preferred, by environment id; 0 leaves it to manual picks. */
+  readonly loadBalancingWeights?: Readonly<Record<string, number>>;
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Unset means off; on, a thread opens at its last user message instead of its end. */
   readonly openThreadsAtLastUserMessage?: boolean;
@@ -396,6 +400,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     projectGroupingOverrides?: Readonly<Record<string, SidebarProjectGroupingMode>>;
+    loadBalancingEnabled?: boolean;
+    loadBalancingWeights?: Readonly<Record<string, number>>;
     toolCallVisibility?: ToolCallVisibility;
     openThreadsAtLastUserMessage?: boolean;
     threadSwipes?: ThreadSwipePreferences;
@@ -641,6 +647,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.projectGroupingOverrides = Object.fromEntries(
       Object.entries(parsed.projectGroupingOverrides).flatMap(([key, mode]) =>
         isProjectGroupingMode(mode) ? [[key, mode]] : [],
+      ),
+    );
+  }
+  if (typeof parsed.loadBalancingEnabled === "boolean") {
+    preferences.loadBalancingEnabled = parsed.loadBalancingEnabled;
+  }
+  if (typeof parsed.loadBalancingWeights === "object" && parsed.loadBalancingWeights !== null) {
+    preferences.loadBalancingWeights = Object.fromEntries(
+      Object.entries(parsed.loadBalancingWeights).filter(
+        ([, weight]) => typeof weight === "number" && weight >= 0 && weight <= 100,
       ),
     );
   }

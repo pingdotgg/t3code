@@ -8658,5 +8658,13 @@
   "8300c6e74a6f9522": "Sök kortkommandon",
   "9364990d2398f864": "Inga kortkommandon hittades.",
   "98050d0cc70919b2": "Tryck på ett kommando och sedan på tangenterna på ett anslutet tangentbord.",
-  "e3866176494fdaf4": "Återställ alla kortkommandon"
+  "e3866176494fdaf4": "Återställ alla kortkommandon",
+  "4bfcc5874edbfbc4": "Lastbalansering",
+  "f0c9f014a895f63b": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning.",
+  "7cbf6648fc51999c": "Balansera belastningen automatiskt",
+  "9920fdb274a59504": "Föredra",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Mer sällan",
+  "830cff6cd71685a3": "Endast manuellt",
+  "a31fa8f2c8cf4c54": "Det gick inte att spara lastbalanseringen"
 }

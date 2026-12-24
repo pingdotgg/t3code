@@ -8406,5 +8406,13 @@
   "8300c6e74a6f9522": "Search shortcuts",
   "9364990d2398f864": "No shortcuts found.",
   "98050d0cc70919b2": "Tap a command, then press the keys on a connected keyboard.",
-  "e3866176494fdaf4": "Reset all shortcuts"
+  "e3866176494fdaf4": "Reset all shortcuts",
+  "4bfcc5874edbfbc4": "Load balancing",
+  "f0c9f014a895f63b": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.",
+  "7cbf6648fc51999c": "Automatically balance load",
+  "9920fdb274a59504": "Prefer",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Less often",
+  "830cff6cd71685a3": "Manual only",
+  "a31fa8f2c8cf4c54": "Could not save load balancing"
 }

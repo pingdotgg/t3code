@@ -1,4 +1,5 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
+import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
@@ -39,6 +40,7 @@ import {
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useAtomValue } from "@effect/atom-react";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { balanceNewTask } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -675,6 +677,39 @@ export function NewTaskFlowProvider(
     });
   };
 
+  const placement = useAtomValue(newThreadPlacementAtom);
+  const placedDraftKey =
+    props.active !== false &&
+    placement !== null &&
+    placement.checking !== true &&
+    placement.environmentId === selectedProject?.environmentId &&
+    placement.projectId === selectedProject.id
+      ? selectedProjectDraftKey
+      : null;
+  const balance = useEffectEvent(async (draftKey: string) => {
+    if (selectedProject === null) return;
+    const target = await balanceNewTask(selectedProject, selectedModel?.instanceId);
+    if (target === null) return;
+    const flow = readFlow();
+    const draft = getComposerDraftSnapshot(draftKey);
+    // Files, mentions and a picked workspace belong to the machine they were picked on.
+    if (
+      flow.draftKey !== draftKey ||
+      flow.submitting ||
+      draft.project?.environmentId !== selectedProject.environmentId ||
+      draft.project.projectId !== selectedProject.id ||
+      draft.attachments.length > 0 ||
+      (draft.context?.records.length ?? 0) > 0 ||
+      draft.workspaceSelection !== undefined
+    )
+      return;
+    setProject(target);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the project's machines how busy they are once a draft the app placed is open
+  useEffect(() => {
+    if (placedDraftKey !== null) void balance(placedDraftKey);
+  }, [placedDraftKey]);
+
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const prepareTriage = usePrepareTriage();
   const [switchingToEnvironmentId, setSwitchingToEnvironmentId] = useState<EnvironmentId | null>(
@@ -682,6 +717,7 @@ export function NewTaskFlowProvider(
   );
   const latestSwitchRef = useRef<object | null>(null);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
+    appAtomRegistry.set(newThreadPlacementAtom, null);
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);

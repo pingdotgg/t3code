@@ -1,3 +1,4 @@
+import { balanceNewThread } from "@t3tools/client-runtime/load-balancing";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -29,6 +30,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -36,11 +38,14 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
+  moveComposerDraft,
+  readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { readNewChatSeed } from "./newThreadProject.ts";
-import { readPreferences, savePreferences } from "./preferences.ts";
+import { readNewChatSeed, readProjectReady } from "./newThreadProject.ts";
+import { projectGroupingAtom, readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
@@ -215,8 +220,16 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
   );
 }
 
-/** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
-export function beginNewChat(): void {
+/** Opens a draft on `target`, else on the last project if `useLastProjectForNewThreads` is on. */
+export function beginNewChat(target?: Pick<EnvironmentProject, "environmentId" | "id">): void {
+  if (target !== undefined) {
+    appAtomRegistry.set(newChatDraftAtom, {
+      ...freshDraft(),
+      environmentId: target.environmentId,
+      projectId: target.id,
+    });
+    return;
+  }
   const preferences = readPreferences();
   const previous = appAtomRegistry.get(newChatDraftAtom);
   const remembered = preferences.lastThreadProject;
@@ -252,6 +265,49 @@ export function beginNewChatFromPullRequest(input: {
   };
   appAtomRegistry.set(newChatDraftAtom, draft);
   return draft;
+}
+
+/**
+ * Moves a draft the app placed to the project's least busy machine, with what was typed so far.
+ * Files, mentions and a picked branch belong to the machine they were picked on, so they keep it.
+ */
+export async function balanceNewChat(threadId: ThreadId, project: EnvironmentProject) {
+  const from = { environmentId: project.environmentId, threadId };
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(project.environmentId));
+  const provider = (
+    appAtomRegistry.get(composerSettingsAtom(from)).modelSelection ??
+    defaultNewThreadModel(config, project)
+  )?.instanceId;
+  const target = await balanceNewThread({
+    registry: appAtomRegistry,
+    server: serverEnvironment,
+    project,
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    grouping: appAtomRegistry.get(projectGroupingAtom),
+    weights: readPreferences().loadBalancingWeights,
+    isReady: (candidate) => readProjectReady(candidate, provider) === true,
+    now: Date.now,
+  });
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  const fromKey = `${from.environmentId}:${threadId}`;
+  if (
+    target === null ||
+    sending.has(threadId) ||
+    draft?.threadId !== threadId ||
+    draft.environmentId !== project.environmentId ||
+    draft.projectId !== project.id ||
+    draft.baseBranch !== null ||
+    draft.pullRequestReference !== undefined ||
+    readDraftAttachments(fromKey).length > 0 ||
+    draftImportsPending(fromKey) ||
+    readComposerDraft(fromKey).records.length > 0
+  )
+    return;
+  const to = { environmentId: target.environmentId, threadId };
+  if (!isEmptyComposerDraft(readComposerDraft(fromKey)))
+    moveComposerDraft(fromKey, `${to.environmentId}:${threadId}`);
+  appAtomRegistry.set(composerSettingsAtom(to), appAtomRegistry.get(composerSettingsAtom(from)));
+  updateNewChat({ environmentId: target.environmentId, projectId: target.id, repositories: null });
 }
 
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {

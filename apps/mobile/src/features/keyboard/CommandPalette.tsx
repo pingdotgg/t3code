@@ -1,6 +1,8 @@
+import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useNavigation } from "@react-navigation/native";
 import {
   filterSearchableThreads,
@@ -553,7 +555,8 @@ export function CommandPalette(props: {
           title: project.title,
           detail: gt`New thread · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
           searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
-          run: () =>
+          run: () => {
+            appAtomRegistry.set(newThreadPlacementAtom, null);
             selectDetail({
               name: "Thread",
               params: {
@@ -564,7 +567,8 @@ export function CommandPalette(props: {
                   title: project.title,
                 },
               },
-            }),
+            });
+          },
         };
       });
     const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {

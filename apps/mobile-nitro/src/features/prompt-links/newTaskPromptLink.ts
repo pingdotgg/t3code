@@ -34,7 +34,6 @@ import {
   beginNewChat,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
-  selectNewChatProject,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
@@ -230,13 +229,11 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
       updateNewChat({ baseBranch: detail.value.headBranch, startFromOrigin: false });
     } else {
       pullRequestUnavailable = request.pullRequest.number;
-      beginNewChat();
-      selectNewChatProject(project.environmentId, project.id);
+      beginNewChat(project);
       draft = appAtomRegistry.get(newChatDraftAtom);
     }
   } else {
-    beginNewChat();
-    selectNewChatProject(project.environmentId, project.id);
+    beginNewChat(project);
     draft = appAtomRegistry.get(newChatDraftAtom);
   }
   if (draft === null) return;

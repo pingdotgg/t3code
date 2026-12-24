@@ -8898,5 +8898,13 @@
   "8300c6e74a6f9522": "Buscar atajos",
   "9364990d2398f864": "No se encontraron atajos.",
   "98050d0cc70919b2": "Toca un comando y pulsa las teclas en un teclado conectado.",
-  "e3866176494fdaf4": "Restablecer todos los atajos"
+  "e3866176494fdaf4": "Restablecer todos los atajos",
+  "4bfcc5874edbfbc4": "Equilibrio de carga",
+  "f0c9f014a895f63b": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
+  "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
+  "9920fdb274a59504": "Preferir",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Con menos frecuencia",
+  "830cff6cd71685a3": "Solo manual",
+  "a31fa8f2c8cf4c54": "No se pudo guardar el equilibrio de carga"
 }

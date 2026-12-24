@@ -1,3 +1,4 @@
+import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -67,7 +68,7 @@ import {
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, projectGroupingAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -550,8 +551,7 @@ function OpenCommandPaletteContent() {
         searchTerms: ["new task", "chat", "create"],
         run: () => {
           const project = readNewThreadProject(activeProject);
-          beginNewChat();
-          selectNewChatProject(project.environmentId, project.id);
+          beginNewChat(project);
           openNewChatWithDraft();
         },
       });
@@ -614,8 +614,8 @@ function OpenCommandPaletteContent() {
           ),
           searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
           run: () => {
-            beginNewChat();
-            selectNewChatProject(project.environmentId, project.id);
+            appAtomRegistry.set(newThreadPlacementAtom, null);
+            beginNewChat(project);
             openNewChatWithDraft();
           },
         };

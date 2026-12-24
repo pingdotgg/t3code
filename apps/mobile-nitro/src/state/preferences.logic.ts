@@ -22,6 +22,7 @@ import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import {
   DiffColorScheme,
   EffortDisplay,
+  LoadBalancingWeights,
   ScreenReaderAnnouncements,
   SidebarProjectGroupingMode,
   TimestampFormat,
@@ -309,6 +310,10 @@ const Preferences = Schema.Struct({
   projectGroupingMode: SidebarProjectGroupingMode,
   /** Rules of single checkouts, by `derivePhysicalProjectKey`. */
   projectGroupingOverrides: Schema.Record(Schema.String, SidebarProjectGroupingMode),
+  /** A new thread starts on the project's least busy machine. */
+  loadBalancingEnabled: Schema.Boolean,
+  /** How much a machine is preferred, by environment id; 0 leaves it to manual picks. */
+  loadBalancingWeights: LoadBalancingWeights,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
   threadSearchHistory: Schema.Array(Schema.String),
@@ -407,6 +412,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hardwareShortcuts: {},
   projectGroupingMode: "repository",
   projectGroupingOverrides: {},
+  loadBalancingEnabled: false,
+  loadBalancingWeights: {},
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
@@ -612,6 +619,16 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Record(Schema.String, SidebarProjectGroupingMode),
       record.projectGroupingOverrides,
       DEFAULT_PREFERENCES.projectGroupingOverrides,
+    ),
+    loadBalancingEnabled: fieldOr(
+      Schema.Boolean,
+      record.loadBalancingEnabled,
+      DEFAULT_PREFERENCES.loadBalancingEnabled,
+    ),
+    loadBalancingWeights: fieldOr(
+      LoadBalancingWeights,
+      record.loadBalancingWeights,
+      DEFAULT_PREFERENCES.loadBalancingWeights,
     ),
     threadListFilters: fieldOr(
       ThreadListFilters,
