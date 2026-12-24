@@ -145,6 +145,7 @@ import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
 } from "./remoteDelegatedTask.ts";
+import { isLimitRecoveryArmed } from "./usageLimitRecovery.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -2094,6 +2095,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+  limitRecovery: fields.limitRecovery,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
@@ -13801,8 +13803,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 } satisfies ProjectionSettlementCandidate;
               }),
             );
-            if (!candidates.some(isDelegatedAppThread)) return candidates;
             // thread.auto-settle refuses a delegated thread while its usage-limit resume is armed.
+            const mayWait = (thread: (typeof candidates)[number]) =>
+              isDelegatedAppThread(thread) && thread.limitRecovery?.autoResume === true;
+            if (!candidates.some(mayWait)) return candidates;
             const limited = yield* getLimitRecoveryCandidates({
               ...(threadId === undefined ? {} : { threadId }),
               now: yield* DateTime.now,
@@ -13810,19 +13814,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               snooze: false,
               includePendingResumes: true,
             });
-            const armed = new Set(
-              limited
-                .filter(
-                  ({ limitRecovery, latestRunId, usageLimitResetAt }) =>
-                    limitRecovery?.autoResume &&
-                    limitRecovery.runId === latestRunId &&
-                    limitRecovery.resetAt === usageLimitResetAt,
-                )
-                .map(({ id }) => id),
-            );
-            return candidates.filter(
-              (thread) => !armed.has(thread.id) || !isDelegatedAppThread(thread),
-            );
+            const armed = new Set(limited.filter(isLimitRecoveryArmed).map(({ id }) => id));
+            return candidates.filter((thread) => !mayWait(thread) || !armed.has(thread.id));
           }),
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
