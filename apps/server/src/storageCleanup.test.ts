@@ -1904,12 +1904,14 @@ it.live("removes submodules whose off-branch tag the remote also has", () =>
 it.live.each([
   "local-only tag",
   "local-only annotation on a remote branch",
+  "local-only annotation in another submodule",
   "moved tag",
   "branch",
 ] as const)("keeps a submodule with a %s next to a tag the remote also has", (work) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, repo, worktree, submodule, command } = yield* submoduleCleanupFixture();
+      const { service, repo, worktree, submodule, child, command } =
+        yield* submoduleCleanupFixture();
       const commit = (cwd: string, parent: string) =>
         command(cwd, ["commit-tree", "HEAD^{tree}", "-p", parent, "-m", parent]).pipe(
           Effect.map((result) => result.stdout.trim()),
@@ -1922,6 +1924,8 @@ it.live.each([
         yield* command(submodule, ["tag", "-a", "private", "-m", "local notes", release]);
       else if (work === "local-only annotation on a remote branch")
         yield* command(submodule, ["tag", "-a", "private", "-m", "local notes", "HEAD"]);
+      else if (work === "local-only annotation in another submodule")
+        yield* command(child, ["tag", "-a", "private", "-m", "local notes", "HEAD"]);
       else {
         const local = yield* commit(submodule, release);
         yield* command(
@@ -1932,6 +1936,78 @@ it.live.each([
       expect(
         (yield* service.runNow).entries.find((entry) => entry.path === worktree),
       ).toMatchObject({ outcome: "kept", reason: expect.stringContaining("remote-tracking") });
+    }),
+  ),
+);
+
+it.live("keeps a private submodule tag in a checkout that held one with a published tag", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const folder = `${repo}/dist/api`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(repo, ["clone", repo, folder]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const outer = taskFolder.root;
+      const inner = `${outer}/dist/api`;
+      const release = (yield* command(repo, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "release",
+      ])).stdout.trim();
+      yield* command(repo, ["tag", "v0.9.1", release]);
+      for (const checkout of [inner, outer]) {
+        yield* command(checkout, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          repo,
+          "module",
+        ]);
+        yield* command(checkout, [
+          "-c",
+          "user.name=Cleanup test",
+          "-c",
+          "user.email=cleanup@example.test",
+          "commit",
+          "-m",
+          "record module",
+        ]);
+      }
+      const module = `${outer}/module`;
+      yield* command(module, ["tag", "-d", "v0.9.1"]);
+      yield* command(module, ["config", "user.name", "Cleanup test"]);
+      yield* command(module, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(module, ["tag", "-a", "private", "-m", "local notes", "HEAD"]);
+      setTaskFolders(taskFolders);
+      setThreads([shell({ branch: "task", worktreePath: outer })]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.map(({ path, outcome }) => ({ path, outcome }))).toEqual([
+        { path: inner, outcome: "removed" },
+        { path: outer, outcome: "kept" },
+      ]);
+      expect((yield* command(module, ["tag"])).stdout).toBe("private\n");
     }),
   ),
 );

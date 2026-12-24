@@ -1019,12 +1019,14 @@ const make = Effect.gen(function* () {
 
   const TAG_LIST_MAX_BYTES = 16 * 1024 * 1024;
 
-  /** One sweep's `<object id>\t<ref>` tag listings, by remote URL and by submodule repository. */
+  type TagListings = ReadonlyArray<ReadonlySet<string>>;
   interface SubmoduleRemoteTags {
+    /** One sweep's `<object id>\t<ref>` tag listings. */
     readonly byUrl: Map<string, ReadonlySet<string>>;
-    readonly byDirectory: Map<string, ReadonlyArray<ReadonlySet<string>>>;
-    /** Checkouts the last removal kept for submodule history, with the repositories left to check. */
-    readonly blocked: Map<string, ReadonlyArray<string>>;
+    /** Checkouts whose every tag a remote has, with the listings of each submodule repository. */
+    readonly published: Map<string, ReadonlyMap<string, TagListings>>;
+    /** Checkouts the last pass kept for submodule history, with the repository that did. */
+    readonly blocked: Map<string, string>;
   }
 
   type Gitlink = { readonly repository: string; readonly file: string };
@@ -1268,13 +1270,13 @@ const make = Effect.gen(function* () {
       appendTruncationMarker: true,
     });
 
-  // Every submodule repository of a checkout, including nested and deinitialized ones.
-  const submoduleRepositories = Effect.fn("StorageCleanup.submoduleRepositories")(function* (
+  // Visits every submodule repository of a checkout, including nested and deinitialized ones,
+  // until one gives a reason to keep the checkout.
+  const visitSubmodules = Effect.fn("StorageCleanup.visitSubmodules")(function* <E, R>(
     cwd: string,
+    visit: (directory: string) => Effect.Effect<string | null, E, R>,
   ) {
-    const directories: string[] = [];
     const found = (paths: string[], stored: boolean, reason: string | null = null) => ({
-      directories,
       paths,
       stored,
       reason,
@@ -1316,7 +1318,8 @@ const make = Effect.gen(function* () {
       if ((yield* fs.stat(directory)).type !== "Directory")
         return found([], false, "submodule repository could not be inspected");
       if (yield* fs.exists(path.join(directory, "HEAD"))) {
-        directories.push(canonical);
+        const reason = yield* visit(canonical);
+        if (reason !== null) return found([], false, reason);
         pending.push(path.join(directory, "modules"));
       } else {
         for (const name of yield* fs.readDirectory(directory))
@@ -1384,52 +1387,75 @@ const make = Effect.gen(function* () {
     return tags.map((tag) => `^${tag.slice(0, tag.indexOf("\t"))}\n`).join("");
   });
 
-  // Whether remotes have every tag that kept a checkout. Provider startup waits on the workspace
-  // lease, so this runs between two removals, never under it.
-  const submoduleTagsPublished = Effect.fn("StorageCleanup.submoduleTagsPublished")(
-    function* (cwd: string, directories: ReadonlyArray<string>, remoteTags: SubmoduleRemoteTags) {
-      for (const directory of directories) {
-        // Already vouched for and still blocked: its tags changed since.
-        if (remoteTags.byDirectory.has(directory)) return false;
-        if ((yield* submoduleHistoryReason(cwd, directory, { args: ["--tags"] })) !== null)
-          return false;
-        if ((yield* submoduleHistoryReason(cwd, directory)) === null) continue;
-        const gitDir = ["--git-dir", directory];
-        const remotes = yield* inspectSubmodules(cwd, [...gitDir, "remote"]);
-        const listings: Array<ReadonlySet<string>> = [];
-        for (const remote of remotes.stdout.split("\n").filter(Boolean)) {
-          const url = (yield* inspectSubmodules(cwd, [
-            ...gitDir,
-            "ls-remote",
-            "--get-url",
-            "--",
-            remote,
-          ])).stdout.trim();
-          // A relative path names a different repository from each checkout.
-          if (!path.isAbsolute(url) && !url.includes(":")) continue;
-          let listing = remoteTags.byUrl.get(url);
-          if (listing === undefined) {
-            listing = yield* git
-              .execute({
-                operation: "StorageCleanup.remoteTags",
-                cwd,
-                args: [...gitDir, "ls-remote", "--tags", "--refs", "--", remote],
-                env: yield* upstreamRefreshEnvironment,
-                timeoutMs: 20_000,
-                maxOutputBytes: TAG_LIST_MAX_BYTES,
-              })
-              .pipe(
-                Effect.map((result) => new Set(result.stdout.split("\n").filter(Boolean))),
-                // Cached too, so an unreachable remote costs one timeout per sweep.
-                Effect.orElseSucceed(() => new Set<string>()),
-              );
-            remoteTags.byUrl.set(url, listing);
-          }
-          listings.push(listing);
-        }
-        if ((yield* publishedTagExclusions(cwd, directory, listings)) === null) return false;
-        remoteTags.byDirectory.set(directory, listings);
+  const remoteTagListings = Effect.fn("StorageCleanup.remoteTagListings")(function* (
+    cwd: string,
+    directory: string,
+    byUrl: SubmoduleRemoteTags["byUrl"],
+  ) {
+    const gitDir = ["--git-dir", directory];
+    const remotes = yield* inspectSubmodules(cwd, [...gitDir, "remote"]);
+    const listings: Array<ReadonlySet<string>> = [];
+    for (const remote of remotes.stdout.split("\n").filter(Boolean)) {
+      const url = (yield* inspectSubmodules(cwd, [
+        ...gitDir,
+        "ls-remote",
+        "--get-url",
+        "--",
+        remote,
+      ])).stdout.trim();
+      // A relative path names a different repository from each checkout.
+      if (!path.isAbsolute(url) && !url.includes(":")) continue;
+      let listing = byUrl.get(url);
+      if (listing === undefined) {
+        listing = yield* git
+          .execute({
+            operation: "StorageCleanup.remoteTags",
+            cwd,
+            args: [...gitDir, "ls-remote", "--tags", "--refs", "--", remote],
+            env: yield* upstreamRefreshEnvironment,
+            timeoutMs: 20_000,
+            maxOutputBytes: TAG_LIST_MAX_BYTES,
+          })
+          .pipe(
+            Effect.map((result) => new Set(result.stdout.split("\n").filter(Boolean))),
+            // Cached too, so an unreachable remote costs one timeout per sweep.
+            Effect.orElseSucceed(() => new Set<string>()),
+          );
+        byUrl.set(url, listing);
       }
+      listings.push(listing);
+    }
+    return listings;
+  });
+
+  // Whether remotes have every tag in a checkout that submodule history kept. Provider startup
+  // waits on the workspace lease, so this runs between two passes, never under it.
+  const submoduleTagsPublished = Effect.fn("StorageCleanup.submoduleTagsPublished")(
+    function* (cwd: string, blockedBy: string, remoteTags: SubmoduleRemoteTags) {
+      // Already vouched for and still blocked: its tags changed since.
+      if (remoteTags.published.has(cwd)) return false;
+      const beyondTags = (directory: string) =>
+        submoduleHistoryReason(cwd, directory, { args: ["--tags"] });
+      if ((yield* beyondTags(blockedBy)) !== null) return false;
+      const published = new Map<string, TagListings>();
+      const { reason } = yield* visitSubmodules(
+        cwd,
+        Effect.fnUntraced(function* (directory) {
+          const unpushed = directory === blockedBy ? null : yield* beyondTags(directory);
+          if (unpushed !== null) return unpushed;
+          // Without tags there is nothing to ask a remote.
+          let listings: TagListings = [];
+          if ((yield* publishedTagExclusions(cwd, directory, listings)) === null) {
+            listings = yield* remoteTagListings(cwd, directory, remoteTags.byUrl);
+            if ((yield* publishedTagExclusions(cwd, directory, listings)) === null)
+              return unpushedSubmodule;
+          }
+          published.set(directory, listings);
+          return null;
+        }),
+      );
+      if (reason !== null) return false;
+      remoteTags.published.set(cwd, published);
       return true;
     },
     Effect.orElseSucceed(() => false),
@@ -1443,20 +1469,27 @@ const make = Effect.gen(function* () {
       remoteTags: SubmoduleRemoteTags,
       nestedCheckouts?: ReadonlySet<string>,
     ) {
-      const { directories, paths, stored, reason } = yield* submoduleRepositories(cwd);
+      const { paths, stored, reason } = yield* visitSubmodules(
+        cwd,
+        Effect.fnUntraced(function* (directory) {
+          let unpushed: string | null = unpushedSubmodule;
+          if (remoteTags.published.size === 0)
+            unpushed = yield* submoduleHistoryReason(cwd, directory);
+          else {
+            // Past a published tag, a private one elsewhere no longer has it to keep the checkout,
+            // so from here on every repository must have all its tags on a remote.
+            const listings = remoteTags.published.get(cwd)?.get(directory);
+            const stdin =
+              listings === undefined
+                ? null
+                : yield* publishedTagExclusions(cwd, directory, listings);
+            if (stdin !== null) unpushed = yield* submoduleHistoryReason(cwd, directory, { stdin });
+          }
+          if (unpushed === unpushedSubmodule) remoteTags.blocked.set(cwd, directory);
+          return unpushed;
+        }),
+      );
       if (reason !== null) return { force: false, reason };
-      for (const [index, directory] of directories.entries()) {
-        const listings = remoteTags.byDirectory.get(directory);
-        const published =
-          listings === undefined ? null : yield* publishedTagExclusions(cwd, directory, listings);
-        const unpushed = yield* submoduleHistoryReason(
-          cwd,
-          directory,
-          published === null ? {} : { stdin: published },
-        );
-        if (unpushed === unpushedSubmodule) remoteTags.blocked.set(cwd, directories.slice(index));
-        if (unpushed !== null) return { force: false, reason: unpushed };
-      }
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
         const changes = yield* localChangesReason(submodule, rules, undefined, gitlinks);
@@ -1627,7 +1660,7 @@ const make = Effect.gen(function* () {
     const kept: string[] = [];
     const submoduleRemoteTags: SubmoduleRemoteTags = {
       byUrl: new Map(),
-      byDirectory: new Map(),
+      published: new Map(),
       blocked: new Map(),
     };
     // Looks at tags only after they kept a checkout, so no other removal pays for it. A checkout
@@ -1636,14 +1669,14 @@ const make = Effect.gen(function* () {
       removal: Effect.Effect<unknown, E, R>,
     ) {
       const keptCount = kept.length;
+      submoduleRemoteTags.published.clear();
       while (true) {
         const entryCount = entries.length;
         submoduleRemoteTags.blocked.clear();
         yield* removal;
         let published = false;
-        for (const [cwd, directories] of submoduleRemoteTags.blocked)
-          if (yield* submoduleTagsPublished(cwd, directories, submoduleRemoteTags))
-            published = true;
+        for (const [cwd, directory] of submoduleRemoteTags.blocked)
+          if (yield* submoduleTagsPublished(cwd, directory, submoduleRemoteTags)) published = true;
         if (!published) return;
         // The next pass reports again on everything this one kept.
         entries.push(...entries.splice(entryCount).filter((entry) => entry.outcome !== "kept"));
