@@ -282,14 +282,15 @@ export function messagePromptFields(message: OrchestrationV2ConversationMessage)
   };
 }
 
-/** The sections of a combined update repeat its text, and only its message needs them. */
-function withoutSections(
+/** Leaves out an update's sections and approval batch, which repeat its text and only its message needs. */
+function timelineSource(
   source: OrchestrationV2Notification["source"],
 ): OrchestrationV2Notification["source"] {
   if (source.kind !== "monitor" || source.pullRequest === undefined) return source;
+  const { approvalBatch: _approvalBatch, ...monitor } = source;
   const { section: _section, ...pullRequest } = source.pullRequest;
   return {
-    ...source,
+    ...monitor,
     pullRequest,
     ...(source.otherPullRequests === undefined
       ? {}
@@ -324,7 +325,7 @@ export function notificationTurnItem(
     ...base,
     type: "notification",
     ...notification,
-    source: withoutSections(notification.source),
+    source: timelineSource(notification.source),
   };
 }
 
