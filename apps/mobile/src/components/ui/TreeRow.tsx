@@ -36,6 +36,7 @@ export function TreeRow(props: TreeRowProps) {
   const accessibility = {
     accessible: true,
     accessibilityLabel: props.accessibilityLabel,
+    accessibilityRole: onPress ? (props.accessibilityRole ?? "link") : undefined,
     accessibilityHint: props.accessibilityHint,
     accessibilityState: props.accessibilityState,
     accessibilityActions: [
@@ -51,17 +52,13 @@ export function TreeRow(props: TreeRowProps) {
   };
   if (!onPress) return <View {...accessibility}>{body}</View>;
   const row = (
-    <RowPressable
-      {...accessibility}
-      accessibilityRole={props.accessibilityRole ?? "link"}
-      onPress={onPress}
-      className="active:opacity-70"
-    >
+    <RowPressable {...accessibility} onPress={onPress} className="active:opacity-70">
       {body}
     </RowPressable>
   );
   return onDelete ? (
-    <TreeRowDeleteMenu title={props.title} onDelete={onDelete}>
+    // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the actions.
+    <TreeRowDeleteMenu title={props.title} onDelete={onDelete} accessibility={accessibility}>
       {row}
     </TreeRowDeleteMenu>
   ) : (

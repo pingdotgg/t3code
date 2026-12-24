@@ -1,5 +1,10 @@
 import type { ReactElement, ReactNode } from "react";
-import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
+import {
+  type AccessibilityProps,
+  type LayoutChangeEvent,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
@@ -45,11 +50,13 @@ const indentOf = (level: number) =>
 export function TreeRowDeleteMenu(props: {
   readonly title: string;
   readonly onDelete: TreeRowDelete;
+  readonly accessibility?: AccessibilityProps;
   readonly children: ReactElement;
 }) {
   const { onDelete } = props;
   return (
     <Menu
+      {...props.accessibility}
       shouldOpenOnLongPress
       title={props.title}
       actions={[
