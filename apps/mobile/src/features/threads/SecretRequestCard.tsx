@@ -17,13 +17,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -112,7 +111,8 @@ function PendingSecretRequestForm(props: {
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
   const supportsReferences = useAtomValue(
     configAtom,
-    (config) => config?.secretRequestReferences === true,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
   );
   const secretProviders = useAtomValue(
     configAtom,
@@ -137,7 +137,7 @@ function PendingSecretRequestForm(props: {
   const fill = useEffectEvent((value: string) => {
     if (inFlight.current || source !== null) return false;
     const input = inputs.find(
-      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key),
+      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
     );
     if (!input) return false;
     setError(null);

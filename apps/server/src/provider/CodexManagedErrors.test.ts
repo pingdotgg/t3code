@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { classifyCodexManagedError } from "./CodexManagedErrors.ts";
+import { classifyCodexManagedError, isCodexRejectedAudioInput } from "./CodexManagedErrors.ts";
 it("maps streamed failures to safe actionable messages and reconnect decisions", () => {
   assert.deepEqual(
     classifyCodexManagedError({
@@ -60,4 +60,24 @@ it("reads sharing codes from structured errors and exact turn details", () => {
   ]) {
     assert.deepInclude(classifyCodexManagedError(value), { code, usageLimit: true });
   }
+});
+
+// regression: #61812 Codex replays an audio_url it rejected as too long on every later turn
+it("recognizes Codex rejecting an audio data URL as too long", () => {
+  assert.isTrue(
+    isCodexRejectedAudioInput({
+      code: "other",
+      message: JSON.stringify({
+        type: "error",
+        status: 400,
+        error: {
+          message:
+            "Invalid 'input[11].content[2].audio_url': string too long. Expected a string with maximum length 52428800, but got a string with length 52437814 instead.",
+          type: "invalid_request_error",
+          param: "input[11].content[2].audio_url",
+          code: "string_above_max_length",
+        },
+      }),
+    }),
+  );
 });

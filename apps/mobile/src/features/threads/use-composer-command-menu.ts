@@ -1,12 +1,9 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import * as Dialog from "../../components/ui/Dialog";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ServerProvider,
-  ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts/composerContext";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   type ComposerEnvironmentCandidate,
   type ComposerProjectCandidate,
@@ -14,6 +11,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
@@ -21,7 +19,6 @@ const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
-import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   isInsideMarkdownCode,
@@ -41,6 +38,7 @@ import {
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
@@ -71,7 +69,7 @@ import {
   rankComposerModelMentions,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { useAtomRefresh } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
@@ -150,8 +148,7 @@ export function buildComposerSlashCommandItems(
   },
   resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
-  const query = input.query.toLowerCase();
-  const nfcQuery = query.normalize("NFC");
+  const query = foldSearchText(input.query);
   const items: ComposerCommandItem[] = "model".includes(query)
     ? [
         {
@@ -210,9 +207,8 @@ export function buildComposerSlashCommandItems(
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
-    const name = command.name.toLowerCase();
-    if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
-    if (name === "fork") continue;
+    if (!foldSearchText(command.name).includes(query)) continue;
+    if (command.name.toLowerCase() === "fork") continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
@@ -625,7 +621,7 @@ export function useComposerCommandMenu({
           return {
             id: `path:${entry.path}`,
             type: "path" as const,
-            path: entry.path,
+            path: projectPanelPath(entry.path),
             kind: entry.kind,
             label: parts[parts.length - 1] ?? entry.path,
             description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
@@ -857,9 +853,17 @@ export function useComposerCommandMenu({
       return;
     }
     if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
-      void onForkLatest(
-        () => !!ownerKey && getComposerDraftSnapshot(ownerKey).text === text && clearTrigger(),
-      );
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      void onForkLatest(() => {
+        if (!ownerKey) return false;
+        const draft = getComposerDraftSnapshot(ownerKey);
+        return (
+          draft.text === text &&
+          draft.attachments.length === 0 &&
+          draft.context === undefined &&
+          clearTrigger()
+        );
+      });
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {

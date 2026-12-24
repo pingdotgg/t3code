@@ -9,6 +9,8 @@ import { rasterizeSvg } from "./uikit.ts";
 // One loader per URL: rows that scroll back in reuse it, and native code caches its decode.
 const loaders = new Map<string, ImageLoader>();
 const svgLoaders = new Map<string, ImageLoader>();
+const ICO_URL =
+  /^data:image\/(?:x-icon|vnd\.microsoft\.icon|ico)[;,]|^https?:[^?#]*\.ico(?:$|[?#])/i;
 const MAX_LOADERS = 300;
 const MAX_SVG_LOADERS = 100;
 // Enough for a full-width inline embed at 3x without blowing memory.
@@ -38,6 +40,12 @@ function imageStyle(radius: number) {
   return style;
 }
 
+export async function downloadImage(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+  return response.arrayBuffer();
+}
+
 export function imageLoaderFor(url: string): ImageLoader {
   const cached = loaders.get(url);
   if (cached !== undefined) return cached;
@@ -51,11 +59,10 @@ export function imageLoaderFor(url: string): ImageLoader {
         }
         return bytes;
       }
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      return response.arrayBuffer();
+      return downloadImage(url);
     },
-    { allowCaching: true },
+    // iOS can't prepare a palette .ico off the main thread, and the loader then fails; it does draw.
+    { allowCaching: true, decodeOnLoad: !ICO_URL.test(url) },
   );
   loaders.set(url, loader);
   return loader;

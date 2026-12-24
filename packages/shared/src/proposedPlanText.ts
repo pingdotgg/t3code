@@ -100,9 +100,16 @@ export function displayedPlanMarkdown(planMarkdown: string): {
   for (const line of lines) {
     if (commentStart < 0 && /^ {0,3}<!--/.test(line)) commentStart = start;
     if (commentStart < 0 && line.trim().length > 0 && headingText(line) !== "") break;
-    const end = commentStart >= 0 ? line.indexOf("-->") : -1;
-    if (end >= 0) {
-      if (preambleBlocks.length > 0 || line.slice(end + 3).trim()) {
+    let cursor = 0;
+    while (commentStart >= 0) {
+      const end = line.indexOf("-->", cursor);
+      if (end < 0) break;
+      const rest = line.slice(end + 3).trimStart();
+      if (rest.startsWith("<!--") && rest.includes("-->", 4)) {
+        cursor = line.length - rest.length;
+        continue;
+      }
+      if (preambleBlocks.length > 0 || rest) {
         preambleBlocks.push({ start: commentStart, end: start + 1 });
       }
       commentStart = -1;
