@@ -1393,10 +1393,12 @@ function bareFilePathBeforeDash(source: string): string | null {
 
 /** Bare absolute file paths in prose. Drive paths (`C:\x`) count unless the host cannot open
  * them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
- * separator and not an escape. */
+ * separator and not an escape. A path holding `*` is a glob and left out, unless `keepWildcards`:
+ * in a whole document's source, the `*` may be emphasis around a file. */
 export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
+  keepWildcards = false,
 ): Array<{ index: number; path: string }> {
   if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
     return [];
@@ -1411,7 +1413,8 @@ export function absoluteFilePathMatches(
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
-    if (path && !path.includes("*")) paths.push({ index: match.index + match[1]!.length, path });
+    if (path && (keepWildcards || !path.includes("*")))
+      paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;
 }
