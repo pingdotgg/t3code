@@ -119,8 +119,10 @@ const NON_PROGRAM_SUFFIX_CHARACTERS = "){]}`";
 
 // Small first steps. The next command says more about the work, when there is one to name.
 const LEAD_IN_PROGRAMS = new Set([
+  "clear",
   "date",
   "echo",
+  "hash",
   "mkdir",
   "printf",
   "pwd",
