@@ -48,7 +48,7 @@ const RELATIVE_FILE_PATH_PATTERN = new RegExp(
 );
 
 // A bare dotfile (`.gitignore`, `.npmrc`) has no name before its only dot.
-const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{N}_-]*`;
+const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*`;
 const DOTFILE_NAME_PATTERN = new RegExp(`^${DOTFILE_NAME}$`, "u");
 
 // No `@` here: `me@example.com` is an address, not a file.
@@ -91,7 +91,7 @@ function isSpacedAbsoluteFilePath(text: string): boolean {
   if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) return false;
   if (PATH_SEPARATOR_PATTERN.test(body.at(-1) ?? "")) return true;
   const basename = body.split(PATH_SEPARATOR_PATTERN).at(-1) ?? "";
-  return FILE_EXTENSION_PATTERN.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
+  return hasExtensionOrIsDotfile(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
 }
 
 const PATH_SEPARATOR_PATTERN = /[\\/]/;
@@ -99,6 +99,9 @@ const PATH_SEPARATOR_PATTERN = /[\\/]/;
 const ELIDED_PATH_SEGMENT_PATTERN = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
 
 const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+function hasExtensionOrIsDotfile(basename: string): boolean {
+  return FILE_EXTENSION_PATTERN.test(basename) || DOTFILE_NAME_PATTERN.test(basename);
+}
 const ANY_FILE_EXTENSION_PATTERN = /\.[^./\\]+$/;
 const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
@@ -332,7 +335,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     const path = withoutPosition.replace(/[/\\]+$/, "");
     const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
-    if (!FILE_EXTENSION_PATTERN.test(basename)) {
+    if (!hasExtensionOrIsDotfile(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
       // A `:line` suffix alone does not make `I/W217:220` a file reference.
       if (
@@ -479,6 +482,14 @@ export function classifyMarkdownImageSource(
   return { _tag: "WorkspaceFile", path: joinWorkspacePath(workspaceRoot, path), relative: true };
 }
 
+/**
+ * A tool reports the literal path it read, not a markdown destination. Escape what markdown
+ * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
+ */
+export function viewedImageMarkdownSource(path: string): string {
+  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
+}
+
 export function shouldRenderMarkdownImageAsFileLink(
   source: MarkdownImageSource,
   mediaKind: ReturnType<typeof mediaKindFromPath>,
@@ -565,7 +576,7 @@ function looksLikePosixFilesystemPath(path: string, hasLinePosition = false): bo
   if (POSITION_SUFFIX_PATTERN.test(path)) return true;
   const basename = path.slice(path.lastIndexOf("/") + 1);
   if (hasLinePosition && basename.length > 0) return true;
-  return EXTENSIONLESS_FILE_NAMES.has(basename) || FILE_EXTENSION_PATTERN.test(basename.trimEnd());
+  return EXTENSIONLESS_FILE_NAMES.has(basename) || hasExtensionOrIsDotfile(basename.trimEnd());
 }
 
 function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition = false): boolean {
@@ -712,9 +723,11 @@ function tableColumnCount(row: string): number {
 }
 
 function isTableDelimiter(header: string, line: string): boolean {
+  const first = line[0];
+  if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (
     header.trimEnd() !== "|" &&
-    /[|:]/.test(line) &&
+    (line.includes("|") || line.includes(":")) &&
     TABLE_DELIMITER_PATTERN.test(line) &&
     tableColumnCount(line) === tableColumnCount(header)
   );
@@ -793,7 +806,7 @@ function recoveredListStartsWithParagraph(
 
 // Normalize lone CR without changing offsets or splitting CRLF into two line endings.
 function normalizeLoneCarriageReturns(text: string): string {
-  return text.replace(/\r(?!\n)/g, "\n");
+  return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
@@ -877,14 +890,12 @@ export function visitMarkdownLines(
         // A fence written inside indented code ends with that code.
         if (!fence.indented || indent >= 4) {
           visit(line, start, true);
-          const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
-          if (
-            closer?.startsWith(fence.marker[0]!) &&
-            closer.length >= fence.marker.length &&
-            (fence.indented || indent <= 3)
-          ) {
-            fence = null;
-            paragraph = false;
+          if ((fence.indented || indent <= 3) && content[0] === fence.marker[0]) {
+            const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
+            if (closer && closer.length >= fence.marker.length) {
+              fence = null;
+              paragraph = false;
+            }
           }
           continue;
         }
@@ -918,7 +929,9 @@ export function visitMarkdownLines(
         paragraph = false;
         break;
       }
-      const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
+      const first = content[0];
+      const opener =
+        first === "`" || first === "~" ? FENCE_OPENER_PATTERN.exec(content)?.[1] : undefined;
       if (indent >= 4) {
         if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph, indented backticks are inline delimiters, not a fence.
@@ -943,13 +956,16 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      if (THEMATIC_BREAK_PATTERN.test(content)) {
+      if (
+        (first === "-" || first === "*" || first === "_") &&
+        THEMATIC_BREAK_PATTERN.test(content)
+      ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
         visit(line, start, true);
         paragraph = false;
         break;
       }
-      const footnote = FOOTNOTE_DEFINITION_PATTERN.exec(content);
+      const footnote = content.startsWith("[^") ? FOOTNOTE_DEFINITION_PATTERN.exec(content) : null;
       if (footnote) {
         containers.push(4);
         position += indent + footnote[0].length;
@@ -957,7 +973,13 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      const item = LIST_MARKER_PATTERN.exec(content);
+      const item =
+        first === "-" ||
+        first === "+" ||
+        first === "*" ||
+        (first !== undefined && first >= "0" && first <= "9")
+          ? LIST_MARKER_PATTERN.exec(content)
+          : null;
       const emptyItem = item?.[0].length === content.length;
       // Only a non-empty item, numbered 1 if ordered, starts a list in the middle of a block.
       if (
@@ -985,7 +1007,8 @@ export function visitMarkdownLines(
         continue;
       }
       const heading =
-        ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
+        (first === "#" && ATX_HEADING_PATTERN.test(content)) ||
+        (paragraph && (first === "=" || first === "-") && SETEXT_UNDERLINE_PATTERN.test(content));
       visit(
         line,
         start,
@@ -1315,7 +1338,7 @@ function bareFilePath(source: string): string | null {
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
     basename.length === 0 ||
-    (!position && !FILE_EXTENSION_PATTERN.test(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
+    (!position && !hasExtensionOrIsDotfile(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
   if (/[?#]/.test(filePath)) return null;

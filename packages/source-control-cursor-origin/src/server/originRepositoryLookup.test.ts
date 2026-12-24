@@ -50,6 +50,11 @@ describe("OriginSourceControlProvider.getRepositoryCloneUrls", () => {
         "https://www.cursor.com/codebase/bedair81/mic-mute-tray/",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/tree/main",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/blob/main/README.md",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/tree",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/pulls",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/pull/42/files",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/commits",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/commit/abc1234",
       ];
 
       for (const repository of validInputs) {
@@ -69,6 +74,37 @@ describe("OriginSourceControlProvider.getRepositoryCloneUrls", () => {
         requestedPaths,
         validInputs.map(() => "/v1/origin/repos/bedair81/mic-mute-tray"),
       );
+    }),
+  );
+
+  it.effect("rejects unsupported Cursor Origin paths without querying the API", () =>
+    Effect.gen(function* () {
+      const requestedPaths: Array<string> = [];
+      const provider = yield* makeProvider((input, schema) => {
+        requestedPaths.push(input.path);
+        return Schema.decodeEffect(schema)({ name: "mic-mute-tray" }).pipe(Effect.orDie);
+      });
+
+      const invalidInputs = [
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/issues",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/pullish",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray/trees/main",
+        "https://cursor.com/codebase/bedair81/mic-mute-tray//pull/42",
+        "https://github.com/bedair81/mic-mute-tray/pull/42",
+      ];
+
+      for (const repository of invalidInputs) {
+        const error = yield* Effect.flip(
+          provider.getRepositoryCloneUrls({ cwd: "/repo", repository }),
+        );
+        assert.strictEqual(
+          error.detail,
+          "Specify an Origin repository as owner/name or a Cursor Origin URL.",
+          repository,
+        );
+      }
+
+      assert.deepStrictEqual(requestedPaths, []);
     }),
   );
 });

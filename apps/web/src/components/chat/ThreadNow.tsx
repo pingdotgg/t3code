@@ -74,7 +74,6 @@ function ThreadNowLine({
     <ThreadNowDisclosureContext value={{ open, setOpen, panelId }}>
       <div className="mx-auto w-full max-w-(--chat-content-max-width)">
         <div
-          role={announce ? "alert" : undefined}
           className={cn(lineClassName, "items-baseline", open && item.details && "pb-0.5")}
           data-thread-now-line="true"
         >
@@ -84,7 +83,13 @@ function ThreadNowLine({
           >
             {item.icon}
           </span>
-          <span ref={textRef} className="min-w-0 truncate">
+          {/* Actions stay outside the alert: their timer would be announced every second. */}
+          <span
+            role={announce ? "alert" : undefined}
+            dir="auto"
+            ref={textRef}
+            className="min-w-0 truncate"
+          >
             {item.title}
             {item.description ? (
               <>
