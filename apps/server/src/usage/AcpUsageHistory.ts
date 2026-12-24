@@ -1,4 +1,5 @@
-import { ProviderInstanceId, TurnTokenUsage } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import {
   AcpUsageHistory,
   AcpUsageHistoryReadError,

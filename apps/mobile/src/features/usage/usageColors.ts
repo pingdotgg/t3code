@@ -1,5 +1,5 @@
 import { usageProviderColors } from "@t3tools/client-runtime/state/usage-providers";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 export function useProviderColors(): Record<UsageProviderKind, string> {

@@ -1,4 +1,5 @@
-import type { OrchestrationV2ProviderTurn, TurnTokenUsage } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 /** A prompt-steered turn spans several prompts, each reporting its own usage. */

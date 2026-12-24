@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, TurnTokenUsage } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import {
   tokenCount,
   totalTokens,

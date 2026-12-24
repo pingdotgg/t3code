@@ -2,7 +2,7 @@ import {
   USAGE_PROVIDER_BRAND_COLORS,
   USAGE_PROVIDER_ORDER,
 } from "@t3tools/client-runtime/state/usage-providers";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 
 import type { UsageMetric } from "./usageShortcuts";
 
