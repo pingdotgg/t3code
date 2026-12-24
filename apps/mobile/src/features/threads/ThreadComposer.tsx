@@ -573,15 +573,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               maxBytes: maxAudioBytes,
-              ...(draft
-                ? {
-                    insertion: {
-                      text: draft.text,
-                      start: Math.max(draft.selection.start, draft.selection.end),
-                      end: Math.max(draft.selection.start, draft.selection.end),
-                    },
-                  }
-                : {}),
+              draft,
               readExistingCount: () => {
                 if (!queuedEdit) return 0;
                 const edit = getQueuedRunEdit(composerOwnerKey);

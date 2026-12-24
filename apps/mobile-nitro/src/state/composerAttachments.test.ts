@@ -23,10 +23,10 @@ import {
   addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
-  pruneUnreferencedVoiceAttachments,
   readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
+  syncDraftRecordings,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -407,81 +407,59 @@ it("saves without the queued file after deleting its last inline chip", async ()
   expect(saved?.edit?.context?.records).toEqual([]);
 });
 
-it("inserts inline voice references at the captured caret and keeps chip and attachment removal in sync", async () => {
-  const { environmentId } = environment("voice-inline", "connected", {
-    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  });
+it("keeps a recording at its captured caret and its audio with its chip", async () => {
+  const { environmentId } = environment("voice-inline", "connected");
   const key = `${environmentId}:thread`;
-  setComposerDraftText(key, "first second");
-  let inserted: { text: string; cursor: number } | undefined;
-  const controller = new AbortController();
-  await addVoiceRecording({
-    key,
-    environmentId,
-    path: "/tmp/voice.wav",
-    driver: undefined,
-    durationMillis: 1500,
-    capabilities: undefined,
-    selectableModels: [],
-    decode: async () => new Uint8Array(64).buffer,
-    signal: controller.signal,
-    maxBytes: 1_000_000,
-    existingCount: 0,
-    insertion: { text: "first second", start: 6, end: 6 },
-    onInserted: (text, cursor) => {
-      inserted = { text, cursor };
-    },
-  });
-  const attachments = readDraftAttachments(key);
-  expect(attachments).toHaveLength(1);
+  const record = async (text: string, caret: number) => {
+    await addVoiceRecording({
+      key,
+      environmentId,
+      path: "/tmp/voice.wav",
+      driver: undefined,
+      durationMillis: 1500,
+      capabilities: undefined,
+      selectableModels: [],
+      decode: async () => new Uint8Array(64).buffer,
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      existingCount: 0,
+      draft: { ownerKey: key, text, selection: { start: 0, end: caret } },
+      onInserted: () => {},
+    });
+    return readDraftAttachments(key).at(-1)!;
+  };
+  const edit = (text: string) => {
+    setComposerDraftText(key, text);
+    syncDraftRecordings(key, environmentId);
+  };
+  // Typed on after the recording started; the text selected then stays.
+  setComposerDraftText(key, "first second third");
+  const first = await record("first second", 5);
   const draft = readComposerDraft(key);
+  const chip = formatComposerContextReference(draft.records[0]!);
   expect(draft.records).toEqual([
-    expect.objectContaining({
-      kind: "file",
-      label: "Voice",
-      attachmentId: attachments[0]!.id,
-    }),
+    expect.objectContaining({ kind: "file", label: "Voice", attachmentId: first.id }),
   ]);
-  const ref = formatComposerContextReference(draft.records[0]!);
-  expect(draft.text).toBe(`first ${ref} second`);
-  expect(inserted).toEqual({ text: draft.text, cursor: `first ${ref} `.length });
-  expect(composerDraftContext(key, draft.text)).toEqual(draft.records);
+  expect(draft.text).toBe(`first ${chip} second third`);
 
-  removeDraftAttachment(key, environmentId, attachments[0]!.id);
+  removeDraftAttachment(key, environmentId, first.id);
   expect(readDraftAttachments(key)).toEqual([]);
-  expect(readComposerDraft(key).text).toBe("first second");
-  expect(readComposerDraft(key).records).toEqual([]);
+  expect(readComposerDraft(key)).toMatchObject({ text: "first second third", records: [] });
 
-  // Deleting the inline chip detaches its voice attachment for undo, then restores it on undo
-  // and discards its file when the draft clears.
-  await addVoiceRecording({
-    key,
-    environmentId,
-    path: "/tmp/voice-2.wav",
-    driver: undefined,
-    durationMillis: 1500,
-    capabilities: undefined,
-    selectableModels: [],
-    decode: async () => new Uint8Array(64).buffer,
-    signal: controller.signal,
-    maxBytes: 1_000_000,
-    existingCount: 0,
-  });
-  const [recording] = readDraftAttachments(key);
+  // A chip inside a code block would be plain text and leave its audio behind.
+  const code = "```\ncode\n```";
+  setComposerDraftText(key, code);
+  const second = await record(code, 6);
   const withChip = readComposerDraft(key).text;
+  expect(composerDraftContext(key, withChip)).toHaveLength(1);
+
   removeCacheFiles.mockClear();
-  setComposerDraftText(key, "first second");
-  pruneUnreferencedVoiceAttachments(key, environmentId, withChip, "first second");
+  edit(code);
   expect(readDraftAttachments(key)).toEqual([]);
+  edit(withChip);
+  expect(readDraftAttachments(key)).toEqual([second]);
+  edit(code);
   expect(removeCacheFiles).not.toHaveBeenCalled();
-
-  setComposerDraftText(key, withChip);
-  pruneUnreferencedVoiceAttachments(key, environmentId, "first second", withChip);
-  expect(readDraftAttachments(key)).toEqual([recording]);
-
-  setComposerDraftText(key, "first second");
-  pruneUnreferencedVoiceAttachments(key, environmentId, withChip, "first second");
-  expect(readDraftAttachments(key)).toEqual([]);
   clearDraftAttachments(key, environmentId);
-  expect(removeCacheFiles).toHaveBeenCalledWith(recording!.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(second.path);
 });

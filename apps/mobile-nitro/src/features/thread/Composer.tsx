@@ -101,15 +101,15 @@ import {
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
-  discardDetachedVoiceAttachments,
+  discardDetachedRecordings,
   type DraftAttachment,
   draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
-  pruneUnreferencedVoiceAttachments,
   readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
+  syncDraftRecordings,
   takeDraftAttachments,
   trackDraftImport,
   uploadAttachmentsForSend,
@@ -782,6 +782,7 @@ export const Composer = memo(function Composer(props: {
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
+    syncDraftRecordings(draftKey, environmentId);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
     editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
   };
@@ -795,7 +796,7 @@ export const Composer = memo(function Composer(props: {
   const clearDraft = () => {
     replaceDraft("");
     clearComposerDraft(draftKey);
-    discardDetachedVoiceAttachments(draftKey);
+    discardDetachedRecordings(draftKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (
@@ -1004,17 +1005,17 @@ export const Composer = memo(function Composer(props: {
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
-              ...(draft
-                ? {
-                    insertion: {
-                      text: draft.text,
-                      start: Math.max(draft.selection.start, draft.selection.end),
-                      end: Math.max(draft.selection.start, draft.selection.end),
-                    },
-                  }
-                : {}),
-              onInserted: (text, cursor) => {
-                if (latestDraftKey.current === key) latestReplaceDraft.current(text, cursor);
+              draft,
+              onInserted: (text, edit) => {
+                // The composer may have been remounted since the recording started.
+                const loader = draftLoaders.get(composerKey);
+                if (loader?.draftKey !== key) return;
+                const caret = loader.selection.current?.start ?? edit.end;
+                // A caret moved past the insertion stays with the text being typed there.
+                loader.replace(
+                  text,
+                  edit.text.length + (caret > edit.end ? caret - edit.end : 0) + edit.start,
+                );
               },
             });
           }
@@ -1360,6 +1361,7 @@ export const Composer = memo(function Composer(props: {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(draftKey);
+      discardDetachedRecordings(draftKey);
       setHandingOff(true);
       const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
         // A failed save may follow the chat's queueing, so the text is not restored as a draft.
@@ -2114,7 +2116,7 @@ export const Composer = memo(function Composer(props: {
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
-                  pruneUnreferencedVoiceAttachments(draftKey, environmentId, previous, state.text);
+                  syncDraftRecordings(draftKey, environmentId);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
                   offerToSecurePastedKeys(previous, state.text);

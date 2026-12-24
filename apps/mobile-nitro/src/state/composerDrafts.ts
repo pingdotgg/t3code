@@ -159,6 +159,7 @@ function load() {
           };
         }
       }
+      for (const [key, draft] of Object.entries(saved)) saved[key] = withoutLostAttachments(draft);
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
@@ -182,6 +183,34 @@ function load() {
       appAtomRegistry.set(state, { drafts, ready: true });
     });
   return loading;
+}
+
+/** The records a saved draft can hold; those its text names go before those kept for undo. */
+function recordsToSave({ text, records }: ComposerDraft): ReadonlyArray<ComposerContextRecord> {
+  if (records.length <= COMPOSER_CONTEXT_MAX_RECORDS) return records;
+  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  return [
+    ...records.filter((record) => named.has(record.contextId)),
+    ...records.filter((record) => !named.has(record.contextId)),
+  ].slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
+}
+
+/** A thread's attachments end with the app, so a saved chip whose file is gone goes too. */
+function withoutLostAttachments(draft: ComposerDraft): ComposerDraft {
+  const kept = new Set(draft.newChatPicks?.attachments.map((attachment) => attachment.id));
+  const lost = new Set(
+    draft.records.flatMap((record) =>
+      "attachmentId" in record && !kept.has(record.attachmentId) ? [record.contextId] : [],
+    ),
+  );
+  if (lost.size === 0) return draft;
+  return {
+    ...draft,
+    text: replaceComposerContextReferences(draft.text, (reference) =>
+      lost.has(reference.contextId) ? "" : reference.source,
+    ),
+    records: draft.records.filter((record) => !lost.has(record.contextId)),
+  };
 }
 
 function save() {
@@ -210,7 +239,7 @@ function save() {
                       ? {
                           context: {
                             version: 1 as const,
-                            records: draft.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
+                            records: recordsToSave(draft),
                           },
                         }
                       : {}),
@@ -301,8 +330,15 @@ export function setComposerDraftText(key: string, text: string): void {
 export function addComposerDraftRecord(key: string, record: ComposerContextRecord): boolean {
   const { records, text } = readComposerDraft(key);
   const attached = records.some((existing) => existing.contextId === record.contextId);
-  if (!attached && composerDraftContext(key, text).length >= COMPOSER_CONTEXT_MAX_RECORDS) {
-    return false;
+  // Records of deleted chips stay for undo and do not count.
+  if (records.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
+    const named = composerDraftContext(key, text);
+    if (
+      named.length >= COMPOSER_CONTEXT_MAX_RECORDS &&
+      !named.some((existing) => existing.contextId === record.contextId)
+    ) {
+      return false;
+    }
   }
   update(key, (draft) => ({
     ...draft,

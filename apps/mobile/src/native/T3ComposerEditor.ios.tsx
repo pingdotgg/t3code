@@ -216,7 +216,7 @@ export function ComposerEditor({
               : model
                 ? model.label
                 : token.type === "context"
-                  ? contextChipLabel(token.label, record !== undefined, messages)
+                  ? contextChipLabel(token.label, record, messages)
                   : token.type === "citation" || token.type === "secret"
                     ? token.value
                     : fileDisplayName(token.value),

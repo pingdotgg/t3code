@@ -196,3 +196,27 @@ export function mapCapturedTextRange(
   const caret = captured.start + text.length - previous.length;
   return { start: caret, end: caret };
 }
+
+/**
+ * Where a finished recording's reference goes in `text`: the caret `captured` when it started, or
+ * the end once an edit touched that caret. A selection stays; the reference follows it.
+ */
+export function voiceReferenceInsertion(
+  captured:
+    | {
+        readonly text: string;
+        readonly selection: { readonly start: number; readonly end: number };
+      }
+    | undefined,
+  text: string,
+): { text: string; start: number; end: number } {
+  const caret = captured ? Math.max(captured.selection.start, captured.selection.end) : text.length;
+  const start =
+    mapCapturedTextRange({ text: captured?.text ?? text, start: caret, end: caret }, text)?.start ??
+    text.length;
+  // A reference inside a closed code fence is plain text, which would lose the recording's place.
+  const probe = { kind: "file", contextId: "voice-probe", label: "Voice" } as const;
+  const { prompt } = insertInlineContextReference(text, start, probe);
+  const at = collectInlineContextIds(prompt).includes(probe.contextId) ? start : text.length;
+  return { text, start: at, end: at };
+}

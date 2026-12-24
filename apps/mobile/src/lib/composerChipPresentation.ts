@@ -1,5 +1,7 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { mSource, msg } from "gt-react-native";
 
@@ -98,16 +100,19 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
 
 export function contextChipLabel(
   label: string,
-  available: boolean,
+  record: ComposerContextRecord | undefined,
   resolve: MessageResolver = mSource,
 ): string {
-  return available
-    ? label
-    : resolve(
-        msg({
-          context: "composer chip whose attached context is missing",
-        })`${{ label }} · unavailable`,
-      );
+  if (record === undefined) {
+    return resolve(
+      msg({
+        context: "composer chip whose attached context is missing",
+      })`${{ label }} · unavailable`,
+    );
+  }
+  return record.kind === "file" && "name" in record && voiceMessageDuration(record) !== null
+    ? resolve(msg("Voice"))
+    : label;
 }
 
 export function composerChipSizeSuffix(

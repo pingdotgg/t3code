@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   inlineContextReferenceReplacement,
-  mapCapturedTextRange,
   removeInlineContextReference,
+  voiceReferenceInsertion,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
@@ -24,7 +24,10 @@ import {
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
-import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import {
+  VoiceTranscriptionError,
+  type VoiceDraftSnapshot,
+} from "@t3tools/client-runtime/voice-input";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
@@ -49,16 +52,13 @@ import {
   type FileContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import {
-  collectComposerContextReferences,
-  sanitizeComposerContextLabel,
-} from "@t3tools/shared/composerContextReferences";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
-import { msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -70,7 +70,6 @@ import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
 import {
   addComposerDraftRecord,
-  composerDraftContext,
   readComposerDraft,
   removeComposerDraftRecords,
   setComposerDraftText,
@@ -406,69 +405,32 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
-// Retains detached voice recordings while undo or cut/paste can restore their inline references.
-const detachedVoiceAttachments = new Map<
+// Recordings whose chip was deleted, until undo or paste brings it back or the draft clears.
+const detachedRecordings = new Map<
   string,
-  {
-    readonly environmentId: EnvironmentId;
-    readonly entries: Map<string, DraftAttachment>;
-  }
+  { readonly environmentId: EnvironmentId; readonly attachments: ReadonlyArray<DraftAttachment> }
 >();
 
-function storeDetachedVoiceAttachments(
-  key: string,
-  environmentId: EnvironmentId,
-  incoming: Iterable<DraftAttachment>,
-): void {
-  const entries = detachedVoiceAttachments.get(key)?.entries ?? new Map<string, DraftAttachment>();
-  for (const attachment of incoming) {
-    entries.delete(attachment.id);
-    entries.set(attachment.id, attachment);
-  }
-  const evicted: DraftAttachment[] = [];
-  while (entries.size > COMPOSER_CONTEXT_MAX_RECORDS) {
-    const oldestId = entries.keys().next().value;
-    if (oldestId === undefined) break;
-    const oldest = entries.get(oldestId);
-    entries.delete(oldestId);
-    if (oldest) evicted.push(oldest);
-  }
-  detachedVoiceAttachments.set(key, { environmentId, entries });
-  if (evicted.length > 0) discardAttachmentFiles(evicted);
-}
-
-export function discardDetachedVoiceAttachments(key: string, ids?: ReadonlySet<string>): void {
-  const bucket = detachedVoiceAttachments.get(key);
-  if (!bucket) return;
-  const removed: DraftAttachment[] = [];
-  if (ids === undefined) {
-    removed.push(...bucket.entries.values());
-    detachedVoiceAttachments.delete(key);
-  } else {
-    for (const id of ids) {
-      const entry = bucket.entries.get(id);
-      if (!entry) continue;
-      bucket.entries.delete(id);
-      removed.push(entry);
-    }
-    if (bucket.entries.size === 0) detachedVoiceAttachments.delete(key);
-  }
-  if (removed.length > 0) discardAttachmentFiles(removed);
+export function discardDetachedRecordings(key: string): void {
+  discardAttachmentFiles(detachedRecordings.get(key)?.attachments ?? EMPTY);
+  detachedRecordings.delete(key);
 }
 
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
   const attachments = readDraftAttachments(key);
-  const draft = readComposerDraft(key);
-  const contextIds = draft.records.flatMap((record) =>
-    "attachmentId" in record && record.attachmentId === id ? [record.contextId] : [],
+  const { records, text } = readComposerDraft(key);
+  const contextIds = new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && record.attachmentId === id ? [record.contextId] : [],
+    ),
   );
-  let nextText = draft.text;
+  let nextText = text;
   for (const contextId of contextIds) {
     nextText = removeInlineContextReference(nextText, contextId).prompt;
   }
   Atom.batch(() => {
-    if (nextText !== draft.text) setComposerDraftText(key, nextText);
-    if (contextIds.length > 0) removeComposerDraftRecords(key, new Set(contextIds));
+    setComposerDraftText(key, nextText);
+    removeComposerDraftRecords(key, contextIds);
     setDraft(
       key,
       environmentId,
@@ -476,74 +438,36 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
     );
   });
   discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
-  discardDetachedVoiceAttachments(key, new Set([id]));
 }
 
-/**
- * Syncs voice attachments with text edits: detached recordings stay out of sends while remaining
- * recoverable for undo or cut/paste until the recovery cache expires or the draft clears.
- */
-export function pruneUnreferencedVoiceAttachments(
-  key: string,
-  environmentId: EnvironmentId,
-  previousText: string,
-  nextText: string,
-): void {
-  const previousIds = new Set(
-    collectComposerContextReferences(previousText).map((reference) => reference.contextId),
+/** Keeps the draft's recordings to those its text names, so a deleted chip's audio is not sent. */
+export function syncDraftRecordings(key: string, environmentId: EnvironmentId): void {
+  const { records, text } = readComposerDraft(key);
+  const recordings = records.flatMap((record) =>
+    record.kind === "file" && "attachmentId" in record && voiceMessageDuration(record) !== null
+      ? [record]
+      : [],
   );
-  let bucket = detachedVoiceAttachments.get(key);
-  if (previousIds.size === 0 && !bucket) return;
-  const nextIds = new Set(
-    collectComposerContextReferences(nextText).map((reference) => reference.contextId),
-  );
-  const { records } = readComposerDraft(key);
-  const attachments = readDraftAttachments(key);
-  const liveIds = new Set(attachments.map((attachment) => attachment.id));
-
-  const restored: DraftAttachment[] = [];
-  if (bucket) {
-    for (const record of records) {
-      if (
-        record.kind !== "file" ||
-        !("attachmentId" in record) ||
-        voiceMessageDuration(record) === null ||
-        !nextIds.has(record.contextId)
-      )
-        continue;
-      const saved = bucket.entries.get(record.attachmentId);
-      if (!saved) continue;
-      bucket.entries.delete(record.attachmentId);
-      if (!liveIds.has(saved.id)) {
-        liveIds.add(saved.id);
-        restored.push(saved);
-      }
-    }
-    if (bucket.entries.size === 0) {
-      detachedVoiceAttachments.delete(key);
-      bucket = undefined;
-    }
+  if (recordings.length === 0) return;
+  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  const unnamedIds = new Set<string>();
+  const namedIds = new Set<string>();
+  for (const record of recordings) {
+    (named.has(record.contextId) ? namedIds : unnamedIds).add(record.attachmentId);
   }
-
-  const droppedAttachmentIds = new Set(
-    records.flatMap((record) =>
-      record.kind === "file" &&
-      "attachmentId" in record &&
-      voiceMessageDuration(record) !== null &&
-      previousIds.has(record.contextId) &&
-      !nextIds.has(record.contextId)
-        ? [record.attachmentId]
-        : [],
-    ),
-  );
-  const detached = attachments.filter((attachment) => droppedAttachmentIds.has(attachment.id));
-  if (detached.length === 0 && restored.length === 0) return;
-
+  const attachments = readDraftAttachments(key);
+  const detached = detachedRecordings.get(key)?.attachments ?? EMPTY;
+  const dropped = attachments.filter(({ id }) => unnamedIds.has(id));
+  const restored = detached.filter(({ id }) => namedIds.has(id));
+  if (dropped.length === 0 && restored.length === 0) return;
+  detachedRecordings.set(key, {
+    environmentId,
+    attachments: [...detached.filter(({ id }) => !namedIds.has(id)), ...dropped],
+  });
   setDraft(key, environmentId, [
-    ...attachments.filter((attachment) => !droppedAttachmentIds.has(attachment.id)),
+    ...attachments.filter(({ id }) => !unnamedIds.has(id)),
     ...restored,
   ]);
-  if (detached.length > 0) storeDetachedVoiceAttachments(key, environmentId, detached);
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -551,7 +475,7 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
-  discardDetachedVoiceAttachments(key);
+  discardDetachedRecordings(key);
 }
 
 // A removed environment's draft attachments and their files go with it.
@@ -559,18 +483,21 @@ clearWhenEnvironmentRemoved((environmentId) => {
   for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
     if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
   }
-  for (const [key, bucket] of detachedVoiceAttachments) {
-    if (bucket.environmentId === environmentId) discardDetachedVoiceAttachments(key);
+  for (const [key, detached] of detachedRecordings) {
+    if (detached.environmentId === environmentId) discardDetachedRecordings(key);
   }
 });
 
 /** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(from), []);
-  const sourceBucket = detachedVoiceAttachments.get(from);
-  if (sourceBucket) {
-    detachedVoiceAttachments.delete(from);
-    storeDetachedVoiceAttachments(to, environmentId, sourceBucket.entries.values());
+  const detached = detachedRecordings.get(from);
+  if (detached) {
+    detachedRecordings.delete(from);
+    detachedRecordings.set(to, {
+      environmentId,
+      attachments: [...(detachedRecordings.get(to)?.attachments ?? EMPTY), ...detached.attachments],
+    });
   }
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
@@ -749,12 +676,11 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
-  readonly insertion?: {
-    readonly text: string;
-    readonly start: number;
-    readonly end: number;
-  };
-  readonly onInserted?: (text: string, cursor: number) => void;
+  readonly draft: VoiceDraftSnapshot | undefined;
+  readonly onInserted: (
+    text: string,
+    edit: ReturnType<typeof inlineContextReferenceReplacement>,
+  ) => void;
 }): Promise<void> {
   if (input.signal.aborted) return;
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
@@ -770,8 +696,6 @@ export async function addVoiceRecording(input: {
     ? await copyM4aRecording(input.path, name, limit)
     : await saveWavRecording(await input.decode(), limit);
   const existing = readDraftAttachments(input.key);
-  const draft = readComposerDraft(input.key);
-  const usedIds = new Set<string>(draft.records.map((record) => record.contextId));
   if (
     input.signal.aborted ||
     existing.length + input.existingCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -783,45 +707,17 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  if (composerDraftContext(input.key, draft.text).length >= COMPOSER_CONTEXT_MAX_RECORDS) {
-    await t3Platform().removeCacheFiles(attachment.path);
-    throw new VoiceTranscriptionError({
-      code: "transcription-failed",
-      message: mNow(
-        msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
-      ),
-    });
-  }
-  const baseId = attachment.id.replace(/[^a-z0-9_-]/gi, "_").slice(0, 110) || "file";
-  let contextId = baseId;
-  for (let suffix = 2; usedIds.has(contextId); suffix += 1) contextId = `${baseId}_${suffix}`;
-  const label = sanitizeComposerContextLabel("Voice", "file");
   const record: FileContextRecord = {
     version: 1,
     kind: "file",
-    contextId: ComposerContextId.make(contextId),
-    label,
+    contextId: ComposerContextId.make(attachment.id),
+    label: mSource(msg("Voice")),
     attachmentId: attachment.id,
     name: attachment.name,
     mimeType: attachment.mimeType,
     sizeBytes: attachment.sizeBytes,
   };
-  const range = input.insertion ? mapCapturedTextRange(input.insertion, draft.text) : null;
-  const edit = inlineContextReferenceReplacement(
-    draft.text,
-    range ?? { start: draft.text.length, end: draft.text.length },
-    [{ kind: "file", contextId: record.contextId, label: record.label }],
-  );
-  const nextText = draft.text.slice(0, edit.start) + edit.text + draft.text.slice(edit.end);
-  const cursor = edit.start + edit.text.length;
-  let added = false;
-  Atom.batch(() => {
-    added = addComposerDraftRecord(input.key, record);
-    if (!added) return;
-    setComposerDraftText(input.key, nextText);
-    setDraft(input.key, input.environmentId, [...existing, attachment]);
-  });
-  if (!added) {
+  if (!addComposerDraftRecord(input.key, record)) {
     await t3Platform().removeCacheFiles(attachment.path);
     throw new VoiceTranscriptionError({
       code: "transcription-failed",
@@ -830,7 +726,16 @@ export async function addVoiceRecording(input: {
       ),
     });
   }
-  input.onInserted?.(nextText, cursor);
+  const { text } = readComposerDraft(input.key);
+  const edit = inlineContextReferenceReplacement(text, voiceReferenceInsertion(input.draft, text), [
+    record,
+  ]);
+  const nextText = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+  Atom.batch(() => {
+    setComposerDraftText(input.key, nextText);
+    setDraft(input.key, input.environmentId, [...existing, attachment]);
+  });
+  input.onInserted(nextText, edit);
 }
 
 async function copyM4aRecording(

@@ -237,13 +237,6 @@ export function captureComposerDraftInsertion(
   };
 }
 
-function mapCapturedRange(
-  captured: ComposerDraftInsertion,
-  text: string,
-): { start: number; end: number } | null {
-  return mapCapturedTextRange(captured, text);
-}
-
 /** Keep a caret after the insertion where it was, or the next keystroke lands before typed text. */
 function caretAfterInsertion(
   draftKey: string,
@@ -266,7 +259,7 @@ function contextInsertionRange(
 ) {
   const captured = target ?? appAtomRegistry.get(composerDraftSelectionAtom(draftKey));
   // Follow edits made during writes; append when an edit touched the captured range.
-  const selection = captured ? mapCapturedRange(captured, draft.text) : null;
+  const selection = captured ? mapCapturedTextRange(captured, draft.text) : null;
   const start = Math.max(0, Math.min(selection?.start ?? draft.text.length, draft.text.length));
   return { start, end: Math.max(start, Math.min(selection?.end ?? start, draft.text.length)) };
 }
