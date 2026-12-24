@@ -44,6 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -409,6 +410,7 @@ describe("CodexAdapter native protocol logging", () => {
               "X-Access-Key": "secret-access-key",
             },
             env: { AWS_ACCESS_KEY_ID: "secret-aws-key" },
+            _meta: { "openai/downloadUrl": "signed-link" },
             usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
           },
         },
@@ -438,6 +440,7 @@ describe("CodexAdapter native protocol logging", () => {
               // A user MCP server's variables are hidden whatever they're called.
               http_headers: { Authorization: "[REDACTED]", "X-Access-Key": "[REDACTED]" },
               env: { AWS_ACCESS_KEY_ID: "[REDACTED]" },
+              _meta: { "openai/downloadUrl": "[REDACTED]" },
               usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
             },
           },
@@ -5942,6 +5945,91 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       assert.ok(!Predicate.hasProperty(resumeReq?.params, "model"));
       const lastConfigRead = controller.requests().findLast((r) => r.method === "config/read");
       assert.deepEqual(lastConfigRead?.params, { cwd: "/weather-project", includeLayers: false });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("stores a Sound WAV after turn completion without publishing temporary links", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const wav = Buffer.from(
+        "524946462600000057415645666d74201000000001000100c05d000080bb00000200100064617461020000000000",
+        "hex",
+      );
+      const response = Promise.withResolvers<Response>();
+      const urls: string[] = [];
+      const url = "https://sdmnttest.oaiusercontent.com/clip?sig=private";
+      yield* Effect.gen(function* () {
+        const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+          scenario: "codex-sound",
+          attachmentsDir,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                const link = {
+                  type: "resource_link",
+                  uri: "sediment://clip",
+                  name: "music-1s-abcdef123456.wav",
+                  mimeType: "audio/wav",
+                  size: wav.length,
+                  _meta: { "openai/downloadUrl": url },
+                };
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "mcpToolCall",
+                    id: "sound-call",
+                    server: "codex_apps",
+                    tool: "sound.generate_audio",
+                    arguments: {},
+                    status: "completed",
+                    result: {
+                      content: [
+                        {
+                          ...link,
+                          _meta: {
+                            "openai/downloadUrl":
+                              "https://sdmnttest.oaiusercontent.com.example.org/clip",
+                          },
+                        },
+                        {
+                          ...link,
+                          mimeType: "application/octet-stream",
+                          name: "music-1s-abcdef123456.dat",
+                        },
+                        link,
+                      ],
+                    },
+                  },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        yield* thread.turn("Make a clip.");
+        assert.isTrue(yield* hasPendingBackgroundWork);
+        response.resolve(new Response(wav));
+        const { message } = yield* harness.awaitEventOf("message.updated");
+        const attachment = message.attachments[0]!;
+        assert.equal(attachment.mimeType, "audio/wav");
+        const path = resolveAttachmentPath({ attachmentsDir, attachment })!;
+        assert.include(message.text, attachment.id);
+        assert.deepEqual(Buffer.from(yield* fs.readFile(path)), wav);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
+        );
+        assert.notInclude(JSON.stringify(harness.eventsOf("turn_item.updated")), "private");
+        assert.deepEqual(urls, [url]);
+      }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
+          urls.push(String(input));
+          assert.equal(init?.redirect, "manual");
+          return response.promise;
+        }),
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
