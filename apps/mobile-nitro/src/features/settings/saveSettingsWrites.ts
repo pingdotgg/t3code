@@ -1,12 +1,15 @@
 import { replanScopedWrite } from "@t3tools/client-runtime/scoped-settings";
-import { createSettingsSaveQueue } from "@t3tools/client-runtime/settings-save-queue";
+import {
+  createSettingsSaveQueue,
+  droppedSettingKeys,
+} from "@t3tools/client-runtime/settings-save-queue";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../../i18n/messages.ts";
@@ -34,9 +37,14 @@ export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarg
   const results = await Promise.all(
     writes.map(async (write) => {
       const { environmentId } = write;
+      let sent: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
       const result = await queueSave(
         environmentId,
-        (settings) => replanScopedWrite(targets, plan, write, settings),
+        (settings) => {
+          const patch = replanScopedWrite(targets, plan, write, settings);
+          sent = settings && { patch, previous: settings };
+          return patch;
+        },
         (patch) =>
           runAtomCommand(
             appAtomRegistry,
@@ -45,17 +53,23 @@ export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarg
             { reportFailure: false },
           ),
       );
-      return { environmentId, result };
+      const dropped =
+        result._tag !== "Failure" &&
+        sent !== null &&
+        droppedSettingKeys(sent, result.value).length > 0;
+      return { environmentId, result, dropped };
     }),
   );
-  for (const { environmentId, result } of results) {
-    if (result._tag !== "Failure") continue;
-    const cause = squashAtomCommandFailure(result);
-    const error = isAtomCommandInterrupted(result)
-      ? mNow(msg("The connection dropped before this finished."))
-      : cause instanceof Error
-        ? cause.message
-        : mNow(msg("Could not save settings"));
+  for (const { environmentId, result, dropped } of results) {
+    if (result._tag !== "Failure" && !dropped) continue;
+    const cause = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+    const error = dropped
+      ? mNow(msg("This environment does not support this setting. Update T3 Code on it."))
+      : result._tag === "Failure" && isAtomCommandInterrupted(result)
+        ? mNow(msg("The connection dropped before this finished."))
+        : cause instanceof Error
+          ? cause.message
+          : mNow(msg("Could not save settings"));
     const environment = targets.find((target) => target.environment.environmentId === environmentId)
       ?.environment.label;
     return writes.length === 1 || environment === undefined
