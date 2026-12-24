@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -11,6 +12,7 @@ import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
+import * as Atom from "effect/reactivity/Atom";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
 import { Platform } from "nitro-ui-core";
@@ -18,6 +20,7 @@ import { useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { unpinBlockedGroupIdsAtom } from "../../state/threadList.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -121,6 +124,8 @@ const GROUP_PRESSABLE_LAYOUT = {
   paddingRight: 4,
 };
 
+const NO_BLOCKED_GROUPS = Atom.make<ReadonlySet<string>>(new Set<string>());
+
 /**
  * apps/mobile's ThreadListGroupHeader: toggles a group's rows, and long press or ⋯ pins, settles,
  * snoozes or edits it.
@@ -154,6 +159,9 @@ export function ThreadGroupHeader(props: {
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
+  const unpinBlockedGroupIds = useAtomValue(pinned ? unpinBlockedGroupIdsAtom : NO_BLOCKED_GROUPS);
+  // Unpin also changes pinned members the list hides, and leaves unpinned members alone.
+  const canPin = pinned ? !unpinBlockedGroupIds.has(heading.group.id) : props.canPin;
   const snoozeTitle = m(msg("Snooze group"));
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
   // Resolved when the long-press menu opens, so the presets' times are current there.
@@ -165,7 +173,7 @@ export function ThreadGroupHeader(props: {
             id: GROUP_MENU_ACTION_IDS.pin,
             title: pinned ? m(msg("Unpin group")) : m(msg("Pin group")),
             systemImage: pinned ? "pin.slash" : "pin",
-            disabled: !props.canPin,
+            disabled: !canPin,
           },
         ]
       : []),
@@ -254,7 +262,7 @@ export function ThreadGroupHeader(props: {
   const handleMenuAction = (id: string) => {
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
-    if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {
+    if (id === GROUP_MENU_ACTION_IDS.pin && canPin) {
       void runThreadGroupHeadingAction(heading, "pin");
     }
     if (id === GROUP_MENU_ACTION_IDS.settle && props.canSettle) {

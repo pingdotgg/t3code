@@ -591,8 +591,6 @@ export interface ThreadListGroupHeading {
   readonly sharedWakeAt: string | null;
   /** The machines of the threads under the heading, sorted. */
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
-  /** The machines of the threads Pin or Unpin changes, which the list may hide. */
-  readonly pinEnvironmentIds: ReadonlyArray<EnvironmentId>;
   /** `<environment id>:<thread id>` of the threads under the heading, also while collapsed. */
   readonly threadKeys: ReadonlyArray<string>;
 }
@@ -628,9 +626,9 @@ function snoozeBlockedReason(thread: EnvironmentThreadShell) {
   return msg("This thread is still starting a turn. Try again once it's running.");
 }
 
-/** Which of a group heading's menu items this connection may use on every machine they change. */
+/** Which of a group heading's menu items this connection may use on every machine under it. */
 export function threadGroupHeadingPermissions(input: {
-  readonly heading: Pick<ThreadListGroupHeading, "environmentIds" | "pinEnvironmentIds">;
+  readonly heading: Pick<ThreadListGroupHeading, "environmentIds">;
   readonly canOperate: (environmentId: EnvironmentId) => boolean;
   /** Settle, snooze and their undo, which a triage-only connection may also do. */
   readonly canTriage: (environmentId: EnvironmentId) => boolean;
@@ -642,9 +640,7 @@ export function threadGroupHeadingPermissions(input: {
     input.heading.environmentIds.every(allowed);
   return {
     canEdit: every(input.canOperate),
-    canPin: input.heading.pinEnvironmentIds.every(
-      (id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id),
-    ),
+    canPin: every((id) => input.canOperate(id) && input.pinningEnvironmentIds.has(id)),
     canSettle: every((id) => input.canTriage(id) && input.settlementEnvironmentIds.has(id)),
     canSnooze: every((id) => input.canTriage(id) && input.snoozeEnvironmentIds.has(id)),
   };
@@ -712,13 +708,8 @@ export function threadGroupHeadingsEqual(a: ThreadListGroupHeading, b: ThreadLis
     a.pullRequestCount === b.pullRequestCount &&
     a.sharedWakeAt === b.sharedWakeAt &&
     a.environmentIds.join("\n") === b.environmentIds.join("\n") &&
-    a.pinEnvironmentIds.join("\n") === b.pinEnvironmentIds.join("\n") &&
     a.threadKeys.join("\n") === b.threadKeys.join("\n")
   );
-}
-
-function sortedEnvironmentIds(threads: ReadonlyArray<EnvironmentThreadShell>) {
-  return [...new Set(threads.map((thread) => thread.environmentId))].sort();
 }
 
 /**
@@ -728,8 +719,6 @@ function sortedEnvironmentIds(threads: ReadonlyArray<EnvironmentThreadShell>) {
  */
 function layoutThreadGroupSection(input: {
   readonly groupIcons: ReturnType<typeof threadGroupIcons>;
-  /** Every thread, also those the list hides. */
-  readonly allThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly loaded?: ReadonlyArray<EnvironmentThreadShell>;
   readonly section: ThreadListSection;
@@ -746,8 +735,6 @@ function layoutThreadGroupSection(input: {
   if (groups.size === 0) return { threads, outlines: null, headings, ends, activeIds };
   const loadedGroups =
     input.loaded === undefined || input.loaded === threads ? null : threadGroups(input.loaded);
-  // Only Unpin reaches threads outside the section.
-  const pinnedByGroup = pinnedThreadsByGroup(section === "pinned" ? input.allThreads : []);
   const outlines = threadGroupRows(threads, input.groupIcons);
   const shown: EnvironmentThreadShell[] = [];
   const collapsedIds = new Set<string>();
@@ -787,10 +774,7 @@ function layoutThreadGroupSection(input: {
             section === "snoozed" && members.every((member) => member.snoozedUntil === wake)
               ? wake
               : null,
-          environmentIds: sortedEnvironmentIds(members),
-          pinEnvironmentIds: sortedEnvironmentIds(
-            threadGroupPinTargets({ section, groupId: group.id }, members, pinnedByGroup),
-          ),
+          environmentIds: [...new Set(members.map((member) => member.environmentId))].sort(),
           threadKeys: members.map((member) => `${member.environmentId}:${member.id}`),
         },
       });
@@ -1433,7 +1417,6 @@ export function buildThreadListItems(input: {
         : layoutThreadGroupSection({
             threads: listed,
             groupIcons,
-            allThreads: input.threads,
             loaded,
             section,
             startIndex: items.length,
