@@ -1,3 +1,5 @@
+import { setClockFormat } from "@t3tools/client-runtime/clock-format";
+import { mobilePreferencesAtom, readMobilePreferences } from "./state/preferences";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -42,6 +44,7 @@ import {
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
+  setInAppNotifications,
 } from "./features/agent-awareness/notificationNavigation";
 import {
   installAppShortcuts,
@@ -294,6 +297,15 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  appAtomRegistry.subscribe(
+    mobilePreferencesAtom,
+    () => {
+      const preferences = readMobilePreferences();
+      setClockFormat(preferences.timestampFormat ?? "locale");
+      setInAppNotifications(preferences.inAppNotificationsEnabled !== false);
+    },
+    { immediate: true },
+  ),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installStoreUpdateChecks(),

@@ -715,7 +715,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     fun isDeepLinkForegroundSuppressed(deepLink: String?): Boolean {
       if (deepLink.isNullOrEmpty()) return false
       if (AndroidDeviceSignals.appState != "active") return false
-      return AndroidAppEvents.suppressedDeepLink == deepLink
+      // "*" is In-app notifications off.
+      val suppressed = AndroidAppEvents.suppressedDeepLink
+      return suppressed == "*" || suppressed == deepLink
     }
 
     private fun cacheFile(path: String): File {

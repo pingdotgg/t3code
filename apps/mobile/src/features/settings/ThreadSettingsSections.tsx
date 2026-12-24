@@ -266,25 +266,19 @@ export function WorkingSectionSettings() {
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
 
   return (
-    <View className="gap-3">
-      <SettingsSection title={gt`Sidebar`}>
-        <SettingsSwitchRow
-          icon="bolt.circle"
-          label={gt`Working section`}
-          value={workingShelfEnabled}
-          onValueChange={(value) => {
-            void savePreferences({ workingShelfEnabled: value });
-          }}
-        />
-      </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
-        <T>
-          Fold working and monitoring threads into a Working section. They return to the top of the
-          list when they need you. While this is on, active threads are ordered by time and cannot
-          be moved.
-        </T>
-      </Text>
-    </View>
+    <SettingsSection
+      title={gt`Sidebar`}
+      footer={gt`Folds running threads away until they need you. Active threads can’t be moved.`}
+    >
+      <SettingsSwitchRow
+        icon="bolt.circle"
+        label={gt`Working section`}
+        value={workingShelfEnabled}
+        onValueChange={(value) => {
+          void savePreferences({ workingShelfEnabled: value });
+        }}
+      />
+    </SettingsSection>
   );
 }
 
@@ -300,7 +294,6 @@ export function NewThreadSettingsSection() {
       <SettingsSwitchRow
         icon="square.and.pencil"
         label={gt`Use last project`}
-        subtitle={gt`Start new threads in the last project you used on this device.`}
         value={useLastProject}
         onValueChange={(value) => {
           void savePreferences({ useLastProjectForNewThreads: value });

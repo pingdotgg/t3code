@@ -1,3 +1,4 @@
+import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -827,13 +828,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               {window.resetsAt ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
-                    Resets{" "}
-                    <Var>
-                      {new Date(window.resetsAt).toLocaleString(undefined, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
-                    </Var>
+                    Resets <Var>{formatDateAndTime(window.resetsAt)}</Var>
                   </T>
                 </Text>
               ) : null}

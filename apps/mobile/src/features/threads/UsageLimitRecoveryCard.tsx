@@ -1,3 +1,4 @@
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -79,14 +80,7 @@ export function UsageLimitRecoveryCard({
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : null;
+  const resetDate = shownAt ? formatShortDateAndTime(shownAt) : null;
   const resetText = retryPending
     ? gt`Waiting to retry.`
     : resetDate === null

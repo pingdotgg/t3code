@@ -8,11 +8,21 @@ import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./no
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 let deepLinkOnScreen: string | null = null;
+let inAppNotifications = true;
+
+/** The native Android module's "every thread", for In-app notifications off. */
+const EVERY_THREAD = "*";
 
 /** Called with the workspace pathname on every root navigation state change. */
 export function setAgentNotificationPathname(pathname: string): void {
   deepLinkOnScreen = threadDeepLinkOnScreen(pathname);
-  setAndroidThreadOnScreen(deepLinkOnScreen);
+  setAndroidThreadOnScreen(inAppNotifications ? deepLinkOnScreen : EVERY_THREAD);
+}
+
+/** Whether notifications also show while the app is open. */
+export function setInAppNotifications(enabled: boolean): void {
+  inAppNotifications = enabled;
+  setAndroidThreadOnScreen(enabled ? deepLinkOnScreen : EVERY_THREAD);
 }
 
 /**
@@ -25,7 +35,9 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   const handledResponseIds = new Set<string>();
   Notifications.setNotificationHandler({
     handleNotification: (notification) =>
-      Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen)),
+      Promise.resolve(
+        foregroundNotificationBehavior(notification, deepLinkOnScreen, inAppNotifications),
+      ),
   });
 
   const handleResponse = (response: Notifications.NotificationResponse): void => {

@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { preferencesAtom } from "../../state/preferences.ts";
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -25,14 +28,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 
-const formatResetDate = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-
 /**
  * apps/mobile's UsageLimitRecoveryCard above the composer: a failed run's usage limit, with
  * auto-resume and snooze at the reported reset, and ChatGPT's own notice and action.
@@ -49,6 +44,8 @@ function UsageLimitRecoveryCardContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
 }) {
+  // The date formatters read the setting outside React.
+  useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
@@ -95,7 +92,7 @@ function UsageLimitRecoveryCardContent(props: {
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
   const retryPending = displayPassed && isRetry;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt ? formatResetDate(shownAt) : null;
+  const resetDate = shownAt ? formatShortDateAndTime(shownAt) : null;
   const resetText = retryPending
     ? m(msg("Waiting to retry."))
     : resetDate === null

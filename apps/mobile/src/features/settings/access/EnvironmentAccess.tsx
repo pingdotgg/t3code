@@ -1,3 +1,4 @@
+import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { useNavigation } from "@react-navigation/native";
 import {
   accessFailureMessage,
@@ -48,9 +49,6 @@ import { AccessRow } from "./AccessRow";
 import { CLIENT_ICONS } from "./accessClients";
 import { SessionPermissions } from "./SessionPermissions";
 import { useEnvironmentAccess } from "./useEnvironmentAccess";
-
-const formatTimestamp = (iso: string) =>
-  new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Who can reach one environment, pairing links for more, and what this phone may do there. */
 export function EnvironmentAccess({
@@ -248,7 +246,7 @@ export function EnvironmentAccess({
                     ...clientSessionDetails(clientSession, messages),
                     accessScopeCountLabel(clientSession.scopes, messages),
                   ].join(" · ")}
-                  status={clientSessionStatus(clientSession, formatTimestamp, messages)}
+                  status={clientSessionStatus(clientSession, formatDateAndTime, messages)}
                   scopes={clientSession.scopes}
                   // The server refuses to revoke the clientSession that asks.
                   revoke={
@@ -346,7 +344,7 @@ function PairingLinkRows(props: {
         icon="link"
         label={link.label ?? gt`Pairing link`}
         description={[state, accessScopeCountLabel(link.scopes, messages)].join(" · ")}
-        status={gt`Link created at ${{ time: formatTimestamp(link.createdAt) }}`}
+        status={gt`Link created at ${{ time: formatDateAndTime(link.createdAt) }}`}
         scopes={link.scopes}
         onOpenChange={(open) =>
           setExpanded((current) => togglePairingLinkExpanded(current, link, open))

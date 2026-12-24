@@ -1,3 +1,4 @@
+import { useMobileProjectSortOrder } from "../../state/project-grouping";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -224,6 +225,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const availableEnvironmentIds = new Set(
     environments.map((environment) => environment.environmentId),
   );
+  const projectSortOrder = useMobileProjectSortOrder();
   const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
     useHomeListOptions(availableEnvironmentIds);
   const searchEnvironmentIds =
@@ -255,7 +257,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       scopes: projectScopes,
       threads,
       pendingTasks: [],
-      projectSortOrder: "updated_at",
+      projectSortOrder,
     }),
   ).map((scope) => ({
     key: scope.key,

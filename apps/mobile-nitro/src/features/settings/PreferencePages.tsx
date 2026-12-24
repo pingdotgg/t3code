@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { TIMESTAMP_FORMAT_LABELS } from "@t3tools/client-runtime/clock-format";
+import {
+  HOME_PROJECT_SORT_ORDER_LABELS,
+  HomeProjectSortOrder,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -15,7 +21,12 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
+
+const isGroupingMode = Schema.is(SidebarProjectGroupingMode);
+const isTimestampFormat = Schema.is(TimestampFormat);
+const isHomeProjectSortOrder = Schema.is(HomeProjectSortOrder);
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -78,27 +89,23 @@ export function KeyboardScreen() {
   );
 }
 
-const GROUPING_OPTIONS: ReadonlyArray<{
-  readonly mode: SidebarProjectGroupingMode;
-  readonly title: string;
-  readonly description: string;
-}> = [
-  {
-    mode: "repository",
-    title: msg("Group by repository"),
+const GROUPING_OPTIONS: Record<
+  SidebarProjectGroupingMode,
+  { readonly title: string; readonly description: string }
+> = {
+  repository: {
+    title: msg("Repository"),
     description: msg("Matching repositories appear as one project."),
   },
-  {
-    mode: "repository_path",
-    title: msg("Group by repository path"),
+  repository_path: {
+    title: msg("Repository path"),
     description: msg("Keep monorepo paths separate."),
   },
-  {
-    mode: "separate",
-    title: msg("Keep separate"),
+  separate: {
+    title: msg("Separate"),
     description: msg("Show every workspace as its own project."),
   },
-];
+};
 
 export function GeneralScreen() {
   const m = useMessages();
@@ -108,7 +115,6 @@ export function GeneralScreen() {
     <SettingsPage>
       <GroupedSection>
         <GroupedRow
-          icon="globe"
           title={m(msg("Language"))}
           detail={
             SUPPORTED_LOCALES.includes(preferences.language)
@@ -118,27 +124,93 @@ export function GeneralScreen() {
           chevron
           onPress={() => navigation.navigate("Language")}
         />
+        <ValueRow
+          label={m(msg("Time format"))}
+          value={m(TIMESTAMP_FORMAT_LABELS[preferences.timestampFormat])}
+          chevron="down"
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Time format"))}
+              items={TimestampFormat.literals.map((id) => ({
+                id,
+                title: m(TIMESTAMP_FORMAT_LABELS[id]),
+                group: "timestampFormat",
+                on: id === preferences.timestampFormat,
+              }))}
+              onSelect={(id) => {
+                if (isTimestampFormat(id)) void savePreferences({ timestampFormat: id });
+              }}
+            />
+          }
+        />
       </GroupedSection>
-      <GroupedSection
-        title={m(msg("Project grouping"))}
-        footer={m(msg("Used by Settings → Projects."))}
-      >
-        {GROUPING_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.mode}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.projectGroupingMode === option.mode}
-            onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
-          />
-        ))}
+      <GroupedSection title={m(msg("Projects"))}>
+        <ValueRow
+          label={m(msg("Project grouping"))}
+          value={m(GROUPING_OPTIONS[preferences.projectGroupingMode].title)}
+          chevron="down"
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Project grouping"))}
+              items={SidebarProjectGroupingMode.literals.map((id) => ({
+                id,
+                title: m(GROUPING_OPTIONS[id].title),
+                subtitle: m(GROUPING_OPTIONS[id].description),
+                group: "projectGroupingMode",
+                on: id === preferences.projectGroupingMode,
+              }))}
+              onSelect={(id) => {
+                if (isGroupingMode(id)) void savePreferences({ projectGroupingMode: id });
+              }}
+            />
+          }
+        />
+        <ValueRow
+          label={m(msg("Project order"))}
+          value={m(HOME_PROJECT_SORT_ORDER_LABELS[preferences.projectSortOrder])}
+          chevron="down"
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Project order"))}
+              items={HomeProjectSortOrder.literals.map((id) => ({
+                id,
+                title: m(HOME_PROJECT_SORT_ORDER_LABELS[id]),
+                group: "projectSortOrder",
+                on: id === preferences.projectSortOrder,
+              }))}
+              onSelect={(id) => {
+                if (isHomeProjectSortOrder(id)) void savePreferences({ projectSortOrder: id });
+              }}
+            />
+          }
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg("Confirmations"))}>
+        <ToggleRow
+          title={m(msg("Unpin thread"))}
+          value={preferences.confirmThreadUnpin}
+          onChange={(confirmThreadUnpin) => void savePreferences({ confirmThreadUnpin })}
+        />
+        <ToggleRow
+          title={m(msg("Archive thread"))}
+          value={preferences.confirmThreadArchive}
+          onChange={(confirmThreadArchive) => void savePreferences({ confirmThreadArchive })}
+        />
+        <ToggleRow
+          title={m(msg("Delete thread"))}
+          value={preferences.confirmThreadDelete}
+          onChange={(confirmThreadDelete) => void savePreferences({ confirmThreadDelete })}
+        />
+        <ToggleRow
+          title={m(msg("Close terminal"))}
+          value={preferences.confirmTerminalClose}
+          onChange={(confirmTerminalClose) => void savePreferences({ confirmTerminalClose })}
+        />
       </GroupedSection>
       <GroupedSection
         title={m(msg("Sidebar"))}
         footer={m(
-          msg(
-            "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
-          ),
+          msg("Folds running threads away until they need you. Active threads can’t be moved."),
         )}
       >
         <ToggleRow
@@ -150,7 +222,6 @@ export function GeneralScreen() {
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
           title={m(msg("Use last project"))}
-          description={m(msg("Start new threads in the last project you used on this device."))}
           value={preferences.useLastProjectForNewThreads}
           onChange={(useLastProjectForNewThreads) =>
             void savePreferences({ useLastProjectForNewThreads })

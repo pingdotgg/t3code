@@ -1,3 +1,5 @@
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -6,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -190,21 +192,21 @@ export interface TimelineRow {
   readonly dimmed?: boolean;
 }
 
-// toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
-let shortDateTime: Intl.DateTimeFormat | undefined;
-function shortDateTimeFormat(): Intl.DateTimeFormat {
-  shortDateTime ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return shortDateTime;
-}
+const messageTimeFormatters = {
+  locale: createMessageTimeFormatter(undefined),
+  "12-hour": createMessageTimeFormatter(false),
+  "24-hour": createMessageTimeFormatter(true),
+};
 
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
+function MessageTime(props: { readonly iso: string }) {
+  const theme = useTheme();
+  const format = useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
+  return (
+    <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+      {messageTimeFormatters[format](props.iso)}
+    </Text>
+  );
 }
 
 // apps/mobile's workRowSymbolName.
@@ -758,9 +760,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 </Text>
               </Pressable>
             ) : null}
-            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-              {formatMessageTime(message.createdAt)}
-            </Text>
+            <MessageTime iso={message.createdAt} />
             {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
@@ -942,9 +942,7 @@ const UserMessage = memo(function UserMessage(props: {
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
+          <MessageTime iso={message.createdAt} />
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
@@ -1033,9 +1031,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
-          </Text>
+          <MessageTime iso={message.updatedAt} />
         </View>
       ) : null}
     </View>
@@ -1511,6 +1507,8 @@ function CommandOutputNotice({ path }: { path: string | null }) {
 }
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
+  // The date formatters read the setting outside React.
+  useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { copyWorkRow } = useActions();
@@ -1519,7 +1517,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
+    ? `${formatShortDateAndTime(resetAt)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -1542,7 +1540,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {shortDateTimeFormat().format(new Date(props.row.createdAt))}
+          {formatShortDateAndTime(props.row.createdAt)}
         </Text>
       </View>
       {warning ? null : (

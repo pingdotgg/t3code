@@ -85,7 +85,10 @@ import {
   sortHomeProjectScopes,
   type HomeProjectScope,
 } from "../home/homeThreadList";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import {
+  useMobileProjectGroupingSettings,
+  useMobileProjectSortOrder,
+} from "../../state/project-grouping";
 import {
   resolveNewTaskDraftWorkspace,
   resolveNewTaskBranchWorktreePath,
@@ -254,6 +257,7 @@ export function NewTaskFlowProvider(
   const threads = useThreadShells();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const groupingSettings = useMobileProjectGroupingSettings();
+  const projectSortOrder = useMobileProjectSortOrder();
 
   const projectScopes = sortHomeProjectScopes({
     scopes: buildHomeProjectScopes(
@@ -266,7 +270,7 @@ export function NewTaskFlowProvider(
     ),
     threads,
     pendingTasks: [],
-    projectSortOrder: "updated_at",
+    projectSortOrder,
   });
 
   const flowKey = props.flowKey ?? INACTIVE_FLOW_KEY;
