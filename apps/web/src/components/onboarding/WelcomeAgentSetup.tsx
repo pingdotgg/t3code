@@ -1283,10 +1283,11 @@ function StepBody({
     case "plaintextStorage": {
       const title = <StepTitle done={done}>{gt`Save your sign-in`}</StepTitle>;
       if (!current || flowId === null) return title;
+      const question = m(plaintextStorageQuestion(name, environmentLabel));
       return (
         <>
           {title}
-          <StepText>{m(plaintextStorageQuestion(name, environmentLabel))}</StepText>
+          <StepText dir={textDirection(question)}>{question}</StepText>
           <StepActions>
             <ProviderAuthPlaintextChoice
               size="xs"

@@ -232,8 +232,9 @@ export const makeCopilotAuth = Effect.fn("makeCopilotAuth")(function* (options: 
       context,
     );
     yield* context.verifying;
-    // Copilot keeps using the account it had, so a change of account has to be selected.
-    if (before?.authType === "user") {
+    // Copilot keeps using the account it had, so a change of account has to be selected. A failed
+    // read may hide one.
+    if (before === undefined || before.authType === "user") {
       yield* copilotCall("account.setActive", () => client.useAccount(accountId)).pipe(
         Effect.mapError((cause) =>
           failure(
@@ -256,7 +257,7 @@ export const makeCopilotAuth = Effect.fn("makeCopilotAuth")(function* (options: 
             "logout",
             // Copilot asks the keychain to forget even a login it had to save in its own file.
             /keychain|keyring/iu.test(errorText(cause.cause))
-              ? "GitHub Copilot cannot remove its saved login on a computer without a system keychain. Remove it from config.json in Copilot's folder (~/.copilot)."
+              ? `GitHub Copilot cannot remove its saved login on a computer without a system keychain. Remove it from config.json in Copilot's folder (${options.environment.COPILOT_HOME || "~/.copilot"}).`
               : "GitHub Copilot could not sign out. Try again.",
             cause,
           ),

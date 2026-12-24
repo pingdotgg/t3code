@@ -25,6 +25,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isWebUrl } from "@t3tools/shared/url";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
+import { textDirection } from "../../textDirection";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -157,6 +158,10 @@ export function ProviderAuthenticationSection({
     setPending(false);
     return succeeded;
   }
+
+  const storageQuestion = m(
+    plaintextStorageQuestion(provider.displayName ?? provider.driver, environmentLabel),
+  );
 
   async function send(response: ProviderAuthResponse) {
     if (!auth?.flowId || !interaction) return false;
@@ -442,14 +447,7 @@ export function ProviderAuthenticationSection({
           ) : null}
           {interaction?.type === "plaintextStorage" ? (
             <div className="grid gap-2 py-2 text-sm text-muted-foreground">
-              <p>
-                {m(
-                  plaintextStorageQuestion(
-                    provider.displayName ?? provider.driver,
-                    environmentLabel,
-                  ),
-                )}
-              </p>
+              <p dir={textDirection(storageQuestion)}>{storageQuestion}</p>
               <ProviderAuthPlaintextChoice
                 size="sm"
                 disabled={disabled}

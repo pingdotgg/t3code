@@ -13,7 +13,7 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Same computer**: GitHub's sign-in page opens in your browser. Approve Copilot and T3 Code updates.
 - **Another device**: T3 Code shows a code. Open the link, enter the code, and approve Copilot.
 - **GitHub Enterprise Cloud**: If your company signs in on its own `ghe.com` address, pick **GitHub Enterprise Cloud** as the sign-in method and enter the address.
-- **No system keychain**: Copilot keeps your login in the server's keychain. On a server without one, such as many headless Linux machines, T3 Code asks before Copilot saves it unencrypted in `~/.copilot/config.json`. Copilot cannot remove a login saved this way, so delete it from that file to sign out.
+- **No system keychain**: Copilot keeps your login in the server's keychain. On a server without one, such as many headless Linux machines, T3 Code asks before Copilot saves it unencrypted in `config.json` in Copilot's folder: `~/.copilot`, or your `COPILOT_HOME`. Copilot cannot remove a login saved this way, so delete it from that file to sign out.
 - **Change account** switches Copilot to the account you sign in with next.
 - **Sign out** also signs out Copilot in the terminal and other GitHub Copilot providers that use the same login, and stops their running threads. If Copilot has another saved account, or `gh` is signed in, Copilot uses that login next.
 - **GitHub CLI login**: T3 Code shows no **Sign out** while Copilot uses the `gh` login. Run `gh auth logout` to remove it, or **Change account** to give Copilot its own.
