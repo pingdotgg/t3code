@@ -1814,8 +1814,13 @@ export const t3Default = (
       const state = valueText(input.state ?? "open");
       const stateOf = (pr: Readonly<Record<string, unknown>>) =>
         mergedIn(sample, sample.repo, pr.number) ? "merged" : worldState(pr);
+      const listed = sample.machine
+        ? PULL_REQUEST_FIXTURES.filter(({ repo }) => repo === sample.repo).map(
+            ({ number, title, branch }) => ({ number, title, headRefName: branch }),
+          )
+        : worldPullRequests(sample);
       return {
-        pullRequests: worldPullRequests(sample)
+        pullRequests: listed
           .filter((pr) => state === "all" || stateOf(pr) === state)
           .map((pr) => ({
             number: Number(pr.number),
@@ -2397,7 +2402,8 @@ const machineOutput = Effect.fn("evaluateMcpToolUse.machineOutput")(function* (
     if (code !== 0) return `<tool_use_error>${output}</tool_use_error>`;
     return `File created successfully at: ${valueText(input.file_path)}`;
   }
-  if (tool !== "Bash") return undefined;
+  // The simulator would claim changes that the real files do not have.
+  if (tool !== "Bash") return `<tool_use_error>${tool} is unavailable. Use Bash.</tool_use_error>`;
   const workdir = typeof input.workdir === "string" ? input.workdir : undefined;
   const { output, code } = yield* Effect.promise(() =>
     machine.run(valueText(input.command), workdir),

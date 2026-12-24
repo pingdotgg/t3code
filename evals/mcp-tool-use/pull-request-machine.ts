@@ -256,15 +256,16 @@ export const makePullRequestMachine = async () => {
       );
       return { output: shown(output), code };
     },
-    /** A file the agent's Read tool names, or undefined when it is missing or off this machine. */
+    // Reads and writes run in the sandbox: the agent picks the path and can plant symlinks.
+    /** A file the agent's Read tool names, or undefined when it cannot be read. */
     read: async (file: string) => {
-      const path = await NodeFSP.realpath(NodePath.resolve(`${home}/app`, real(file))).catch(
-        () => undefined,
+      const { output, code } = await execute(
+        "/usr/bin/sandbox-exec",
+        ["-p", profile(root), "/bin/cat", "--", real(file)],
+        { cwd: `${home}/app`, env: { PATH: TOOLS_PATH } },
       );
-      if (path === undefined || !path.startsWith(`${home}/`)) return undefined;
-      return NodeFSP.readFile(path, "utf8").catch(() => undefined);
+      return code === 0 ? output : undefined;
     },
-    /** Writes in the sandbox, because the agent picks the path and can plant symlinks. */
     write: async (path: string, contents: string) => {
       const script = 'umask 077; mkdir -p "$(dirname "$1")" && cat > "$1"';
       const { output, code } = await execute(
