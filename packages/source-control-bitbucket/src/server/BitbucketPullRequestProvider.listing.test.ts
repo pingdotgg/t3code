@@ -102,3 +102,62 @@ it.effect("pages through rows that share an update instant by excluding those al
     assert.isFalse(last.truncated);
   }),
 );
+
+it.effect("requests a review only from reviewers who have not voted", () =>
+  Effect.gen(function* () {
+    const user = (nickname: string, uuid = `{${nickname}}`) => ({ nickname, uuid, type: "user" });
+    // Bitbucket keeps voters in `reviewers`, and lists either field only when `fields` asks for it.
+    const onRequest = {
+      reviewers: ["approver", "objector", "waiting"].map((nickname) => user(nickname)),
+      participants: [
+        { user: user("approver"), role: "REVIEWER", approved: true, state: "approved" },
+        { user: user("objector"), role: "REVIEWER", approved: false, state: "changes_requested" },
+        { user: user("waiting"), role: "REVIEWER", approved: false, state: null },
+        {
+          user: user("waiting", "{namesake}"),
+          role: "PARTICIPANT",
+          approved: true,
+          state: "approved",
+        },
+      ],
+    };
+    const row = {
+      id: 1,
+      title: "Add a page",
+      state: "OPEN",
+      created_on: "2026-12-20T00:00:00Z",
+      updated_on: "2026-12-21T00:00:00Z",
+      source: { branch: { name: "feat/page" } },
+      destination: { branch: { name: "main" } },
+      links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
+    };
+    const provider = yield* BitbucketPullRequestProvider.make.pipe(
+      Effect.provide(
+        BitbucketPullRequestApi.layer.pipe(
+          Layer.provide(
+            Layer.mock(BitbucketApi.BitbucketApi)({
+              request: ({ url }) => {
+                const fields = new URL(url, "https://api.bitbucket.org").searchParams.get("fields");
+                const extra = Object.entries(onRequest).filter(([name]) =>
+                  fields?.split(",").includes(`+values.${name}`),
+                );
+                const values = [{ ...row, ...Object.fromEntries(extra) }];
+                return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const { items } = yield* provider.listChangeRequests({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      state: "open",
+      involvement: "all",
+      viewer: "waiting",
+      limit: 10,
+    });
+    assert.deepStrictEqual(items[0]?.reviewRequestLogins, ["waiting"]);
+  }),
+);
