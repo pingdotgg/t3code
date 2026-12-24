@@ -13704,5 +13704,14 @@
   "8ea10b641148d528": ["Spowoduje to wylogowanie tego klienta z: ", ["environments"], "."],
   "b9d80ae67b7a9536": ["Jeśli drugi ", ["name"], " to to samo urządzenie, też go unieważnij."],
   "47418e1437520a03": ["Może zachować dostęp do: ", ["environments"], "."],
-  "189c02b65f66cd67": ["W: ", ["environments"], " może zalogować się ponownie przez T3 Connect, bo zatwierdzanie jest wyłączone."]
+  "189c02b65f66cd67": ["W: ", ["environments"], " może zalogować się ponownie przez T3 Connect, bo zatwierdzanie jest wyłączone."],
+  "14ce896054d6b8ed": "Zamknąć podczas zapisywania?",
+  "51bf8f787263e7f5": "Zapisywanie i tak się dokończy.",
+  "88a0640fe7a05a52": "Te modele dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "4cdc2d7b7cd5c7bb": "Jeszcze brak",
+  "0e59aa604cecfd47": ["Pokazywane: ", ["shown"], " z ", ["total"]],
+  "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Wyłączyć ", ["count"], " model?"], "few": ["Wyłączyć wszystkie ", ["count"], " modele?"], "many": ["Wyłączyć wszystkie ", ["count"], " modeli?"], "other": ["Wyłączyć wszystkie ", ["count"], " modele?"] }]],
+  "806253588c3c3610": ["Znikną z wyboru modelu w ", ["environment"], ". Informacja o wcześniej ukrytych modelach nie zostanie zachowana."],
+  "506a52049f391bdb": ["Zapisane w ", ["environment"], " dla wszystkich twoich urządzeń."],
+  "e4bb872214805946": "Ten model niestandardowy już nie istnieje."
 }

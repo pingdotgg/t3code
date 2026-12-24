@@ -12917,5 +12917,14 @@
   "8ea10b641148d528": ["Esto cierra la sesión de este cliente en ", ["environments"], "."],
   "b9d80ae67b7a9536": ["Si el otro ", ["name"], " es el mismo dispositivo, revócalo también."],
   "47418e1437520a03": ["Puede que conserve el acceso a ", ["environments"], "."],
-  "189c02b65f66cd67": ["En ", ["environments"], " puede volver a iniciar sesión con T3 Connect, porque la aprobación está desactivada."]
+  "189c02b65f66cd67": ["En ", ["environments"], " puede volver a iniciar sesión con T3 Connect, porque la aprobación está desactivada."],
+  "14ce896054d6b8ed": "¿Cerrar mientras se guarda?",
+  "51bf8f787263e7f5": "Se guardará igualmente cuando termine.",
+  "88a0640fe7a05a52": "Estos modelos se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "4cdc2d7b7cd5c7bb": "Ninguno aún",
+  "0e59aa604cecfd47": [["shown"], " de ", ["total"], " visibles"],
+  "7cd30e259a6d0e7a": [["count", "plural", { "one": ["¿Desactivar ", ["count"], " modelo?"], "other": ["¿Desactivar los ", ["count"], " modelos?"] }]],
+  "806253588c3c3610": ["Desaparecen del selector de modelos en ", ["environment"], ". No se guarda cuáles tenías ocultos antes."],
+  "506a52049f391bdb": ["Guardado en ", ["environment"], " para todos tus dispositivos."],
+  "e4bb872214805946": "Este modelo personalizado ya no existe."
 }

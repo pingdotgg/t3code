@@ -13171,5 +13171,14 @@
   "8ea10b641148d528": ["Das meldet diesen Client von ", ["environments"], " ab."],
   "b9d80ae67b7a9536": ["Wenn der andere Eintrag ", ["name"], " dasselbe Gerät ist, widerrufe ihn ebenfalls."],
   "47418e1437520a03": ["Der Zugriff auf ", ["environments"], " bleibt möglicherweise bestehen."],
-  "189c02b65f66cd67": ["Auf ", ["environments"], " kann er sich über T3 Connect wieder anmelden, weil die Genehmigung deaktiviert ist."]
+  "189c02b65f66cd67": ["Auf ", ["environments"], " kann er sich über T3 Connect wieder anmelden, weil die Genehmigung deaktiviert ist."],
+  "14ce896054d6b8ed": "Während des Speicherns schließen?",
+  "51bf8f787263e7f5": "Das Speichern wird trotzdem abgeschlossen.",
+  "88a0640fe7a05a52": "Diese Modelle gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "4cdc2d7b7cd5c7bb": "Noch keine",
+  "0e59aa604cecfd47": [["shown"], " von ", ["total"], " angezeigt"],
+  "7cd30e259a6d0e7a": [["count", "plural", { "one": [["count"], " Modell deaktivieren?"], "other": ["Alle ", ["count"], " Modelle deaktivieren?"] }]],
+  "806253588c3c3610": ["Sie verschwinden aus der Modellauswahl auf ", ["environment"], ". Welche du vorher ausgeblendet hattest, wird nicht gespeichert."],
+  "506a52049f391bdb": ["Gespeichert auf ", ["environment"], " für alle deine Geräte."],
+  "e4bb872214805946": "Dieses benutzerdefinierte Modell existiert nicht mehr."
 }

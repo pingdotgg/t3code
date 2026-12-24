@@ -12657,5 +12657,14 @@
   "8ea10b641148d528": ["Det här loggar ut klienten från ", ["environments"], "."],
   "b9d80ae67b7a9536": ["Om den andra ", ["name"], " är samma enhet, återkalla den också."],
   "47418e1437520a03": ["Den kan behålla sin åtkomst till ", ["environments"], "."],
-  "189c02b65f66cd67": ["På ", ["environments"], " kan den logga in igen via T3 Connect, eftersom godkännande är avstängt."]
+  "189c02b65f66cd67": ["På ", ["environments"], " kan den logga in igen via T3 Connect, eftersom godkännande är avstängt."],
+  "14ce896054d6b8ed": "Stänga medan det sparas?",
+  "51bf8f787263e7f5": "Det sparas ändå när det är klart.",
+  "88a0640fe7a05a52": "De här modellerna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "4cdc2d7b7cd5c7bb": "Inga än",
+  "0e59aa604cecfd47": [["shown"], " av ", ["total"], " visas"],
+  "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Inaktivera ", ["count"], " modell?"], "other": ["Inaktivera alla ", ["count"], " modeller?"] }]],
+  "806253588c3c3610": ["De försvinner från modellväljaren på ", ["environment"], ". Vilka du hade dolt tidigare sparas inte."],
+  "506a52049f391bdb": ["Sparas på ", ["environment"], " för alla dina enheter."],
+  "e4bb872214805946": "Den anpassade modellen finns inte längre."
 }

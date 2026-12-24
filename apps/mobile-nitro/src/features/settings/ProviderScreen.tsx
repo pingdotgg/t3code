@@ -82,6 +82,7 @@ import {
   ProviderEnvironmentSection,
   providerSetupSections,
 } from "./ProviderFields.tsx";
+import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
 import { ProviderAccount } from "./ProvidersScreen.tsx";
@@ -484,6 +485,12 @@ function ProviderDetail(props: {
               setDraft((current) => withProviderDraftArguments(current, instance, rows)),
             onApply: (next) => void saveNow(next),
           })),
+    <ProviderModelsRow
+      key="models"
+      environment={environment}
+      description={description}
+      providers={providers}
+    />,
     <ProviderEnvironmentSection
       key="environment"
       description={description}

@@ -12383,5 +12383,14 @@
   "8ea10b641148d528": ["This signs this client out of ", ["environments"], "."],
   "b9d80ae67b7a9536": ["If the other ", ["name"], " is the same device, revoke that one too."],
   "47418e1437520a03": ["It may keep its access to ", ["environments"], "."],
-  "189c02b65f66cd67": ["On ", ["environments"], " it can sign back in through T3 Connect, because approval is off."]
+  "189c02b65f66cd67": ["On ", ["environments"], " it can sign back in through T3 Connect, because approval is off."],
+  "14ce896054d6b8ed": "Close while it's being saved?",
+  "51bf8f787263e7f5": "It's still saved once that finishes.",
+  "88a0640fe7a05a52": "These models apply to the whole environment. Select All projects to change them.",
+  "4cdc2d7b7cd5c7bb": "None yet",
+  "0e59aa604cecfd47": [["shown"], " of ", ["total"], " shown"],
+  "7cd30e259a6d0e7a": [["count", "plural", { "one": ["Disable ", ["count"], " model?"], "other": ["Disable all ", ["count"], " models?"] }]],
+  "806253588c3c3610": ["They leave the model picker on ", ["environment"], ". Which ones you had hidden before isn't kept."],
+  "506a52049f391bdb": ["Saved on ", ["environment"], " for all your devices."],
+  "e4bb872214805946": "This custom model no longer exists."
 }
