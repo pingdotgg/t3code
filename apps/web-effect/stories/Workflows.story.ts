@@ -742,3 +742,28 @@ it.effect(
     );
   },
 );
+
+it.effect("the run filter finds a title typed without its accents, as apps/web (#63862)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("option", { name: /Nightly PR triage/ })).toExist();
+    yield* play.type(HtmlLocator.label("Filter runs"), "resume cafe");
+    yield* play.expect(HtmlLocator.role("option", { name: /Résumé du café/ })).toExist();
+    yield* play.expect(HtmlLocator.role("option", { name: /Nightly PR triage/ })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      workflowsApp("/workflows", {
+        state: {
+          ...base,
+          snapshot: {
+            ...base.snapshot,
+            runs: [
+              { ...releaseRun, runId: "wf-3", title: "Résumé du café" },
+              ...base.snapshot.runs,
+            ],
+          },
+        },
+      }),
+    ),
+  ),
+);
