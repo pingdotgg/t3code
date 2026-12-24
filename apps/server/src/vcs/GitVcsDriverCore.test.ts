@@ -10292,6 +10292,92 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each(["commit", "nested", "rejected-hook"] as const)(
+      "preserves staged removals and retained local preferences: %s",
+      (mode) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "prefs/user.ini", "saved preferences\n");
+          yield* writeTextFile(cwd, "prefs/changed.ini", "old preferences\n");
+          yield* writeTextFile(cwd, "excluded.ini", "excluded preferences\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "Track preferences"]);
+          yield* writeTextFile(cwd, ".gitignore", "*.ini\n");
+          yield* git(cwd, ["add", ".gitignore"]);
+          yield* git(cwd, ["commit", "-m", "Ignore local preferences"]);
+          yield* git(cwd, [
+            "rm",
+            "--cached",
+            "prefs/user.ini",
+            "prefs/changed.ini",
+            "excluded.ini",
+          ]);
+          yield* writeTextFile(cwd, "prefs/changed.ini", "new local preferences\n");
+          yield* writeTextFile(cwd, "prefs/edit.txt", "selected change\n");
+          yield* writeTextFile(cwd, "README.md", "unrelated staged change\n");
+          yield* git(cwd, ["add", "README.md"]);
+          const index = NodeFS.readFileSync(`${cwd}/.git/index`);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const commitCwd = mode === "nested" ? NodePath.join(cwd, "prefs") : cwd;
+          for (const files of [
+            undefined,
+            ["prefs/"],
+            ["prefs/user.ini", "prefs/changed.ini", "prefs/edit.txt"],
+          ]) {
+            const context = yield* driver.prepareCommitContext(commitCwd, files);
+            assert.include(context?.stagedPatch ?? "", "deleted file mode");
+            assert.include(context?.stagedPatch ?? "", "-old preferences");
+            assert.notInclude(context?.stagedPatch ?? "", "+new local preferences");
+            if (files) assert.notInclude(context?.stagedPatch ?? "", "excluded.ini");
+            assert.deepEqual(NodeFS.readFileSync(`${cwd}/.git/index`), index);
+          }
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            `#!/bin/sh\necho formatted >> prefs/edit.txt\ngit add prefs/edit.txt\n${mode === "rejected-hook" ? "exit 1\n" : ""}`,
+          );
+          NodeFS.chmodSync(`${cwd}/.git/hooks/pre-commit`, 0o755);
+          const result = yield* driver
+            .commit(commitCwd, "Untrack local preferences", "", {
+              stage: { filePaths: ["prefs/"], unverified: true },
+            })
+            .pipe(Effect.result);
+          if (mode === "rejected-hook") {
+            assert.equal(
+              Result.isFailure(result) ? result.failure.operation : null,
+              "GitVcsDriver.commit.commit",
+            );
+            assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+            assert.equal(
+              yield* git(cwd, ["diff", "--cached", "--name-status"]),
+              "M\tREADME.md\nD\texcluded.ini\nD\tprefs/changed.ini\nD\tprefs/user.ini",
+            );
+          } else {
+            assert.equal(Result.isSuccess(result) ? result.success.indexSyncFailed : null, false);
+            assert.equal(
+              yield* git(cwd, ["show", "HEAD:prefs/edit.txt"]),
+              "selected change\nformatted",
+            );
+            assert.equal(
+              yield* git(cwd, ["ls-tree", "-r", "--name-only", "HEAD", "--", "prefs"]),
+              "prefs/edit.txt",
+            );
+            assert.equal(
+              yield* git(cwd, ["diff", "--cached", "--name-status"]),
+              "M\tREADME.md\nD\texcluded.ini",
+            );
+            assert.equal(yield* git(cwd, ["show", "HEAD:excluded.ini"]), "excluded preferences");
+          }
+          assert.equal(NodeFS.readFileSync(`${cwd}/prefs/user.ini`, "utf8"), "saved preferences\n");
+          assert.equal(
+            NodeFS.readFileSync(`${cwd}/prefs/changed.ini`, "utf8"),
+            "new local preferences\n",
+          );
+        }),
+    );
+
     it.effect("prepares an unborn repository without creating a real index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
