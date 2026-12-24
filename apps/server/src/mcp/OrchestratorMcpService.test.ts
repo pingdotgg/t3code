@@ -4274,6 +4274,22 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               ],
             },
           },
+          {
+            name: "change provider to the user's default model takes that default's options",
+            settings: {
+              defaultModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [{ id: "thought_level", value: "high" }],
+              },
+            },
+            target: { providerInstanceId: antigravityId, model: "gemini-4-neon" },
+            expected: {
+              instanceId: antigravityId,
+              model: "gemini-4-neon",
+              options: [{ id: "thought_level", value: "high" }],
+            },
+          },
         ] as const;
         const providers: ReadonlyArray<ServerProvider> = [
           {
