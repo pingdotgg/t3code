@@ -13312,5 +13312,11 @@
   "9c8ace2d70d93be6": [["variable"], " ist auf dem Server gesetzt und überschreibt diese Auswahl."],
   "db250ece72d9837f": ["Der gewählte Login ist abgemeldet, daher wird der aktive ", ["cli"], "-Login verwendet."],
   "0e943684150dec45": "Demnächst",
-  "693ea2b78c273b2a": "Installiert"
+  "693ea2b78c273b2a": "Installiert",
+  "ca93748c6174daf2": "Aktualisiere dort zuerst T3 Code.",
+  "d99cb2581eb7dc00": "Diese Verbindung kann es dort nicht ändern.",
+  "9664f8c1deb81b2d": "Keine Einstellung liest daraus. Die Secrets selbst bleiben unverändert.",
+  "22580e4e50b5aaa5": [["setting"], " wird geleert. Die Secrets selbst bleiben unverändert."],
+  "46e8aff29e5041b6": [["setting"], " und ", ["count"], " weitere werden geleert. Die Secrets selbst bleiben unverändert."],
+  "96393689235a9e6f": "Unterschiedliche Konten"
 }

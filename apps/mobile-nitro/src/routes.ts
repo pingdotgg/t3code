@@ -19,6 +19,7 @@ import type {
   PullRequestReviewPosition,
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
@@ -350,6 +351,9 @@ export type SettingsRoutes = {
   VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
+  Secrets: undefined;
+  /** The form of one secret provider, by the id its references name. Null adds one. */
+  SecretProvider: { readonly id: SecretProviderId | null };
   Providers: undefined;
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };

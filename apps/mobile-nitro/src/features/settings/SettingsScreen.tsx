@@ -91,6 +91,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AccessClient":
     case "PairingLink":
       return "access";
+    case "Secrets":
+    case "SecretProvider":
+      return "secrets";
     case "Notifications":
       return "notifications";
     case "General":
@@ -195,6 +198,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasSecrets: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -276,6 +280,23 @@ function settingsSections(input: {
           ],
           open: openPage("Notifications"),
         },
+        ...(input.hasSecrets
+          ? [
+              {
+                id: "secrets",
+                icon: "key",
+                title: m(msg("Secrets")),
+                terms: [
+                  "1password",
+                  msg("Secret providers"),
+                  msg({ context: "settings search keyword" })`vault`,
+                  msg({ context: "settings search keyword" })`credentials`,
+                  msg({ context: "settings search keyword" })`API key`,
+                ],
+                open: openPage("Secrets"),
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -684,7 +705,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasSecrets } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -694,6 +715,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hasSecrets,
         m,
       }),
     [
@@ -703,6 +725,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hasSecrets,
       m,
     ],
   );

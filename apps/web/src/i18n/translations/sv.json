@@ -12798,5 +12798,11 @@
   "9c8ace2d70d93be6": [["variable"], " är satt på servern och åsidosätter det här valet."],
   "db250ece72d9837f": ["Den valda inloggningen är utloggad, så den aktiva ", ["cli"], "-inloggningen används."],
   "0e943684150dec45": "Kommer snart",
-  "693ea2b78c273b2a": "Installerad"
+  "693ea2b78c273b2a": "Installerad",
+  "ca93748c6174daf2": "Uppdatera T3 Code där först.",
+  "d99cb2581eb7dc00": "Den här anslutningen kan inte ändra det där.",
+  "9664f8c1deb81b2d": "Ingen inställning läser från den. Själva hemligheterna påverkas inte.",
+  "22580e4e50b5aaa5": [["setting"], " rensas. Själva hemligheterna påverkas inte."],
+  "46e8aff29e5041b6": [["setting"], " och ", ["count"], " till rensas. Själva hemligheterna påverkas inte."],
+  "96393689235a9e6f": "Olika konton"
 }
