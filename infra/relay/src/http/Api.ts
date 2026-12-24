@@ -75,6 +75,7 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
 import * as EnvironmentConnector from "../environments/EnvironmentConnector.ts";
@@ -439,7 +440,16 @@ export const layerMetadataApi = HttpApiBuilder.group(
       RelayEnvironmentStatusScope,
       RelayMobileRegistrationScope,
     ] as const;
+    const cloudMint = yield* CloudMintSigner.CloudMintSigner;
     return handlers
+      .handle(
+        "cloudMintKeys",
+        Effect.fn("relay.api.cloudMintKeys")(function* () {
+          // A cached list could hide a successor or a retirement past a signing cutover.
+          yield* appendRelayCredentialResponseHeaders;
+          return { manifests: yield* cloudMint.manifests };
+        }),
+      )
       .handle("authorizationServer", () =>
         Effect.succeed({
           issuer,
@@ -1471,7 +1481,7 @@ export const layerServerApi = HttpApiBuilder.group(
             );
             return yield* new AgentActivityPublisher.AgentActivityPublishRateLimited({});
           }
-          yield* publishSignatures.verify({
+          const proof = yield* publishSignatures.verify({
             environmentId: params.environmentId,
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
@@ -1482,9 +1492,16 @@ export const layerServerApi = HttpApiBuilder.group(
             environmentPublicKey: principal.environmentPublicKey,
             threadId: params.threadId,
             state: payload.state,
+            proofJti: proof.jti,
           });
         },
         mapErrorTags({
+          AgentActivityPublishReplayed: (_error, traceId) =>
+            new RelayAgentActivityPublishProofInvalidError({
+              code: "agent_activity_publish_proof_invalid",
+              reason: "replayed_nonce",
+              traceId,
+            }),
           AgentActivityPublishRateLimited: (_error, traceId) =>
             new RelayAgentActivityPublishRateLimitedError({
               code: "agent_activity_publish_rate_limited",
@@ -1501,12 +1518,6 @@ export const layerServerApi = HttpApiBuilder.group(
             new RelayAgentActivityPublishProofInvalidError({
               code: "agent_activity_publish_proof_invalid",
               reason: "invalid_signature_or_payload",
-              traceId,
-            }),
-          DpopProofReplayPersistenceError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "persistence_failed",
               traceId,
             }),
           ApnsDeliveryJobQueuePayloadInvalid: (_error, traceId) =>
@@ -1704,6 +1715,20 @@ export const layerServerApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(
+        "mintKeyReadiness",
+        Effect.fn("relay.api.server.mintKeyReadiness")(function* ({ params, payload }) {
+          yield* requireOwnEnvironment(params.environmentId);
+          yield* Effect.annotateCurrentSpan({
+            "relay.environment_id": params.environmentId,
+            "relay.mint_key.generation": payload.generation,
+            "relay.mint_key.verifiable": payload.keys.length,
+          });
+          yield* appendRelayCredentialResponseHeaders;
+          // The relay holds one mint key, so there is nothing to retire yet.
+          return { manifests: [] };
+        }, mapRelayCommonApiErrors("not_authorized")),
+      )
+      .handle(
         "wakeHeldHooks",
         Effect.fn("relay.api.server.wakeHeldHooks")(function* ({ params }) {
           yield* requireOwnEnvironment(params.environmentId);
@@ -1753,7 +1778,6 @@ const RelayCommonPersistenceError = Schema.Union([
   LiveActivities.LiveActivityTargetListPersistenceError,
   LiveActivities.LiveActivityEnvironmentTargetListPersistenceError,
   AgentActivityRows.AgentActivityRowUpsertPersistenceError,
-  AgentActivityRows.AgentActivityRowDeletePersistenceError,
   AgentActivityRows.AgentActivityRowListPersistenceError,
   LiveActivities.LiveActivityDeliveryMarkPersistenceError,
   DeliveryAttempts.DeliveryAttemptRecordPersistenceError,

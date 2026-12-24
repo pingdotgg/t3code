@@ -8,11 +8,13 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-  type OrchestrationV2CheckpointScope,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
+import {
   VcsProcessExitError,
   VcsProcessTimeoutError,
   VcsUnsupportedOperationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -265,13 +267,6 @@ it.effect(
 
 it.effect.each([
   { label: "a reused checkpoint", source: 2, copy: true, calls: ["copy"] },
-  {
-    label: "a copy in a shared checkout",
-    source: 2,
-    copy: true,
-    shared: true,
-    calls: ["copy", "snapshot"],
-  },
   { label: "a declined copy", source: 2, copy: false, calls: ["copy", "snapshot"] },
 ])("baselines a turn after steered queued messages with $label", (row) =>
   Effect.gen(function* () {
@@ -297,14 +292,7 @@ it.effect.each([
     yield* Effect.gen(function* () {
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
       const baseline = yield* checkpoints
-        .captureBaseline({
-          scope,
-          ordinalWithinScope: 4,
-          sourceOrdinalWithinScope: row.source,
-          ...(row.shared
-            ? { thread: { projectId: ProjectId.make("project:queue-gap"), worktreePath: null } }
-            : {}),
-        })
+        .captureBaseline({ scope, ordinalWithinScope: 4, sourceOrdinalWithinScope: row.source })
         .pipe(Effect.forkChild);
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(baseline);

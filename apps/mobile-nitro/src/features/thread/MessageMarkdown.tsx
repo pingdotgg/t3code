@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  AssetResource,
-  EnvironmentId,
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
@@ -49,7 +49,12 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { copyText, openUrl } from "../../platform/native.ts";
+import {
+  copyText,
+  notifyClipboardWriteStart,
+  openUrl,
+  subscribeClipboardWriteStart,
+} from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -69,6 +74,7 @@ import {
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
@@ -242,6 +248,23 @@ async function findReplyFile(
     pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries) ??
     pickCaseInsensitiveLinkMatch(relativePath, own, []);
   return match === null ? null : resolveWorkspaceFilePath(match, workspaceRoot);
+}
+
+/** Starts `findReplyFile` for a file link, or `null` when the link's path needs no lookup. */
+function startReplyFileLookup(
+  threadRef: ScopedThreadRef,
+  reply: MessageReply | undefined,
+  path: string,
+  directory: string | null,
+  workspaceRoot: string | null,
+): Promise<string | null> | null {
+  return reply === undefined ||
+    directory !== null ||
+    workspaceRoot === null ||
+    isAbsolutePath(path) ||
+    HOME_PATH.test(path)
+    ? null
+    : findReplyFile(threadRef, reply, path, workspaceRoot).catch(() => null);
 }
 
 function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
@@ -462,24 +485,15 @@ function openMessageLink(
           path: filePath,
           ...(target.line === undefined ? {} : { line: target.line }),
         });
-      if (
-        reply === undefined ||
-        directory !== null ||
-        workspaceRoot === null ||
-        isAbsolutePath(path) ||
-        HOME_PATH.test(path)
-      ) {
+      const lookup = startReplyFileLookup(threadRef, reply, path, directory, workspaceRoot);
+      if (lookup === null) {
         open(paths.open);
         return;
       }
       // The lookup asks the server, and the thread can be left before it answers.
-      const openIfFocused = (filePath: string) => {
-        if (navigation.isFocused()) open(filePath);
-      };
-      void findReplyFile(threadRef, reply, path, workspaceRoot).then(
-        (found) => openIfFocused(found ?? paths.open),
-        () => openIfFocused(paths.open),
-      );
+      void lookup.then((found) => {
+        if (navigation.isFocused()) open(found ?? paths.open);
+      });
       return;
     }
     case "none":
@@ -628,6 +642,7 @@ function runLinkMenuAction(
   open: (url: string) => void,
   diffRef: ScopedThreadRef,
   openDiff: (turnCount: number, path: string) => void,
+  reply: MessageReply | undefined,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
@@ -671,14 +686,35 @@ function runLinkMenuAction(
       return;
     case "copy-full-path":
     case "copy-relative-path": {
-      const paths = fileLinkPaths(
-        target,
-        directory,
-        threadWorkspaceRoot(threadRef),
-        environmentHomeDirectory(threadRef.environmentId),
-      );
-      const path = id === "copy-full-path" ? paths?.fullPath : paths?.relativePath;
-      if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
+      if (target.kind !== "file") return;
+      const workspaceRoot = threadWorkspaceRoot(threadRef);
+      const homeDirectory = environmentHomeDirectory(threadRef.environmentId);
+      const linkPaths = fileLinkPaths(target, directory, workspaceRoot, homeDirectory);
+      const copy = (paths: typeof linkPaths) => {
+        // A file outside the workspace has no relative path, so its full path is copied.
+        const path =
+          id === "copy-full-path" ? paths?.fullPath : (paths?.relativePath ?? paths?.fullPath);
+        if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
+      };
+      const lookup = startReplyFileLookup(threadRef, reply, target.path, directory, workspaceRoot);
+      if (lookup === null) {
+        copy(linkPaths);
+        return;
+      }
+      // A later copy wins over this one's lookup.
+      notifyClipboardWriteStart();
+      let superseded = false;
+      const unsubscribe = subscribeClipboardWriteStart(() => {
+        superseded = true;
+      });
+      void lookup.then((found) => {
+        unsubscribe();
+        if (superseded) return;
+        copy(
+          (found === null ? null : threadFilePaths(found, workspaceRoot, homeDirectory)) ??
+            linkPaths,
+        );
+      });
       return;
     }
     case "save": {
@@ -1068,11 +1104,27 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       if (id === "open-video") return openInlineLink(url);
       if (id === "copy-video" && target) return copyText(target.href);
       if (id === "share-video" && target) return shareUrl(target.href);
-      runLinkMenuAction(id, url, threadRef, directory, onLinkPress, diffRef, (turnCount, path) =>
-        navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
+      runLinkMenuAction(
+        id,
+        url,
+        threadRef,
+        directory,
+        onLinkPress,
+        diffRef,
+        (turnCount, path) => navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
+        props.reply,
       );
     },
-    [videoLinks, openInlineLink, threadRef, directory, onLinkPress, diffRef, navigation],
+    [
+      videoLinks,
+      openInlineLink,
+      threadRef,
+      directory,
+      onLinkPress,
+      diffRef,
+      navigation,
+      props.reply,
+    ],
   );
 
   const onImagePress = useCallback(
@@ -1342,6 +1394,8 @@ function EnvironmentMessageImage(props: {
   }
 
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
+  const bitmap = useAssetImageLoader(props.environmentId, props.resource, props.svg ? null : state);
+  const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1356,9 +1410,8 @@ function EnvironmentMessageImage(props: {
 
   // Only probe dimensions via loadImage() when the server didn't provide them (e.g. SVG or older server).
   useEffect(() => {
-    if (url === null || knownDimensions !== undefined) return;
+    if (loader === null || knownDimensions !== undefined) return;
     let live = true;
-    const loader = props.svg ? svgImageLoaderFor(url) : imageLoaderFor(url);
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
@@ -1372,7 +1425,7 @@ function EnvironmentMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, knownDimensions, props.svg, url]);
+  }, [cacheKey, knownDimensions, loader, url]);
 
   if (state._tag === "Failure") {
     const detail =
@@ -1387,7 +1440,7 @@ function EnvironmentMessageImage(props: {
   }
 
   const size = displaySize(props.width, knownDimensions);
-  if (url === null) {
+  if (loader === null) {
     return (
       <View layout={IMAGE_BLOCK_LAYOUT}>
         <View
@@ -1401,7 +1454,6 @@ function EnvironmentMessageImage(props: {
     );
   }
 
-  const loader = props.svg ? svgImageLoaderFor(url) : imageLoaderFor(url);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable

@@ -1,12 +1,15 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
-import { useState, type ReactNode } from "react";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -24,6 +27,8 @@ export function SettingsPage(props: {
   readonly refreshControl?: RefreshControl;
   /** See ScrollPage. */
   readonly lazy?: boolean;
+  /** See ScrollPage. */
+  readonly scrollTo?: { readonly key: string } | null;
   /** Space between children; 0 when each child is one row of a section that spaces itself. */
   readonly gap?: number;
 }) {
@@ -36,6 +41,7 @@ export function SettingsPage(props: {
       paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
       background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
       lazy={props.lazy === true}
+      scrollTo={props.scrollTo ?? null}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}
@@ -58,6 +64,7 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 }
 
 function RowBody(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
@@ -77,6 +84,13 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : (
+        <Icon
+          name={props.icon}
+          size={22}
+          color={props.disabled === true ? theme.tertiary : theme.iconMuted}
+        />
+      )}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
@@ -98,18 +112,22 @@ function RowBody(props: {
 
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
-      {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
+      disabled={props.disabled === true || props.dimmed === true}
       trailing={
         props.selected ? <Icon name="checkmark" size={17} color={theme.primaryText} /> : undefined
       }
@@ -219,6 +237,7 @@ export function ConfirmRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
+  if (props.disabled === true && armed) setArmed(false);
   const iconTint =
     props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
   const textTint =
@@ -275,11 +294,27 @@ export function ActionRow(props: {
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
+  /** That the row's last action failed, in one line. */
+  readonly problem?: string | undefined;
+  /** Spins while busy, for what can take minutes. */
+  readonly spinner?: boolean;
   readonly disabled?: boolean;
+  readonly destructive?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
+  const title = (
+    <Text
+      fontSize={17}
+      color={inert ? theme.tertiary : (danger ?? theme.foreground)}
+      numberOfLines={0}
+      {...(props.problem === undefined ? { layout: { flex: 1 } } : {})}
+    >
+      {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
+    </Text>
+  );
   const content = (
     <View
       layout={{
@@ -291,37 +326,239 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : theme.icon} />
-      <Text
-        fontSize={17}
-        color={inert ? theme.tertiary : theme.foreground}
-        numberOfLines={0}
-        layout={{ flex: 1 }}
-      >
-        {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
-      </Text>
+      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
+      {props.problem === undefined ? (
+        title
+      ) : (
+        <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
+          {title}
+          <Text fontSize={14} color={theme.danger} numberOfLines={1} ellipsizeMode="tail">
+            {props.problem}
+          </Text>
+        </View>
+      )}
+      {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
     </View>
   );
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;
 }
 
-/** A labelled single-line field inside a grouped card. */
+/**
+ * A text field as a row of a grouped card, with its label leading. The input is uncontrolled: give
+ * the row a new key to replace its text.
+ */
 export function FieldRow(props: {
-  readonly placeholder: string;
+  readonly label?: string;
+  readonly placeholder?: string;
   readonly defaultValue: string;
   readonly multiline?: boolean;
+  readonly disabled?: boolean;
+  /** For names, paths and addresses: the keyboard leaves the text as typed. */
+  readonly verbatim?: boolean;
+  /** Masks the text, with an eye to show it. */
+  readonly secret?: boolean;
+  /** The environment holds a value it doesn't send; typing replaces it. */
+  readonly stored?: boolean;
+  /** Puts the cursor here as the row appears. */
+  readonly autoFocus?: boolean;
+  /** Adds a remove button at the end of a row without a label, for one of a list of values. */
+  readonly onRemove?: () => void;
+  /** Asked before an edit applies. True leaves the input as it was: the owner handles the edit. */
+  readonly takesEdit?: (previous: string, next: string) => boolean;
   readonly onChange: (text: string) => void;
 }) {
-  return (
-    <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 6, paddingBottom: 6 }}>
-      <TextInput
-        defaultValue={props.defaultValue}
-        placeholder={props.placeholder}
-        multiline={props.multiline === true}
-        onTextChanged={(change) => props.onChange(change.text)}
-        layout={props.multiline === true ? { minHeight: 96 } : { height: 44 }}
+  const theme = useTheme();
+  const m = useMessages();
+  const focus = useRef<(() => void) | null>(null);
+  const autoFocus = props.autoFocus === true;
+  useLayoutEffect(() => {
+    if (autoFocus) focus.current?.();
+  }, [autoFocus]);
+  const { label } = props;
+  const multiline = props.multiline === true;
+  const disabled = props.disabled === true;
+  const placeholder =
+    props.stored === true ? m(msg("Saved. Type to replace it.")) : (props.placeholder ?? "");
+  const input =
+    props.secret === true ? (
+      <SecretInput
+        value={props.defaultValue}
+        placeholder={placeholder}
+        disabled={disabled}
+        onChange={props.onChange}
+        onMount={(next) => {
+          focus.current = next;
+        }}
       />
+    ) : (
+      <TextInput
+        ref={(view) => {
+          focus.current = view === null ? null : () => void view.focus();
+        }}
+        defaultValue={props.defaultValue}
+        placeholder={placeholder}
+        multiline={multiline}
+        verbatim={props.verbatim}
+        onTextChanged={(change) => props.onChange(change.text)}
+        {...(disabled || props.verbatim === true
+          ? {
+              onBeforeTextChange: (edit) =>
+                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
+                  ? edit.text
+                  : plainTypedText(edit.text, edit.proposedText),
+            }
+          : {})}
+        layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
+        style={{ opacity: disabled ? 0.5 : 1 }}
+      />
+    );
+  if (label === undefined) {
+    return (
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 18,
+          paddingRight: 18,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <View layout={{ flex: 1 }}>{input}</View>
+        {props.onRemove === undefined ? null : (
+          <Pressable
+            disabled={disabled}
+            onPress={props.onRemove}
+            layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "flex-end" }}
+          >
+            <Icon name="xmark" size={15} color={theme.muted} />
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", minHeight: 48, paddingRight: 18 }}>
+      <Pressable
+        disabled={disabled}
+        onPress={() => focus.current?.()}
+        layout={{
+          width: 134,
+          minHeight: 48,
+          justifyContent: "center",
+          paddingLeft: 18,
+          paddingRight: 12,
+          paddingTop: 6,
+          paddingBottom: 6,
+        }}
+      >
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
+          {label}
+        </Text>
+      </Pressable>
+      <View layout={{ flex: 1 }}>{input}</View>
     </View>
+  );
+}
+
+const HIDDEN_VALUE = "••••••••";
+
+/**
+ * The native masked field starts empty, so a value typed before it was mounted (marked secret
+ * afterwards, or its row was hidden) shows as dots in the placeholder. It stays until it's replaced,
+ * or cleared with the button only such a value has.
+ */
+function SecretInput(props: {
+  readonly value: string;
+  readonly placeholder: string;
+  readonly disabled: boolean;
+  readonly onChange: (text: string) => void;
+  readonly onMount: (focus: (() => void) | null) => void;
+}) {
+  const theme = useTheme();
+  const [typed, setTyped] = useState(false);
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center" }}>
+      <View layout={{ flex: 1 }}>
+        <SecureTextField
+          placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
+          editable={!props.disabled}
+          onMount={(view) => props.onMount(view === null ? null : () => view.focusField())}
+          onChangeText={(text) => {
+            setTyped(true);
+            props.onChange(text);
+          }}
+        />
+      </View>
+      {props.value === "" || typed ? null : (
+        <Pressable
+          disabled={props.disabled}
+          onPress={() => props.onChange("")}
+          layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="xmark" size={15} color={theme.muted} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+/** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
+export function StatusRow(props: {
+  readonly title: string;
+  readonly tone?: "danger";
+  readonly value?: string | undefined;
+  readonly line?: string | undefined;
+  readonly lineTone?: "danger";
+  readonly onPress?: () => void;
+}) {
+  const theme = useTheme();
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 48,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 10,
+        paddingBottom: 10,
+      }}
+    >
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text
+          fontSize={17}
+          color={props.tone === "danger" ? theme.danger : theme.foreground}
+          numberOfLines={1}
+        >
+          {props.title}
+        </Text>
+        {props.line === undefined ? null : (
+          <Text
+            fontSize={14}
+            color={props.lineTone === "danger" ? theme.danger : theme.muted}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {props.line}
+          </Text>
+        )}
+      </View>
+      {props.value === undefined ? null : (
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+          {props.value}
+        </Text>
+      )}
+      {props.onPress === undefined ? null : (
+        <Icon name="chevron.right" size={14} color={theme.tertiary} />
+      )}
+    </View>
+  );
+  return props.onPress === undefined ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
 
@@ -353,5 +590,56 @@ export function TextBlock(props: {
         </Text>
       )}
     </View>
+  );
+}
+
+/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
+export function ValueRow(props: {
+  readonly label: string;
+  readonly value: string;
+  readonly chevron: "down" | "right";
+  readonly onPress?: () => void;
+  readonly menu?: ReactNode;
+  readonly disabled?: boolean;
+}) {
+  const theme = useTheme();
+  const disabled = props.disabled === true;
+  const content = (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 52,
+        paddingLeft: 18,
+        paddingRight: 18,
+      }}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Text fontSize={17} color={theme.foreground}>
+        {props.label}
+      </Text>
+      <Text
+        fontSize={15}
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        textAlign="end"
+        layout={{ flex: 1 }}
+      >
+        {props.value}
+      </Text>
+      <Icon
+        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
+        size={14}
+        color={theme.tertiary}
+      />
+      {disabled ? null : props.menu}
+    </View>
+  );
+  return props.onPress === undefined || disabled ? (
+    content
+  ) : (
+    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
