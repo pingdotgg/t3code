@@ -6,6 +6,7 @@ import {
   refreshTextGeneratorModels,
   textGeneratorFailure,
   textGeneratorLock,
+  type TextGeneratorModelRow,
   textGeneratorModelRows,
   textGeneratorModelsKey,
 } from "@t3tools/client-runtime/text-generators";
@@ -14,9 +15,12 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { useDeadlinePassed } from "../../lib/clock";
 import { cn } from "../../lib/cn";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
 import { MatrixListRow } from "./components/EnvironmentMatrix";
@@ -109,12 +113,7 @@ export function SettingsTextGeneratorModelsRouteScreen({
                 index === rows.length - 1 && "rounded-b-2xl",
               )}
             >
-              <MatrixListRow
-                title={item.name}
-                note={item.name === item.id ? null : { tone: "muted", text: item.id }}
-                oneLine
-                {...(item.where === null ? {} : { value: m(item.where) })}
-              />
+              <ModelRow model={item} />
             </View>
           )}
           ListEmptyComponent={
@@ -137,5 +136,37 @@ export function SettingsTextGeneratorModelsRouteScreen({
         />
       )}
     </PullRequestSearchSheet>
+  );
+}
+
+/** A model, whose ID a tap copies. */
+function ModelRow({ model }: { readonly model: TextGeneratorModelRow }) {
+  const gt = useGT();
+  const m = useMessages();
+  const { id, name, where } = model;
+  // By ID, since the list reuses a row for another model.
+  const [copied, setCopied] = useState<{ readonly id: string; readonly untilMs: number } | null>(
+    null,
+  );
+  const copiedEnded = useDeadlinePassed(copied?.untilMs ?? null);
+  const showsCopied = copied?.id === id && !copiedEnded;
+  const value = showsCopied ? gt`Copied` : where === null ? undefined : m(where);
+  const copy = async () => {
+    if (await tryCopyTextWithHaptic(id, { target: "model-id" })) {
+      setCopied({ id, untilMs: Date.now() + 1_200 });
+    } else {
+      Dialog.alert(gt`Could not copy`, gt`Try again.`);
+    }
+  };
+  return (
+    <MatrixListRow
+      title={name}
+      note={name === id ? null : { tone: "muted", text: id }}
+      oneLine
+      cutMiddle
+      {...(value === undefined ? {} : { value })}
+      accessibilityLabel={gt`${{ name }}, copy model ID ${{ id }}`}
+      onPress={() => void copy()}
+    />
   );
 }

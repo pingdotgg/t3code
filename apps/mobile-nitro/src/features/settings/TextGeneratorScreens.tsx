@@ -40,10 +40,13 @@ import { useEffect, useEffectEvent, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { copyText } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { middleEllipsis } from "../../ui/middleEllipsis.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
@@ -533,6 +536,10 @@ export function TextGeneratorModelsScreen() {
     setRefreshing(false);
     setRefreshProblem(textGeneratorFailure(outcome, cells.length === 1, m));
   };
+  const [copied, setCopied] = useState<{ readonly id: string; readonly untilMs: number } | null>(
+    null,
+  );
+  const copiedEnded = useDeadlinePassed(copied?.untilMs ?? null);
   const radius = Platform.OS === "android" ? 28 : 24;
   const empty = loading
     ? m(msg("Loading…"))
@@ -573,6 +580,11 @@ export function TextGeneratorModelsScreen() {
         {rows.map((model, index) => {
           const first = index === 0;
           const last = index === rows.length - 1;
+          // The character counts are about what each line holds on a small phone.
+          const value =
+            copied?.id === model.id && !copiedEnded
+              ? m(msg("Copied"))
+              : model.where && m(model.where);
           return (
             <View
               key={`model:${model.id}`}
@@ -593,10 +605,18 @@ export function TextGeneratorModelsScreen() {
                 />
               )}
               <MatrixListRow
-                title={model.name}
-                note={model.name === model.id ? null : { tone: "muted", text: model.id }}
+                title={middleEllipsis(model.name, value === null ? 34 : 20)}
+                note={
+                  model.name === model.id
+                    ? null
+                    : { tone: "muted", text: middleEllipsis(model.id, value === null ? 38 : 22) }
+                }
                 oneLine
-                {...(model.where === null ? {} : { value: m(model.where) })}
+                {...(value === null ? {} : { value })}
+                onPress={() => {
+                  copyText(model.id);
+                  setCopied({ id: model.id, untilMs: Date.now() + 1_200 });
+                }}
               />
             </View>
           );

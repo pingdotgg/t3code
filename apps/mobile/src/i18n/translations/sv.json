@@ -6374,6 +6374,7 @@
   "8fad9df87dfc16db": "Sök modeller eller språk",
   "840f960ceb691cbb": "Stäng transkriberingsmodeller",
   "0a70d902051d79b2": "Rensa modellsökningen",
+  "a5a8add2948abdeb": [["name"], ", kopiera modell-ID ", ["id"]],
   "81455f5b24e73e15": "Inga modeller",
   "e72fc91d7b66d8a9": "Inga modeller matchar",
   "a9b91d063ebaeefd": "Tjänsten listar inga.",

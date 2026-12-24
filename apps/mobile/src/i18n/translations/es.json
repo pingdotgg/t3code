@@ -6604,6 +6604,7 @@
   "8fad9df87dfc16db": "Buscar modelos o idiomas",
   "840f960ceb691cbb": "Cerrar modelos de transcripción",
   "0a70d902051d79b2": "Borrar búsqueda de modelos",
+  "a5a8add2948abdeb": [["name"], ", copiar ID de modelo ", ["id"]],
   "81455f5b24e73e15": "Sin modelos",
   "e72fc91d7b66d8a9": "Ningún modelo coincide",
   "a9b91d063ebaeefd": "El servicio no muestra ninguno.",

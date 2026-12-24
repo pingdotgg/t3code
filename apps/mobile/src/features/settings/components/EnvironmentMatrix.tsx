@@ -287,6 +287,8 @@ export function MatrixListRow(props: {
   readonly note?: MatrixNote | null | undefined;
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
+  /** Keeps the end of both, for IDs that only differ there. */
+  readonly cutMiddle?: boolean;
   readonly value?: string;
   /** The row's action, drawn as text: the whole row performs it. */
   readonly action?: string;
@@ -301,6 +303,7 @@ export function MatrixListRow(props: {
 }) {
   const { onPress, note, value, action } = props;
   const lines = props.oneLine ? 1 : undefined;
+  const ellipsizeMode = props.cutMiddle ? "middle" : "tail";
   const interactive = onPress !== undefined && !props.disabled;
   const content = (
     <View
@@ -315,6 +318,7 @@ export function MatrixListRow(props: {
         <Text
           textRole="body"
           numberOfLines={lines}
+          ellipsizeMode={ellipsizeMode}
           className={
             props.tone === "action"
               ? "text-primary-text"
@@ -326,7 +330,12 @@ export function MatrixListRow(props: {
           {props.title}
         </Text>
         {note ? (
-          <Text textRole="footnote" numberOfLines={lines} className={NOTE_CLASS_NAMES[note.tone]}>
+          <Text
+            textRole="footnote"
+            numberOfLines={lines}
+            ellipsizeMode={ellipsizeMode}
+            className={NOTE_CLASS_NAMES[note.tone]}
+          >
             {note.text}
           </Text>
         ) : null}

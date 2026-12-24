@@ -6122,6 +6122,7 @@
   "8fad9df87dfc16db": "Search models or languages",
   "840f960ceb691cbb": "Close transcription models",
   "0a70d902051d79b2": "Clear model search",
+  "a5a8add2948abdeb": [["name"], ", copy model ID ", ["id"]],
   "81455f5b24e73e15": "No models",
   "e72fc91d7b66d8a9": "No models match",
   "a9b91d063ebaeefd": "The service lists none.",

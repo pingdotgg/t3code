@@ -6632,6 +6632,7 @@
   "8fad9df87dfc16db": "Rechercher des modèles ou des langues",
   "840f960ceb691cbb": "Fermer les modèles de transcription",
   "0a70d902051d79b2": "Effacer la recherche de modèles",
+  "a5a8add2948abdeb": [["name"], ", copier l’ID du modèle ", ["id"]],
   "81455f5b24e73e15": "Aucun modèle",
   "e72fc91d7b66d8a9": "Aucun modèle ne correspond",
   "a9b91d063ebaeefd": "Le service n’en propose aucun.",
