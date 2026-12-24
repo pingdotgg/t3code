@@ -1,9 +1,10 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet } from "@effect/atom-react";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { useNavigation, useNavigationState, useRoute } from "@react-navigation/native";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   addSplit,
+  preferStackedAtom,
   removeSplit,
   splitCapacity,
   splitLayout,
@@ -38,18 +39,19 @@ export function ThreadWorkspaceScreen({ route }: ThreadRouteScreenRouteProps) {
   const { layout } = useAdaptiveWorkspaceLayout();
   const width = useWorkspaceContentWidth();
   const settledWidth = useWorkspaceSettledContentWidth();
-  const [capacity, setCapacity] = useState(1);
+  const [capacity, setCapacity] = useState(() => splitCapacity(0, 0));
   const [picking, setPicking] = useState(false);
-  const threads = useAtomValue(splitThreadsAtom);
-  const setThreads = useAtomSet(splitThreadsAtom);
+  const [threads, setThreads] = useAtom(splitThreadsAtom);
+  const [preferStacked, setPreferStacked] = useAtom(preferStackedAtom);
   const { environmentId, threadId, draft } = route.params ?? {};
   const main =
     environmentId && threadId && !draft && layout.usesSplitView
       ? scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId))
       : null;
-  const split = { capacity, threads };
+  const split = { capacity, threads, preferStacked };
   const group = main ? splitLayout(split, main) : null;
   const visible = group?.visible ?? [];
+  const stacked = group?.stacked ?? false;
   const items: AppBarMenuItem[] = [];
   if (group?.canAdd) {
     items.push({
@@ -60,6 +62,17 @@ export function ThreadWorkspaceScreen({ route }: ThreadRouteScreenRouteProps) {
     });
   } else if (picking) {
     setPicking(false);
+  }
+  if (group?.canSwitch) {
+    items.push({
+      id: "switch-layout",
+      title: stacked ? gt`Side by side` : gt`Stack vertically`,
+      icon: stacked ? "square.split.2x1" : "arrow.down",
+      onPress: () => {
+        setPreferStacked(!stacked);
+        if (!group.peers.length) setPicking(true);
+      },
+    });
   }
   if (group?.peers.length) {
     items.push({
@@ -74,11 +87,15 @@ export function ThreadWorkspaceScreen({ route }: ThreadRouteScreenRouteProps) {
   // While split, each feed and composer measures its own column instead of the whole workspace.
   return (
     <View
-      className="flex-1 flex-row"
-      onLayout={(event) => setCapacity(splitCapacity(event.nativeEvent.layout.width))}
+      className={stacked ? "flex-1 flex-col" : "flex-1 flex-row"}
+      onLayout={({ nativeEvent: { layout } }) =>
+        setCapacity(splitCapacity(layout.width, layout.height))
+      }
     >
-      <WorkspaceContentWidthContext value={visible.length ? null : width}>
-        <WorkspaceSettledContentWidthContext value={visible.length ? null : settledWidth}>
+      <WorkspaceContentWidthContext value={visible.length && !stacked ? null : width}>
+        <WorkspaceSettledContentWidthContext
+          value={visible.length && !stacked ? null : settledWidth}
+        >
           <View className={visible.length ? "flex-1 overflow-hidden" : "flex-1"}>
             <ThreadRouteScreen
               route={route}
@@ -90,7 +107,7 @@ export function ThreadWorkspaceScreen({ route }: ThreadRouteScreenRouteProps) {
             />
           </View>
           {visible.map((ref) => (
-            <SplitThreadPane key={scopedThreadKey(ref)} thread={ref} />
+            <SplitThreadPane key={scopedThreadKey(ref)} thread={ref} stacked={stacked} />
           ))}
         </WorkspaceSettledContentWidthContext>
       </WorkspaceContentWidthContext>
@@ -100,7 +117,7 @@ export function ThreadWorkspaceScreen({ route }: ThreadRouteScreenRouteProps) {
             peers: group.peers,
             main,
             onSelect: (other) =>
-              setThreads((current) => addSplit({ capacity, threads: current }, main, other)),
+              setThreads((current) => addSplit({ ...split, threads: current }, main, other)),
           }}
           onClose={() => setPicking(false)}
         />
@@ -109,7 +126,13 @@ export function ThreadWorkspaceScreen({ route }: ThreadRouteScreenRouteProps) {
   );
 }
 
-function SplitThreadPane({ thread }: { readonly thread: ScopedThreadRef }) {
+function SplitThreadPane({
+  thread,
+  stacked,
+}: {
+  readonly thread: ScopedThreadRef;
+  readonly stacked: boolean;
+}) {
   const navigation = useNavigation();
   const routeKey = useRoute().key;
   const selectDetail = useSelectWorkspaceDetail();
@@ -124,8 +147,8 @@ function SplitThreadPane({ thread }: { readonly thread: ScopedThreadRef }) {
   );
   return (
     <View
-      className="flex-1 overflow-hidden border-l border-border bg-screen android:bg-header"
-      style={{ paddingTop: Math.max(overlap, insets.top) }}
+      className={`flex-1 overflow-hidden border-border bg-screen android:bg-header ${stacked ? "border-t" : "border-l"}`}
+      style={{ paddingTop: stacked ? 0 : Math.max(overlap, insets.top) }}
     >
       <HeaderHeightContext value={0}>
         <ThreadInspectorNavigationContext

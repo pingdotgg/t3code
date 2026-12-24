@@ -57,18 +57,15 @@ export function EmbeddedThread({ threadRef }: { readonly threadRef: ScopedThread
           : gt`Loading the thread…`)}
     </p>
   ) : (
-    // The attribute is how the embedded chat knows the keyboard is meant for it.
-    <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col">
-      <BackgroundThreadContext value>
-        <ComposerHandleContext value={null}>
-          <ChatView
-            environmentId={threadRef.environmentId}
-            threadId={threadRef.threadId}
-            routeKind="server"
-            embedded={panel}
-          />
-        </ComposerHandleContext>
-      </BackgroundThreadContext>
-    </div>
+    <BackgroundThreadContext value>
+      <ComposerHandleContext value={null}>
+        <ChatView
+          environmentId={threadRef.environmentId}
+          threadId={threadRef.threadId}
+          routeKind="server"
+          embedded={panel}
+        />
+      </ComposerHandleContext>
+    </BackgroundThreadContext>
   );
 }

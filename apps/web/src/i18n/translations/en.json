@@ -4525,6 +4525,8 @@
   "6bf2a0fd092728b2": "Structured accessibility elements were included, but they have no readable names or values.",
   "2b3277dfb1df94a4": "The app or capture backend did not provide verified accessibility data.",
   "3346ac870da9ce10": "Split view",
+  "272c31b916ebbf98": "Side by side",
+  "aec2b4ef9851e05d": "Stack vertically",
   "a0d8dd62d1ad2db8": "Exit split view",
   "31a015355ca74dc7": "Thread unavailable",
   "89052811c1c99cf6": "idle",

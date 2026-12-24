@@ -7,17 +7,24 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import { filterSearchableThreads } from "./threadSearch.ts";
 
 const MIN_CHAT_WIDTH = 440;
+const MIN_CHAT_HEIGHT = 320;
 const MAX_CHATS = 4;
 
 export const splitThreadsAtom = Atom.make<readonly ScopedThreadRef[]>([]).pipe(Atom.keepAlive);
 
+export const preferStackedAtom = Atom.make(false).pipe(Atom.keepAlive);
+
 export interface ThreadSplit {
-  readonly capacity: number;
+  readonly capacity: ReturnType<typeof splitCapacity>;
+  readonly preferStacked: boolean;
   readonly threads: readonly ScopedThreadRef[];
 }
 
-export function splitCapacity(width: number) {
-  return Math.max(1, Math.min(MAX_CHATS, Math.floor(width / MIN_CHAT_WIDTH)));
+export function splitCapacity(width: number, height: number) {
+  return {
+    columns: Math.max(1, Math.min(MAX_CHATS, Math.floor(width / MIN_CHAT_WIDTH))),
+    canStack: width >= MIN_CHAT_WIDTH && height >= 2 * MIN_CHAT_HEIGHT,
+  };
 }
 
 // The current route owns the first pane. Switching to another member promotes it,
@@ -27,10 +34,16 @@ export function splitLayout(split: ThreadSplit, main: ScopedThreadRef) {
   const peers = split.threads.some((ref) => scopedThreadKey(ref) === key)
     ? split.threads.filter((ref) => scopedThreadKey(ref) !== key)
     : [];
+  const { columns, canStack } = split.capacity;
+  const canSwitch = canStack && columns > 1 && peers.length <= 1;
+  const stacked = canStack && (columns === 1 || (canSwitch && split.preferStacked));
+  const count = stacked ? 2 : columns;
   return {
     peers,
-    visible: peers.slice(0, split.capacity - 1),
-    canAdd: peers.length + 1 < split.capacity,
+    stacked,
+    canSwitch,
+    visible: peers.slice(0, count - 1),
+    canAdd: peers.length + 1 < count,
   };
 }
 

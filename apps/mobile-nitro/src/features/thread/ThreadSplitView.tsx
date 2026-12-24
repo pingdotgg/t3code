@@ -2,6 +2,7 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   addSplit,
+  preferStackedAtom,
   removeSplit,
   splitCapacity,
   splitLayout,
@@ -13,7 +14,6 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -35,28 +35,36 @@ export function ThreadSplitView() {
   const params = useRoute().params as DetailRoutes["Thread"];
   const main = scopeThreadRef(params.environmentId, params.threadId);
   const [threads, setThreads] = useAtom(splitThreadsAtom);
-  const { width, safeLeft, safeRight } = useThreadScreenBounds();
+  const [preferStacked, setPreferStacked] = useAtom(preferStackedAtom);
+  const { width, height, safeLeft, safeRight } = useThreadScreenBounds();
   const available = width - safeLeft - safeRight;
-  const focused = useIsFocused();
   const expanded = useIsSplitExpanded();
-  const capacity = splitCapacity(available);
-  const split = { capacity, threads };
+  const capacity = splitCapacity(available, height);
+  const split = { capacity, threads, preferStacked };
   const group = expanded ? splitLayout(split, main) : null;
   const visible = group?.visible ?? [];
+  const stacked = group?.stacked ?? false;
   const items: MenuItem[] = [];
+  const title = m(msg("Open in split view"));
+  const pick = () =>
+    openCommandPalette({
+      placeholder: title,
+      excluded: [main, ...(group?.peers ?? [])],
+      onSelect: (ref) =>
+        setThreads((current) => addSplit({ ...split, threads: current }, main, ref)),
+    });
   if (group?.canAdd) {
-    const title = m(msg("Open in split view"));
+    items.push({ id: "split-add", title, icon: "square.split.2x1", onPress: pick });
+  }
+  if (group?.canSwitch) {
     items.push({
-      id: "split-add",
-      title,
-      icon: "square.split.2x1",
-      onPress: () =>
-        openCommandPalette({
-          placeholder: title,
-          excluded: [main, ...group.peers],
-          onSelect: (ref) =>
-            setThreads((current) => addSplit({ capacity, threads: current }, main, ref)),
-        }),
+      id: "switch-layout",
+      title: stacked ? m(msg("Side by side")) : m(msg("Stack vertically")),
+      icon: stacked ? "square.split.2x1" : "arrow.down",
+      onPress: () => {
+        setPreferStacked(!stacked);
+        if (!group.peers.length) pick();
+      },
     });
   }
   if (group?.peers.length) {
@@ -67,15 +75,16 @@ export function ThreadSplitView() {
       onPress: () => setThreads([]),
     });
   }
-  const paneWidth = visible.length
-    ? (available - visible.length * DIVIDER_WIDTH) / (1 + visible.length)
-    : null;
+  const paneWidth =
+    visible.length && !stacked
+      ? (available - visible.length * DIVIDER_WIDTH) / (1 + visible.length)
+      : null;
   return (
     <ThreadPaneWidthContext.Provider value={paneWidth}>
       <View
         layout={{
           flex: 1,
-          flexDirection: "row",
+          flexDirection: stacked ? "column" : "row",
           gap: DIVIDER_WIDTH,
           marginLeft: paneWidth === null ? 0 : safeLeft,
           marginRight: paneWidth === null ? 0 : safeRight,
@@ -97,7 +106,7 @@ export function ThreadSplitView() {
             layout={{ flex: 1, overflow: "hidden" }}
             style={{ background: theme.screen }}
           >
-            {focused ? <SplitThreadPane threadRef={ref} /> : null}
+            <SplitThreadPane threadRef={ref} stacked={stacked} />
           </View>
         ))}
       </View>
@@ -105,7 +114,13 @@ export function ThreadSplitView() {
   );
 }
 
-function SplitThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function SplitThreadPane({
+  threadRef,
+  stacked,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly stacked: boolean;
+}) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const setThreads = useAtomSet(splitThreadsAtom);
@@ -122,6 +137,7 @@ function SplitThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef })
   return (
     <>
       <SplitThreadHeader
+        stacked={stacked}
         title={title}
         onOpen={unavailable ? undefined : () => navigation.replace("Thread", params)}
         onClose={() => setThreads((current) => removeSplit(current, threadRef))}
@@ -132,6 +148,7 @@ function SplitThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef })
 }
 
 function SplitThreadHeader(props: {
+  readonly stacked: boolean;
   readonly title: string;
   readonly onOpen?: () => void;
   readonly onClose: () => void;
@@ -141,7 +158,14 @@ function SplitThreadHeader(props: {
   const { top } = useSafeArea("top");
   const button = { width: 44, height: 44, alignItems: "center", justifyContent: "center" } as const;
   return (
-    <View layout={{ paddingTop: top, paddingLeft: 16, flexDirection: "row", alignItems: "center" }}>
+    <View
+      layout={{
+        paddingTop: props.stacked ? 0 : top,
+        paddingLeft: 16,
+        flexDirection: "row",
+        alignItems: "center",
+      }}
+    >
       <Text
         fontSize={15}
         fontWeight="medium"

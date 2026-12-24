@@ -42,7 +42,7 @@ export function useThreadScreenBounds() {
   // avoids reacting to ScreenAxisTransition's translationX every frame during screen push.
   const readSideInsets = Platform.OS !== "android" || (height > 0 && width > height);
   const insets = useSafeArea(...(readSideInsets ? SIDE_EDGES : NO_EDGES));
-  return { width, safeLeft: insets.left, safeRight: insets.right };
+  return { width, height, safeLeft: insets.left, safeRight: insets.right };
 }
 
 // Split panes share one native screen. Their parent already clears its sidebar and rail.

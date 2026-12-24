@@ -4,7 +4,8 @@ import { splitCapacity, splitLayout } from "@t3tools/client-runtime/state/thread
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { Columns2Icon } from "lucide-react";
+import { Columns2Icon, Rows2Icon } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { observeResize } from "../../lib/observeResize";
 import { useHiddenThreadKeys, useQuietThreadShell } from "../../state/entities";
@@ -16,48 +17,76 @@ import { EmbeddedThread } from "./EmbeddedThread";
 import { SubagentPaneHeader } from "./SideThreadPane";
 
 // Only the main chat row measures the space left by the sidebar and right panel.
-export function observeSplitWidth(row: HTMLDivElement) {
+function observeSplitSize(row: HTMLDivElement) {
   const stop = observeResize(row, ([entry]) => {
     if (!entry) return;
-    const capacity = splitCapacity(entry.contentRect.width);
-    appAtomRegistry.set(splitCapacityAtom, capacity);
+    const { width, height } = entry.contentRect;
+    const capacity = splitCapacity(width, height);
+    const current = appAtomRegistry.get(splitCapacityAtom);
+    if (current.columns !== capacity.columns || current.canStack !== capacity.canStack) {
+      appAtomRegistry.set(splitCapacityAtom, capacity);
+    }
   });
   return () => {
     stop();
-    appAtomRegistry.set(splitCapacityAtom, 1);
+    appAtomRegistry.set(splitCapacityAtom, splitCapacity(0, 0));
   };
 }
 
-export function SplitThreadPanes({ main }: { main: ScopedThreadRef }) {
+export function SplitThreadPanes({
+  main,
+  children,
+}: {
+  main: ScopedThreadRef | null;
+  children: ReactNode;
+}) {
   const gt = useGT();
   const split = useThreadSplit();
-  const { visible, canAdd } = splitLayout(split, main);
+  const layout = main ? splitLayout(split, main) : null;
   return (
-    <>
-      {visible.map((ref) => (
-        <SplitThread key={scopedThreadKey(ref)} threadRef={ref} />
+    <div
+      ref={main ? observeSplitSize : undefined}
+      data-thread-split-main={main ? scopedThreadKey(main) : undefined}
+      className={`group/split relative flex min-h-0 min-w-0 flex-1 ${layout?.stacked ? "flex-col" : ""}`}
+    >
+      {children}
+      {layout?.visible.map((ref) => (
+        <SplitThread key={scopedThreadKey(ref)} threadRef={ref} stacked={layout.stacked} />
       ))}
-      {canAdd ? (
+      {layout?.canAdd ? (
         <div
           role="status"
-          className="pointer-events-none absolute inset-y-2 right-2 z-40 hidden items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-primary/10 group-data-[thread-context-over=split]/split:flex"
-          style={{ width: `calc(${100 / (visible.length + 2)}% - 1rem)` }}
+          className="pointer-events-none absolute right-2 bottom-2 z-40 hidden items-center justify-center rounded-2xl border-2 border-dashed border-primary/60 bg-primary/10 group-data-[thread-context-over=split]/split:top-2 group-data-[thread-context-over=split]/split:w-(--split-preview-width) group-data-[thread-context-over=split]/split:flex group-data-[thread-context-over=below]/split:inset-x-2 group-data-[thread-context-over=below]/split:top-1/2 group-data-[thread-context-over=below]/split:flex"
+          style={
+            {
+              "--split-preview-width": `calc(${100 / (layout.visible.length + 2)}% - 1rem)`,
+            } as CSSProperties
+          }
         >
           <span className="flex items-center gap-2 rounded-full border border-primary/25 bg-background/95 px-4 py-2.5 text-sm font-medium shadow-lg">
-            <Columns2Icon aria-hidden className="size-4 text-primary" />
+            <Columns2Icon
+              aria-hidden
+              className="size-4 text-primary group-data-[thread-context-over=below]/split:hidden"
+            />
+            <Rows2Icon
+              aria-hidden
+              className="hidden size-4 text-primary group-data-[thread-context-over=below]/split:block"
+            />
             {gt`Open in split view`}
           </span>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
 
 export function SplitThread({
   threadRef,
+  stacked,
   onSelect,
 }: {
   threadRef: ScopedThreadRef;
+  stacked?: boolean;
   /** In the picker only the header is shown, including for panes that no longer fit. */
   onSelect?: () => void;
 }) {
@@ -82,8 +111,9 @@ export function SplitThread({
   if (onSelect) return header;
   return (
     <section
+      data-side-chat-pane
       aria-label={title}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-l border-border"
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-border ${stacked ? "border-t" : "border-l"}`}
     >
       {header}
       {unavailable ? null : <EmbeddedThread threadRef={threadRef} />}

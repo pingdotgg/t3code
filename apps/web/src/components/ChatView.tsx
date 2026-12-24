@@ -399,7 +399,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { SplitThreadPanes, observeSplitWidth } from "./chat/SplitThreadPanes";
+import { SplitThreadPanes } from "./chat/SplitThreadPanes";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -4251,11 +4251,7 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
-        <div
-          ref={splitMain ? observeSplitWidth : undefined}
-          data-thread-split-main={splitMain ? scopedThreadKey(splitMain) : undefined}
-          className="group/split relative flex min-h-0 min-w-0 flex-1"
-        >
+        <SplitThreadPanes main={splitMain}>
           <ThreadFindCanvas
             findOptions={{
               skills: timelineSkills,
@@ -4895,8 +4891,7 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
-          {splitMain ? <SplitThreadPanes main={splitMain} /> : null}
-        </div>
+        </SplitThreadPanes>
 
         {embedded ? null : (
           <ChatTerminalDrawers

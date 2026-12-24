@@ -39,9 +39,11 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ## Work in several threads at once
 
-When there’s room for two conversations, open **Split view** in the thread header and choose another thread. On web and desktop, you can also drag a thread from the sidebar onto the conversation. The highlight shows where the new pane will open. Drop it on the composer to attach the thread as context instead.
+Open **Split view** in the thread header and choose another thread. You can stack two conversations or work in up to four columns. When both layouts fit, choose **Stack vertically** or **Side by side** before opening a second thread or switch while both are open.
 
-You can read and reply in up to four panes. As the window narrows, extra panes hide and return when there’s room. Closing a pane or choosing **Exit split view** leaves the threads running.
+On web and desktop, drag a thread from the sidebar or command palette onto the conversation. To open it below the current thread, drag into the bottom third of the chat above the composer. The highlight shows where the new pane will open. Dropping on the composer attaches the thread as context.
+
+Each pane has its own composer. If the window gets too small, extra panes hide and return when there’s room. Closing a pane or choosing **Exit split view** leaves the threads running.
 
 ## Sidebar layout and organization
 

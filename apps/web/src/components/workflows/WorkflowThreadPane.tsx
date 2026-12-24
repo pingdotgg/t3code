@@ -27,5 +27,9 @@ export default function WorkflowThreadPane({
     });
     return <LinkedThread key={surface.id} panelRef={null} surface={surface} visible />;
   }
-  return <EmbeddedThread threadRef={threadRef} />;
+  return (
+    <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col">
+      <EmbeddedThread threadRef={threadRef} />
+    </div>
+  );
 }

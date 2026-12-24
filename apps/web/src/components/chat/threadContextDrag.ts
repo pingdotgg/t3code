@@ -1,8 +1,8 @@
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
-import { canOpenSplit, splitWith } from "../../threadSplitStore";
+import { canOpenSplit, setStacked, splitDropLayout, splitWith } from "../../threadSplitStore";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
@@ -73,11 +73,13 @@ function findDropTarget(point: { x: number; y: number }, threads: readonly Threa
     ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}], [data-thread-split-main]`);
   if (!target) return null;
   const key = target.dataset.threadSplitMain;
-  if (!key) return { target };
+  if (!key) return { target, split: null, hint: "true" };
   const main = parseScopedThreadKey(key);
   const [other] = threads;
-  if (!main || !other || threads.length !== 1 || !canOpenSplit(main, other)) return null;
-  return { target, main, other };
+  if (!main || !other || threads.length !== 1 || !canOpenSplit(main, other, other.splitEligible))
+    return null;
+  const split = { main, other, ...splitDropLayout(main, target, point.y) };
+  return { target, split, hint: split.stacked ? "below" : "split" };
 }
 
 export function moveThreadContextDrag(
@@ -89,8 +91,10 @@ export function moveThreadContextDrag(
   const target = drop?.target ?? null;
   if (target !== overTarget) {
     overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
-    target?.setAttribute(DROP_OVER_ATTRIBUTE, drop?.main ? "split" : "true");
     overTarget = target;
+  }
+  if (drop && drop.target.getAttribute(DROP_OVER_ATTRIBUTE) !== drop.hint) {
+    drop.target.setAttribute(DROP_OVER_ATTRIBUTE, drop.hint);
   }
   setGhost({ x: point.x, y: point.y, ...label });
 }
@@ -107,8 +111,13 @@ export function dropThreadContext(
 ): boolean {
   const drop = findDropTarget(point, threads);
   if (!drop || threads.length === 0) return false;
-  if (drop.main) splitWith(drop.main, drop.other);
-  else drop.target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+  if (drop.split) {
+    const { main, other, stacked, canSwitch } = drop.split;
+    if (canSwitch) setStacked(stacked);
+    splitWith(main, scopeThreadRef(other.environmentId, other.threadId));
+  } else {
+    drop.target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+  }
   return true;
 }
 

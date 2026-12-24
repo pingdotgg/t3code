@@ -8,7 +8,7 @@ import { threadLinkMatcher } from "@t3tools/client-runtime/thread-link-picker";
 import { splitCandidates, splitLayout } from "@t3tools/client-runtime/state/thread-split";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
-import { Columns2Icon, MessageSquareIcon } from "lucide-react";
+import { Columns2Icon, MessageSquareIcon, Rows2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { usePaletteThreadShells, useProjects } from "../../state/entities";
@@ -16,19 +16,20 @@ import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../stat
 import { useThreadSearch } from "../../state/queries";
 import { textDirection } from "../../textDirection";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
-import { exitSplit, splitWith, useThreadSplit } from "../../threadSplitStore";
+import { exitSplit, setStacked, splitWith, useThreadSplit } from "../../threadSplitStore";
 import { Button } from "../ui/button";
 import { Command, CommandInput, CommandItem, CommandList } from "../ui/command";
 import { PickerRowContent } from "../ui/picker-row-content";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SplitThread } from "./SplitThreadPanes";
 
 export function SplitThreadButton({ main }: { main: ScopedThreadRef }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const split = useThreadSplit();
-  const { peers, canAdd } = splitLayout(split, main);
+  const { peers, canAdd, canSwitch, stacked } = splitLayout(split, main);
   if (!canAdd && peers.length === 0) return null;
   const label = gt`Split view`;
   const close = () => setOpen(false);
@@ -42,12 +43,32 @@ export function SplitThreadButton({ main }: { main: ScopedThreadRef }) {
             render={<Button size={peers.length ? "xs" : "icon-sm"} variant="ghost-muted" />}
             aria-label={label}
           >
-            <Columns2Icon />
+            {stacked ? <Rows2Icon /> : <Columns2Icon />}
             {peers.length ? peers.length + 1 : null}
           </PopoverTrigger>
         }
       />
       <PopoverPopup align="end" width="md" padding="none" aria-label={label}>
+        {canSwitch ? (
+          <div className="flex justify-center border-b border-border p-2">
+            <ToggleGroup
+              aria-label={label}
+              value={[stacked ? "stacked" : "columns"]}
+              onValueChange={([next]) => {
+                if (next) setStacked(next === "stacked");
+              }}
+            >
+              <Toggle value="columns">
+                <Columns2Icon />
+                {gt`Side by side`}
+              </Toggle>
+              <Toggle value="stacked">
+                <Rows2Icon />
+                {gt`Stack vertically`}
+              </Toggle>
+            </ToggleGroup>
+          </div>
+        ) : null}
         {peers.map((ref) => (
           <SplitThread key={scopedThreadKey(ref)} threadRef={ref} onSelect={close} />
         ))}
