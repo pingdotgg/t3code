@@ -16,6 +16,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PLACEMENT_INSTANCE_ID } from "@t3tools/contracts/placement";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import type * as Tool from "effect/ai/Tool";
@@ -55,6 +56,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { isPlacementProfilePick } from "@t3tools/shared/serverSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -250,6 +252,31 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+/** The id of the profile a launch names by id or label. */
+const resolveRequestedProfile = Effect.fn("mcp.resolveRequestedProfile")(function* (
+  settings: ServerSettingsValue,
+  input: {
+    readonly placementProfile?: string | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
+  },
+) {
+  const requested = input.placementProfile;
+  if (requested === undefined || requested === "") return requested;
+  if (input.modelSelection !== undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "Pass `placementProfile` or `modelSelection`, not both: a profile picks the model, a selection pins one.",
+    });
+  }
+  const resolved = resolvePlacementProfileId(settings.placementProfiles, requested);
+  if (resolved !== null) return resolved;
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `No placement profile "${requested}". Pass one of: ${placementProfileChoices(settings.placementProfiles)}.`,
+  });
+});
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -675,27 +702,10 @@ const launchesThread = McpToolAccess.startsThreads(
             Effect.flatMap((settings) => settings.getSettings),
             Effect.mapError(unavailable),
           );
-      let requestedProfile = input.placementProfile;
-      if (placementSettings !== null && requestedProfile !== undefined && requestedProfile !== "") {
-        if (input.modelSelection !== undefined) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Pass `placementProfile` or `modelSelection`, not both: a profile picks the model, a selection pins one.",
-          });
-        }
-        const resolved = resolvePlacementProfileId(
-          placementSettings.placementProfiles,
-          requestedProfile,
-        );
-        if (resolved === null) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `No placement profile "${requestedProfile}". Pass one of: ${placementProfileChoices(placementSettings.placementProfiles)}.`,
-          });
-        }
-        requestedProfile = resolved;
-      }
+      const requestedProfile =
+        placementSettings === null
+          ? input.placementProfile
+          : yield* resolveRequestedProfile(placementSettings, input);
       const placementProfileId =
         placementSettings === null
           ? null
@@ -782,7 +792,12 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const placing = yield* Effect.serviceOption(RemoteDelegation.RemoteDelegation);
-      let autoPlaced = linkOrigin !== undefined && input.autoPlaced === true;
+      // Auto's moves end the run whose end or output its caller waits for, and do not keep to Macs.
+      const mayMoveOn =
+        input.notifyOnCompletion !== true &&
+        input.outputSchema === undefined &&
+        !taskNeedsMac(input.message ?? "");
+      let autoPlaced = input.autoPlaced === true && caller === undefined && mayMoveOn;
       if (
         Option.isSome(placing) &&
         !replaying &&
@@ -813,11 +828,6 @@ const launchesThread = McpToolAccess.startsThreads(
           ),
           Effect.orElseSucceed(() => null),
         );
-        // Auto's moves end the run whose end or output its caller waits for, and do not keep to Macs.
-        const mayMoveOn =
-          input.notifyOnCompletion !== true &&
-          input.outputSchema === undefined &&
-          !taskNeedsMac(input.message);
         const placed =
           base === null
             ? null
@@ -957,6 +967,79 @@ const launchesThread = McpToolAccess.startsThreads(
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.afterForwarding(launchesThread, recordLaunchThere),
+  t3_thread_place: McpToolAccess.startsThreads(
+    () => ({}),
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const settings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.flatMap((service) => service.getSettings),
+          Effect.mapError(unavailable),
+        );
+        const { projectId } = input;
+        const project =
+          projectId === undefined
+            ? undefined
+            : yield* (yield* access)
+                .getById(projectId)
+                .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
+        if (projectId !== undefined && project === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The project was not found.",
+          });
+        const defaults =
+          project === undefined
+            ? settings
+            : resolveProjectSettings(settings, project.id, project).settings;
+        const placementProfile = launchProfileId({
+          settings,
+          requested: yield* resolveRequestedProfile(settings, input),
+          pinned: input.modelSelection !== undefined,
+        });
+        const modelSelection =
+          input.modelSelection ??
+          resolveNewThreadModelSelection({
+            defaultSelection: defaults.defaultModelSelection,
+            fallbackSelection: defaults.fallbackModelSelection,
+            providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+              Effect.flatMap((registry) => registry.getProviders),
+            ),
+            settings: defaults,
+            projectId: projectId ?? null,
+            now: DateTime.toEpochMillis(yield* DateTime.now),
+          }).selection;
+        const placing = yield* Effect.serviceOption(RemoteDelegation.RemoteDelegation);
+        // A profile picked as the model is no provider another machine could be asked about.
+        const profile =
+          placementProfile ??
+          (modelSelection !== null && isPlacementProfilePick(settings, modelSelection)
+            ? modelSelection.model
+            : null);
+        const runs =
+          profile !== null
+            ? { placementProfile: profile }
+            : modelSelection === null
+              ? null
+              : { modelSelection };
+        const placed =
+          Option.isNone(placing) || runs === null
+            ? null
+            : yield* placing.value.placeForClient(scope, {
+                projectId,
+                message: input.message,
+                runs,
+              });
+        return {
+          environmentId: scope.environmentId,
+          ...(projectId === undefined ? {} : { projectId }),
+          ...placed,
+          ...runs,
+          autoPlaced: placed !== null,
+        };
+      }),
+    { refused: "pick a machine for a thread" },
+  ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,
     (input, { runtimeMode, interactionMode, linkOrigin }) =>

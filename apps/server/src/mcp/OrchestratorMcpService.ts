@@ -1264,6 +1264,10 @@ function threadDetail(
     relationshipToParent: projection.thread.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(projection.thread),
     ...orchestratorMcpThreadMovedTo(projection.thread),
+    ...(projection.thread.handoff?.state === "pending" ||
+    projection.thread.handoff?.state === "departing"
+      ? { moving: true as const }
+      : {}),
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),

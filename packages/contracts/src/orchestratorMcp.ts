@@ -593,6 +593,11 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   readOnly: OrchestratorMcpThreadReadOnly,
   movedTo: OrchestratorMcpThreadMovedTo,
+  /**
+   * A move to a linked environment is under way: a turn stopped for it goes on there, or here
+   * when the move fails. Absent otherwise.
+   */
+  moving: Schema.optional(Schema.Literal(true)),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   runCount: NonNegativeInt,
