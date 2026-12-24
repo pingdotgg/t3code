@@ -5,6 +5,7 @@ import {
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookSignature,
 } from "@t3tools/contracts/scheduledTask";
+import { type M, msg } from "gt-i18n";
 
 import {
   parseMaxDeliveryAge,
@@ -92,6 +93,8 @@ export function parseIntervalMinutes(value: string): number {
   return Number(value.trim().replace(",", "."));
 }
 
+export const WEBHOOK_SIGNATURE_ENCODINGS = ["hex", "base64"] as const;
+
 /** What turning the check on starts from: GitHub's scheme. */
 export const DEFAULT_WEBHOOK_SIGNATURE: ScheduledTaskWebhookSignature = {
   header: "x-hub-signature-256",
@@ -119,6 +122,19 @@ export function webhookSignatureIncomplete(
     draft.signature.header.trim() === "" ||
     (draft.signatureSecret.trim() === "" && !hasStoredSecret)
   );
+}
+
+/** The signature page's row in the task form: whether the check is on, by which header, or what it lacks. */
+export function webhookSignatureSummary(
+  draft: ScheduleDraft,
+  hasStoredSecret: boolean,
+  resolve: M,
+): string {
+  if (draft.signature === null) return resolve(msg("Off"));
+  const header = draft.signature.header.trim();
+  if (header === "") return resolve(msg("Header needed"));
+  if (webhookSignatureIncomplete(draft, hasStoredSecret)) return resolve(msg("Secret needed"));
+  return resolve(msg`On · ${{ header }}`);
 }
 
 /** The schedule to save, or null when the draft is not a valid schedule. */

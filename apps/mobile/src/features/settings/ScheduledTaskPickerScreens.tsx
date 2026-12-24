@@ -29,7 +29,7 @@ import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useScheduledTaskDestinationLabel, useScheduledTaskEditor } from "./scheduled-task-editor";
 
-function MissingTaskDraft() {
+export function MissingTaskDraft() {
   const gt = useGT();
   return (
     <SettingsScreen title={gt`Scheduled task`}>

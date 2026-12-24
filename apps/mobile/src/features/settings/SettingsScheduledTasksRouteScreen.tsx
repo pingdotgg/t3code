@@ -1,12 +1,10 @@
 import {
-  DEFAULT_WEBHOOK_SIGNATURE,
-  type ScheduleDraft,
   webhookSignatureIncomplete,
+  webhookSignatureSummary,
   parseIntervalMinutes,
   scheduleDraftForTask,
   scheduleFromDraft,
 } from "@t3tools/client-runtime/scheduled-task-schedule";
-import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -137,6 +135,7 @@ type ScheduledTaskRoutes = {
   SettingsScheduledTaskModel: undefined;
   SettingsScheduledTaskBranch: undefined;
   SettingsScheduledTaskThread: undefined;
+  SettingsScheduledTaskSignature: undefined;
 };
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0].map((index) => ({ index }));
@@ -234,7 +233,6 @@ function FormField(props: {
   readonly borderTop?: boolean;
   /** For header names, templates and paths: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
-  readonly secret?: boolean;
 }) {
   return (
     <View
@@ -243,32 +241,20 @@ function FormField(props: {
       }
     >
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
-      {props.secret ? (
-        <SecretTextInput
-          plain
-          accessibilityLabel={props.label}
-          placeholder={props.placeholder ?? ""}
-          value={props.value}
-          editable={!props.disabled}
-          onChangeText={props.onChange}
-          onSubmitEditing={() => {}}
-        />
-      ) : (
-        <RNTextInput
-          accessibilityLabel={props.label}
-          value={props.value}
-          readOnly={props.disabled}
-          onChangeText={props.onChange}
-          textAlignVertical="center"
-          keyboardType={props.keyboardType}
-          placeholder={props.placeholder}
-          placeholderTextColorClassName="accent-foreground-muted"
-          {...(props.verbatim
-            ? { autoCapitalize: "none", autoCorrect: false, spellCheck: false }
-            : {})}
-          className="min-h-8 font-sans text-base text-foreground"
-        />
-      )}
+      <RNTextInput
+        accessibilityLabel={props.label}
+        value={props.value}
+        readOnly={props.disabled}
+        onChangeText={props.onChange}
+        textAlignVertical="center"
+        keyboardType={props.keyboardType}
+        placeholder={props.placeholder}
+        placeholderTextColorClassName="accent-foreground-muted"
+        {...(props.verbatim
+          ? { autoCapitalize: "none", autoCorrect: false, spellCheck: false }
+          : {})}
+        className="min-h-8 font-sans text-base text-foreground"
+      />
     </View>
   );
 }
@@ -369,90 +355,6 @@ function WebhookFilterRows(props: {
           </T>
         </Text>
       ) : null}
-    </>
-  );
-}
-
-const SIGNATURE_ENCODINGS = ["hex", "base64"] as const;
-
-function WebhookSignatureRows(props: {
-  readonly schedule: ScheduleDraft;
-  readonly hasStoredSecret: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (patch: Partial<Pick<ScheduleDraft, "signature" | "signatureSecret">>) => void;
-}) {
-  const gt = useGT();
-  const { signature, savedSignature, signatureSecret } = props.schedule;
-  return (
-    <>
-      <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
-        <Text textRole="body" className="min-w-0 flex-1 text-foreground">
-          <T>Require signature</T>
-        </Text>
-        <ThemedSwitch
-          accessibilityLabel={gt`Require signature`}
-          value={signature !== null}
-          disabled={props.disabled}
-          onValueChange={(on) =>
-            props.onChange({
-              signature: on ? (savedSignature ?? DEFAULT_WEBHOOK_SIGNATURE) : null,
-              signatureSecret: "",
-            })
-          }
-        />
-      </View>
-      {signature === null ? null : (
-        <>
-          <FormField
-            label={gt`Header`}
-            value={signature.header}
-            placeholder={DEFAULT_WEBHOOK_SIGNATURE.header}
-            verbatim
-            disabled={props.disabled}
-            borderTop
-            onChange={(header) => props.onChange({ signature: { ...signature, header } })}
-          />
-          <FormField
-            label={gt`Prefix`}
-            value={signature.prefix}
-            placeholder={gt`None`}
-            verbatim
-            disabled={props.disabled}
-            borderTop
-            onChange={(prefix) => props.onChange({ signature: { ...signature, prefix } })}
-          />
-          <SettingsSelectRow
-            label={gt`Encoding`}
-            value={signature.encoding}
-            borderTop
-            actions={
-              props.disabled
-                ? []
-                : SIGNATURE_ENCODINGS.map((encoding) => ({
-                    id: encoding,
-                    title: encoding,
-                    state: encoding === signature.encoding ? "on" : "off",
-                  }))
-            }
-            onSelect={(id) => {
-              const encoding = SIGNATURE_ENCODINGS.find((entry) => entry === id);
-              if (encoding) props.onChange({ signature: { ...signature, encoding } });
-            }}
-          />
-          <FormField
-            label={gt`Secret`}
-            value={signatureSecret}
-            placeholder={props.hasStoredSecret ? gt`Saved. Type to replace it.` : gt`Shared secret`}
-            secret
-            disabled={props.disabled}
-            borderTop
-            onChange={(next) => props.onChange({ signatureSecret: next })}
-          />
-        </>
-      )}
-      <Text className="px-4 pb-3 text-sm text-foreground-muted">
-        <T>Reject requests without a valid HMAC-SHA256 signature of the body.</T>
-      </Text>
     </>
   );
 }
@@ -1597,19 +1499,17 @@ function TaskForm({
                   Empty keys run normally.
                 </T>
               </Text>
-              <WebhookSignatureRows
-                schedule={draft.schedule}
-                hasStoredSecret={
+              <PickerRow
+                label={gt`Signature`}
+                value={webhookSignatureSummary(
+                  draft.schedule,
                   tasks.data?.tasks.find((task) => task.id === draft.task?.id)?.webhook
-                    ?.hasSecret === true
-                }
+                    ?.hasSecret === true,
+                  m,
+                )}
                 disabled={saving}
-                onChange={(patch) =>
-                  setDraft((current) => ({
-                    ...current,
-                    schedule: { ...current.schedule, ...patch },
-                  }))
-                }
+                borderTop
+                onPress={() => navigation.navigate("SettingsScheduledTaskSignature")}
               />
             </>
           ) : (

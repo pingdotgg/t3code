@@ -159,7 +159,7 @@ function MoreRow(props: { readonly onLoad: () => void }) {
   return <TextButton label={m(msg("Load more"))} onPress={props.onLoad} />;
 }
 
-function MissingDraft() {
+export function MissingDraft() {
   const m = useMessages();
   return (
     <SettingsPage>
