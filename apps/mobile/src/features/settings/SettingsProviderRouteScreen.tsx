@@ -95,14 +95,19 @@ export function SettingsProviderRouteScreen({
       navigation.dispatch(data.action);
       return;
     }
-    Dialog.alert(gt`Discard changes?`, gt`Your unsaved changes will be lost.`, [
-      { text: gt`Keep editing`, style: "cancel" },
-      {
-        text: gt`Discard changes`,
-        style: "destructive",
-        onPress: () => navigation.dispatch(data.action),
-      },
-    ]);
+    Dialog.alert(
+      gt`Discard changes?`,
+      gt`Your unsaved changes will be lost.`,
+      [
+        { text: gt`Keep editing`, style: "cancel" },
+        {
+          text: gt`Discard changes`,
+          style: "destructive",
+          onPress: () => navigation.dispatch(data.action),
+        },
+      ],
+      { cancelable: true },
+    );
   });
   if (!environment) {
     return (
