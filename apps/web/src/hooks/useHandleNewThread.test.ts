@@ -30,6 +30,7 @@ const testState = vi.hoisted(() => {
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
   let draftHasExplicitModelPick = false;
+  let threadShells: ReadonlyArray<Record<string, unknown>> = [];
   const router = {
     state: {
       location: { href: "/" },
@@ -96,6 +97,12 @@ const testState = vi.hoisted(() => {
     pickModelInDraft() {
       draftHasExplicitModelPick = true;
     },
+    get threadShells() {
+      return threadShells;
+    },
+    useThreadInProject(shell: Record<string, unknown>) {
+      threadShells = [shell];
+    },
     get openDraftRoute() {
       return openDraftRoute;
     },
@@ -117,6 +124,7 @@ const testState = vi.hoisted(() => {
       openDraftRoute = null;
       openDraftGroup = undefined;
       draftHasExplicitModelPick = false;
+      threadShells = [];
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -256,7 +264,7 @@ vi.mock("../state/entities", () => {
   return {
     readProjects: () => [project],
     readThreadShell: () => null,
-    readThreadShells: () => [],
+    readThreadShells: () => testState.threadShells,
     useProjects: () => [],
     useThread: () => null,
   };
@@ -326,6 +334,39 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("starts with the permission mode last used in the project", async () => {
+    testState.reset(null);
+    testState.useThreadInProject({
+      id: "thread-used",
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+      runtimeMode: "auto",
+      interactionMode: "default",
+      modelSelection: { instanceId: "codex", model: "project-model" },
+      createdBy: "user",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:01:00.000Z",
+      latestUserMessageAt: "2026-01-01T00:01:00.000Z",
+      latestRun: { status: "completed" },
+      itemCount: 2,
+      lineage: { parentThreadId: null },
+      archivedAt: null,
+      deletedAt: null,
+    });
+
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      opened?.draftId,
+      expect.objectContaining({ runtimeMode: "auto" }),
+    );
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");
