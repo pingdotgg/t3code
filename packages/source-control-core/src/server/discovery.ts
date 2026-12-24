@@ -49,6 +49,8 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly authArgs: ReadonlyArray<string>;
   /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
   readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
+  /** Asked before `authRetryArgs`: retries run only when a sign-in they could find may exist. */
+  readonly authRetryWhen?: Effect.Effect<boolean>;
   /** For retries that ask a server: an unreachable one must not hold the whole discovery answer. */
   readonly authRetryTimeoutMs?: number;
   /** Environment overrides for one auth or remote probe. */
@@ -320,6 +322,7 @@ export function probeSourceControlProvider(input: {
     const environment = yield* HostProcess.Environment;
     const first = yield* runAuth(spec.authArgs, environment);
     if (first.status !== "unauthenticated") return first;
+    if (spec.authRetryWhen && !(yield* spec.authRetryWhen)) return first;
     for (const retryArgs of spec.authRetryArgs?.(environment) ?? []) {
       const retry = yield* runAuth(retryArgs, environment, spec.authRetryTimeoutMs);
       if (retry.status === "authenticated") return retry;

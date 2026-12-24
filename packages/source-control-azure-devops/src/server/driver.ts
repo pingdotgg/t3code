@@ -17,7 +17,7 @@ const services = AzureDevOpsPullRequestCli.layer.pipe(Layer.provideMerge(AzureDe
 
 const makeInstance = Effect.all({
   sourceControl: AzureDevOpsSourceControlProvider.make,
-  discovery: Effect.succeed(AzureDevOpsSourceControlProvider.discovery),
+  discovery: AzureDevOpsSourceControlProvider.makeDiscovery,
   pullRequests: AzureDevOpsPullRequestProvider.make,
   issues: AzureDevOpsIssueTracker.make,
 });
