@@ -4041,17 +4041,13 @@ describe("worktrees kept for local changes", () => {
     ]);
     yield* fs.writeFileString(
       `${worktree}/.gitignore`,
-      "dist/\n**/node_modules/*\n!fixtures/node_modules/*\n.env\ntarget/\ncache/\nlinked\nt3-*\n",
+      "dist/\nnode_modules/\nfixtures/**/\n!fixtures/node_modules/\n.env\ntarget/\ncache/\nlinked\n",
     );
     for (const folder of ["node_modules", "packages/a/node_modules", "target"])
       yield* fs.makeDirectory(`${worktree}/${folder}`, { recursive: true });
     yield* fs.writeFileString(`${worktree}/node_modules/big.bin`, "package\n");
     yield* fs.writeFileString(`${worktree}/packages/a/node_modules/tool.js`, "tool\n");
-    yield* fs.makeDirectory(`${worktree}/node_modules/.cache`);
-    yield* fs.writeFileString(`${worktree}/node_modules/.cache/big.bin`, "cache\n");
-    for (const cache of ["target", "node_modules/.cache"])
-      yield* fs.writeFileString(`${worktree}/${cache}/CACHEDIR.TAG`, CACHE_TAG);
-    yield* fs.writeFileString(`${worktree}/target/.gitignore`, "*\n");
+    yield* fs.writeFileString(`${worktree}/target/CACHEDIR.TAG`, CACHE_TAG);
     yield* fs.writeFileString(`${worktree}/target/big.bin`, "build\n");
     return fixture;
   });

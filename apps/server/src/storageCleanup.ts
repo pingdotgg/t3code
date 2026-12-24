@@ -1272,15 +1272,13 @@ const make = Effect.gen(function* () {
       const entry = line.startsWith('"') ? unquoteGitPatchPath(line) : line;
       // A name that is not valid UTF-8 decodes to text that is not the path on disk.
       if (!entry.endsWith("/") || entry.includes("\uFFFD")) continue;
-      const folder = path.join(root, entry.slice(0, -1));
-      // Git also lists what is inside a folder when a rule names its contents, like node_modules/*.
-      if ([...packages.values(), ...caches.values()].some((parent) => inside(parent, folder)))
-        continue;
+      const name = entry.slice(0, -1);
+      const folder = path.join(root, name);
       // Windows Git lists a junction as a folder, and its target can be anywhere.
       const real = yield* canonicalDirectory(folder).pipe(Effect.orElseSucceed(() => null));
       if (real !== folder) continue;
       if (path.basename(folder) === "node_modules") {
-        packages.set(entry, folder);
+        packages.set(name, folder);
         continue;
       }
       // This rule promises to keep every ignored file outside node_modules.
@@ -1292,24 +1290,24 @@ const make = Effect.gen(function* () {
         const start = (yield* fs.readFile(tag)).subarray(0, CACHE_TAG_SIGNATURE.length);
         return Buffer.from(start).toString("latin1") === CACHE_TAG_SIGNATURE;
       }).pipe(Effect.orElseSucceed(() => false));
-      if (tagged) caches.set(entry, folder);
+      if (tagged) caches.set(name, folder);
     }
     const found = [...packages.keys(), ...caches.keys()];
     if (found.length === 0) return [];
     // Git also lists a folder its rules keep when everything inside happens to be ignored, such as
-    // a lone .env. The trailing slash asks about the folder itself or a rule for its contents.
+    // a lone .env. Only a rule for the folder itself says that all of it can go.
     const checked = yield* git.execute({
       operation: "StorageCleanup.ignoredFolders",
       cwd: root,
       args: ["check-ignore", "-z", "--stdin"],
       env,
-      stdin: found.map((entry) => `${entry}\0`).join(""),
+      stdin: found.map((name) => `${name}\0`).join(""),
       allowNonZeroExit: true,
       maxOutputBytes: 16 * 1024 * 1024,
     });
-    const entries = checked.stdout.split("\0");
-    const installed = entries.flatMap((entry) => packages.get(entry) ?? []);
-    const cached = entries.flatMap((entry) => (caches.has(entry) ? [[caches.get(entry)!]] : []));
+    const names = checked.stdout.split("\0");
+    const installed = names.flatMap((name) => packages.get(name) ?? []);
+    const cached = names.flatMap((name) => (caches.has(name) ? [[caches.get(name)!]] : []));
     return installed.length === 0 ? cached : [installed, ...cached];
   });
 

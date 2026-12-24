@@ -58,10 +58,6 @@ export function removeWorktreeContents(worktreePath: string) {
   if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
 }
 
-// The tag marks a folder as deletable and its own ignore file hides it from Git, so both stay in
-// place until everything else is gone.
-const LAST_ENTRIES = ["CACHEDIR.TAG", ".gitignore"];
-
 /**
  * Deletes ignored folders that an install or build fills again, or leaves them all as they were.
  * Each folder's entries first move into a folder inside it. A file in use on Windows stops that
@@ -73,7 +69,8 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   const asides: string[] = [];
   const moved: Array<{ readonly from: string; readonly to: string }> = [];
   const links: string[] = [];
-  const last = new Map<string, number>();
+  // What marks a folder as deletable stays in place until everything else is gone.
+  const tags = new Map<string, number>();
   const inspect = (directory: string) => {
     const entries = fs.readdirSync(directory, { withFileTypes: true });
     const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
@@ -96,8 +93,8 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
       for (const name of names) {
         const entry = { from: NodePath.join(folder, name), to: NodePath.join(aside, name) };
         const stat = fs.lstatSync(entry.from);
-        if (LAST_ENTRIES.includes(name) && stat.isFile()) {
-          last.set(entry.from, stat.mtimeMs);
+        if (name === "CACHEDIR.TAG" && stat.isFile()) {
+          tags.set(entry.from, stat.mtimeMs);
           continue;
         }
         fs.renameSync(entry.from, entry.to);
@@ -121,7 +118,12 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
     if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
     // Anything written since the move is not what was measured, so it stays with its folder.
     const rest = fs.readdirSync(folder).map((name) => NodePath.join(folder, name));
-    if (!rest.every((entry) => last.get(entry) === fs.lstatSync(entry).mtimeMs)) continue;
+    if (
+      !rest.every(
+        (entry) => tags.get(entry) === fs.lstatSync(entry, { throwIfNoEntry: false })?.mtimeMs,
+      )
+    )
+      continue;
     for (const entry of rest) fs.rmSync(entry, { force: true });
     try {
       fs.rmdirSync(folder);
