@@ -36,15 +36,21 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  removeCacheFiles,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
+}));
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
@@ -59,7 +65,7 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFileBytes: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -398,8 +404,10 @@ it("inserts inline voice references at the captured caret and keeps chip and att
   removeDraftAttachment(key, environmentId, attachments[0]!.id);
   expect(readDraftAttachments(key)).toEqual([]);
   expect(readComposerDraft(key).text).toBe("first second");
+  expect(readComposerDraft(key).records).toEqual([]);
 
-  // Deleting the inline chip removes its voice attachment.
+  // Deleting the inline chip detaches its voice attachment for undo, then restores it on undo
+  // and discards its file when the draft clears.
   await addVoiceRecording({
     key,
     environmentId,
@@ -413,9 +421,21 @@ it("inserts inline voice references at the captured caret and keeps chip and att
     maxBytes: 1_000_000,
     existingCount: 0,
   });
+  const [recording] = readDraftAttachments(key);
   const withChip = readComposerDraft(key).text;
-  expect(readDraftAttachments(key)).toHaveLength(1);
+  removeCacheFiles.mockClear();
   setComposerDraftText(key, "first second");
   pruneUnreferencedVoiceAttachments(key, environmentId, withChip, "first second");
   expect(readDraftAttachments(key)).toEqual([]);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+
+  setComposerDraftText(key, withChip);
+  pruneUnreferencedVoiceAttachments(key, environmentId, "first second", withChip);
+  expect(readDraftAttachments(key)).toEqual([recording]);
+
+  setComposerDraftText(key, "first second");
+  pruneUnreferencedVoiceAttachments(key, environmentId, withChip, "first second");
+  expect(readDraftAttachments(key)).toEqual([]);
+  clearDraftAttachments(key, environmentId);
+  expect(removeCacheFiles).toHaveBeenCalledWith(recording!.path);
 });

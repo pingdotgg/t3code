@@ -71,6 +71,7 @@ import { assetEnvironment } from "./assets.ts";
 import {
   addComposerDraftRecord,
   readComposerDraft,
+  removeComposerDraftRecords,
   setComposerDraftText,
   setNewChatTarget,
 } from "./composerDrafts.ts";
@@ -404,6 +405,34 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+// Retains detached voice recordings while undo or cut/paste can restore their inline references.
+const detachedVoiceAttachments = new Map<
+  string,
+  {
+    readonly environmentId: EnvironmentId;
+    readonly entries: Map<string, DraftAttachment>;
+  }
+>();
+
+export function discardDetachedVoiceAttachments(key: string, ids?: ReadonlySet<string>): void {
+  const bucket = detachedVoiceAttachments.get(key);
+  if (!bucket) return;
+  const removed: DraftAttachment[] = [];
+  if (ids === undefined) {
+    removed.push(...bucket.entries.values());
+    detachedVoiceAttachments.delete(key);
+  } else {
+    for (const id of ids) {
+      const entry = bucket.entries.get(id);
+      if (!entry) continue;
+      bucket.entries.delete(id);
+      removed.push(entry);
+    }
+    if (bucket.entries.size === 0) detachedVoiceAttachments.delete(key);
+  }
+  if (removed.length > 0) discardAttachmentFiles(removed);
+}
+
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
   const attachments = readDraftAttachments(key);
   const draft = readComposerDraft(key);
@@ -416,6 +445,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
   }
   Atom.batch(() => {
     if (nextText !== draft.text) setComposerDraftText(key, nextText);
+    if (contextIds.length > 0) removeComposerDraftRecords(key, new Set(contextIds));
     setDraft(
       key,
       environmentId,
@@ -423,9 +453,13 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
     );
   });
   discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+  discardDetachedVoiceAttachments(key, new Set([id]));
 }
 
-/** Drops voice attachments whose last inline chip was just removed from the draft text. */
+/**
+ * Syncs voice attachments with text edits: detached recordings stay out of sends while remaining
+ * recoverable for undo or cut/paste until the recovery cache expires or the draft clears.
+ */
 export function pruneUnreferencedVoiceAttachments(
   key: string,
   environmentId: EnvironmentId,
@@ -435,12 +469,41 @@ export function pruneUnreferencedVoiceAttachments(
   const previousIds = new Set(
     collectComposerContextReferences(previousText).map((reference) => reference.contextId),
   );
-  if (previousIds.size === 0) return;
+  let bucket = detachedVoiceAttachments.get(key);
+  if (previousIds.size === 0 && !bucket) return;
   const nextIds = new Set(
     collectComposerContextReferences(nextText).map((reference) => reference.contextId),
   );
+  const { records } = readComposerDraft(key);
+  const attachments = readDraftAttachments(key);
+  const liveIds = new Set(attachments.map((attachment) => attachment.id));
+
+  const restored: DraftAttachment[] = [];
+  if (bucket) {
+    for (const record of records) {
+      if (
+        record.kind !== "file" ||
+        !("attachmentId" in record) ||
+        voiceMessageDuration(record) === null ||
+        !nextIds.has(record.contextId)
+      )
+        continue;
+      const saved = bucket.entries.get(record.attachmentId);
+      if (!saved) continue;
+      bucket.entries.delete(record.attachmentId);
+      if (!liveIds.has(saved.id)) {
+        liveIds.add(saved.id);
+        restored.push(saved);
+      }
+    }
+    if (bucket.entries.size === 0) {
+      detachedVoiceAttachments.delete(key);
+      bucket = undefined;
+    }
+  }
+
   const droppedAttachmentIds = new Set(
-    readComposerDraft(key).records.flatMap((record) =>
+    records.flatMap((record) =>
       record.kind === "file" &&
       "attachmentId" in record &&
       voiceMessageDuration(record) !== null &&
@@ -450,16 +513,33 @@ export function pruneUnreferencedVoiceAttachments(
         : [],
     ),
   );
-  if (droppedAttachmentIds.size === 0) return;
-  const attachments = readDraftAttachments(key);
-  const removed = attachments.filter((attachment) => droppedAttachmentIds.has(attachment.id));
-  if (removed.length === 0) return;
-  setDraft(
-    key,
-    environmentId,
-    attachments.filter((attachment) => !droppedAttachmentIds.has(attachment.id)),
-  );
-  discardAttachmentFiles(removed);
+  const detached = attachments.filter((attachment) => droppedAttachmentIds.has(attachment.id));
+  if (detached.length === 0 && restored.length === 0) return;
+
+  const evicted: DraftAttachment[] = [];
+  if (detached.length > 0) {
+    if (!bucket) {
+      bucket = { environmentId, entries: new Map() };
+      detachedVoiceAttachments.set(key, bucket);
+    }
+    for (const attachment of detached) {
+      bucket.entries.delete(attachment.id);
+      bucket.entries.set(attachment.id, attachment);
+    }
+    while (bucket.entries.size > COMPOSER_CONTEXT_MAX_RECORDS) {
+      const oldestId = bucket.entries.keys().next().value;
+      if (oldestId === undefined) break;
+      const oldest = bucket.entries.get(oldestId);
+      bucket.entries.delete(oldestId);
+      if (oldest) evicted.push(oldest);
+    }
+  }
+
+  setDraft(key, environmentId, [
+    ...attachments.filter((attachment) => !droppedAttachmentIds.has(attachment.id)),
+    ...restored,
+  ]);
+  if (evicted.length > 0) discardAttachmentFiles(evicted);
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
@@ -467,12 +547,16 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
+  discardDetachedVoiceAttachments(key);
 }
 
 // A removed environment's draft attachments and their files go with it.
 clearWhenEnvironmentRemoved((environmentId) => {
   for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
     if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
+  }
+  for (const [key, bucket] of detachedVoiceAttachments) {
+    if (bucket.environmentId === environmentId) discardDetachedVoiceAttachments(key);
   }
 });
 

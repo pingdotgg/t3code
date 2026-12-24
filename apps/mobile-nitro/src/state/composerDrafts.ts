@@ -313,6 +313,15 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
   return true;
 }
 
+/** Removes the given context records from a draft, if present. */
+export function removeComposerDraftRecords(key: string, contextIds: ReadonlySet<string>): void {
+  if (contextIds.size === 0) return;
+  const { records } = readComposerDraft(key);
+  const next = records.filter((record) => !contextIds.has(record.contextId));
+  if (next.length === records.length) return;
+  update(key, (draft) => ({ ...draft, records: next }));
+}
+
 /** The records whose chips `text` still names, as the context its send carries. */
 export function composerDraftContext(
   key: string,

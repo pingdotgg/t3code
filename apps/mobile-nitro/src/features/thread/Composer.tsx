@@ -101,6 +101,7 @@ import {
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
+  discardDetachedVoiceAttachments,
   type DraftAttachment,
   draftImportsPending,
   pickDraftAttachments,
@@ -794,6 +795,7 @@ export const Composer = memo(function Composer(props: {
   const clearDraft = () => {
     replaceDraft("");
     clearComposerDraft(draftKey);
+    discardDetachedVoiceAttachments(draftKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (
@@ -1002,7 +1004,15 @@ export const Composer = memo(function Composer(props: {
               signal,
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
-              ...(draft ? { insertion: { text: draft.text, ...draft.selection } } : {}),
+              ...(draft
+                ? {
+                    insertion: {
+                      text: draft.text,
+                      start: Math.max(draft.selection.start, draft.selection.end),
+                      end: Math.max(draft.selection.start, draft.selection.end),
+                    },
+                  }
+                : {}),
               onInserted: (text, cursor) => {
                 if (latestDraftKey.current === key) latestReplaceDraft.current(text, cursor);
               },
