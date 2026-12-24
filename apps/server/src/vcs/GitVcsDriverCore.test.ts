@@ -964,6 +964,8 @@ it.effect("lists changed submodules that their ignore setting hides from status"
         assert.deepEqual(yield* driver.listChangedSubmodules(root), []);
 
         // A commit the parent has not recorded yet leaves the submodule's own tree clean.
+        yield* git(nestedPath, ["config", "user.email", "test@test.com"]);
+        yield* git(nestedPath, ["config", "user.name", "Test"]);
         yield* git(nestedPath, ["commit", "--allow-empty", "-m", "moved"]);
         assert.deepEqual(yield* driver.listChangedSubmodules(root), ["library", "library/nested"]);
 
