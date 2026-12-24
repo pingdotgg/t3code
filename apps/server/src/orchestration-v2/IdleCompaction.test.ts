@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ContextTransferId,
   EventId,
   MessageId,
   NodeId,
@@ -13,10 +14,16 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  contextFullCompactionMessageId,
   IDLE_COMPACTION_TEXT,
+  type OrchestrationV2ContextTransfer,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
@@ -35,7 +42,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
+import {
+  idleCompactionWindow,
+  type IdleCompactionRecords,
+  needsContextFullCompaction,
+} from "./IdleCompaction.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -286,6 +297,71 @@ function makeIdleCompactionRuntime(input: {
     layerOrchestrator,
   );
 }
+
+/** `records` with its run failed on a full context window. */
+function contextFullRecords() {
+  const base = records();
+  const run = { ...base.runs[0]!, status: "failed" as const };
+  const failure: OrchestrationV2TurnItem = {
+    id: TurnItemId.make("failure"),
+    threadId,
+    runId,
+    nodeId: run.rootNodeId,
+    providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "failed",
+    title: "Provider error",
+    startedAt: at(),
+    completedAt: at(),
+    updatedAt: at(),
+    type: "error",
+    failure: {
+      class: "provider_error",
+      message: "The context window is full",
+      code: PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
+      retryable: null,
+    },
+  };
+  return { ...base, runs: [run], turnItems: [failure] };
+}
+
+describe("needsContextFullCompaction", () => {
+  it("leaves the session to a later run, and never compacts another provider's", () => {
+    const full = contextFullRecords();
+    const run = full.runs[0]!;
+    const later = { ...run, id: RunId.make("run-2"), ordinal: 2, completedAt: null };
+    const switched = { ...full.thread, providerInstanceId: ProviderInstanceId.make("codex") };
+    expect(needsContextFullCompaction(full)).toBe(true);
+    // Queued behind a running turn, the /compact would stay held if that turn failed too.
+    expect(
+      needsContextFullCompaction({ ...full, runs: [run, { ...later, status: "running" }] }),
+    ).toBe(false);
+    expect(needsContextFullCompaction({ ...full, thread: switched })).toBe(false);
+    // The /compact would use up a merge the user's next message should carry.
+    const merge: OrchestrationV2ContextTransfer = {
+      id: ContextTransferId.make("merge"),
+      type: "merge_back",
+      sourceThreadId: ThreadId.make("fork"),
+      targetThreadId: threadId,
+      sourcePoint: { threadId: ThreadId.make("fork"), runId },
+      basePoint: null,
+      sourceProviderInstanceId: null,
+      targetProviderInstanceId: null,
+      targetRunId: null,
+      status: "pending",
+      resolution: null,
+      createdBy: "user",
+      createdAt: at(),
+      updatedAt: at(),
+      consumedAt: null,
+      error: null,
+    };
+    expect(needsContextFullCompaction({ ...full, contextTransfers: [merge] })).toBe(false);
+  });
+});
 
 describe("idleCompactionWindow", () => {
   it("skips small contexts, unknown expiry, other providers, switched threads or models, compactions, and side chats", () => {
@@ -764,7 +840,7 @@ describe("IdleCompactionService", () => {
       command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
     },
     { label: "settled", command: { type: "thread.settle" } },
-  ] as const)("drops an idle compaction that reaches a thread the user $label", (test) =>
+  ] as const)("neither an idle nor a recovery compaction undoes a thread the user $label", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const settings = { idleCompaction: "beforeCacheExpires" } as const;
@@ -807,10 +883,52 @@ describe("IdleCompactionService", () => {
           idleCompaction: "beforeCacheExpires",
           dispatchMode: { type: "start_immediately" },
         });
+        const kept = ({ thread }: OrchestrationV2ThreadProjection) =>
+          test.label === "snoozed"
+            ? thread.snoozedUntil !== null
+            : thread.settledOverride === "settled";
         const after = yield* projections.getThreadProjection(threadId);
         expect(after.runs.map((run) => run.id)).toEqual([runId]);
-        if (test.label === "snoozed") expect(after.thread.snoozedUntil).not.toBeNull();
-        else expect(after.thread.settledOverride).toBe("settled");
+        expect(kept(after)).toBe(true);
+
+        // A full context window stops the thread's next wake, so that one does run.
+        const full = contextFullRecords();
+        const occurredAt = at();
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("full-item"),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              occurredAt,
+              payload: full.turnItems[0]!,
+            },
+            {
+              id: EventId.make("full-run"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt,
+              payload: full.runs[0]!,
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:context-full-compact:${threadId}:${runId}`),
+          messageId: contextFullCompactionMessageId(threadId, runId),
+          threadId,
+          text: IDLE_COMPACTION_TEXT,
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "server",
+          idleCompaction: "onReturn",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const recovering = yield* projections.getThreadProjection(threadId);
+        expect(recovering.runs.map((run) => run.status)).toEqual(["failed", "starting"]);
+        expect(kept(recovering)).toBe(true);
       }).pipe(Effect.provide(runtimeLayer));
     }),
   );

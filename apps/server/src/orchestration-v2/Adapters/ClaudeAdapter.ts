@@ -160,6 +160,7 @@ import {
   type OrchestrationV2WorkflowRunHandles,
   type OrchestrationV2TurnItem,
   type OrchestrationV2WebSearchResult,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -5642,7 +5643,7 @@ function resultUserFacingError(result: SDKResultMessage): string | undefined {
 }
 
 const CONTEXT_WINDOW_FULL_ERROR =
-  "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread.";
+  "Claude stopped: the prompt exceeds the model's context window. Send the message again after /compact, or start a new thread.";
 
 function terminalResultError(
   reason: SDKResultMessage["terminal_reason"],
@@ -5968,9 +5969,11 @@ function providerFailureFromResult(
   return makeProviderFailure({
     message: listedError ?? structuredError ?? failureHint ?? message.result,
     code:
-      apiErrorStatus === null
-        ? (message.terminal_reason ?? "sdk_result_error")
-        : `api_error_${apiErrorStatus}`,
+      failureClass === "provider_error" && structuredError === CONTEXT_WINDOW_FULL_ERROR
+        ? PROVIDER_FAILURE_CONTEXT_WINDOW_FULL
+        : apiErrorStatus === null
+          ? (message.terminal_reason ?? "sdk_result_error")
+          : `api_error_${apiErrorStatus}`,
     class: failureClass,
     retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
     resetAt: resetAt ?? null,
