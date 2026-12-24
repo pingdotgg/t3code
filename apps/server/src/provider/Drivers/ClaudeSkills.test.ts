@@ -695,6 +695,31 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
+  it.effect("stops below the home directory outside Git", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs
+        .makeTempDirectoryScoped({ prefix: "t3-claude-skills-home-" })
+        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      const configDir = path.join(home, "claude-config");
+      const parent = path.join(home, "projects");
+      const workspace = path.join(parent, "app");
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      yield* writeSkill(path.join(home, ".claude", "skills"), "in-home", "# Home");
+      yield* writeSkill(path.join(parent, ".claude", "skills"), "in-parent", "# Parent");
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["in-parent"],
+      );
+    }),
+  );
+
   it.effect("prefers managed then user skills on collisions, even with a stray .agents copy", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
