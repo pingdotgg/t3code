@@ -23,6 +23,54 @@ const URL_TEXT = /https?:\/\/[^\s\]|)>]+/g;
 const BOLD_WIKI = /(^|[^\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])/g;
 const ITALIC_WIKI = /(^|[^\w])_(?=\S)([^_\n]+?)(?<=\S)_(?![\w])/g;
 const ITALIC_MD = /(^|[^\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])/g;
+
+const escapeLinkDestination = (url: string) => url.replace(/[\\()]/g, "\\$&");
+
+const LIST_ITEM_OPEN = /^([ \t]*)([-*+]|\d+[.)])([ \t]+|$)/;
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+
+function leadingColumns(line: string): number {
+  let cols = 0;
+  for (const ch of line) {
+    if (ch === " ") cols += 1;
+    else if (ch === "\t") cols += 4 - (cols % 4);
+    else break;
+  }
+  return cols;
+}
+
+function columnWidthAfter(prefixCols: number, text: string): number {
+  let cols = prefixCols;
+  for (const ch of text) cols += ch === "\t" ? 4 - (cols % 4) : 1;
+  return cols;
+}
+
+function stripColumns(line: string, target: number): string {
+  let cols = 0;
+  let index = 0;
+  while (index < line.length && cols < target) {
+    const ch = line[index]!;
+    if (ch === " ") {
+      cols += 1;
+      index += 1;
+    } else if (ch === "\t") {
+      const width = 4 - (cols % 4);
+      index += 1;
+      if (cols + width > target) return " ".repeat(cols + width - target) + line.slice(index);
+      cols += width;
+    } else {
+      break;
+    }
+  }
+  return line.slice(index);
+}
+
+function codeMacro(code: string, language: string): string {
+  // `{code}` inside would close the macro, and only `{noformat}` can show it.
+  const macro = code.includes("{code}") ? "noformat" : "code";
+  const opener = macro === "code" && language !== "" ? `{code:${language}}` : `{${macro}}`;
+  return `${opener}\n${code}\n{${macro}}`;
+}
 // A macro closes with its own name, so a `{noformat}` block may show `{code}`.
 const BLOCK_WIKI = /(?<!\{)\{(code|noformat)(?::([^}]*))?\}\n?([\s\S]*?)\n?\{\1\}/g;
 
@@ -81,8 +129,10 @@ export function wikiToMarkdown(wiki: string): string {
     const pad = /^`|`$|^ .*[^ ].* $/.test(code) ? " " : "";
     return hold(`${ticks}${pad}${code}${pad}${ticks}`);
   });
-  text = text.replace(/\[([^\]|\n]+)\|(https?:\/\/[^\]\s]+|mailto:[^\]\s]+)\]/g, (_, label, url) =>
-    hold(`[${label}](${url})`),
+  text = text.replace(
+    /\[([^\]|\n]+)\|(https?:\/\/[^\]\s]+|mailto:[^\]\s]+)\]/g,
+    (_, label: string, url: string) =>
+      hold(`[${inlineWikiToMarkdown(label)}](${escapeLinkDestination(url)})`),
   );
   text = text.replace(/\[(https?:\/\/[^\]\s]+)\]/g, (_, url) => hold(`<${url}>`));
   text = text.replace(URL_TEXT, hold);
@@ -102,9 +152,7 @@ export function wikiToMarkdown(wiki: string): string {
         const quote = /^bq\.\s+(.*)$/.exec(line);
         if (quote !== null) return `> ${inlineWikiToMarkdown(quote[1]!)}`;
         const literalList =
-          /^([ \t]*\d+)([.)])(\s+.*)$/.exec(line) ??
-          /^([ \t]*)(\+)(\s+.*)$/.exec(line) ??
-          /^([ \t]+)([-*])(\s+.*)$/.exec(line);
+          /^([ \t]*\d+)([.)])(\s+.*)$/.exec(line) ?? /^([ \t]*)([-*+])(\s+.*)$/.exec(line);
         if (literalList !== null)
           return `${literalList[1]}\\${literalList[2]}${inlineWikiToMarkdown(literalList[3]!)}`;
         return inlineWikiToMarkdown(line);
@@ -120,7 +168,7 @@ function inlineWikiToMarkdown(text: string): string {
 export function markdownToWiki(markdown: string): string {
   const { hold, release } = stash();
   let text = markdown.replaceAll("\r\n", "\n").replaceAll(HOLD, "");
-  text = holdFences(text, hold);
+  text = holdCodeBlocks(text, hold);
   // A code span closes on a run of backticks as long as its opener; one space each side is padding.
   text = text.replace(/(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g, (_, _ticks, code: string) =>
     hold(`{{${/^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code}}}`),
@@ -149,8 +197,9 @@ export function markdownToWiki(markdown: string): string {
           return `${nest(indent, item[2] === undefined ? "#" : "*")} ${inlineMarkdownToWiki(item[3]!)}`;
         }
         if (quote !== null) return `bq. ${inlineMarkdownToWiki(quote[1]!)}`;
+        // Keep `\*` escaped so it does not turn into a Jira bullet list.
         const escapedList =
-          /^([ \t]*\d+)\\([.)])(\s+.*)$/.exec(line) ?? /^([ \t]*)\\([-*+])(\s+.*)$/.exec(line);
+          /^([ \t]*\d+)\\([.)])(\s+.*)$/.exec(line) ?? /^([ \t]*)\\([-+])(\s+.*)$/.exec(line);
         if (escapedList !== null)
           return `${escapedList[1]}${escapedList[2]}${inlineMarkdownToWiki(escapedList[3]!)}`;
         return inlineMarkdownToWiki(line);
@@ -160,33 +209,80 @@ export function markdownToWiki(markdown: string): string {
 }
 
 /**
- * Swaps each fenced block for a held `{code}` macro. A fence opens with three or more backticks or
- * tildes and closes only on a run of the same character at least as long; an open one runs to the
- * end. A fence indented under a list item loses that indent, which Jira's lists cannot carry.
+ * Swaps each fenced or indented Markdown code block for a held `{code}`/`{noformat}` macro.
+ * Tracks open list items and paragraph state so indented list continuations stay prose while
+ * CommonMark indented code blocks stay verbatim.
  */
-function holdFences(text: string, hold: (text: string) => string): string {
+function holdCodeBlocks(text: string, hold: (text: string) => string): string {
   const lines = text.split("\n");
   const out: string[] = [];
+  const listStack: number[] = [];
+  let inParagraph = false;
+
   for (let index = 0; index < lines.length; index += 1) {
-    const open = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(lines[index]!);
-    if (open === null || (open[2]![0] === "`" && open[3]!.includes("`"))) {
-      out.push(lines[index]!);
+    const line = lines[index]!;
+    if (line.trim() === "") {
+      inParagraph = false;
+      out.push(line);
       continue;
     }
-    const [, indent, fence, info] = open;
-    const closer = new RegExp(`^[ \\t]*${fence![0]}{${fence!.length},}[ \\t]*$`);
-    let end = index + 1;
-    while (end < lines.length && !closer.test(lines[end]!)) end += 1;
-    const code = lines
-      .slice(index + 1, end)
-      .map((line) => line.replace(new RegExp(`^[ \\t]{0,${indent!.length}}`), ""))
-      .join("\n");
-    const language = info!.trim().split(/\s+/)[0] ?? "";
-    // `{code}` inside would close the macro, and only `{noformat}` can show it.
-    const macro = code.includes("{code}") ? "noformat" : "code";
-    const opener = macro === "code" && language !== "" ? `{code:${language}}` : `{${macro}}`;
-    out.push(hold(`${opener}\n${code}\n{${macro}}`));
-    index = end;
+
+    const cols = leadingColumns(line);
+    while (listStack.length > 0 && cols < listStack.at(-1)!) listStack.pop();
+    const base = listStack.at(-1) ?? 0;
+
+    if (!inParagraph && cols >= base + 4) {
+      const codeIndent = base + 4;
+      let end = index + 1;
+      while (
+        end < lines.length &&
+        (lines[end]!.trim() === "" || leadingColumns(lines[end]!) >= codeIndent)
+      ) {
+        end += 1;
+      }
+      while (end > index && lines[end - 1]!.trim() === "") end -= 1;
+      const code = lines
+        .slice(index, end)
+        .map((entry) => stripColumns(entry, codeIndent))
+        .join("\n");
+      out.push(hold(codeMacro(code, "")));
+      inParagraph = false;
+      index = end - 1;
+      continue;
+    }
+
+    const open = cols < base + 4 ? /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line) : null;
+    if (open !== null && !(open[2]![0] === "`" && open[3]!.includes("`"))) {
+      const [, , fence, info] = open;
+      const closer = new RegExp(`^[ \\t]*${fence![0]}{${fence!.length},}[ \\t]*$`);
+      let end = index + 1;
+      while (end < lines.length && !closer.test(lines[end]!)) end += 1;
+      const code = lines
+        .slice(index + 1, end)
+        .map((entry) => stripColumns(entry, cols))
+        .join("\n");
+      const language = info!.trim().split(/\s+/)[0] ?? "";
+      out.push(hold(codeMacro(code, language)));
+      inParagraph = false;
+      index = end;
+      continue;
+    }
+
+    const listOpen = cols < base + 4 ? LIST_ITEM_OPEN.exec(line) : null;
+    if (listOpen !== null) {
+      const afterMarker = cols + listOpen[2]!.length;
+      const afterSep =
+        listOpen[3] === "" ? afterMarker + 1 : columnWidthAfter(afterMarker, listOpen[3]!);
+      const contentIndent = afterSep - afterMarker >= 5 ? afterMarker + 1 : afterSep;
+      listStack.push(contentIndent);
+      inParagraph = line.slice(listOpen[0].length).trim() !== "";
+      out.push(line);
+      continue;
+    }
+
+    const trimmed = stripColumns(line, base);
+    inParagraph = !(/^#{1,6}(?:\s|$)/.test(trimmed) || THEMATIC_BREAK.test(trimmed));
+    out.push(line);
   }
   return out.join("\n");
 }
@@ -242,7 +338,7 @@ function holdLinks(text: string, hold: (text: string) => string): string {
       continue;
     }
     out += text.slice(at, open);
-    out += hold(`[${label}|${url}]`);
+    out += hold(`[${inlineMarkdownToWiki(label)}|${url}]`);
     at = end + 1;
   }
   return out;

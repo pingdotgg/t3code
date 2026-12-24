@@ -18,11 +18,13 @@ describe("wikiToMarkdown", () => {
       "- one\n   - two\n   1. three\n1. first\n   1. second\n> quoted **x**",
     );
     // Literal lines that look like Markdown list markers stay literal across a round trip.
-    const literal = "2026. *rollout*\n1) step\n+ note\n  - indented\n# real item";
+    const literal = "2026. *rollout*\n1) step\n- note\n+ note\n  - indented\n# real item";
     expect(wikiToMarkdown(literal)).toBe(
-      "2026\\. **rollout**\n1\\) step\n\\+ note\n  \\- indented\n1. real item",
+      "2026\\. **rollout**\n1\\) step\n\\- note\n\\+ note\n  \\- indented\n1. real item",
     );
     expect(markdownToWiki(wikiToMarkdown(literal))).toBe(literal);
+    // An escaped asterisk stays escaped so Jira does not render it as a bullet list.
+    expect(markdownToWiki("\\* note\n\\+ note")).toBe("\\* note\n+ note");
   });
 
   it("keeps code blocks and snake_case untouched, with the language", () => {
@@ -120,8 +122,24 @@ describe("markdownToWiki", () => {
     );
     const nested = "[docs|https://docs.example.com/x(a(b)c)d]";
     expect(markdownToWiki(wikiToMarkdown(nested))).toBe(nested);
-    expect(markdownToWiki("[docs](https://example.com/a\\)b)")).toBe(
-      "[docs|https://example.com/a)b]",
+    const unbalanced = "[docs|https://example.com/a)b]";
+    expect(wikiToMarkdown(unbalanced)).toBe("[docs](https://example.com/a\\)b)");
+    expect(markdownToWiki(wikiToMarkdown(unbalanced))).toBe(unbalanced);
+    expect(wikiToMarkdown("[*Docs* and {{a_b}}|https://example.com/x_y]")).toBe(
+      "[**Docs** and `a_b`](https://example.com/x_y)",
+    );
+    expect(markdownToWiki("[**Docs** and `a_b`](https://example.com/x_y)")).toBe(
+      "[*Docs* and {{a_b}}|https://example.com/x_y]",
+    );
+  });
+
+  it("preserves indented Markdown code blocks without touching list continuations", () => {
+    expect(markdownToWiki("    **literal**\n    second\n\nNext **bold**")).toBe(
+      "{code}\n**literal**\nsecond\n{code}\n\nNext *bold*",
+    );
+    expect(markdownToWiki("Paragraph\n    **bold**")).toBe("Paragraph\n    *bold*");
+    expect(markdownToWiki("- item\n\n  continued **bold**\n\n      **code**")).toBe(
+      "* item\n\n  continued *bold*\n\n{code}\n**code**\n{code}",
     );
   });
 
