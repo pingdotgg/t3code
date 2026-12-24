@@ -38,6 +38,8 @@ export function ComposerInlineControl(props: {
   readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
   readonly suffixWidth?: number;
+  /** Truncate the suffix before the label. */
+  readonly suffixShrinksFirst?: boolean;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
   readonly maxWidth?: ViewStyle["maxWidth"];
@@ -116,10 +118,15 @@ export function ComposerInlineControl(props: {
         )}
         {!props.iconOnly && props.suffix ? (
           <View
-            className={cn("min-w-0", props.suffixWidth === undefined ? "shrink" : "shrink-0")}
+            className={cn(
+              "min-w-0",
+              props.suffixWidth === undefined ? "shrink" : "shrink-0",
+              // Its gap goes with it, or an empty suffix would still take room from the label.
+              props.suffixShrinksFirst && "-ml-2 shrink-[1000] overflow-hidden",
+            )}
             style={{ width: props.suffixWidth }}
           >
-            {props.suffix}
+            <View className={props.suffixShrinksFirst ? "pl-2" : undefined}>{props.suffix}</View>
           </View>
         ) : null}
         {props.showChevron === false ? null : (
