@@ -1273,6 +1273,32 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("reads the branch PR's guide when the call names none", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: branchThread });
+        expect(yield* harness.call("read_pull_request_guide", {})).toMatchObject({
+          repository: "t3tools/t3code",
+          number: 42,
+        });
+
+        const none = yield* makeHarness();
+        expect(yield* none.call("read_pull_request_guide", {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestBranchHasNoneError",
+        });
+
+        // Unlinking and starting a run must not guess, and a client outside a thread has no branch.
+        const unlink = yield* harness.call("unlink_pull_request", {}).pipe(Effect.flip);
+        const outside = yield* harness
+          .call("read_pull_request_guide", {}, ["pull-requests"], false)
+          .pipe(Effect.flip);
+        expect(outside.message).toBe(unlink.message);
+        const { guides } = yield* harness.call("write_pull_request_guides", { pullRequests: [{}] });
+        expect(guides).toMatchObject([{ outcome: "failed", detail: unlink.message }]);
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+        expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
+      }),
+    );
+
     it.effect("reads the PR this thread opened before status sync reports it", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
