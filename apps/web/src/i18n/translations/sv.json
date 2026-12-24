@@ -7142,6 +7142,7 @@
   "12caa5f714eef2d1": "Lägg till ett projekt, så visas pull requests från dess repo här.",
   "89156df0382ac23d": ["Det gick inte att slutföra sökningen efter ”", { "i": 1, "v": "v" }, "”"],
   "f93c662f9f98d7b3": ["Inget matchar ”", { "i": 1, "v": "v" }, "”"],
+  "9eed6b8050b41f7a": "Inget av det som laddats hittills matchar. Ladda fler pull requests för att söka bland äldre, eller prova färre ord.",
   "335f16c766b675f9": "Värdarna söktes igenom. Prova färre ord eller sök efter nummer, författare eller gren.",
   "3e2e4940c7332c07": "Rensa sökning",
   "904ba7dd648e09c0": "Alla",
