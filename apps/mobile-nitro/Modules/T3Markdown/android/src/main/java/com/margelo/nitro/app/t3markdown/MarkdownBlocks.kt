@@ -3,6 +3,7 @@ package com.margelo.nitro.app.t3markdown
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
@@ -321,10 +322,11 @@ private const val HEADER_ICON_SCALE = 1.08f
 // How long the copy button shows its checkmark, as apps/mobile's CopyTextButton does.
 private const val COPIED_MS = 1200L
 
-/** `missingImages`: drawn with a placeholder for an image that was not loaded yet. */
+/** `missingImages`: drawn with a placeholder for an image that was not loaded yet. `images`: those it draws, by URL. */
 internal class RenderedDocument(
   val segments: List<MarkdownSegment>,
   val missingImages: Boolean,
+  val images: Map<String, Bitmap>,
   val needsMath: Boolean = false,
 )
 
@@ -842,7 +844,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
   private val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
   private val quoteBar = (QUOTE_BAR_DP * density).roundToInt().coerceAtLeast(2)
   private val barPaint = Paint()
-  private var shownDocument = RenderedDocument(emptyList(), false)
+  private var shownDocument = RenderedDocument(emptyList(), false, emptyMap())
   private val segments get() = shownDocument.segments
   private var shownStyle: MarkdownStyle? = null
   private var cachedWidth = Float.NaN

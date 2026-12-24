@@ -10135,10 +10135,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(NodePath.join(cwd, "lib"), ["pull", "--ff-only"]);
           yield* git(cwd, ["add", "lib"]);
           yield* git(cwd, ["config", "diff.ignoreSubmodules", "all"]);
+          yield* git(cwd, ["config", "diff.submodule", "diff"]);
 
           const context = yield* driver.prepareCommitContext(cwd);
           assert.equal(context?.stagedSummary, "M\tlib");
-          assert.include(context?.stagedPatch ?? "", "lib");
+          assert.include(context?.stagedPatch ?? "", `+Subproject commit ${updated}`);
           yield* driver.commit(cwd, "Update lib", "", { stage: {} });
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD:lib"]), updated);
 

@@ -79,6 +79,8 @@ private constructor(
   private var dirty = false
   private var showsPlaceholder = false
   @Volatile private var pendingMath: RenderedDocument? = null
+  // A document's images can exceed imageBitmapCache, so the next render takes them from here.
+  private var shownImages: Map<String, Bitmap> = emptyMap()
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
   private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
@@ -201,7 +203,7 @@ private constructor(
       try {
         val style = parseStyle(styleJson)
         val links = parseLinkVariants(linksJson)
-        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, mathJson, null)
+        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, mathJson, emptyMap(), null)
         val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
@@ -290,7 +292,7 @@ private constructor(
     val onImageLoaded: () -> Unit = {
       mainHandler.post { selfRef.get()?.onImageBitmapLoaded() }
     }
-    val rendered = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, onImageLoaded)
+    val rendered = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, shownImages, onImageLoaded)
     val built = if (timed) System.nanoTime() else 0L
     pendingMath = rendered.takeIf { it.needsMath }
     bindDocument(rendered, style, keepUnchanged)
@@ -298,7 +300,7 @@ private constructor(
       // A streaming update or recycled row can supersede this render at either queue boundary.
       prewarmExecutor.execute {
         if (selfRef.get()?.pendingMath !== rendered) return@execute
-        val ready = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, onImageLoaded)
+        val ready = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, rendered.images, onImageLoaded)
         mainHandler.post {
           val host = selfRef.get() ?: return@post
           if (host.pendingMath !== rendered) return@post
@@ -318,6 +320,7 @@ private constructor(
 
   private fun bindDocument(document: RenderedDocument, style: MarkdownStyle, keepUnchanged: Boolean) {
     showsPlaceholder = document.missingImages
+    shownImages = document.images
     container.setDocument(document, style, keepUnchanged)
     nativeState.layoutNode.markDirty()
   }
@@ -356,7 +359,7 @@ private constructor(
   companion object : HybridT3MarkdownViewSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val LOG_TAG = "T3Markdown"
-    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false)
+    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false, emptyMap())
     private val styleCache = LruCache<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, RenderedDocument>(128)
@@ -620,6 +623,7 @@ private constructor(
       density: Float,
       softBreaks: Boolean,
       mathJson: String,
+      shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
@@ -627,8 +631,11 @@ private constructor(
       // A render with placeholders is not reused by a view that can wait for the images: it renders
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
-      val built = renderMarkdown(markdown, style, links, density, softBreaks, mathJson, onImageLoaded)
-      if (!built.needsMath) renderedCache.put(key, built)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, mathJson, shownImages, onImageLoaded)
+      // The cache keeps documents after their views are gone, so it takes none that outweighs imageBitmapCache.
+      if (!built.needsMath && built.images.values.sumOf { it.byteCount } <= imageBitmapCache.maxSize()) {
+        renderedCache.put(key, built)
+      }
       return built
     }
 
@@ -803,6 +810,7 @@ private constructor(
       /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
       val softBreaks: Boolean,
       val math: MarkdownMath?,
+      val shownImages: Map<String, Bitmap>,
       val onImageLoaded: (() -> Unit)?,
       /** Link reference definitions by their label, lower case with single spaces. */
       val references: Map<String, String>,
@@ -810,6 +818,7 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+      val images = HashMap<String, Bitmap>()
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
       val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
@@ -974,15 +983,16 @@ private constructor(
       density: Float,
       softBreaks: Boolean,
       mathJson: String,
+      shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       val math = if (mathJson.isEmpty()) null else MarkdownMath(raw, mathJson, style)
       val lines = (math?.markdown ?: raw).replace("\r\n", "\n").split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
-      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, math, onImageLoaded, references))
+      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, math, shownImages, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
-      return RenderedDocument(out.segments, out.context.missingImages, math?.needsLayout == true)
+      return RenderedDocument(out.segments, out.context.missingImages, out.context.images, math?.needsLayout == true)
     }
 
     /**
@@ -1750,8 +1760,9 @@ private constructor(
           }
           imgUrl != null -> {
             // One wait per image and render, however often the document shows it.
-            val bitmap = requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
-            if (bitmap == null) context.missingImages = true
+            val bitmap = context.shownImages[imgUrl]
+              ?: requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
+            if (bitmap == null) context.missingImages = true else context.images[imgUrl] = bitmap
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(
