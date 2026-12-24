@@ -1,0 +1,32 @@
+diff --git a/ios/FileSystemDownloadTask.swift b/ios/FileSystemDownloadTask.swift
+index 8c3c6f84487d4ef5263d75dbbad82d8848fc83f9..271325aed4526c4d9dd68a0036506bb8089ec906 100644
+--- a/ios/FileSystemDownloadTask.swift
++++ b/ios/FileSystemDownloadTask.swift
+@@ -82,6 +82,10 @@ final class NetworkTaskSessionDispatcher: NSObject, URLSessionDataDelegate, URLS
+     return key
+   }
+ 
++  func isRegistered(_ task: URLSessionTask, in session: URLSession) -> Bool {
++    return delegate(for: session, task: task) != nil
++  }
++
+   func unregister(key: String?) {
+     guard let key else {
+       return
+@@ -218,7 +222,15 @@ final class NetworkTaskSessionManager {
+     configuration.urlCache = nil
+     configuration.sessionSendsLaunchEvents = true
+     configuration.isDiscretionary = false
+-    return URLSession(configuration: configuration, delegate: dispatcher, delegateQueue: .main)
++    let session = URLSession(configuration: configuration, delegate: dispatcher, delegateQueue: .main)
++    // iOS keeps retrying the transfers of a killed launch, whose promises are gone. This launch
++    // registers a task before resuming it, so a running task without a delegate is one of those.
++    session.getAllTasks { [dispatcher] tasks in
++      for task in tasks where task.state == .running && !dispatcher.isRegistered(task, in: session) {
++        task.cancel()
++      }
++    }
++    return session
+   }
+ 
+   private static let backgroundSessionIdentifier = {

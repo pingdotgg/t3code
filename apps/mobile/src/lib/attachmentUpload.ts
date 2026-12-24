@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -36,6 +37,7 @@ import { uuidv4 } from "./uuid";
 import {
   attachmentUploadError,
   type AttachmentUploadError,
+  limitUploadStall,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 
 export type UploadedMobileAttachment =
@@ -205,8 +207,8 @@ async function composerImageAttachmentDataUrl(
   }
 }
 
-const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 async function uploadFileBytes(
   environmentId: EnvironmentId,
@@ -237,31 +239,28 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    // Native uploads to an origin that stopped accepting connections can hang without rejecting.
-    let stallTimer: ReturnType<typeof setTimeout> | undefined;
-    const armStallCheck = () => {
-      clearTimeout(stallTimer);
-      stallTimer = setTimeout(() => {
-        onTransportFailure?.();
-        armStallCheck();
-      }, UPLOAD_STALL_CHECK_MS);
-    };
-    armStallCheck();
     let result: Awaited<ReturnType<typeof file.upload>>;
     try {
-      result = await file.upload(url, {
-        httpMethod: "POST",
-        uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+      result = await limitUploadStall({
         signal,
-        // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-        onProgress: ({ bytesSent, totalBytes }) => {
-          armStallCheck();
-          const total = Number(totalBytes);
-          if (total > 0) onProgress?.(Number(bytesSent) / total);
-        },
+        onStall: () => onTransportFailure?.(),
+        transfer: (transferSignal, reportProgress) =>
+          file.upload(url, {
+            httpMethod: "POST",
+            uploadType: UploadType.BINARY_CONTENT,
+            headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+            signal: transferSignal,
+            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+            onProgress: ({ bytesSent, totalBytes }) => {
+              const sent = Number(bytesSent);
+              reportProgress(sent);
+              const total = Number(totalBytes);
+              if (total > 0) onProgress?.(sent / total);
+            },
+          }),
       });
     } catch (cause) {
+      if (isConnectionTransientError(cause)) throw cause;
       if (signal.aborted || !file.exists) throw cause;
       // A file that exists but cannot be read fails the same way on every attempt.
       try {
@@ -275,8 +274,6 @@ async function uploadFileBytes(
         reason: "transport",
         detail: cause instanceof Error ? cause.message : String(cause),
       });
-    } finally {
-      clearTimeout(stallTimer);
     }
     if (result.status < 200 || result.status >= 300) {
       const detail = msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;

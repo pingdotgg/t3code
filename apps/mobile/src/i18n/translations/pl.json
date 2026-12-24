@@ -4206,6 +4206,7 @@
   "0c2ec130fcde3ee4": [["host"], " wysłał niezgodną konfigurację serwera."],
   "e64a058cde21bcdc": "Zaktualizuj klienta i serwer do zgodnych wersji.",
   "2682ac8c9cb59733": "Nie udało się wysłać. Dotknij, aby spróbować ponownie.",
+  "7fe7519ff2e6ca4a": "Przesyłanie przekroczyło czas oczekiwania",
   "e8e07f50232cd188": "0 bajtów",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],

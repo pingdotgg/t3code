@@ -1,5 +1,11 @@
 import { msg } from "gt-i18n";
-import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import { ConnectionTransientError } from "../connection/model.ts";
+import {
+  MarkedText,
+  messageFromError,
+  translatableDetail,
+  translatableMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -27,6 +33,69 @@ export function attachmentUploadError(cause: unknown): AttachmentUploadError {
       ? messageFromError(cause)
       : translatableMessage(msg("Upload failed. Tap to retry."))),
     cause,
+  });
+}
+
+const UPLOAD_STALL_CHECK_MS = 10_000;
+/** Five minutes without progress, as on web: a slow link can take minutes to answer after the last byte is handed over. */
+const UPLOAD_STALL_LIMIT_CHECKS = 30;
+
+/**
+ * Runs a native transfer, which can hang without rejecting. `onStall` runs at every check without
+ * progress, and the last one aborts the transfer and fails with a retryable error. Checks are
+ * counted instead of time, because a suspended app runs none while its transfer may go on.
+ */
+export function limitUploadStall<A>(input: {
+  readonly signal: AbortSignal;
+  readonly onStall: () => void;
+  readonly transfer: (signal: AbortSignal, reportProgress: (sent: number) => void) => Promise<A>;
+}): Promise<A> {
+  return new Promise<A>((resolve, reject) => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stalledChecks = 0;
+    const stop = () => {
+      clearTimeout(timer);
+      input.signal.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      stop();
+      controller.abort();
+    };
+    const arm = () => {
+      clearTimeout(timer);
+      // oxlint-disable-next-line effecttsgo/global-timers -- Wraps the clients' native upload promises, outside an Effect runtime.
+      timer = setTimeout(() => {
+        stalledChecks += 1;
+        input.onStall();
+        if (stalledChecks < UPLOAD_STALL_LIMIT_CHECKS) {
+          arm();
+          return;
+        }
+        // Rejects first: a native abort may never settle, or settle with a cancellation.
+        reject(
+          new ConnectionTransientError({
+            reason: "timeout",
+            ...translatableDetail(msg("Upload timed out")),
+          }),
+        );
+        abort();
+      }, UPLOAD_STALL_CHECK_MS);
+    };
+    input.signal.addEventListener("abort", abort);
+    arm();
+    if (input.signal.aborted) abort();
+    let furthest = 0;
+    const reportProgress = (sent: number) => {
+      // iOS silently restarts a dead transfer about every minute, reporting its first bytes again.
+      if (controller.signal.aborted || sent <= furthest) return;
+      furthest = sent;
+      stalledChecks = 0;
+      arm();
+    };
+    // Async, so a native call that throws at once also clears the timer.
+    const run = async () => input.transfer(controller.signal, reportProgress);
+    void run().then(resolve, reject).finally(stop);
   });
 }
 

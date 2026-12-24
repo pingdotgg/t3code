@@ -3927,6 +3927,7 @@
   "0c2ec130fcde3ee4": [["host"], " enviou uma configuração de servidor incompatível."],
   "e64a058cde21bcdc": "Atualize o cliente e o servidor para versões compatíveis.",
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
+  "7fe7519ff2e6ca4a": "O upload atingiu o tempo limite",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],

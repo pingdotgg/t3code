@@ -7,6 +7,7 @@ import {
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
+  limitUploadStall,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   clampFileAttachmentUploadBytes,
@@ -189,7 +190,6 @@ function attachmentReference(
       };
 }
 
-const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
@@ -202,41 +202,33 @@ async function transfer(
   onTransportFailure: () => void,
 ): Promise<void> {
   const id = randomUUID();
-  const cancel = () => t3Platform().cancelUpload(id);
-  signal.addEventListener("abort", cancel);
-  // Native uploads to an origin that stopped accepting connections can hang without rejecting.
-  let stallTimer: ReturnType<typeof setTimeout> | undefined;
-  const armStallCheck = () => {
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => {
-      onTransportFailure();
-      armStallCheck();
-    }, UPLOAD_STALL_CHECK_MS);
-  };
-  armStallCheck();
   let status: number;
   try {
-    status = await t3Platform().uploadCacheFile(
-      id,
-      url,
-      attachment.path,
-      attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
-      (progress) => {
-        armStallCheck();
-        onProgress(progress);
+    status = await limitUploadStall({
+      signal,
+      onStall: onTransportFailure,
+      transfer: (transferSignal, reportProgress) => {
+        transferSignal.addEventListener("abort", () => t3Platform().cancelUpload(id));
+        return t3Platform().uploadCacheFile(
+          id,
+          url,
+          attachment.path,
+          attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
+          (progress) => {
+            reportProgress(progress);
+            onProgress(progress);
+          },
+        );
       },
-    );
+    });
   } catch (cause) {
-    if (signal.aborted) throw cause;
+    if (signal.aborted || isConnectionTransientError(cause)) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
     throw new Error(
       mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
       { cause },
     );
-  } finally {
-    clearTimeout(stallTimer);
-    signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
     const detail = `Upload failed for '${attachment.name}' (${status}).`;

@@ -669,6 +669,51 @@ describe("queued delivery timing", () => {
     expect(state.start).toHaveBeenCalledTimes(2);
   });
 
+  // regression: #64675 a stalled upload could not be cancelled and held the messages behind it
+  it("lets a message be taken back while its upload stalls, then sends the next one", async () => {
+    setOperateGrant("secondary", true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    state.cleanups.push(() => vi.useRealTimers());
+    const uploading = Promise.withResolvers<void>();
+    state.prepare.mockImplementationOnce(() => {
+      uploading.resolve();
+      return Effect.never;
+    });
+    const stalled = message({
+      attachments: [
+        {
+          id: "photo",
+          type: "image",
+          name: "photo.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          fileUri: "file:///documents/photo.png",
+          previewUri: "file:///documents/photo.png",
+        },
+      ],
+    });
+    await state.manager.enqueue(stalled);
+    startDelivery();
+    await uploading.promise;
+    await state.manager.enqueue(
+      message({ messageId: MessageId.make("next"), commandId: CommandId.make("next-command") }),
+    );
+    expect(sendingMessageIds()).toEqual(["message"]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sendingMessageIds()).toEqual([]);
+
+    const delivered = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
+      if (remaining().length === 0) delivered.resolve();
+    });
+    appAtomRegistry.set(editingQueuedMessageIdsAtom, { [stalled.messageId]: true });
+    await state.manager.remove(stalled);
+    await delivered.promise.finally(release);
+    expect(state.start.mock.calls.map(([call]) => call.input)).toEqual([
+      expect.objectContaining({ commandId: "next-command" }),
+    ]);
+  });
+
   it("sends at once when its environment reconnects instead of waiting out the backoff", async () => {
     setOperateGrant("secondary", true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });

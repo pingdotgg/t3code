@@ -106,6 +106,9 @@ import { workspaceConnections } from "./workspace";
 
 const threadOutboxDebug = createDebugLogger("thread-outbox");
 
+/** How long an upload may hold a send before the message can be edited again. */
+const SLOW_UPLOAD_MS = 10_000;
+
 function isRpcClientDecodeDefect(error: unknown): boolean {
   if (
     typeof error !== "object" ||
@@ -257,6 +260,18 @@ const retryDelivery = Effect.fail(new DeliveryRetry());
 const isEditingQueuedMessage = (messageId: MessageId): boolean =>
   appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId] === true;
 
+const editorOpened = (messageId: MessageId) =>
+  Effect.callback<void>((resume) => {
+    const release = appAtomRegistry.subscribe(
+      editingQueuedMessageIdsAtom,
+      (editing) => {
+        if (editing[messageId]) resume(Effect.void);
+      },
+      { immediate: true },
+    );
+    return Effect.sync(release);
+  });
+
 const confirmQueued = (message: QueuedThreadMessage) =>
   Effect.promise(() => confirmThreadOutboxMessageQueued(message));
 
@@ -282,6 +297,8 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
         draftAttachments: ReadonlyArray<DraftComposerAttachment>,
       ) {
         if (isEditingQueuedMessage(queuedMessage.messageId)) return "abandon" as const;
+        // An editor that opens during this save would lose the revision race.
+        beginDispatchingQueuedMessage(queuedMessage.messageId);
         const updatedMessage = { ...queuedMessage, attachments: draftAttachments };
         if (!(yield* Effect.promise(() => updateThreadOutboxMessage(updatedMessage, revision)))) {
           return "abandon" as const;
@@ -871,6 +888,33 @@ export function createThreadOutboxDelivery(): {
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
   });
 
+  /**
+   * Prepares the attachments, letting go of a message whose upload is slow: nothing was sent yet,
+   * so the user can take it back, and that ends the wait and frees the messages behind it.
+   */
+  const waitForQueuedMessageAttachments = (queuedMessage: QueuedThreadMessage) => {
+    const { messageId, attachments } = queuedMessage;
+    if (attachments.length === 0) return prepareQueuedMessageAttachments(queuedMessage);
+    const takenBack = Effect.sleep(SLOW_UPLOAD_MS).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          finishDispatchingQueuedMessage(messageId);
+          // A new task is listed as unsent only once an attempt has failed.
+          if (retries.has(messageId)) setQueuedMessageRetrying(messageId, true);
+        }),
+      ),
+      Effect.andThen(editorOpened(messageId)),
+      Effect.as(abandoned),
+    );
+    return Effect.raceFirst(prepareQueuedMessageAttachments(queuedMessage), takenBack).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (result.status === "ready") beginDispatchingQueuedMessage(messageId);
+        }),
+      ),
+    );
+  };
+
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
@@ -950,7 +994,7 @@ export function createThreadOutboxDelivery(): {
     if (!hasAccess()) return;
     // Waiting on the shared upload is the one part of a send that may be cut short.
     const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
+      Effect.interruptible(waitForQueuedMessageAttachments(queuedMessage)),
     );
     if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
       return yield* Effect.interrupt;
@@ -1127,7 +1171,7 @@ export function createThreadOutboxDelivery(): {
     }
     // Waiting on the shared upload is the one part of a send that may be cut short.
     const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
+      Effect.interruptible(waitForQueuedMessageAttachments(queuedMessage)),
     );
     if (Exit.isFailure(preparedExit) && Cause.hasInterruptsOnly(preparedExit.cause))
       return yield* Effect.interrupt;

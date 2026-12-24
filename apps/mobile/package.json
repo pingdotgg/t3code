@@ -184,6 +184,7 @@
         "@react-native-menu/menu",
         "expo-audio",
         "expo-camera",
+        "expo-file-system",
         "expo-video",
         "expo-network",
         "expo-sharing"

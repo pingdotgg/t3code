@@ -9,6 +9,7 @@ import { translatableError } from "../errors/translatable.ts";
 import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
+  limitUploadStall,
   type AttachmentUploadError,
   type AttachmentUploadStatus,
 } from "./attachmentUploads.ts";
@@ -286,4 +287,42 @@ describe("attachment upload registry", () => {
       queue.dispose();
     }),
   );
+});
+
+it("ends a transfer only after five minutes without progress, even when its abort never settles", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const onStall = vi.fn();
+    const failed = vi.fn();
+    let transfer:
+      | { readonly signal: AbortSignal; readonly progress: (sent: number) => void }
+      | undefined;
+    const ended = limitUploadStall({
+      signal: new AbortController().signal,
+      onStall,
+      transfer: (signal, progress) => {
+        transfer = { signal, progress };
+        return new Promise<never>(() => {});
+      },
+    }).catch(failed);
+
+    // A slow link that still moves is never cut off.
+    for (const sent of [100, 200, 300]) {
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      transfer!.progress(sent);
+    }
+    expect(onStall).toHaveBeenCalled();
+    expect(transfer!.signal.aborted).toBe(false);
+
+    // iOS restarting the transfer reports bytes that were already counted.
+    for (let minute = 0; minute < 5; minute += 1) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      transfer!.progress(100);
+    }
+    await ended;
+    expect(failed).toHaveBeenCalledExactlyOnceWith(expect.any(ConnectionTransientError));
+    expect(transfer!.signal.aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
