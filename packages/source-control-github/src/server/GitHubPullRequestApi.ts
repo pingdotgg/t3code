@@ -21,24 +21,21 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import {
-  GraphQL,
-  GraphQLClient,
-  GraphQLClientError,
-  GraphQLGroup,
-  GraphQLResolver,
-} from "effect/graphql";
-import { HttpClient } from "effect/http";
+import * as GraphQL from "effect/graphql/GraphQL";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLGroup from "effect/graphql/GraphQLGroup";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
+import * as HttpClient from "effect/http/HttpClient";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   resolvePullRequestAuthorFilter,
-  PositiveInt,
   PullRequestMergeMethod,
-  TrimmedNonEmptyString,
   type PullRequestAction,
   type PullRequestStackHead,
   type PullRequestActor,
@@ -61,7 +58,7 @@ import {
   type PullRequestThreadCommentsResult,
   type PullRequestUpdateMethod,
   type PullRequestPreview,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubRest from "./GitHubRest.ts";
@@ -99,6 +96,7 @@ import {
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
   decodeUnfinishedWorkflowRunsJson,
+  toJobsAwaitingReview,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -155,6 +153,7 @@ import {
   type GitHubPullRequestStack,
   type GitHubReviewThreadComments,
   type GitHubWorkflowRunApproval,
+  type GitHubUnfinishedWorkflowRun,
   type GitHubReviewThreadEntry,
   type GitHubReviewThreadPage,
   type GitHubViewerAccess,
@@ -733,7 +732,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+    }) => Effect.Effect<ReadonlyArray<GitHubUnfinishedWorkflowRun>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -2671,16 +2670,41 @@ export const make = Effect.gen(function* () {
     ),
     listWorkflowRunsRequiringApproval,
     listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
-      function (input) {
+      function* (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
+        const operation = "listUnfinishedWorkflowRuns";
         // Read with every pull request detail, so revalidate it.
-        return revalidatedRestRead({
+        const runs = yield* revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
-          operation: "listUnfinishedWorkflowRuns",
+          operation,
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
           decode: decodeUnfinishedWorkflowRunsJson,
         });
+        const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
+        if (ids.length === 0) return runs;
+        const heldJobs = isCloud(input.host)
+          ? yield* client.WaitingWorkflowRuns({ ids }).pipe(
+              graphql({ ...input, operation }),
+              Effect.map(toJobsAwaitingReview),
+              Effect.catchIf(
+                (error) =>
+                  error._tag !== "GitHubApiRateLimitError" &&
+                  error._tag !== "SourceControlRateLimitPausedError",
+                () => Effect.undefined,
+              ),
+            )
+          : undefined;
+        // Name the held jobs as the check rollup does, so a hold reads the same from either.
+        return runs.flatMap(
+          ({ waitingNodeId, ...run }): ReadonlyArray<GitHubUnfinishedWorkflowRun> =>
+            heldJobs?.get(waitingNodeId ?? "")?.map((job) => ({
+              ...run,
+              name: job.name,
+              url: job.detailsUrl ?? run.url,
+              status: "action-required",
+            })) ?? [run],
+        );
       },
     ),
 
