@@ -202,6 +202,7 @@ function timelineListStateFor(identity: string): {
   };
 }
 
+const TIMELINE_BANNER_SPACE = <div aria-hidden className="h-(--chat-banner-lane-height)" />;
 const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
@@ -384,6 +385,7 @@ interface MessagesTimelineProps {
   hideEmptyPlaceholder?: boolean;
   /** Composer space to center the empty state against; held steady through collapse. */
   emptyPlaceholderInset: number;
+  /** Omitted where no title bar sits above the timeline. */
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
   findExpanded?: boolean;
@@ -502,7 +504,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onFooterGrow,
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
-  topFadeEnabled = false,
+  topFadeEnabled,
   historyControls,
 }: MessagesTimelineProps) {
   const m = useMessages();
@@ -1577,10 +1579,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const listHeaderLeadingContent =
     parentThreadLink === null ? (
-      topFadeEnabled ? (
-        TIMELINE_LIST_FADE_HEADER
-      ) : (
+      // A banner turns the fade off but keeps its gap: a second height change would shift the rows.
+      topFadeEnabled === undefined ? (
         TIMELINE_LIST_HEADER
+      ) : (
+        TIMELINE_LIST_FADE_HEADER
       )
     ) : (
       <div className="messages-timeline-row-frame">
@@ -1614,6 +1617,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
   const listHeader = (
     <>
+      {TIMELINE_BANNER_SPACE}
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}

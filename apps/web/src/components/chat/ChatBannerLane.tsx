@@ -3,11 +3,21 @@ import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts/orc
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { Dispatch, SetStateAction } from "react";
+import { observeResize } from "../../lib/observeResize";
 import {
   dismissProviderStatusBannerForSession,
   ProviderStatusBanner,
 } from "./ProviderStatusBanner";
 import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
+
+/** The timeline's header leaves this much room, so its first rows can scroll clear of the banners. */
+function publishLaneHeight(lane: HTMLDivElement | null) {
+  const canvas = lane?.closest<HTMLElement>("[data-chat-canvas]");
+  if (!lane || !canvas) return;
+  return observeResize(lane, () => {
+    canvas.style.setProperty("--chat-banner-lane-height", `${lane.offsetHeight}px`);
+  });
+}
 
 /**
  * The banners pinned above the timeline. The dismiss handlers are built here from plain
@@ -39,7 +49,10 @@ export function ChatBannerLane(props: {
     setThreadErrorBannerDismissTick,
   } = props;
   return (
-    <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
+    <div
+      ref={publishLaneHeight}
+      className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col"
+    >
       <ProviderStatusBanner
         environmentId={props.environmentId}
         status={providerStatus}
