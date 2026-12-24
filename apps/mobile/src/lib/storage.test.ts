@@ -139,6 +139,45 @@ describe("mobile connection storage", () => {
       }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("persists collapsed Pinned and Active sections", () =>
+    Effect.gen(function* () {
+      const preferences = {
+        threadListPinnedShelfExpanded: false,
+        threadListActiveShelfExpanded: false,
+      };
+      expect(yield* savePreferencesPatch(preferences)).toEqual(preferences);
+      expect(yield* loadPreferences).toEqual(preferences);
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("reconciles fallback preferences after SQLite recovers", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 15 }), 10);
+      yield* setSecureItem(
+        "t3code.preferences.fallback",
+        JSON.stringify({ payload: JSON.stringify({ baseFontSize: 19 }), updatedAt: 20 }),
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 19 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("ignores a stale fallback when its previous deletion failed", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ baseFontSize: 21 }), 30);
+      yield* setSecureItem(
+        "t3code.preferences.fallback",
+        JSON.stringify({ payload: JSON.stringify({ baseFontSize: 19 }), updatedAt: 20 }),
+      );
+
+      expect(yield* loadPreferences).toEqual({ baseFontSize: 21 });
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("reads a fresh install's empty preferences once and saves its first toggle once", () =>
     Effect.gen(function* () {
       const launch = yield* Effect.all(

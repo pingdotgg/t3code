@@ -120,6 +120,7 @@ describe("decodePreferences", () => {
       threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
+      threadListWatchingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
       threadListToggledGroups: ["group-1", "settled:group-2"],
       threadListSnoozedShelfExpanded: true,

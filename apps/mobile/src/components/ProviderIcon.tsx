@@ -203,6 +203,7 @@ export function ProviderInstanceIcon(props: {
       }}
     >
       <Text
+        allowFontScaling={false}
         numberOfLines={1}
         style={{
           fontSize: tab.fontSize,

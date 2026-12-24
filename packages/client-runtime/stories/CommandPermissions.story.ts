@@ -10,6 +10,7 @@ import {
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
@@ -59,6 +60,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
         { method: WS_METHODS.workflowsSaveDefinition, scope: AuthTerminalOperateScope },
         { method: WS_METHODS.peerLinksAnswerRequest, scope: AuthAccessWriteScope },
+        { method: WS_METHODS.notificationsGetConfig, scope: AuthOrchestrationReadScope },
+        { method: WS_METHODS.notificationsSubscribe, scope: AuthOrchestrationReadScope },
+        { method: WS_METHODS.notificationsUnsubscribe, scope: AuthOrchestrationReadScope },
       ] as const;
       const secretScopes = [AuthSettingsWriteScope, AuthProvidersManageScope] as const;
 
@@ -74,6 +78,8 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         // Per-environment isolation and referential memoization of permissionAtom.
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete, { memoized: true }),
         Commands.expectDenied(other, WS_METHODS.scheduledTasksDelete),
+        Commands.expectAllowed(target, ORCHESTRATION_V2_WS_METHODS.withdrawSteer),
+        Commands.expectDenied(other, ORCHESTRATION_V2_WS_METHODS.withdrawSteer),
 
         // Representative static single-scope commands.
         ...staticCases.flatMap(({ method, scope }) => [

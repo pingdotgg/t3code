@@ -276,6 +276,7 @@ describe("snapshot destination ownership", () => {
     };
     let routeIsDraft = true;
     vi.mocked(useHandleNewThread).mockImplementation(() => ({
+      preferredProjectRef: null,
       activeDraftThread: routeIsDraft ? store.getDraftSession(draftId) : null,
       activeThread: null,
       defaultProjectRef: projectRef,
@@ -356,6 +357,7 @@ describe("snapshot destination ownership", () => {
     vi.mocked(useHandleNewThread).mockImplementation(() => ({
       activeDraftThread: null,
       activeThread: null,
+      preferredProjectRef: null,
       defaultProjectRef: projectRef,
       defaultProjectFallbackReady: true,
       handleNewThread,
@@ -416,6 +418,7 @@ describe("snapshot destination ownership", () => {
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
+      preferredProjectRef: null,
       defaultProjectRef: null,
       defaultProjectFallbackReady: true,
       handleNewThread: async () => null,

@@ -253,7 +253,11 @@ export function ThreadArrangementSheet() {
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
-      settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
+      settled: sortSettledThreads(
+        parked.filter(
+          (thread) => thread.settledOverride === "settled" && !effectiveSnoozed(thread, { now }),
+        ),
+      ),
     };
   }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 

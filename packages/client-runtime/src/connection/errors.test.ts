@@ -33,10 +33,25 @@ describe("mapManagedRelayError", () => {
       detail: "The environment's T3 Connect tunnel is still being set up.",
       traceId: "trace-connect-refused",
     });
+    // A restarted host's new tunnel can briefly lack or repoint its allocation.
+    for (const reason of [
+      "managed_endpoint_allocation_not_found",
+      "managed_endpoint_mismatch",
+    ] as const) {
+      expect(mapConnectRefusal(reason)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "endpoint-unavailable",
+      });
+    }
     expect(mapConnectRefusal("endpoint_provider_not_managed")).toMatchObject({
       _tag: "ConnectionBlockedError",
       reason: "permission",
       detail: expect.stringContaining("turn T3 Connect on"),
+    });
+    expect(mapConnectRefusal("environment_link_not_found")).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "permission",
+      failureCause: "not_linked",
     });
     expect(mapConnectRefusal(undefined)).toMatchObject({
       _tag: "ConnectionBlockedError",

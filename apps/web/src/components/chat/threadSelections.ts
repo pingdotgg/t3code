@@ -17,6 +17,7 @@ import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/threa
 import { stopRequestedRunIds } from "@t3tools/client-runtime/state/thread-workflows";
 import { isCompleteTurnItemRow } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { findLatestProposedPlan } from "../../session-logic";
 import { hasThreadStartCheckpoint } from "../ChatView.logic";
 
 // ChatView reads these through useThreadStructureValue and useQuietThreadVisibleTurnItemsValue,
@@ -71,6 +72,14 @@ export const selectStopRequestedRunIds = (structure: ThreadStructure | null) =>
 
 export const selectPendingBackgroundTasks = (structure: ThreadStructure | null) =>
   deriveThreadPendingBackgroundTasks(structure);
+
+export const selectLatestProposedPlan = (structure: ThreadStructure | null) =>
+  structure === null
+    ? null
+    : findLatestProposedPlan(structure, deriveLatestThreadRun(structure)?.runId ?? null);
+
+export const selectErrorItems = (structure: ThreadStructure | null) =>
+  structure?.turnItems.filter((item) => item.type === "error") ?? [];
 
 export const selectRetryableWorkspacePreparationRunIds = (structure: ThreadStructure | null) =>
   [...workspacePreparationRetryRunIds(structure?.runs ?? [], structure?.turnItems ?? [])].join(

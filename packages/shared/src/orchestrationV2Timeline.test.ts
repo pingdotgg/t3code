@@ -32,6 +32,27 @@ describe.each([
       createOrchestrationV2TurnItemVisibility(input)(input.item),
   ],
 ] as const)("%s timeline visibility", (_, isVisible) => {
+  it.each([
+    { withdrawn: true, visible: false },
+    { withdrawn: undefined, visible: true },
+  ] as const)("hides a steer its sender took back (withdrawn: $withdrawn)", (row) => {
+    expect(
+      isVisible({
+        item: {
+          type: "user_message",
+          inputIntent: "steer",
+          status: "cancelled",
+          withdrawn: row.withdrawn,
+          runId,
+          nodeId,
+        },
+        runs: [{ id: runId, status: "running" }],
+        attempts: [],
+        items: [],
+      }),
+    ).toBe(row.visible);
+  });
+
   it("hides unpaired interruption results from superseded attempts", () => {
     expect(
       isVisible({

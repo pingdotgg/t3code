@@ -4,7 +4,7 @@
   "scripts": [
     {
       "name": "Dev",
-      "command": "vp run dev",
+      "command": "node --run dev",
       "icon": "play",
       "stopOnSettle": true
     },
