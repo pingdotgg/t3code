@@ -34,7 +34,7 @@ export interface UpdateEverythingDialogOptions<M> {
   readonly confirmLabel?: string | undefined;
   readonly notes?: ReadonlyArray<string> | undefined;
   /** This app's release notes, when the run installs its update. */
-  readonly releaseNotes?: View.Children<M> | null | undefined;
+  readonly releaseNotes?: View.Children<M, never> | null | undefined;
   /** Shown in place of running-thread counts; disables the confirm button. */
   readonly disabledReason?: string | null | undefined;
   /** The confirmed work is starting; it cannot be cancelled from here. */
