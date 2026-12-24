@@ -1074,6 +1074,30 @@ describe("buildThreadFeed", () => {
     });
   });
 
+  const longWrappedCommand = `/bin/zsh -lc "echo ${"x".repeat(240)}"`;
+
+  it.each([
+    ['/bin/zsh -lc "git status --short\nprintf ok"', "git status --short\nprintf ok"],
+    ['/bin/zsh -lc ""', '/bin/zsh -lc ""'],
+    [longWrappedCommand, `echo ${"x".repeat(195)}...`],
+  ])("labels a lone command after displaying its shell payload: %s", (input, expected) => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("wrapped-command", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      input,
+      output: "",
+      exitCode: 0,
+    };
+    const entry = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]),
+      null,
+      new Set([runId]),
+    ).find((row) => row.type === "activity-group");
+    expect(entry?.type === "activity-group" ? entry.activities[0]?.groupStandIn?.label : null).toBe(
+      expected,
+    );
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),
