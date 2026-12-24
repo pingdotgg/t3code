@@ -187,8 +187,9 @@ import {
 } from "./runFoldExpansion.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
-  automationRowId,
-  isAutomationMessage,
+  foldedMessageRowId,
+  type UserMessageKind,
+  userMessageKind,
   LoadEarlier,
   PendingGuestMessageRow,
   type TimelineActions,
@@ -213,6 +214,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 const ENTRY_CELL_TYPES = [
   "user-message",
   "automation-message",
+  "agent-message",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -223,12 +225,21 @@ const ENTRY_CELL_TYPES = [
   "entry",
 ] as const;
 type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
+type UserMessageCellType = `${UserMessageKind}-message`;
+
+const isUserMessageCell = (type: string): type is UserMessageCellType =>
+  type === "user-message" || type === "automation-message" || type === "agent-message";
+
+interface OpenAnchor {
+  readonly type: UserMessageCellType;
+  readonly key: string;
+}
 
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
       if (entry.message.role !== "user") return "assistant-message";
-      return isAutomationMessage(entry.message) ? "automation-message" : "user-message";
+      return `${userMessageKind(entry.message)}-message`;
     case "run-fold":
     case "thinking":
     case "work-toggle":
@@ -379,7 +390,7 @@ function expandedIdsForEntry(
 ): ReadonlyArray<string> {
   if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
   if (entry.type === "message") {
-    const rowId = automationRowId(entry.message.id);
+    const rowId = foldedMessageRowId(entry.message.id);
     return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
   }
   if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
@@ -1587,7 +1598,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   // Latched from the first rows: the user message the thread opens at, or null for its end.
-  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
+  const [openAnchor, setOpenAnchor] = useState<OpenAnchor | null | undefined>(() =>
     openAtLastUserMessage ? undefined : null,
   );
   const [rows] = useState(
@@ -1827,21 +1838,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       });
     }
 
-    const lastUserMessage = listed.findLast((item) => item.type === "user-message");
     // Setup and pending rows can arrive before the feed; only its own rows decide the anchor.
-    if (openAnchorKey === undefined && presented.length > 0) {
-      const anchor = openAtLastUserMessage ? lastUserMessage : undefined;
+    if (openAnchor === undefined && presented.length > 0) {
+      // As on the other clients, another agent's message or an automation's counts too.
+      const anchor = openAtLastUserMessage
+        ? listed.findLast((item) => isUserMessageCell(item.type))
+        : undefined;
       // oxlint-disable-next-line react/set-state-in-effect -- The feed is built here for the native List; its first rows decide the opening anchor once.
-      setOpenAnchorKey(anchor?.key ?? null);
+      setOpenAnchor(
+        anchor && isUserMessageCell(anchor.type) ? { type: anchor.type, key: anchor.key } : null,
+      );
       // The anchor reaches the list before its first rows, so it never paints the end first.
       if (anchor) return;
-    } else if (
-      typeof openAnchorKey === "string" &&
-      lastUserMessage !== undefined &&
-      lastUserMessage.key !== openAnchorKey
-    ) {
+    } else if (openAnchor) {
       // A message sent after opening takes the anchor, so its turn comes into view.
-      setOpenAnchorKey(lastUserMessage.key);
+      const sentIndex = listed.findLastIndex((item) => item.type === "user-message");
+      const sent = listed[sentIndex];
+      if (
+        sent !== undefined &&
+        sentIndex > listed.findIndex((item) => item.key === openAnchor.key)
+      ) {
+        setOpenAnchor({ type: "user-message", key: sent.key });
+      }
     }
     // Retaining row versions alone still queues a UIKit snapshot.
     let cancelled = false;
@@ -1965,7 +1983,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     historyError,
     historyLoading,
     items,
-    openAnchorKey,
+    openAnchor,
     openAtLastUserMessage,
     latestRun,
     locale,
@@ -2051,7 +2069,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
+        {...(openAnchor ? { anchorItem: openAnchor } : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2062,7 +2080,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, openAnchor, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =

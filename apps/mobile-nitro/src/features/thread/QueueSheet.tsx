@@ -4,7 +4,15 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  type QueuedThreadRun,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  messageSenderReference,
+  messageSenderTitle,
+  threadReferenceRef,
+} from "@t3tools/client-runtime/thread-origin";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -32,7 +40,7 @@ import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -57,6 +65,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
+import { useThreadTitle } from "./threadLinkChips.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -65,16 +74,65 @@ type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 
+type QueuedRunMessage = NonNullable<QueuedThreadRun["message"]>;
+
+/** Who sent a queued message, as its sent form shows it in the thread. */
+function QueuedRunSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly message: QueuedRunMessage;
+}): ReactElement | null {
+  const { environmentId, message } = props;
+  const m = useMessages();
+  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(message);
+  switch (attribution) {
+    case "automation":
+      return (
+        <QueuedAutomationSender environmentId={environmentId} scheduledTaskId={scheduledTaskId} />
+      );
+    case "agent":
+      return <QueuedAgentSender environmentId={environmentId} message={message} />;
+    case "t3code":
+      return <QueuedSenderLabel label={m(msg("Sent by T3 Code"))} />;
+    // The row's own text leads with a guest's name.
+    case "guest":
+    case null:
+      return null;
+  }
+}
+
 function QueuedAutomationSender(props: {
   readonly environmentId: EnvironmentId;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
 }) {
-  const theme = useTheme();
   const m = useMessages();
   const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
   return (
+    <QueuedSenderLabel icon="calendar.badge.clock" label={taskTitle ?? m(msg("Automation"))} />
+  );
+}
+
+function QueuedAgentSender(props: {
+  readonly environmentId: EnvironmentId;
+  readonly message: QueuedRunMessage;
+}) {
+  const m = useMessages();
+  const sender = messageSenderReference(props.message);
+  const title = useThreadTitle(
+    sender === null ? null : threadReferenceRef(sender, props.environmentId),
+  );
+  return (
+    <QueuedSenderLabel
+      icon="bubble.left.and.bubble.right"
+      label={messageSenderTitle(title, sender) ?? m(msg("Agent"))}
+    />
+  );
+}
+
+function QueuedSenderLabel(props: { readonly icon?: string; readonly label: string }) {
+  const theme = useTheme();
+  return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Icon name="calendar.badge.clock" size={11} color={theme.muted} />
+      {props.icon === undefined ? null : <Icon name={props.icon} size={11} color={theme.muted} />}
       <Text
         fontSize={11}
         fontWeight="medium"
@@ -83,7 +141,7 @@ function QueuedAutomationSender(props: {
         iosRenderer="label"
         layout={{ flexShrink: 1 }}
       >
-        {taskTitle ?? m(msg("Automation"))}
+        {props.label}
       </Text>
     </View>
   );
@@ -262,7 +320,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           context?.guest === undefined &&
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
-        const attribution = presentation?.attribution ?? null;
         const displayText = composerModelMentionsToPlainText(
           queuedDisplayText(
             withoutVoiceReferences(presentation?.text ?? text, context, attachments),
@@ -288,15 +345,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
-                    <QueuedAutomationSender
-                      environmentId={target.environmentId}
-                      scheduledTaskId={presentation?.scheduledTaskId}
-                    />
-                  ) : attribution === "t3code" ? (
-                    <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by T3 Code"))}
-                    </Text>
+                  {message ? (
+                    <QueuedRunSender environmentId={target.environmentId} message={message} />
                   ) : null}
                   <Text
                     fontSize={14}
