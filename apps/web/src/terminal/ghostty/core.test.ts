@@ -14,7 +14,6 @@ import {
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
 import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore, ghosttyCellText } from "./core";
-import { loadGhosttyRuntime } from "./runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
 import { trackKeyboardLayout } from "../../keyboardLayout";
 
@@ -278,7 +277,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     const core = await createCore();
     core.write("abcdefghijkl日本\r\nlast");
     core.selectAll();
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     using call = vi.spyOn(runtime, "call");
     expect(core.selectionText()).toBe("abcdefghijkl日本\nlast");
     expect(core.selectionText({ unwrap: false })).toBe("abcdefghijkl\n日本\nlast");
@@ -293,7 +292,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     const core = await createCore();
     const log = "日本 👋\r\n".repeat(1_200) + "end";
     core.write(log);
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     core.selectAll();
     expect(core.selectionText()).toBe(log.replaceAll("\r\n", "\n"));
     runtime.memory.grow(1);
@@ -398,9 +397,9 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(keyA, "release")).toBe("\x1b[97;1:3u");
   });
 
-  it("preserves styles, wide cells, and selection after shared memory grows", async () => {
+  it("preserves styles, wide cells, and selection after WebAssembly memory grows", async () => {
     const core = await createCore();
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     const grapheme = `e${"\u0301".repeat(64)}`;
     core.write(`\x1b[1;3;4;8;9;53;38;2;123;45;67;48;2;9;8;7m${grapheme}\x1b[0m界🙂`);
     const cells = core.snapshot().rowData[0]!.cells;
