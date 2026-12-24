@@ -4675,6 +4675,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedTask,
     });
+    const handoff = projection.thread.handoff;
+    if (
+      command.type === "delegated_task.completion-delivery.dispose" &&
+      handoff?.state === "departed" &&
+      parentRun !== undefined
+    ) {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.parentThreadId,
+        runId: parentRun.id,
+        providerInstanceId: parentRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: parentRun.id,
+            signal: `result-not-sent:${task.id}`,
+          }),
+          threadId: command.parentThreadId,
+          runId: parentRun.id,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          type: "system_notice",
+          status: "completed",
+          title: `Result not sent to ${handoff.label}`,
+          message: `The result of "${task.title ?? "a delegated task"}" could not be sent to ${handoff.label}. It is only in this copy.`,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
 
     const cohort = parentRun?.delegatedCompletion;
     const delivery = cohort?.delivery;

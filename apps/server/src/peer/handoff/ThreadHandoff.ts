@@ -17,6 +17,8 @@ import {
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
+  OrchestratorMcpThreadSendInput,
+  OrchestratorMcpThreadSendResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -25,17 +27,23 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tool from "effect/ai/Tool";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -66,6 +74,24 @@ const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
+
+/** `t3_thread_send` there. Its toolkit imports this module, so it is described here. */
+const ThreadSendTool = Tool.make("t3_thread_send", {
+  parameters: OrchestratorMcpThreadSendInput,
+  success: OrchestratorMcpThreadSendResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+/** The other machine may be asleep; a restart here starts the day again. */
+const resultSendRetry = Schedule.exponential("2 seconds").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(5))),
+  ),
+  Schedule.upTo({ duration: Duration.days(1) }),
+);
+/** An answer from the thread there, which a retry with the same key only repeats. */
+const SEND_REFUSED = /^Unable to send to thread /;
 
 /**
  * Moves a thread to a linked environment with its conversation and files. One copy stays
@@ -1037,6 +1063,7 @@ const make = Effect.gen(function* () {
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
+    yield* sendResults(threadId);
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
     const original = handoff.sentBundle?.attachmentId;
     const rebuilt = recovery.upload?.bundle.attachmentId;
@@ -1051,6 +1078,79 @@ const make = Effect.gen(function* () {
     }
     return departed;
   });
+
+  const resultSends = yield* KeyedLock.make<ThreadId>();
+  /**
+   * Sends delegated results that ended after the thread moved to the thread that continues it.
+   * One that cannot get there is disposed, which leaves a notice on this copy.
+   */
+  const sendResults = Effect.fn("ThreadHandoff.sendResults")(
+    function* (threadId: ThreadId) {
+      const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+        delegatedDeliveriesOnly: true,
+      });
+      const handoff = thread.handoff;
+      if (handoff?.state !== "departed" || thread.archivedAt !== null || thread.deletedAt !== null)
+        return;
+      for (const run of runs) {
+        const taskIds = run.delegatedCompletion?.delivery?.taskIds ?? [];
+        if (taskIds.length === 0) continue;
+        const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"], {
+          subagentIds: taskIds,
+        });
+        for (const task of subagents) {
+          const key = Hex.encode(
+            yield* crypto.digest(Digest.sha256, new TextEncoder().encode(task.id)),
+          );
+          const sent = yield* forwarding
+            .call(scopeFor(thread), ThreadSendTool, handoff.environmentId, {
+              threadId: handoff.threadId,
+              mode: "queue",
+              message:
+                `Delegated task "${task.title ?? "Untitled"}" [${task.status}] ended on the machine this thread moved from:\n\n${task.result?.trim() || "It reported nothing."}`.slice(
+                  0,
+                  120_000,
+                ),
+              clientRequestId: `moved-result:${key}`,
+            })
+            .pipe(
+              Effect.retry({
+                while: (error) =>
+                  error.code === "orchestration_error" && !SEND_REFUSED.test(error.message),
+                schedule: resultSendRetry,
+              }),
+              Effect.result,
+            );
+          if (sent._tag === "Failure") {
+            yield* Effect.logWarning("A delegated result could not follow its moved thread", {
+              threadId,
+              taskId: task.id,
+              reason: sent.failure.message,
+            });
+          }
+          const resolution = { parentThreadId: threadId, taskId: task.id };
+          yield* threads.dispatch(
+            sent._tag === "Success"
+              ? {
+                  type: "delegated_task.completion-delivery.acknowledge",
+                  commandId: CommandId.make(`command:handoff:${threadId}:result-sent:${key}`),
+                  observedByRunId: run.id,
+                  ...resolution,
+                }
+              : {
+                  type: "delegated_task.completion-delivery.dispose",
+                  commandId: CommandId.make(`command:handoff:${threadId}:result-kept:${key}`),
+                  ...resolution,
+                },
+          );
+        }
+      }
+    },
+    (effect, threadId) =>
+      resultSends
+        .withLock(threadId, effect)
+        .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(handoffs), Effect.asVoid),
+  );
 
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
@@ -1542,6 +1642,10 @@ const make = Effect.gen(function* () {
           (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
+        yield* projections.getRecoveryThreadIds("delegated-completions").pipe(
+          Effect.flatMap((threadIds) => Effect.forEach(threadIds, sendResults, { discard: true })),
+          Effect.ignoreCause({ log: true }),
+        );
         // Turns that ended from the snapshot on, during that sweep included, still settle.
         const ended = Option.match(snapshot, {
           onNone: () => threads.streamReactorEvents("lifecycle"),
@@ -1549,6 +1653,12 @@ const make = Effect.gen(function* () {
             threads.streamReactorEvents("lifecycle", snapshotSequence),
         });
         yield* ended.pipe(
+          Stream.tap((event) =>
+            event.type === "thread.unarchived" ||
+            (event.type === "run.updated" && event.payload.delegatedCompletion?.delivery != null)
+              ? sendResults(event.threadId)
+              : Effect.void,
+          ),
           Stream.filter(
             (event) =>
               (event.type === "run.updated" &&
