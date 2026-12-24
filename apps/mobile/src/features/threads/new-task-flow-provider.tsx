@@ -206,7 +206,7 @@ type NewTaskFlowContextValue = {
     readonly draftId: string;
     readonly kind: "missing" | "pickProject";
   } | null;
-  readonly selectEnvironment: (environmentId: EnvironmentId) => boolean;
+  readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
   /** The draft holds a saved secret, whose file only its current machine has. */
@@ -622,14 +622,7 @@ export function NewTaskFlowProvider(
     return true;
   };
 
-  const selectEnvironment = (environmentId: EnvironmentId): boolean => {
-    const currentKey = readFlow().draftKey;
-    if (
-      environmentId !== selectedEnvironmentId &&
-      currentKey !== null &&
-      isDraftTiedToMachine(currentKey)
-    )
-      return false;
+  const selectEnvironment = (environmentId: EnvironmentId) => {
     const match = resolveEnvironmentProjectMatch(
       projects.filter((project) => project.environmentId === environmentId),
       selectedProject,
@@ -640,7 +633,7 @@ export function NewTaskFlowProvider(
           keepPullRequestWorkspace: isSameRepository(match, selectedProject),
           keepWorktreeBase: true,
         })
-      : currentKey;
+      : readFlow().draftKey;
     updateFlow({
       draftKey,
       environmentId,
@@ -650,7 +643,7 @@ export function NewTaskFlowProvider(
       match && draftKey !== null
         ? newWorktreeBase(getComposerDraftSnapshot(draftKey).workspaceSelection)
         : null;
-    if (!match || draftKey === null || base === null || match.workspaceRoot === "") return true;
+    if (!match || draftKey === null || base === null || match.workspaceRoot === "") return;
     // A base the destination lacks falls back to its default branch.
     void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
       environmentId: match.environmentId,
@@ -670,7 +663,6 @@ export function NewTaskFlowProvider(
         workspaceSelection: { ...workspaceSelection, branch: null },
       });
     });
-    return true;
   };
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -685,16 +677,17 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
-    if (machineLocked) return false;
+    const { draftKey, projectKey } = readFlow();
+    if (draftKey !== null && isDraftTiedToMachine(draftKey)) return false;
     if (!isScratchDraft) {
-      return selectEnvironment(environmentId);
+      selectEnvironment(environmentId);
+      return true;
     }
     const request = {};
     latestSwitchRef.current = request;
     setSwitchingToEnvironmentId(environmentId);
     // A triage draft takes its session along: the playbook and context files
     // exist only on the machine that prepared them.
-    const { draftKey, projectKey } = readFlow();
     const triage =
       draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text)
         ? await prepareTriage(environmentId)
