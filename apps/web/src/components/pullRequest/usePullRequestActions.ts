@@ -36,7 +36,10 @@ import { usePrimaryEnvironmentId } from "~/state/environments";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions";
-import { trackPendingDraftCheckout } from "~/lib/draftWorkspaceDefaults";
+import {
+  readPendingWorkspaceDefault,
+  trackPendingDraftCheckout,
+} from "~/lib/draftWorkspaceDefaults";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
@@ -532,7 +535,7 @@ export function usePullRequestHandoffs({
   const startHandoff = async (
     kind: string,
     task: PullRequestThreadTask | null,
-    mode: "worktree" | "local" = "worktree",
+    requestedMode?: "worktree" | "local",
   ) => {
     if (!detail || handoff !== null) return;
     setHandoff(kind);
@@ -574,6 +577,15 @@ export function usePullRequestHandoffs({
       });
       return "failed";
     }
+    await readPendingWorkspaceDefault(opened.draftId);
+    if (cancel.signal.aborted) {
+      setHandoff(null);
+      return;
+    }
+    const mode =
+      requestedMode ??
+      useComposerDraftStore.getState().getDraftSession(opened.draftId)?.envMode ??
+      "local";
     const checkout = prepareThread.run({
       reference: detail.url,
       mode,

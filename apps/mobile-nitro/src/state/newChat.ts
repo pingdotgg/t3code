@@ -117,7 +117,7 @@ export function beginNewChat(): void {
   });
 }
 
-/** Opens a draft on the pull request's project, to run in the PR's worktree. */
+/** Opens a pull request draft with the project's workspace preference. */
 export function beginNewChatFromPullRequest(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -127,7 +127,6 @@ export function beginNewChatFromPullRequest(input: {
     ...freshDraft(),
     environmentId: input.environmentId,
     projectId: input.projectId,
-    workspaceMode: "worktree",
     pullRequestReference: input.pullRequestReference,
   };
   appAtomRegistry.set(newChatDraftAtom, draft);

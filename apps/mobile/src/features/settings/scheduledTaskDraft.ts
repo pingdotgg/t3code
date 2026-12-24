@@ -259,16 +259,8 @@ export function hasScheduledTaskDraftChanges(
   return draftSignature(initial) !== draftSignature(current);
 }
 
-/** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskDraft {
-  if (draft.threadId === null) return draft;
-  return {
-    ...draft,
-    threadId: null,
-    ...(draft.workspace === "root"
-      ? { workspace: "worktree" as const, startFromOrigin: true }
-      : {}),
-  };
+  return draft.threadId === null ? draft : { ...draft, threadId: null };
 }
 
 function workspaceDraft(strategy: ScheduledTask["workspaceStrategy"]) {
@@ -313,7 +305,7 @@ export function createDraft(
     modelSelectionIsExplicit: false,
     schedule: DEFAULT_SCHEDULE,
     threadMode: "new_thread",
-    workspace: "worktree",
+    workspace: "root",
     baseRef: "",
     checkoutPath: "",
     enabled: true,

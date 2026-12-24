@@ -59,15 +59,15 @@ function editorSession(saved: ScheduledTask) {
 }
 
 describe("scheduledTaskDraft", () => {
-  it("defaults new drafts to a new worktree starting from origin in full-access mode", () => {
+  it("defaults new drafts to the project checkout in full-access mode", () => {
     const draft = createDraft(projectA, selection);
-    expect(draft.workspace).toBe("worktree");
+    expect(draft.workspace).toBe("root");
     expect(draft.startFromOrigin).toBe(true);
     expect(draft.threadMode).toBe("new_thread");
     expect(draft.runtimeMode).toBe("full-access");
   });
 
-  it("unbinds a thread and moves root checkouts back to a fresh worktree", () => {
+  it("unbinds a thread without changing its workspace", () => {
     const bound = {
       ...createDraft(projectA, selection),
       threadId: thread1,
@@ -77,8 +77,8 @@ describe("scheduledTaskDraft", () => {
     };
     const unbound = unbindDraftFromThread(bound);
     expect(unbound.threadId).toBeNull();
-    expect(unbound.workspace).toBe("worktree");
-    expect(unbound.startFromOrigin).toBe(true);
+    expect(unbound.workspace).toBe("root");
+    expect(unbound.startFromOrigin).toBe(false);
   });
 
   it("clears branch, checkout path, and thread when changing projects", () => {

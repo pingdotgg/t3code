@@ -19079,6 +19079,7 @@
   "fa1c2d60bf41ddc8": "Verbinde diese Umgebung erneut, bevor du speicherst.",
   "28cb9f31f17a303f": "Diese geplante Aufgabe existiert nicht mehr.",
   "5a3f881a6bc1c4ff": "Neuen Worktree erstellen",
+  "a723e35b627af1ed": "Ohne neuen Worktree müssen beide Checkouts sauber sein und auf demselben Commit stehen.",
   "3b91d2c532294f88": "Projekt-Checkout verwenden",
   "08dfe6dcf5ae8c40": "Bestimmten Checkout verwenden",
   "038b86fd8ba9a6aa": "Diese Aufgabe verwendet ein veraltetes Intervall unter einer Minute. Beim Speichern wird es auf mindestens eine Minute gesetzt.",

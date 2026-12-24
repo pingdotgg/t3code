@@ -253,66 +253,75 @@ function CheckOutButton({
   );
 }
 
-it("moves the draft the user typed into during a checkout onto the checkout", async () => {
-  setup();
-  const prepared = deferred<{
-    _tag: "Success";
-    value: {
-      branch: string;
-      worktreePath: string;
-      isOnPullRequestHead: boolean;
-      pullRequest: { url: string };
-    };
-  }>();
-  // Like the real handler: a draft with user content is not reused, so a later call opens another.
-  state.newThread.mockImplementation(
-    async (projectRef, options?: { branch?: string; worktreePath?: string }) => {
-      const store = useComposerDraftStore.getState();
-      const draftId = DraftId.make(options === undefined ? "draft-opened" : "draft-pointed");
-      store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
-        threadId: ThreadId.make(`thread-${draftId}`),
-        branch: options?.branch ?? null,
-        worktreePath: options?.worktreePath ?? null,
-      });
-      return { draftId, threadId: ThreadId.make(`thread-${draftId}`) };
-    },
-  );
-  state.prepareThread.mockReturnValueOnce(prepared.promise);
-  await using screen = await render(
-    <ToastProvider>
-      <CheckOutButton />
-    </ToastProvider>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Check out" }));
-  await expect.poll(() => state.prepareThread.mock.calls.length).toBe(1);
-  const opened = DraftId.make("draft-opened");
-  useComposerDraftStore.getState().setPrompt(opened, "Review this pull request");
-  // A send from this draft waits for the checkout.
-  expect(readPendingWorkspaceDefault(opened)).not.toBeNull();
-  await act(async () => {
-    prepared.resolve({
-      _tag: "Success",
+it.each(["local", "worktree"] as const)(
+  "keeps typed content and the %s workspace preference during PR checkout",
+  async (mode) => {
+    setup();
+    const prepared = deferred<{
+      _tag: "Success";
       value: {
-        branch: "pr-1",
-        worktreePath: "/repo-worktrees/pr-1",
-        isOnPullRequestHead: true,
-        pullRequest: { url: "https://github.com/owner/repo/pull/1" },
+        branch: string;
+        worktreePath: string | null;
+        isOnPullRequestHead: boolean;
+        pullRequest: { url: string };
+      };
+    }>();
+    // Like the real handler: a draft with user content is not reused, so a later call opens another.
+    state.newThread.mockImplementation(
+      async (projectRef, options?: { branch?: string; worktreePath?: string }) => {
+        const store = useComposerDraftStore.getState();
+        const draftId = DraftId.make(options === undefined ? "draft-opened" : "draft-pointed");
+        store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
+          threadId: ThreadId.make(`thread-${draftId}`),
+          envMode: mode,
+          branch: options?.branch ?? null,
+          worktreePath: options?.worktreePath ?? null,
+        });
+        return { draftId, threadId: ThreadId.make(`thread-${draftId}`) };
       },
-    });
-    await prepared.promise;
-  });
-  await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
+    );
+    state.prepareThread.mockReturnValueOnce(prepared.promise);
+    await using screen = await render(
+      <ToastProvider>
+        <CheckOutButton />
+      </ToastProvider>,
+    );
 
-  expect(useComposerDraftStore.getState().getComposerDraft(opened)?.prompt).toBe(
-    "Review this pull request",
-  );
-  expect(useComposerDraftStore.getState().getDraftSession(opened)).toMatchObject({
-    branch: "pr-1",
-    worktreePath: "/repo-worktrees/pr-1",
-  });
-  expect(readPendingWorkspaceDefault(opened)).toBeNull();
-});
+    await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+    await expect.poll(() => state.prepareThread.mock.calls.length).toBe(1);
+    expect(state.prepareThread.mock.calls[0]?.[0].mode).toBe(mode);
+    const opened = DraftId.make("draft-opened");
+    useComposerDraftStore.getState().setPrompt(opened, "Review this pull request");
+    // A send from this draft waits for the checkout.
+    expect(readPendingWorkspaceDefault(opened)).not.toBeNull();
+    await act(async () => {
+      prepared.resolve({
+        _tag: "Success",
+        value: {
+          branch: "pr-1",
+          worktreePath: mode === "worktree" ? "/repo-worktrees/pr-1" : null,
+          isOnPullRequestHead: true,
+          pullRequest: { url: "https://github.com/owner/repo/pull/1" },
+        },
+      });
+      await prepared.promise;
+    });
+    await expect
+      .element(
+        screen.getByRole("dialog", { name: mode === "local" ? "Checked out here" : "Checked out" }),
+      )
+      .toBeVisible();
+
+    expect(useComposerDraftStore.getState().getComposerDraft(opened)?.prompt).toBe(
+      "Review this pull request",
+    );
+    expect(useComposerDraftStore.getState().getDraftSession(opened)).toMatchObject({
+      branch: "pr-1",
+      worktreePath: mode === "worktree" ? "/repo-worktrees/pr-1" : null,
+    });
+    expect(readPendingWorkspaceDefault(opened)).toBeNull();
+  },
+);
 
 it("reports a failed checkout so the prompt link can offer it again", async () => {
   setup();

@@ -20490,6 +20490,7 @@
   "fa1c2d60bf41ddc8": "Połącz ponownie to środowisko przed zapisaniem.",
   "28cb9f31f17a303f": "To zaplanowane zadanie już nie istnieje.",
   "5a3f881a6bc1c4ff": "Utwórz nowy worktree",
+  "a723e35b627af1ed": "Bez nowego drzewa roboczego obie kopie muszą być czyste i wskazywać ten sam commit.",
   "3b91d2c532294f88": "Użyj checkoutu projektu",
   "08dfe6dcf5ae8c40": "Użyj konkretnego checkoutu",
   "038b86fd8ba9a6aa": "To zadanie używa starszego interwału poniżej minuty. Zapisanie zaktualizuje go do co najmniej minuty.",

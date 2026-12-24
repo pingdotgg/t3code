@@ -26,7 +26,8 @@ import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pu
 import { useRef, useState } from "react";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
-import { useEnvironmentServerConfig } from "../../state/entities";
+import { useNewTaskProjectDefaults } from "../threads/use-new-task-project-defaults";
+import { useProject, useEnvironmentServerConfig } from "../../state/entities";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
@@ -59,6 +60,11 @@ export function usePullRequestThreads(
   const m = useMessages();
   const target = pullRequestTarget(params);
   const config = useEnvironmentServerConfig(target.environmentId);
+  const project = useProject({
+    environmentId: target.environmentId,
+    projectId: target.input.projectId,
+  });
+  const defaults = useNewTaskProjectDefaults(project);
   const supported = threadPullRequestLinkMode(config?.environment.capabilities) === "multiple";
   const parsed = pr ? sourceControlClients.parseChangeRequestUrl(pr.url)?.link : undefined;
   const reference = {
@@ -130,8 +136,8 @@ export function usePullRequestThreads(
       if (!thread)
         updateComposerDraftSettings(draftKey, {
           workspaceSelection: {
-            mode: "worktree",
-            branch: pr.headBranch,
+            mode: defaults.defaultWorkspaceMode,
+            branch: defaults.defaultWorkspaceMode === "worktree" ? pr.headBranch : null,
             worktreePath: null,
             startFromOrigin: false,
             pullRequestReference: pr.url,

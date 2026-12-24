@@ -19112,6 +19112,7 @@
   "fa1c2d60bf41ddc8": "Reconnectez cet environnement avant d’enregistrer.",
   "28cb9f31f17a303f": "Cette tâche planifiée n’existe plus.",
   "5a3f881a6bc1c4ff": "Créer un nouveau worktree",
+  "a723e35b627af1ed": "Sans nouveau worktree, les deux copies de travail doivent être propres et sur le même commit.",
   "3b91d2c532294f88": "Utiliser le checkout du projet",
   "08dfe6dcf5ae8c40": "Utiliser un checkout précis",
   "038b86fd8ba9a6aa": "Cette tâche utilise un ancien intervalle inférieur à une minute. L’enregistrer le porte à au moins une minute.",

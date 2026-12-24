@@ -66,8 +66,7 @@ const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
   });
 };
 
-it("starts a pull request chat switched to the current checkout without the pull request", async () => {
-  updateNewChat({ workspaceMode: "local" });
+it("starts a pull request chat in the default checkout without creating a worktree", async () => {
   await send();
   expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ workspaceMode: "local" });
   expect(enqueueNewChat.mock.calls[0]?.[0].pullRequestReference).toBeUndefined();

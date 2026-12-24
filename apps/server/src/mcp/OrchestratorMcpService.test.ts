@@ -3895,15 +3895,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     };
     const schedule = { type: "interval", everyMs: 3_600_000 } as const;
 
-    it.effect("starts from the project's default branch", () =>
+    it.effect("uses the project checkout unless a workspace is requested", () =>
       Effect.gen(function* () {
         const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
         const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
           Effect.provide(service(masterRepository, saved)),
         );
         yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+        yield* mcp.scheduleTask(client, {
+          projectId,
+          prompt: "Check separately",
+          schedule,
+          workspaceStrategy: { type: "worktree", baseRef: "origin/master", startFromOrigin: true },
+        });
+        yield* mcp.scheduleTask(client, {
+          projectId,
+          prompt: "Check existing",
+          schedule,
+          workspaceStrategy: { type: "existing_worktree", worktreePath: "/repos/existing" },
+        });
         assert.deepEqual(yield* Ref.get(saved), [
+          { type: "root" },
           { type: "worktree", baseRef: "origin/master", startFromOrigin: true },
+          { type: "existing_worktree", worktreePath: "/repos/existing" },
         ]);
       }),
     );
@@ -3954,65 +3968,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
           [environmentDefault],
         );
-      }),
-    );
-
-    it.effect.each([
-      {
-        name: "no remote, only master",
-        remote: null,
-        remoteDefault: null,
-        refs: ["refs/heads/master"],
-        baseRef: "master",
-      },
-      {
-        name: "no recorded HEAD, remote main and a stale local master",
-        remote: "origin",
-        remoteDefault: null,
-        refs: ["refs/heads/master", "refs/remotes/origin/main"],
-        baseRef: "origin/main",
-      },
-      {
-        name: "a recorded HEAD whose branch is gone",
-        remote: "origin",
-        remoteDefault: "main",
-        refs: ["refs/heads/main", "refs/remotes/origin/master"],
-        baseRef: "origin/master",
-      },
-      {
-        name: "a remote not called origin",
-        remote: "upstream",
-        remoteDefault: "develop",
-        refs: ["refs/remotes/upstream/develop"],
-        baseRef: "upstream/develop",
-      },
-    ])("$name starts from $baseRef", ({ remote, remoteDefault, refs, baseRef }) =>
-      Effect.gen(function* () {
-        const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
-        const gitFailure = (cwd: string, detail: string) =>
-          new GitCommandError({ operation: "GitVcsDriver.test", command: "git", cwd, detail });
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-          Effect.provide(
-            service(
-              {
-                resolvePrimaryRemoteName: (cwd) =>
-                  remote === null
-                    ? Effect.fail(gitFailure(cwd, "No git remote is configured."))
-                    : Effect.succeed(remote),
-                resolveDefaultBranchName: () => Effect.succeed(remoteDefault),
-                resolveCommit: ({ cwd, revision }) =>
-                  refs.includes(revision)
-                    ? Effect.succeed({ commitSha: "abc123" })
-                    : Effect.fail(gitFailure(cwd, "Needed a single revision")),
-              },
-              saved,
-            ),
-          ),
-        );
-        yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
-        assert.deepEqual(yield* Ref.get(saved), [
-          { type: "worktree", baseRef, startFromOrigin: true },
-        ]);
       }),
     );
   });

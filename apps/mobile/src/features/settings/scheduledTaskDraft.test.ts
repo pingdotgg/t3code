@@ -202,6 +202,7 @@ describe("scheduled task worktree base", () => {
     });
     const moved = changeDraftProject(bound, other);
     expect(moved.threadId).toBeNull();
+    expect(moved.workspace).toBe("root");
     expect(changeDraftProject(moved, rootTask.projectId).threadId).toBe("thread-bound");
   });
 });

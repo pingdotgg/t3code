@@ -18792,6 +18792,7 @@
   "fa1c2d60bf41ddc8": "Reconnect this environment before saving.",
   "28cb9f31f17a303f": "This scheduled task no longer exists.",
   "5a3f881a6bc1c4ff": "Create a new worktree",
+  "a723e35b627af1ed": "Without a new worktree, both checkouts must be clean and at the same commit.",
   "3b91d2c532294f88": "Use the project checkout",
   "08dfe6dcf5ae8c40": "Use a specific checkout",
   "038b86fd8ba9a6aa": "This task uses a legacy interval below one minute. Saving updates it to at least one minute.",

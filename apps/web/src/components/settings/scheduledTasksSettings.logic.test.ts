@@ -130,6 +130,13 @@ describe("fixed-time scheduled tasks", () => {
     };
     const moved = changeDraftProject(taskToDraft(task), "project:other", task);
     expect(moved.threadId).toBe("");
+    expect(
+      changeDraftProject(
+        taskToDraft({ ...task, workspaceStrategy: { type: "root" } }),
+        "project:other",
+        task,
+      ).workspaceMode,
+    ).toBe("root");
     const restored = changeDraftProject(moved, task.projectId, task);
     expect(restored.threadId).toBe("thread:bound");
     expect(restored.existingWorktreePath).toBe("/repos/checkout");
