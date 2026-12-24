@@ -117,6 +117,24 @@ describe("scoped settings writer", () => {
       });
     });
 
+    it("accepts a replaced secret, which comes back as the same marker", async () => {
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        observability: {
+          otlpTracesUrl: "https://collector.example/v1/traces?key=%3Credacted%3E",
+          otlpMetricsUrl: "",
+          otlpLogsUrl: "",
+        },
+      };
+      const { write } = writer({ update: async () => settings, copy: () => settings });
+      const result = await write([environment("Server", settings)], (current) =>
+        planEnvironmentPatches(current, () => ({
+          observability: { otlpTracesUrl: "https://collector.example/v1/traces?key=new" },
+        })),
+      );
+      expect(result.failedEnvironments).toEqual([]);
+    });
+
     it("accepts a revoke, which no saved setting mirrors", async () => {
       const { write } = writer({ update: async () => DEFAULT_SERVER_SETTINGS });
       const result = await write([server], (current) =>

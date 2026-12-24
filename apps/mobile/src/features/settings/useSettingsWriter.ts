@@ -3,11 +3,14 @@ import type { ScopedSettingsEnvironment } from "@t3tools/client-runtime/state/sc
 import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
+  type EnvironmentSettingsChange,
   pendingScopedWritesAtom,
+  saveEnvironmentSettingsWith,
   scopedSettingsSaveFailure,
   type ScopedSettingsWriter,
 } from "@t3tools/client-runtime/state/scoped-settings-writer";
-import { useMessages } from "gt-react-native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { getMessages, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -23,6 +26,30 @@ const saveScopedSettings = createScopedSettingsWriter({
       ?.settings ?? null,
   hasScope: readEnvironmentScope,
 });
+
+const readEnvironment = (environmentId: EnvironmentId): ScopedSettingsEnvironment | null => {
+  const found = appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
+  return found === undefined
+    ? null
+    : {
+        environmentId,
+        label: found.entry.target.label,
+        connection: found.connection,
+        serverConfig: found.serverConfig,
+      };
+};
+
+/** One environment's save, for a row or form that shows its own error. */
+export const saveEnvironmentSettings = async (
+  environmentId: EnvironmentId,
+  change: EnvironmentSettingsChange,
+) =>
+  saveEnvironmentSettingsWith(
+    saveScopedSettings,
+    readEnvironment(environmentId),
+    change,
+    await getMessages(),
+  );
 
 /** Saves to each environment, and says which ones failed. Resolves whether all of them saved. */
 export function useSettingsWriter() {
