@@ -129,6 +129,7 @@ import {
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { restartStopRequested } from "./RestartContinuation.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -1750,7 +1751,13 @@ export const layer: Layer.Layer<
       const droppedCutTurns: Array<NonNullable<typeof cutTurn>> = [];
       const requestKept = Effect.fnUntraced(function* (cut: NonNullable<typeof cutTurn>) {
         if (session.nativeTurnKept === undefined) return true;
+        const stopped = yield* restartStopRequested(
+          projectionStore.getThreadRecords,
+          projection.thread,
+          cut.run,
+        ).pipe(Effect.orElseSucceed(() => true));
         const messageIds = projection.runs.flatMap((sent) =>
+          !stopped &&
           sent.ordinal <= cut.run.ordinal &&
           sent.providerThreadId === providerThread.id &&
           deliveredRunIds().has(sent.id)
