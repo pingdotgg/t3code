@@ -56,6 +56,8 @@ export class ThreadTitleRegenerationService extends Context.Service<
 type Outcome =
   | { readonly status: "renamed"; readonly title: string }
   | { readonly status: "unchanged" }
+  // The first message names no subject; the seed title stays until a run completes.
+  | { readonly status: "needsRefinement" }
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
@@ -98,14 +100,16 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.kind.type === "regenerate"
-          ? {
-              outcome: {
-                status: input.outcome.status,
-                ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
-              },
-            }
-          : {}),
+        ...(input.outcome.status === "needsRefinement"
+          ? { needsRefinement: true }
+          : input.kind.type === "regenerate"
+            ? {
+                outcome: {
+                  status: input.outcome.status,
+                  ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
+                },
+              }
+            : {}),
       })
       .pipe(Effect.asVoid);
 
@@ -233,8 +237,12 @@ const make = Effect.gen(function* () {
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
+      if (input.kind.type === "initial" && result.needsRefinement === true) {
+        return { status: "needsRefinement" as const };
+      }
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
+        result.needsRefinement === true ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
