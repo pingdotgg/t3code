@@ -24,7 +24,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
 
-function header(title: string) {
+function header(title: string, parentTitle?: string) {
   return (
     <>
       <ChatHeader
@@ -33,12 +33,17 @@ function header(title: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={null}
+        parentThreadLink={
+          parentTitle === undefined
+            ? null
+            : { threadId: ThreadId.make("parent"), title: parentTitle }
+        }
         onOpenThread={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
       <div tabIndex={0}>Outside rename</div>
+      <button type="button">Another button</button>
     </>
   );
 }
@@ -72,6 +77,20 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
+
+it.each([
+  ["saves", "Another button", "Edited title"],
+  ["abandons", "Open parent thread: Parent", "New thread"],
+])("%s an edited title when you click %s", async (_, button, saved) => {
+  persisted.title = "New thread";
+  await using screen = await render(header(persisted.title, "Parent"));
+  await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
+  const input = screen.getByRole("textbox", { name: "Thread title" });
+  await input.fill("Edited title");
+  await screen.getByRole("button", { name: button }).click();
+  await expect.element(input).not.toBeInTheDocument();
+  expect(persisted.title).toBe(saved);
+});
 
 it("opens the thread menu on a desktop title click without waiting", async () => {
   openMenu.mockClear();
