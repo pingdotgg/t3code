@@ -37,7 +37,12 @@ export function handoffRequestDisplay(
             : resolve(msg`Accepted for ${{ machine: item.acceptedLabel }}`),
       };
     case "declined":
-      return { kind: "answered", accepted: false, label: resolve(msg("Declined")) };
+      // Asking ended the agent's turn, and declining does not wake it.
+      return {
+        kind: "answered",
+        accepted: false,
+        label: resolve(msg("Declined. Send a message to continue here.")),
+      };
     case "cancelled":
       return { kind: "answered", accepted: false, label: resolve(msg("Closed")) };
   }
