@@ -606,8 +606,9 @@ export function FoldedMessageHeader(props: {
     <button
       type="button"
       aria-expanded={props.expanded}
-      // A message of attachments alone has no summary, and its label is then a link beside this.
-      aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
+      // When the label is a separate link beside this toggle, give the toggle an accessible name
+      // whenever the summary is empty or hidden while expanded.
+      aria-label={props.onOpenLabel && (!props.summary || props.expanded) ? props.label : undefined}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className={cn(
@@ -625,8 +626,11 @@ export function FoldedMessageHeader(props: {
         </>
       )}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
-        {props.summary.normalize("NFC")}
+      <span
+        className="min-w-0 flex-1 truncate"
+        dir={props.expanded ? undefined : textDirection(props.summary)}
+      >
+        {props.expanded ? null : props.summary.normalize("NFC")}
       </span>
       <ChevronDownIcon
         className={cn(
