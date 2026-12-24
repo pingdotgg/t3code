@@ -110,6 +110,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "VoiceWord":
     case "VoiceModels":
     case "CloudVoice":
+    case "CloudVoiceKey":
       return "voice";
     case "Providers":
     case "ProviderEnvironments":

@@ -1,3 +1,4 @@
+import type { CloudSpeechProvider } from "@t3tools/contracts/speech";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -350,6 +351,12 @@ export type SettingsRoutes = {
   VoiceWord: { readonly shared: boolean; readonly term: string };
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
+  /** One provider's key; `enable` also starts to use the provider once the key is saved. */
+  CloudVoiceKey: {
+    readonly environmentId: EnvironmentId;
+    readonly provider: CloudSpeechProvider;
+    readonly enable: boolean;
+  };
   Providers: undefined;
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };

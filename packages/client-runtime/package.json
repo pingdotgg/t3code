@@ -26,6 +26,7 @@
     "./openrouter-sign-in": "./src/openRouterSignIn.ts",
     "./picked-values": "./src/pickedValues.ts",
     "./relative-time": "./src/relativeTime.ts",
+    "./speech-key-form": "./src/speechKeyForm.ts",
     "./voice-destination-menu": "./src/voiceDestinationMenu.ts",
     "./weekday-label": "./src/weekdayLabel.ts",
     "./thread-row-layout": "./src/threadRowLayout.ts",

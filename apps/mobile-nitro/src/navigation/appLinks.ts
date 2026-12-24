@@ -122,6 +122,7 @@ export type SettingsLinkScreen =
         | "VoiceDictionary"
         | "VoiceWord"
         | "CloudVoice"
+        | "CloudVoiceKey"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
