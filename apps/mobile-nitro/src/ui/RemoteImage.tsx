@@ -70,6 +70,32 @@ async function readCachedSvg(path: string): Promise<string | undefined> {
   }
 }
 
+function hasDiskSvgLoaderForUrl(url: string): boolean {
+  for (const entryKey of svgLoaders.keys()) {
+    if (!entryKey.startsWith("disk:")) continue;
+    const urlStart = entryKey.indexOf(":", 5);
+    if (urlStart !== -1 && entryKey.slice(urlStart + 1) === url) return true;
+  }
+  return false;
+}
+
+function markSvgDiskRevalidated(cachePath: string): void {
+  svgDiskRevalidated.delete(cachePath);
+  if (svgDiskRevalidated.size >= MAX_SVG_LOADERS) {
+    svgDiskRevalidated.delete(svgDiskRevalidated.values().next().value!);
+  }
+  svgDiskRevalidated.add(cachePath);
+}
+
+function recordPendingSvgRevalidation(cachePath: string, entry: PendingSvgRevalidation): void {
+  if (!hasDiskSvgLoaderForUrl(entry.url)) return;
+  svgDiskRevalidationPending.delete(cachePath);
+  if (svgDiskRevalidationPending.size >= MAX_SVG_LOADERS) {
+    svgDiskRevalidationPending.delete(svgDiskRevalidationPending.keys().next().value!);
+  }
+  svgDiskRevalidationPending.set(cachePath, entry);
+}
+
 /**
  * Stale-while-revalidate for persistent SVGs at mutable URLs (e.g. `/registry/v1/latest/*.svg`).
  * Runs at most once per cache path per app session without blocking the immediate cached decode.
@@ -81,7 +107,7 @@ function scheduleSvgDiskRevalidation(
   pixelSize: number,
 ): void {
   if (svgDiskRevalidated.has(cachePath)) return;
-  svgDiskRevalidated.add(cachePath);
+  markSvgDiskRevalidated(cachePath);
   svgDiskRevalidationPending.delete(cachePath);
   void (async () => {
     try {
@@ -129,11 +155,11 @@ function scheduleSvgDiskRevalidation(
       );
       if (!allWarmed) {
         svgDiskRevalidated.delete(cachePath);
-        svgDiskRevalidationPending.set(cachePath, { url, cachedSvg, pixelSize });
+        recordPendingSvgRevalidation(cachePath, { url, cachedSvg, pixelSize });
       }
     } catch {
       svgDiskRevalidated.delete(cachePath);
-      svgDiskRevalidationPending.set(cachePath, { url, cachedSvg, pixelSize });
+      recordPendingSvgRevalidation(cachePath, { url, cachedSvg, pixelSize });
     }
   })();
 }
@@ -212,7 +238,19 @@ export function svgImageLoaderFor(
     }
     return cached;
   }
-  if (svgLoaders.size >= MAX_SVG_LOADERS) svgLoaders.delete(svgLoaders.keys().next().value!);
+  if (svgLoaders.size >= MAX_SVG_LOADERS) {
+    const evictedKey = svgLoaders.keys().next().value!;
+    svgLoaders.delete(evictedKey);
+    if (evictedKey.startsWith("disk:")) {
+      const urlStart = evictedKey.indexOf(":", 5);
+      if (urlStart !== -1) {
+        const evictedUrl = evictedKey.slice(urlStart + 1);
+        if (!hasDiskSvgLoaderForUrl(evictedUrl)) {
+          svgDiskRevalidationPending.delete(svgDiskCachePath(evictedUrl));
+        }
+      }
+    }
+  }
   const loader = new ImageLoader(
     async () => {
       if (isInlineSvgDataUrl(url)) {
@@ -238,7 +276,7 @@ export function svgImageLoaderFor(
         }
         const svg = await fetchSvgText(url);
         const png = await rasterizeSvg(svg, pixelSize);
-        svgDiskRevalidated.add(cachePath);
+        markSvgDiskRevalidated(cachePath);
         svgDiskRevalidationPending.delete(cachePath);
         void t3Platform()
           .writeCacheFile(cachePath, svg)
