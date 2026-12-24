@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -7,6 +8,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
@@ -78,7 +80,6 @@ import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx"
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
-import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
@@ -515,8 +516,23 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
         })
       : NO_ENTRIES,
   );
-  const sameCheckout = settledCwd === cwd;
-  return sameCheckout ? (AsyncResult.getOrElse(result, () => null)?.entries ?? []) : [];
+  const entries = AsyncResult.getOrElse(result, () => null)?.entries ?? null;
+  // A new query keeps showing the last entries from the same checkout until its answer arrives.
+  const [answered, setAnswered] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly entries: NonNullable<typeof entries>;
+  } | null>(null);
+  if (entries !== null && settledCwd !== undefined && answered?.entries !== entries) {
+    setAnswered({ environmentId, cwd: settledCwd, entries });
+  }
+  if (!canReadFiles || settledCwd !== cwd) return [];
+  if (entries !== null) return entries;
+  return !AsyncResult.isFailure(result) &&
+    answered?.environmentId === environmentId &&
+    answered.cwd === cwd
+    ? answered.entries
+    : [];
 }
 
 /**
@@ -880,7 +896,7 @@ function MenuPopover(props: {
                 return {
                   id: `path:${entry.path}`,
                   type: "path",
-                  path: entry.path,
+                  path: projectPanelPath(entry.path),
                   kind: entry.kind,
                   label: parts[parts.length - 1] ?? entry.path,
                   description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
@@ -998,7 +1014,7 @@ function MenuPopover(props: {
             {items.map((item, index) => (
               <View key={item.id}>
                 {index === 0 ? null : (
-                  <View layout={{ height: 0.5 }} style={{ background: theme.border }} />
+                  <View layout={{ height: 1 }} style={{ background: theme.border }} />
                 )}
                 <Row
                   item={item}

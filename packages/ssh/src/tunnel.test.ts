@@ -1470,8 +1470,11 @@ const canBind = (port) =>
           Effect.map((pid) => [...launchedPids, pid]),
           Effect.orElseSucceed(() => [...launchedPids]),
           Effect.map((pids) => {
-            for (const pid of pids) {
-              if (isAlive(pid)) process.kill(pid, "SIGKILL");
+            // The managed PID is usually also in launchedPids, and it can exit between checks.
+            for (const pid of new Set(pids)) {
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch {}
             }
           }),
         ),

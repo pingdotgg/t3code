@@ -269,8 +269,11 @@ vi.mock("./environments.ts", () => ({
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: vi.fn(),
+  draftImportsPending: () => false,
+  draftPastePending: () => false,
   moveDraftAttachments: vi.fn(),
-  pendingImportsAtom: () => noImports,
+  draftImportsPendingAtom: () => noImports,
+  moveDraftImports: vi.fn(),
   readDraftAttachments: () => [],
 }));
 vi.mock("./threads.ts", () => ({
@@ -291,7 +294,7 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
-const noImports = Atom.make<ReadonlyArray<never>>([]);
+const noImports = Atom.make(false);
 
 const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
   handoff: null,

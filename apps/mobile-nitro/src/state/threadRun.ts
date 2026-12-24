@@ -52,8 +52,11 @@ import {
   clearDraftAttachments,
   type DraftAttachment,
   draftAttachmentKeysAtom,
+  draftImportsPending,
+  draftImportsPendingAtom,
+  draftPastePending,
   moveDraftAttachments,
-  pendingImportsAtom,
+  moveDraftImports,
   readDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -371,15 +374,20 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const threadDraft = readComposerDraft(key);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const pasting = draftPastePending(editKey);
+  const threadDraftEmpty =
+    isEmptyComposerDraft(threadDraft) &&
+    readDraftAttachments(key).length === 0 &&
+    !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0,
+    editChanged: draft.text !== edit.originalText || attachments.length > 0 || pasting,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0) &&
-      isEmptyComposerDraft(threadDraft) &&
-      readDraftAttachments(key).length === 0,
+      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
   });
   if (exit !== "kept") {
+    // An open picker is no change yet, but what the user picks in it should still arrive.
+    if (exit === "clean" && threadDraftEmpty) moveDraftImports(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
     return;
   }
@@ -395,8 +403,8 @@ const unsentDraftKeysAtom = Atom.make((get) => {
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
-  // A move cancels the draft's imports, so it waits for them.
-  return [...keys].filter((key) => get(pendingImportsAtom(key)).length === 0);
+  // A move cancels work that edits the draft in place, so it waits for all of the draft's imports.
+  return [...keys].filter((key) => !get(draftImportsPendingAtom(key)));
 });
 
 /** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
@@ -416,6 +424,7 @@ export function installMovedThreadDrafts(): () => void {
       if (
         !isEmptyComposerDraft(destination) ||
         readDraftAttachments(toKey).length > 0 ||
+        draftImportsPending(toKey) ||
         readPendingReviewComments(to).length > 0
       ) {
         return;

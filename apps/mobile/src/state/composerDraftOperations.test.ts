@@ -4,6 +4,7 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   busyComposerDraftKeysAtom,
+  moveComposerAttachmentImports,
   startComposerDraftOperation,
 } from "./composerDraftOperations";
 
@@ -26,5 +27,21 @@ describe("composer draft operations", () => {
     expect(busyKeys()).toEqual(["thread-b"]);
     other.finish();
     expect(busyKeys()).toEqual([]);
+  });
+
+  it("moves the busy key along with an attachment import", () => {
+    const pick = startComposerDraftOperation("queued-edit");
+    pick.startAttachmentImport();
+    const published: Array<ReadonlyArray<string>> = [];
+    const stop = appAtomRegistry.subscribe(busyComposerDraftKeysAtom, (keys) =>
+      published.push([...keys]),
+    );
+
+    moveComposerAttachmentImports("queued-edit", "thread");
+    expect(pick.draftKey()).toBe("thread");
+    pick.finish();
+    stop();
+
+    expect(published).toEqual([["thread"], []]);
   });
 });
