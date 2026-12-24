@@ -2695,6 +2695,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       });
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       const outcome = yield* harness.session.subagentOutcome!({
+        providerThread: thread.currentProviderThread(),
+        subagentId: NodeId.make("node:leftover"),
         nativeThreadId: CHILD,
         startedAt: DateTime.makeUnsafe(1),
       });

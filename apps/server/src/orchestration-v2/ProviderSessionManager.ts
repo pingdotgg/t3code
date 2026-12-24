@@ -1667,7 +1667,18 @@ export const layerWithOptions = (
                   ...(yield* endRunlessRootTurns({
                     threadId: subagent.childThreadId,
                     providerInstanceId: subagent.providerInstanceId,
-                    projection: child,
+                    // A root started later belongs to the subagent's next run.
+                    projection:
+                      ended === undefined
+                        ? child
+                        : {
+                            ...child,
+                            nodes: child.nodes.filter(
+                              ({ startedAt }) =>
+                                startedAt === null ||
+                                DateTime.isLessThanOrEqualTo(startedAt, ended.outcome.completedAt),
+                            ),
+                          },
                     status: ended?.outcome.status ?? "interrupted",
                     ...(ended === undefined ? {} : { completedAt: ended.outcome.completedAt }),
                     now,
@@ -1696,7 +1707,7 @@ export const layerWithOptions = (
         function* (
           runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
           threadId: ThreadId,
-          providerThreadId: ProviderThreadId,
+          providerThread: OrchestrationV2ProviderThread,
           loadedAt: DateTime.Utc,
         ) {
           const { subagentOutcome, driver, providerSessionId } = runtime;
@@ -1708,7 +1719,7 @@ export const layerWithOptions = (
             const { childThreadId, startedAt } = subagent;
             if (
               subagent.origin !== "provider_native" ||
-              subagent.driver !== driver ||
+              subagent.providerInstanceId !== runtime.instanceId ||
               childThreadId === null ||
               startedAt === null ||
               DateTime.isGreaterThan(startedAt, loadedAt)
@@ -1719,10 +1730,15 @@ export const layerWithOptions = (
             ])).providerThreads.find((thread) => thread.id === subagent.providerThreadId);
             const nativeThreadId = child?.nativeThreadRef?.nativeId;
             if (nativeThreadId == null) return;
-            const outcome = yield* subagentOutcome({ nativeThreadId, startedAt });
+            const outcome = yield* subagentOutcome({
+              providerThread,
+              subagentId: subagent.id,
+              nativeThreadId,
+              startedAt,
+            });
             if (outcome === undefined) return;
             yield* writeReleasedSubagentEvents(
-              { threadId, providerSessionId, providerThreadId, driver },
+              { threadId, providerSessionId, providerThreadId: providerThread.id, driver },
               loadedAt,
               { subagentId: subagent.id, outcome },
             );
@@ -3218,12 +3234,10 @@ export const layerWithOptions = (
                       const resumed = yield* runtime.resumeThread(input);
                       const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
                       if (entry?.runtime === runtime) {
-                        yield* settleLeftoverSubagents(
-                          runtime,
-                          threadId,
-                          input.providerThread.id,
-                          loadedAt,
-                        ).pipe(Effect.ignore({ log: true }), Effect.forkIn(entry.scope));
+                        yield* settleLeftoverSubagents(runtime, threadId, resumed, loadedAt).pipe(
+                          Effect.ignore({ log: true }),
+                          Effect.forkIn(entry.scope),
+                        );
                       }
                       return resumed;
                     }),

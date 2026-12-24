@@ -307,6 +307,8 @@ interface ThreadState {
   readonly calls: Map<string, SubagentCall>;
   /** When a stored thread was loaded; T3 does not track children created before it. */
   loadedAt?: DateTime.Utc;
+  /** Those children's rows whose end is already being asked for. */
+  readonly leftovers: Set<string>;
   subagent:
     | {
         call: SubagentCall;
@@ -1077,6 +1079,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       subagent,
       wakes: [],
       reports: new Map(),
+      leftovers: new Set(),
       stoppedChildren: new Set(),
       strandedSteers: new Set(),
       externalPrompts: new Map(),
@@ -5645,12 +5648,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       },
       events: Stream.fromQueue(events),
       // Idle release must wait for background children and held wakes after parent settlement.
-      hasPendingBackgroundWork: Effect.sync(() => [...threads.values()].some(owesWork)),
+      hasPendingBackgroundWork: Effect.sync(() =>
+        [...threads.values()].some((state) => owesWork(state) || state.leftovers.size > 0),
+      ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
         Effect.sync(() => {
           const nativeId = providerThread.nativeThreadRef?.nativeId;
           const state = nativeId == null ? undefined : threads.get(nativeId);
-          return state !== undefined && hasBackground(state);
+          return state !== undefined && (hasBackground(state) || state.leftovers.size > 0);
         }),
       getModelContextWindow: (selection, cwd) =>
         selection.instanceId === instanceId
@@ -6218,33 +6223,47 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }),
       subagentOutcome: Effect.fn("OpenCode2Adapter.subagentOutcome")(function* ({
+        providerThread,
+        subagentId,
         nativeThreadId,
         startedAt,
       }) {
-        if (ownerOf(nativeThreadId) !== undefined) return undefined;
+        const owner = threads.get(providerThread.nativeThreadRef?.nativeId ?? "");
+        if (
+          owner === undefined ||
+          owner.leftovers.has(subagentId) ||
+          ownerOf(nativeThreadId) !== undefined
+        )
+          return undefined;
+        owner.leftovers.add(subagentId);
         const sessionID = Session.ID.make(nativeThreadId);
-        const schedule = Schedule.spaced("2 seconds");
-        // Asked again rather than told by an event, which a dropped stream would lose.
-        const data =
-          (yield* Effect.gen(function* () {
-            if (nativeThreadId in (yield* client.session.active())) return undefined;
-            return yield* OpenCode2Client.paginate(
-              { sessionID, order: "desc" as const, limit: 100 },
-              client.message.list,
-            ).pipe(
-              Stream.takeUntil((message) => DateTime.isLessThan(message.time.created, startedAt)),
-              Stream.runCollect,
-            );
-          }).pipe(
-            Effect.timeout(RECONCILE_TIMEOUT),
-            Effect.retry({ times: RECONNECT_ATTEMPTS - 1, schedule }),
-            Effect.repeat({ schedule, until: (read) => read !== undefined }),
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not read how an OpenCode subagent ended.", cause).pipe(
-                Effect.as([]),
-              ),
+        // Asked again rather than told by an event, which a dropped stream would lose. A failed
+        // read says nothing about the subagent, so only its missing session ends the wait.
+        const data = yield* Effect.gen(function* () {
+          if (threads.get(owner.sessionId) !== owner) return null;
+          if (nativeThreadId in (yield* client.session.active())) return undefined;
+          return yield* OpenCode2Client.paginate(
+            { sessionID, order: "desc" as const, limit: 100 },
+            client.message.list,
+          ).pipe(
+            Stream.takeUntil((message) => DateTime.isLessThan(message.time.created, startedAt)),
+            Stream.runCollect,
+          );
+        }).pipe(
+          Effect.timeout(RECONCILE_TIMEOUT),
+          Effect.catchTags({ SessionNotFoundError: () => Effect.succeed([]) }),
+          Effect.catch((cause) =>
+            Effect.logDebug("Could not read how an OpenCode subagent ended.", cause).pipe(
+              Effect.as(undefined),
             ),
-          )) ?? [];
+          ),
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (read) => read !== undefined,
+          }),
+          Effect.ensuring(Effect.sync(() => owner.leftovers.delete(subagentId))),
+        );
+        if (data == null) return undefined;
         const index = data.findLastIndex(
           (message) =>
             message.type === "idle" &&

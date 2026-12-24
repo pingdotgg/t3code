@@ -965,9 +965,12 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
   /**
    * How a native subagent's first run since `startedAt` ended, waiting for it if it still runs.
-   * Undefined while the session itself tracks the subagent.
+   * Undefined if the session itself tracks the subagent, is already asked, or unloads `providerThread`.
    */
   readonly subagentOutcome?: (input: {
+    /** The loaded parent thread. */
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly subagentId: OrchestrationV2Subagent["id"];
     readonly nativeThreadId: string;
     readonly startedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
   }) => Effect.Effect<ProviderAdapterSubagentOutcome | undefined, ProviderAdapterError>;
