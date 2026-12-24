@@ -4,6 +4,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
@@ -41,7 +42,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
 import { DesktopBridgeRef, desktopCopyFileAtom, desktopWindowAtom } from "../src/lib/desktop.ts";
 import { cloudConfiguredAtom } from "../src/cloud/publicConfig.ts";
-import { clerkTokenOf, layerClerk } from "./FakeClerk.ts";
+import { clerkTokenOf, layerClerk, layerClerkNeverLoads } from "./FakeClerk.ts";
 import { DESKTOP_WINDOW, fakeDesktopBridge } from "./FakeDesktop.ts";
 import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
@@ -113,6 +114,8 @@ export interface PlayHost extends FakeServerOptions {
    * pairing or a config held back. Replies are the `answers` option's.
    */
   readonly transport?: (host: FakeHost) => void;
+  /** A saved machine reached through T3 Connect, linked to the account on the fake relay. */
+  readonly via?: "connect";
 }
 
 /**
@@ -180,6 +183,8 @@ export interface PlayAppOptions {
    * build without it when omitted.
    */
   readonly connectAccountId?: string;
+  /** A build with T3 Connect whose sign-in never loads, as when Clerk's script is blocked. */
+  readonly connectSignInNeverLoads?: boolean;
 }
 
 const originOf = (url: string) => {
@@ -254,7 +259,17 @@ const servers = (options: PlayAppOptions) =>
     };
 
     const storage = makeInMemoryStorage();
-    for (const { host } of saved) {
+    for (const [index, { host }] of saved.entries()) {
+      if (options.saved?.[index]?.via === "connect") {
+        relay.linkHost(host);
+        storage.targetsByEnv.set(host.environmentId, [
+          new RelayConnectionTarget({
+            environmentId: host.environmentId,
+            label: host.descriptor.label,
+          }),
+        ]);
+        continue;
+      }
       seedBearerConnection(storage, {
         environmentId: host.environmentId,
         label: host.descriptor.label,
@@ -374,11 +389,19 @@ const appOver = (options: PlayAppOptions) =>
         initialValues: [
           [desktopWindowAtom, options.desktop !== undefined],
           [desktopCopyFileAtom, typeof bridgeOf(options)?.copyFile === "function"],
-          [cloudConfiguredAtom, options.connectAccountId !== undefined],
+          [cloudConfiguredAtom, connectBuild(options)],
         ],
       }),
     ),
   );
+
+const connectBuild = (options: PlayAppOptions) =>
+  options.connectAccountId !== undefined || options.connectSignInNeverLoads === true;
+
+const clerkOf = (options: PlayAppOptions) =>
+  options.connectSignInNeverLoads === true
+    ? layerClerkNeverLoads
+    : layerClerk(options.connectAccountId);
 
 const bridgeOf = (options: PlayAppOptions) =>
   options.desktop === undefined
@@ -408,7 +431,7 @@ export const playAppHost = (options: PlayAppOptions = {}) =>
     layerStartTime,
     layerWindowReferences,
     desktopOf(options),
-    layerClerk(options.connectAccountId),
+    clerkOf(options),
   );
 
 /** `makePlayApp`'s fake servers, app services, Router and atom registry, over `playAppHost`. */
@@ -424,7 +447,7 @@ export const makeBrowserApp = (options: PlayAppOptions = {}) =>
       Layer.mergeAll(
         layerWindowReferences,
         desktopOf(options),
-        layerClerk(options.connectAccountId),
+        clerkOf(options),
         layerPageStorage(options.storage?.local ?? {}),
       ),
     ),
