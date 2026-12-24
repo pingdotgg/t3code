@@ -15,6 +15,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { alert } from "../../ui/uikit.ts";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
@@ -40,14 +41,14 @@ export const settingsWritersAtom = Atom.make(
     ),
 ).pipe(Atom.withLabel("nitro:settings-writers"));
 
-/** The model new threads of a project start with, and how to change or reset it. */
-export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
-  const m = useMessages();
-  const environments = useAtomValue(settingsTargetsAtom);
-  const configs = useAtomValue(environmentServerConfigsAtom);
-  const writers = useAtomValue(settingsWritersAtom);
+/** A project's checkouts with the models each can run now. */
+function readModelTargets(
+  environments: Atom.Type<typeof settingsTargetsAtom>,
+  members: ReadonlyArray<EnvironmentProject>,
+  configs: Atom.Type<typeof environmentServerConfigsAtom>,
+) {
   const scope = settingsFilterScope(environments, members);
-  const targets = resolveScopedSettingsTargets(scope, useWithPendingSettings(environments));
+  const targets = resolveScopedSettingsTargets(scope, environments);
   const models = targets.map((target) => {
     const config = configs.get(target.environment.environmentId) ?? null;
     const find = (selection: ModelSelection) =>
@@ -62,8 +63,29 @@ export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
       canRun: (selection: ModelSelection) => find(selection) !== null,
     } as const;
   });
+  return { models, scope, targets };
+}
+
+/** The model new threads of a project start with, and how to change or reset it. */
+export function useProjectModel(members: ReadonlyArray<EnvironmentProject>) {
+  const m = useMessages();
+  const environments = useAtomValue(settingsTargetsAtom);
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const writers = useAtomValue(settingsWritersAtom);
+  const { models, scope, targets } = readModelTargets(
+    useWithPendingSettings(environments),
+    members,
+    configs,
+  );
   const state = projectModelState(models, m);
   const save = (selection: ModelSelection) => {
+    // The picker keeps this callback while it is open, so read what is there now.
+    const environments = appAtomRegistry.get(settingsTargetsAtom);
+    const { models, scope } = readModelTargets(
+      environments,
+      members,
+      appAtomRegistry.get(environmentServerConfigsAtom),
+    );
     const { refuses, note } = skipTargetsWithoutModel(
       models,
       (target) => target.canRun(selection),

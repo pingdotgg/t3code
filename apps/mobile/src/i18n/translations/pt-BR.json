@@ -9060,5 +9060,8 @@
   "29da9c9ab2dbdeee": ["Misto · credencial recusada em ", ["environment"]],
   "1b9a5a786ad1eb56": ["Será conectado em ", ["environments"]],
   "ea86390a27cd7d7f": "Outras contas",
-  "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]]
+  "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
+  "c795fc8d513ff584": "Modelo não salvo",
+  "41cac572ea32b8f2": [["environment"], " não tem este modelo. Escolha outro."],
+  "0d673477030ed83e": [["environment"], " não tem este modelo. Escolha um único ambiente no filtro ou outro modelo."]
 }
