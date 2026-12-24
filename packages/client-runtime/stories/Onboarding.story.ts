@@ -126,6 +126,24 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
   );
 
   it.effect(
+    "[#27398] keeps the one-time pairing code when this device cannot save connections",
+    () => {
+      const host = Story.Host.define("env-pair-unsaved", {
+        label: "Studio Mac",
+        httpBaseUrl: "https://studio.example.test",
+      });
+
+      return Story.make({ name: "pairing-storage-unavailable", hosts: [host] })(
+        Connection.injectStorageFault({
+          hook: "register",
+          message: "Desktop secure storage is unavailable in this system context.",
+        }),
+        Onboarding.expectPairUnsaved(host, { pairingCode: "one-time-code" }),
+      );
+    },
+  );
+
+  it.effect(
     "upgrades learned LAN route via pairDirectly and revokes pairing link on wrong-machine impersonation",
     () => {
       const relayHost = Story.Host.define("env-pair-relay", {

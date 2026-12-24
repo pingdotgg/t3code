@@ -107,6 +107,23 @@ export const Onboarding = {
     );
   },
 
+  expectPairUnsaved(ref: HostRef, options: { readonly pairingCode: string }): StoryStep {
+    return expectStep(`pairing ${ref.environmentId} fails to save with its code unspent`, (state) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          state.onboarding().registerPairing({
+            host: ref.options.httpBaseUrl,
+            pairingCode: options.pairingCode,
+          }),
+        );
+        expect(error._tag).toBe("ConnectionPersistenceError");
+        expect(
+          state.host(ref).httpRequests.filter((r) => r.pathname === "/oauth/token"),
+        ).toHaveLength(0);
+      }),
+    );
+  },
+
   expectTokenExchangeRequest(
     ref: HostRef,
     expected: {
