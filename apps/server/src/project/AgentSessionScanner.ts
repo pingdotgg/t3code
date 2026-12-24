@@ -1943,26 +1943,36 @@ export const make = Effect.gen(function* () {
       if (roots === undefined) rootsByThread.set(id, [root]);
       else roots.push(root);
     }
+    return rootsByThread;
+  });
 
-    const settings = yield* readCodexRows(
-      path.join(homePath, CODEX_GLOBAL_STATE_DATABASE),
-      `SELECT key, value FROM settings
-       WHERE scope = 'global' AND key IN ('thread-project-assignments', 'local-projects')
-         AND length(value) <= ?`,
-      MAX_CODEX_GLOBAL_STATE_BYTES,
-    );
-    const databaseState = decodeCodexGlobalStateRows(
-      Object.fromEntries(settings.map(({ key, value }) => [key, value])),
-    );
-    const globalState = Option.isSome(databaseState)
-      ? databaseState
+  const readCodexDesktopProjectRoots = Effect.fn(
+    "AgentSessionScanner.readCodexDesktopProjectRoots",
+  )(function* (homePath: string) {
+    const rootsByThread = new Map<string, ReadonlyArray<string>>();
+    const databasePath = path.join(homePath, CODEX_GLOBAL_STATE_DATABASE);
+    // An existing database that cannot be read, such as a locked one, must not revive the stale JSON.
+    const databaseExists = yield* fileSystem
+      .exists(databasePath)
+      .pipe(Effect.orElseSucceed(() => true));
+    const globalState = databaseExists
+      ? decodeCodexGlobalStateRows(
+          Object.fromEntries(
+            (yield* readCodexRows(
+              databasePath,
+              `SELECT key, value FROM settings
+               WHERE scope = 'global' AND key IN ('thread-project-assignments', 'local-projects')
+                 AND length(value) <= ?`,
+              MAX_CODEX_GLOBAL_STATE_BYTES,
+            )).map(({ key, value }) => [key, value]),
+          ),
+        )
       : yield* readCodexGlobalStateJson(homePath);
     if (Option.isNone(globalState)) return rootsByThread;
     const localProjects = new Map(Object.entries(globalState.value["local-projects"]));
     for (const [threadId, value] of Object.entries(
       globalState.value["thread-project-assignments"],
     )) {
-      if (rootsByThread.has(threadId)) continue;
       const roots = decodeCodexProjectAssignment(value).pipe(
         Option.flatMap(({ projectId }) => decodeCodexLocalProject(localProjects.get(projectId))),
         Option.map(({ rootPaths }) => rootPaths.filter((root) => root.trim().length > 0)),
@@ -1973,6 +1983,9 @@ export const make = Effect.gen(function* () {
     return rootsByThread;
   });
 
+  const isMovableScratchPath = (resolved: string) =>
+    isScratchPath(resolved) && !isT3OwnedPath(resolved);
+
   // Only chats left in a scratch folder, such as Codex's, take their project's root; T3's own stay excluded.
   const projectCwd = Effect.fnUntraced(function* (
     cwd: string,
@@ -1980,7 +1993,7 @@ export const make = Effect.gen(function* () {
   ) {
     if (projectRoots === undefined) return cwd;
     const resolved = path.resolve(expandHomePath(cwd, homeDir));
-    if (!isScratchPath(resolved) || isT3OwnedPath(resolved)) return cwd;
+    if (!isMovableScratchPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
     return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
   });
@@ -2138,20 +2151,43 @@ export const make = Effect.gen(function* () {
       }
     >();
 
-    for (const transcript of transcripts) {
+    const desktopRootsByHome = new Map<string, ReadonlyMap<string, ReadonlyArray<string>>>();
+    // Read only once a scratch chat has no other project, so most scans never open Desktop's state.
+    const withDesktopProjectRoots = Effect.fnUntraced(function* (
+      transcript: TranscriptCandidate,
+      cwd: string,
+    ) {
+      const threadId = codexThreadId(transcript.filePath);
+      if (
+        source !== "codex" ||
+        transcript.projectRoots !== undefined ||
+        threadId === undefined ||
+        !isMovableScratchPath(path.resolve(expandHomePath(cwd, homeDir)))
+      ) {
+        return transcript;
+      }
+      const desktopRoots =
+        desktopRootsByHome.get(transcript.homePath) ??
+        (yield* readCodexDesktopProjectRoots(transcript.homePath));
+      desktopRootsByHome.set(transcript.homePath, desktopRoots);
+      return { ...transcript, projectRoots: desktopRoots.get(threadId) };
+    });
+
+    for (const candidate of transcripts) {
       // Unchanged imported transcripts keep their import cwd, so they never spend the read budget.
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
         (source === "codex"
           ? undefined
-          : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
+          : importedByFile.get(`${candidate.providerInstanceId}\0${candidate.filePath}`)
         )?.find(
           (imported) =>
             imported.source.provider === source &&
-            sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+            sameTranscriptIdentity(imported.source, candidate.identity),
+        )?.cwd ?? (yield* readCwd(source, candidate, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
+      const transcript = yield* withDesktopProjectRoots(candidate, rolloutCwd);
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
       const existing = byOwnerAndCwd.get(key);

@@ -1637,6 +1637,22 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           expect(result.candidates[0]?.lastActiveAt).toBe(
             DateTime.formatIso(DateTime.makeUnsafe(nowMs - 60_000)),
           );
+
+          if (globalState.endsWith(".sqlite")) {
+            // A store that exists but cannot be read must not bring the stale JSON file back.
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const db = new NodeSqlite.DatabaseSync(globalStatePath);
+                db.exec("BEGIN EXCLUSIVE");
+                return db;
+              }),
+              (db) => Effect.sync(() => db.close()),
+            );
+            const lockedResult = yield* runScan({ claudeHomePath, codexHomePath }).pipe(
+              Effect.provideService(HostProcess.HomeDirectory, homeDir),
+            );
+            expect(lockedResult.candidates).toEqual([]);
+          }
         }),
     );
 
