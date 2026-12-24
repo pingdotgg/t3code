@@ -6597,6 +6597,7 @@
   "87b0fa38f9b4a6f9": "Stoppa",
   "6f4adb92c63e4dd7": [["count", "plural", { "one": ["Fäll ut användarindata, ", ["count"], " fråga"], "other": ["Fäll ut användarindata, ", ["count"], " frågor"] }]],
   "14e81fc5c0d311d9": "Fäll ihop användarindata",
+  "2e34de0062311a6e": "Skicka svar",
   "d6b5637818cf8693": "Välj alla som stämmer",
   "545e67cafc32dc6b": "Den här anslutningen kan inte skicka svar.",
   "24072b0c95f5549b": ["Klonar ", { "i": 1, "v": "v" }],

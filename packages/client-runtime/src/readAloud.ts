@@ -295,7 +295,27 @@ export function createEnvironmentReadAloud(options: {
       throw new Error("Connect to the read-aloud environment selected in Settings → Voice.");
     return prepared;
   };
+  const resolveModel = async (settings: ReadAloudSettings, signal: AbortSignal) => {
+    const { provider } = settings;
+    if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
+    if (provider === "system") throw new Error("System voices are read on this device.");
+    const prepared = connected(settings.environmentId);
+    let pending = catalogs.get(signal);
+    if (!pending) {
+      pending = options.run(getSpeechSynthesisModels(prepared, provider), signal);
+      catalogs.set(signal, pending);
+    }
+    const catalog = await pending;
+    signal.throwIfAborted();
+    if (catalog.error) throw new Error(catalog.error);
+    const model = settings.model || catalog.defaultModel;
+    return { prepared, provider, model, catalog };
+  };
   return {
+    usesPlayerSpeed: async (settings: ReadAloudSettings, signal: AbortSignal) => {
+      const { catalog, model } = await resolveModel(settings, signal);
+      return !speechSpeedAppliedByProvider(catalog, model);
+    },
     warm: createReadAloudWarmup(async (environmentId, model) => {
       const prepared = options.connection(environmentId);
       if (!prepared) throw new Error("The read-aloud environment is not connected.");
@@ -308,19 +328,8 @@ export function createEnvironmentReadAloud(options: {
       signal: AbortSignal,
       from: number | undefined,
     ) => {
-      const { provider } = settings;
-      if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
-      if (provider === "system") throw new Error("System voices are read on this device.");
-      const prepared = connected(settings.environmentId);
-      let pending = catalogs.get(signal);
-      if (!pending) {
-        pending = options.run(getSpeechSynthesisModels(prepared, provider), signal);
-        catalogs.set(signal, pending);
-      }
-      const catalog = await pending;
+      const { prepared, provider, model, catalog } = await resolveModel(settings, signal);
       signal.throwIfAborted();
-      if (catalog.error) throw new Error(catalog.error);
-      const model = settings.model || catalog.defaultModel;
       const { url, token } = await options.run(
         startSpeechSynthesis(prepared, provider, {
           text,
@@ -405,6 +414,15 @@ export function createReadAloudController(
   /** Words for the reply's formulas when replies render them, so they are not read as TeX. */
   prepareMath: (markdown: string) => SpeakMath | undefined | Promise<SpeakMath | undefined> = () =>
     undefined,
+  platform: {
+    /** Called during the original gesture, before math, emoji, or synthesis can suspend. */
+    primeAudio?: () => void;
+    /** Players that require a complete file prepare short pieces one ahead. */
+    bufferedChunkSize?: (
+      settings: ReadAloudSettings,
+      signal: AbortSignal,
+    ) => Promise<number | undefined>;
+  } = {},
 ) {
   let state: ReadAloudState = { id: null, status: "idle" };
   let active: AbortController | null = null;
@@ -511,6 +529,7 @@ export function createReadAloudController(
     host: ReadAloudHost = {},
   ) => {
     const request = ++requests;
+    if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
     const pendingEmoji = prepareReadAloudEmoji(markdown);
@@ -533,7 +552,7 @@ export function createReadAloudController(
     // Read after the wait, so a pause or resume made meanwhile is kept.
     const startPaused = resumeAt !== undefined && paused;
     release();
-    if (settings.provider === "off") return;
+    if (settings.provider === "off" || !speech.text.slice(offset).trim()) return;
     reading = { id, markdown, settings, words, speech };
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
     // Platform engines cannot start partway into their audio, so they start at the word.
@@ -541,32 +560,42 @@ export function createReadAloudController(
       fromWord && settings.provider !== "system"
         ? readAloudSentenceStart(speech.text, offset)
         : offset;
-    // Platform speech engines cap utterance length; environments stream a whole reply.
-    const chunks = splitReadAloudSpans(
-      speech.text.slice(leadIn),
-      settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT,
-    ).map((chunk) => ({ ...chunk, start: leadIn + chunk.start }));
-    if (!chunks.length) return;
+    spokenAt = offset;
     paused = startPaused;
     const owner = new AbortController();
     active = owner;
+    let ahead: Promise<SpeechPlayback> | undefined;
     try {
-      for (const chunk of chunks) {
+      let bufferedSize: number | undefined;
+      if (platform.bufferedChunkSize && settings.provider !== "system" && settings.speed !== 1) {
         publish({ id, status: paused ? "paused" : "loading" });
-        const from = Math.max(0, Math.min(offset, chunk.start + chunk.text.length) - chunk.start);
+        bufferedSize = await platform.bufferedChunkSize(settings, owner.signal);
+        if (active !== owner) return;
+      }
+      const limit =
+        settings.provider === "system" ? undefined : (bufferedSize ?? SPEECH_SYNTHESIS_MAX_TEXT);
+      const chunks = splitReadAloudSpans(speech.text.slice(leadIn), limit)
+        .map((chunk) => ({ ...chunk, start: leadIn + chunk.start }))
+        .filter((chunk) => chunk.start + chunk.text.length > offset);
+      for (const [index, chunk] of chunks.entries()) {
+        publish({ id, status: paused ? "paused" : "loading" });
+        const from = Math.max(0, offset - chunk.start);
         spokenAt = chunk.start + from;
-        // A speed picked during the reading applies to the chunks after it too.
-        const next = await prepare(
-          chunk.text,
-          reading?.settings ?? settings,
-          owner.signal,
-          from > 0 ? from : undefined,
-        );
+        const pending = ahead;
+        ahead = undefined;
+        const next = await (pending ??
+          prepare(
+            chunk.text,
+            reading?.settings ?? settings,
+            owner.signal,
+            from > 0 ? from : undefined,
+          ));
         if (active !== owner) {
           dispose(next);
           return;
         }
         playback = next;
+        if (pending && reading) next.setSpeed?.(reading.settings.speed);
         chunkStart = chunk.start;
         chunkFrom = chunk.start + from;
         chunkEnd = chunk.start + chunk.text.length;
@@ -594,6 +623,18 @@ export function createReadAloudController(
           } else break;
         } while (active === owner);
         publish({ id, status: "playing" });
+        const following = chunks[index + 1];
+        if (
+          bufferedSize &&
+          following &&
+          reading &&
+          reading.settings.speed !== 1 &&
+          active === owner
+        ) {
+          ahead = prepare(following.text, reading.settings, owner.signal);
+          // A failed prefetch is reported when playback reaches that piece.
+          void ahead.then((piece) => piece.finished).catch(() => {});
+        }
         await next.finished;
         if (active !== owner) return;
         stopFollowing();
@@ -610,6 +651,8 @@ export function createReadAloudController(
       if (active !== owner) return;
       release();
       publish({ id, status: "error", error: message });
+    } finally {
+      if (ahead) void ahead.then(dispose, () => {});
     }
   };
   const isReading = (id: string) =>
