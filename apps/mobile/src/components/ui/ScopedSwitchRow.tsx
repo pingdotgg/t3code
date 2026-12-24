@@ -34,8 +34,9 @@ export function ScopedSwitchRow(props: {
   const slow = useDelayedStatus(label, saving ? true : null, 500) !== null;
   return (
     <ListRowLayout
-      icon={slow ? undefined : props.icon}
-      leading={<AppActivityIndicator colorClassName="accent-icon-muted" />}
+      {...(slow && props.icon !== undefined
+        ? { leading: <AppActivityIndicator colorClassName="accent-icon-muted" /> }
+        : { icon: props.icon })}
       label={label}
       description={description}
       oneLine
