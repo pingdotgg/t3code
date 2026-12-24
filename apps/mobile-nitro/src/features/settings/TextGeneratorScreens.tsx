@@ -50,7 +50,7 @@ import { showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
-import { sheetForm } from "./sheetForm.ts";
+import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
 
@@ -135,6 +135,7 @@ export function TextGeneratorsSection(props: {
 /** Adds a generator to one or several environments, or edits it wherever it is. */
 export function TextGeneratorFormScreen() {
   const current = useAtomValue(generatorForm.atom);
+  useCloseWithForm(current !== null);
   return current === null ? (
     <SettingsPage>{null}</SettingsPage>
   ) : (
@@ -161,10 +162,8 @@ function GeneratorForm({ id, form }: { readonly id: number; readonly form: TextG
       ),
   );
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
-  const finish = () => {
-    generatorForm.drop(id);
-    if (navigation.isFocused()) navigation.goBack();
-  };
+  // The sheet closes once its form is gone, also one that Keep editing opened again.
+  const finish = () => generatorForm.drop(id);
   const finishLanded = useEffectEvent(finish);
   const landed = targets.complete && targets.landed;
   // A save whose reply was lost completes when its environment reconnects and reports it.

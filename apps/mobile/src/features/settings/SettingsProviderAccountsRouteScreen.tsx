@@ -94,12 +94,16 @@ export function SettingsProviderAccountsRouteScreen() {
             ) : null}
           </EnvironmentMatrix>
         )}
-        {online.length === 0 || projectSelected ? null : (
-          <>
-            <UsageSourcesSection environments={environments} online={online} />
-            <TextGeneratorsSection environments={environments} online={online} />
-          </>
-        )}
+        <UsageSourcesSection
+          environments={environments}
+          online={online}
+          hidden={online.length === 0 || projectSelected}
+        />
+        <TextGeneratorsSection
+          environments={environments}
+          online={online}
+          hidden={online.length === 0 || projectSelected}
+        />
       </ScreenScrollView>
       {adding ? (
         <AddProviderSheet

@@ -261,6 +261,8 @@ export async function addUsageSourceTo(
   /** The environment's sources now, not when the form last rendered. */
   currentSources: (environmentId: EnvironmentId) => UsageSources | undefined,
   update: UpdateUsageSources,
+  /** The form's last try, which can have failed on an environment this one leaves out. */
+  earlier: SentUsageSource | undefined,
 ): Promise<{
   readonly sent: SentUsageSource;
   readonly outcome: EnvironmentWriteOutcome<ProvidersEnvironment>;
@@ -272,12 +274,13 @@ export async function addUsageSourceTo(
       return [environmentId, { id, replaces: Object.hasOwn(current, id) }] as const;
     }),
   );
+  const replaced = [...ids].flatMap(([environmentId, { replaces }]) =>
+    replaces ? [environmentId] : [],
+  );
   return {
     sent: {
       source,
-      replaces: [...ids].flatMap(([environmentId, { replaces }]) =>
-        replaces ? [environmentId] : [],
-      ),
+      replaces: [...new Set([...(earlier?.replaces ?? []), ...replaced])],
     },
     outcome: await writeToEnvironments(environments, ({ environmentId }) =>
       update(environmentId, { usageLimitSources: { [ids.get(environmentId)!.id]: source } }),
@@ -290,7 +293,8 @@ export const removeUsageSource = (
   update: UpdateUsageSources,
 ): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> =>
   writeToEnvironments(
-    cells.map(({ environment }) => environment),
+    // One environment can have the same address twice, and one write removes both.
+    [...new Set(cells.map(({ environment }) => environment))],
     ({ environmentId }) =>
       update(environmentId, {
         usageLimitSources: Object.fromEntries(

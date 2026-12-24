@@ -11,6 +11,7 @@ import {
   setTextGeneratorEnabled,
   testTextGenerator,
   textGeneratorLock,
+  type TextGeneratorRow,
 } from "@t3tools/client-runtime/text-generators";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
@@ -59,7 +60,8 @@ export function SettingsTextGeneratorRouteScreen({
   ) {
     setPage({ key: row.key, name: row.name, place: placeOf(row) });
   }
-  const [editing, setEditing] = useState(false);
+  // Held here, so a dropped connection keeps the open sheet and what was typed in it.
+  const [editing, setEditing] = useState<TextGeneratorRow | null>(null);
   const [busy, setBusy] = useState<"test" | "remove" | null>(null);
   const [tested, setTested] = useState<{ readonly problem: string | null } | null>(null);
   const cells = row?.cells ?? [];
@@ -148,7 +150,7 @@ export function SettingsTextGeneratorRouteScreen({
                 oneLine
                 onPress={() =>
                   editable.length > 0
-                    ? setEditing(true)
+                    ? setEditing(row)
                     : showReason(gt`Connection`, row.config.baseUrl)
                 }
               />
@@ -214,12 +216,12 @@ export function SettingsTextGeneratorRouteScreen({
           </>
         )}
       </ScreenScrollView>
-      {editing && row !== undefined ? (
+      {editing !== null ? (
         <TextGeneratorSheet
           environments={environments}
-          editing={row}
+          editing={editing}
           onClose={() => {
-            setEditing(false);
+            setEditing(null);
             setTested(null);
           }}
         />

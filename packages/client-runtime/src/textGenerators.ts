@@ -413,7 +413,7 @@ const REMOVED: RefusedWrite = { refused: msg("This text generator no longer exis
 /** Asks the service for its models with these settings on each environment, then saves them there. */
 export async function saveTextGenerator(
   environments: ReadonlyArray<ProvidersEnvironment>,
-  { editing, preset }: TextGeneratorForm,
+  { editing, preset, choice }: TextGeneratorForm,
   generator: TextGeneratorConfig,
   { settings, update, listModels }: TextGeneratorCommands,
 ): Promise<{
@@ -423,13 +423,19 @@ export async function saveTextGenerator(
   const { kind, label, baseUrl } = generator;
   const sent: SentTextGenerator = {
     draft: { kind, baseUrl, ...(label === undefined ? {} : { label }) },
-    had: environments.flatMap(({ environmentId }) =>
-      Object.values(settings(environmentId)?.textGenerators ?? {}).some((held) =>
-        sameTextGenerator(held, generator),
-      )
-        ? [environmentId]
-        : [],
-    ),
+    // The last try can have failed on an environment this one leaves out.
+    had: [
+      ...new Set([
+        ...(choice.attempt?.draft.had ?? []),
+        ...environments.flatMap(({ environmentId }) =>
+          Object.values(settings(environmentId)?.textGenerators ?? {}).some((held) =>
+            sameTextGenerator(held, generator),
+          )
+            ? [environmentId]
+            : [],
+        ),
+      ]),
+    ],
   };
   const outcome = await writeToEnvironments(environments, async (environment) => {
     const { environmentId, providers } = environment;

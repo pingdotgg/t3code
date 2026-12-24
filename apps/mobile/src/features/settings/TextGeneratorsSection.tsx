@@ -63,6 +63,8 @@ function TextGeneratorIcon({
 export function TextGeneratorsSection(props: {
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
   readonly online: ReadonlyArray<ProvidersEnvironment>;
+  /** Hides the list. An open sheet stays, with what was typed in it. */
+  readonly hidden: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -72,32 +74,34 @@ export function TextGeneratorsSection(props: {
   const [adding, setAdding] = useState(false);
   return (
     <>
-      <EnvironmentMatrix
-        title={gt`Text generators`}
-        rows={rows}
-        environments={online}
-        renderIcon={({ config }) => <TextGeneratorIcon config={config} />}
-        note={({ config }) => ({ tone: "muted", text: textGeneratorHost(config) })}
-        onOpen={({ key }) =>
-          pushSettingsPage(navigation, "SettingsTextGenerator", { generatorKey: key })
-        }
-        footer={gt`Write titles and commit messages without starting an agent.`}
-      >
-        {rows.length > 0 ? null : (
-          <Text textRole="body" className="px-4 py-3 text-foreground-muted">
-            {online.some(({ config }) => config === null)
-              ? gt`Loading…`
-              : gt`No text generators yet`}
-          </Text>
-        )}
-        {online.some((environment) => textGeneratorLock(environment) === null) ? (
-          <ListActionRow
-            icon="plus"
-            label={gt`Add text generator`}
-            onPress={() => setAdding(true)}
-          />
-        ) : null}
-      </EnvironmentMatrix>
+      {props.hidden ? null : (
+        <EnvironmentMatrix
+          title={gt`Text generators`}
+          rows={rows}
+          environments={online}
+          renderIcon={({ config }) => <TextGeneratorIcon config={config} />}
+          note={({ config }) => ({ tone: "muted", text: textGeneratorHost(config) })}
+          onOpen={({ key }) =>
+            pushSettingsPage(navigation, "SettingsTextGenerator", { generatorKey: key })
+          }
+          footer={gt`Write titles and commit messages without starting an agent.`}
+        >
+          {rows.length > 0 ? null : (
+            <Text textRole="body" className="px-4 py-3 text-foreground-muted">
+              {online.some(({ config }) => config === null)
+                ? gt`Loading…`
+                : gt`No text generators yet`}
+            </Text>
+          )}
+          {online.some((environment) => textGeneratorLock(environment) === null) ? (
+            <ListActionRow
+              icon="plus"
+              label={gt`Add text generator`}
+              onPress={() => setAdding(true)}
+            />
+          ) : null}
+        </EnvironmentMatrix>
+      )}
       {adding ? (
         <TextGeneratorSheet
           environments={environments}
