@@ -18,6 +18,7 @@ import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { AddProviderSheet } from "./AddProviderSheet";
+import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useProviderAccounts } from "./providers";
 import { pushSettingsPage } from "./settings-navigation";
@@ -92,6 +93,7 @@ export function SettingsProviderAccountsRouteScreen() {
             ) : null}
           </EnvironmentMatrix>
         )}
+        {projectSelected ? null : <ProvidersAdvancedSection online={online} />}
       </ScreenScrollView>
       {adding ? (
         <AddProviderSheet

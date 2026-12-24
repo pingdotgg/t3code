@@ -3154,6 +3154,10 @@
   "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
   "d9fa5c9ce5143da4": ["T3 Code używa nazwy ", ["name"], " dla samego dostawcy. Wybierz inną dla tego konta."],
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
+  "a7176246592abe76": "Tylko podgląd",
+  "12be08143e973c23": "Wyłączone",
+  "e057f123111a678b": [["count", "plural", { "few": ["Co ", ["count"], " minuty"], "many": ["Co ", ["count"], " minut"], "one": ["Co ", ["count"], " minutę"], "other": ["Co ", ["count"], " minuty"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "few": ["Co ", ["count"], " sekundy"], "many": ["Co ", ["count"], " sekund"], "one": ["Co ", ["count"], " sekundę"], "other": ["Co ", ["count"], " sekundy"] }]],
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " ", ["version"], " lub nowszego, ale beczka Homebrew claude-code ma tylko ", ["latestVersion"], ". Przejdź na beczkę claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -8282,6 +8286,11 @@
   "7e02bc8a12ead5e1": ["Usunąć pobrane środowisko ", ["provider"], " z ", ["environment"], "?"],
   "9211ab7bfcd695a8": "Logowanie i historia wątków zostaną zachowane.",
   "9b4d683af9160610": "Wrażliwa",
+  "7328ef5a5167c6e2": "Zaawansowane",
+  "3da1d993be0e661e": "Kompaktowane są wątki Claude powyżej 200 000 tokenów.",
+  "488894c9b68517b1": "Automatyczne aktualizacje",
+  "0636e5ba7d87a000": "Gdy żaden agent nie pracuje",
+  "47df001126c2c3d8": "Sprawdzanie stanu",
   "d9a5354fa8141ace": "Urządzenie niedostępne",
   "4dbdc71612e3ca08": "Dostawca",
   "9445febcf106dd58": "Ta instancja dostawcy nie jest już dostępna na tym urządzeniu.",

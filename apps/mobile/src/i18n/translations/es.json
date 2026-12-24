@@ -3151,6 +3151,10 @@
   "1fb72ef67210fc7b": "Introduce un nombre para esta cuenta.",
   "d9fa5c9ce5143da4": ["T3 Code usa el nombre ", ["name"], " para el propio proveedor. Elige otro para esta cuenta."],
   "964bf1f1730cb384": [["provider"], " no está instalado"],
+  "a7176246592abe76": "Solo lectura",
+  "12be08143e973c23": "Desactivado",
+  "e057f123111a678b": [["count", "plural", { "one": ["Cada ", ["count"], " minuto"], "other": ["Cada ", ["count"], " minutos"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Cada ", ["count"], " segundo"], "other": ["Cada ", ["count"], " segundos"] }]],
   "a4656c0da1840e7b": ["Usar ", ["names"], " requiere ", ["providerName"], " ", ["version"], " o posterior, pero el cask de Homebrew claude-code solo tiene ", ["latestVersion"], ". Cambia al cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7675,6 +7679,11 @@
   "7e02bc8a12ead5e1": ["¿Eliminar el entorno de ejecución descargado de ", ["provider"], " de ", ["environment"], "?"],
   "9211ab7bfcd695a8": "Se conservan tu inicio de sesión y el historial de hilos.",
   "9b4d683af9160610": "Confidencial",
+  "7328ef5a5167c6e2": "Avanzado",
+  "3da1d993be0e661e": "Se compactan los hilos de Claude con más de 200.000 tokens.",
+  "488894c9b68517b1": "Actualizaciones automáticas",
+  "0636e5ba7d87a000": "Mientras no trabaja ningún agente",
+  "47df001126c2c3d8": "Comprobaciones de estado",
   "d9a5354fa8141ace": "Dispositivo no disponible",
   "4dbdc71612e3ca08": "Proveedor",
   "9445febcf106dd58": "Esta instancia del proveedor ya no está disponible en este dispositivo.",

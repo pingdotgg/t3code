@@ -3151,6 +3151,10 @@
   "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
   "d9fa5c9ce5143da4": ["T3 Code utilise le nom ", ["name"], " pour le fournisseur lui-même. Choisissez-en un autre pour ce compte."],
   "964bf1f1730cb384": [["provider"], " n’est pas installé"],
+  "a7176246592abe76": "Lecture seule",
+  "12be08143e973c23": "Désactivé",
+  "e057f123111a678b": [["count", "plural", { "one": ["Toutes les ", ["count"], " minutes"], "other": ["Toutes les ", ["count"], " minutes"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Toutes les ", ["count"], " secondes"], "other": ["Toutes les ", ["count"], " secondes"] }]],
   "a4656c0da1840e7b": [["names"], " nécessite ", ["providerName"], " ", ["version"], " ou une version plus récente, mais le cask Homebrew claude-code ne propose que ", ["latestVersion"], ". Passe au cask claude-code@latest : ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7695,6 +7699,11 @@
   "7e02bc8a12ead5e1": ["Supprimer le runtime ", ["provider"], " téléchargé de ", ["environment"], " ?"],
   "9211ab7bfcd695a8": "Votre connexion et l’historique des fils sont conservés.",
   "9b4d683af9160610": "Sensible",
+  "7328ef5a5167c6e2": "Avancé",
+  "3da1d993be0e661e": "Seuls les fils Claude de plus de 200 000 tokens sont compactés.",
+  "488894c9b68517b1": "Mises à jour automatiques",
+  "0636e5ba7d87a000": "Quand aucun agent ne travaille",
+  "47df001126c2c3d8": "Vérifications d’état",
   "d9a5354fa8141ace": "Appareil indisponible",
   "4dbdc71612e3ca08": "Fournisseur",
   "9445febcf106dd58": "Cette instance de fournisseur n’est plus disponible sur cet appareil.",

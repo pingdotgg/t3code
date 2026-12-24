@@ -3179,6 +3179,10 @@
   "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
   "d9fa5c9ce5143da4": ["T3 Code verwendet den Namen ", ["name"], " für den Anbieter selbst. Wähle einen anderen für dieses Konto."],
   "964bf1f1730cb384": [["provider"], " ist nicht installiert"],
+  "a7176246592abe76": "Nur ansehen",
+  "12be08143e973c23": "Aus",
+  "e057f123111a678b": [["count", "plural", { "one": ["Jede Minute"], "other": ["Alle ", ["count"], " Minuten"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Jede Sekunde"], "other": ["Alle ", ["count"], " Sekunden"] }]],
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -7835,6 +7839,11 @@
   "7e02bc8a12ead5e1": ["Heruntergeladene ", ["provider"], "-Laufzeit von ", ["environment"], " entfernen?"],
   "9211ab7bfcd695a8": "Deine Anmeldung und der Thread-Verlauf bleiben erhalten.",
   "9b4d683af9160610": "Sensibel",
+  "7328ef5a5167c6e2": "Erweitert",
+  "3da1d993be0e661e": "Komprimiert werden Claude-Threads mit über 200.000 Tokens.",
+  "488894c9b68517b1": "Automatische Updates",
+  "0636e5ba7d87a000": "Während kein Agent arbeitet",
+  "47df001126c2c3d8": "Statusprüfungen",
   "d9a5354fa8141ace": "Gerät nicht verfügbar",
   "4dbdc71612e3ca08": "Anbieter",
   "9445febcf106dd58": "Diese Anbieterinstanz ist auf diesem Gerät nicht mehr verfügbar.",
