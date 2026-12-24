@@ -420,13 +420,16 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(child)),
       Story.runs(parent, ["completed", "completed"]),
 
-      // It wakes again and says nothing.
-      Story.when(wakeChild("Second command finished")),
-      Story.turnStarts(child, /Second command finished/),
-      Story.emit(Provider.turnCompleted(child)),
-      Story.runs(parent, ["completed", "completed"]),
+      // It wakes again and ends without a reply: the parent hears that its work ended, each time.
+      ...["Second command finished", "Third command finished"].flatMap((summary) => [
+        Story.when(wakeChild(summary)),
+        Story.turnStarts(child, summary),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /a follow-up of task .*completed without an assistant result/s),
+        Story.emit(Provider.turnCompleted(parent)),
+      ]),
 
-      // A real reply that quotes the text of an empty result is not empty.
+      // A new reply that quotes the text of an empty result is still new.
       Story.when(wakeChild("Review finished")),
       Story.turnStarts(child, /Review finished/),
       Story.emit(
@@ -440,8 +443,8 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       // A new reply wakes the parent and names the task it follows.
-      Story.when(wakeChild("Third command finished")),
-      Story.turnStarts(child, /Third command finished/),
+      Story.when(wakeChild("Fourth command finished")),
+      Story.turnStarts(child, /Fourth command finished/),
       Story.emit(Provider.assistantMessage(child, "CHECKS_FAILED")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(
@@ -784,38 +787,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.projection(child, (p) => {
         assert.isNotNull(p.thread.settledAt);
         assert.isEmpty(p.providerSessions);
-      }),
-    );
-  });
-
-  it.effect("[#32279] a delegate is not settled before its background command has woken it", () => {
-    const backgroundCommandStory = Story.make({
-      name: "delegate-background-command",
-      providers: {
-        codex: {
-          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
-          backgroundTasksEndWithProcess: true,
-        },
-      },
-    });
-    const parent = Thread.ref("background-command-parent");
-    const child = Thread.ref("background-command-child");
-    return backgroundCommandStory(
-      Story.runningTurn(parent, "delegate a check"),
-      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
-      Story.turnStarts(child, /run checks/),
-      Story.emit(Provider.turnCompleted(parent)),
-      Story.emit(Provider.backgroundTasks(child, [{ taskId: "checks", kind: "command" }])),
-      Story.emit(Provider.assistantMessage(child, "CHECKS_STARTED")),
-      Story.emit(Provider.turnCompleted(child)),
-      Story.turnStarts(parent, /CHECKS_STARTED/),
-      Story.emit(Provider.turnCompleted(parent)),
-
-      Story.when(Thread.autoSettle(child)),
-      Story.rejected("OrchestratorDispatchError", /still has a running background command/),
-      Story.projection(child, (p) => {
-        assert.isNull(p.thread.settledAt);
-        assert.lengthOf(p.providerSessions, 1);
       }),
     );
   });

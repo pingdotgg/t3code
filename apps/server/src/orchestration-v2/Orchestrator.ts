@@ -279,7 +279,6 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
-  subagentStopNotice,
   subagentResultForRun,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -1229,13 +1228,13 @@ function followUpOfTaskIds(
 }
 
 /**
- * Whether a follow-up's reply adds nothing to the child's last result. An unfinished task may
+ * Whether a follow-up's reply equals the child's last result. An unfinished task may
  * end before it in the same pass, so then the last result is not known.
  */
 function repeatsLastResult(
   childTasks: ReadonlyArray<OrchestrationV2Subagent>,
   taskId: NodeId,
-  reply: { readonly text: string; readonly empty: boolean },
+  reply: string,
 ): boolean {
   const others = childTasks.filter((task) => task.id !== taskId);
   const endedAt = (task: OrchestrationV2Subagent) =>
@@ -1249,7 +1248,7 @@ function repeatsLastResult(
       (task) =>
         task.status === "completed" &&
         task.completionDelivery?.state !== "disposed" &&
-        (reply.empty || task.result === reply.text),
+        task.result === reply,
     )
   );
 }
@@ -2269,10 +2268,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
-  // A delegate can deliver its result while a command still runs in the provider. A listed one
-  // stays listed until its end has woken the delegate; settling sooner loses that reply.
-  // For a silent one, allow one idle interval after the provider drops the wait: blocked on
-  // stdin it may never exit, so settlement sweeps must not renew the deadline.
+  // A delegate can deliver its result while a silent command still runs in the provider.
+  // Allow one idle interval after the provider drops the wait. A command blocked on
+  // stdin may never exit, so settlement sweeps must not renew the deadline.
   const delegateCommandHoldsSettlement = Effect.fnUntraced(function* (
     thread: OrchestrationV2AppThread,
     projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "turnItems">,
@@ -2286,18 +2284,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.status === "running" &&
         item.providerThreadId === owner.id,
     );
-    const listed = (owner.pendingBackgroundTasks ?? []).length > 0;
-    if (!running && !listed) return false;
+    if (!running) return false;
     const runtime = Option.getOrUndefined(
       yield* providerSessions.get(owner.providerSessionId, { touchActivity: false }),
     );
     if (
       runtime?.backgroundTasksEndWithProcess !== true ||
-      runtime.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession
+      runtime.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession ||
+      runtime.idleTimeoutMs === undefined ||
+      runtime.hasRunningDetachedCommand === undefined
     )
-      return false;
-    if (listed) return true;
-    if (runtime.idleTimeoutMs === undefined || runtime.hasRunningDetachedCommand === undefined)
       return false;
     const deadline = DateTime.toEpochMillis(owner.updatedAt) + runtime.idleTimeoutMs;
     if (DateTime.toEpochMillis(yield* DateTime.now) >= deadline) return false;
@@ -18479,18 +18475,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
-      const addsNothing =
+      const repeatsReply =
         !cancelled &&
         terminalStatus === "completed" &&
         task.id !== forkedFrom.nodeId &&
         task.completionDelivery?.state === "pending" &&
-        repeatsLastResult(options.childTasks, task.id, {
-          text: result.text,
-          empty:
-            result.messageId === null &&
-            result.turnItemId === null &&
-            subagentStopNotice(childProjection, childRun) === undefined,
-        }) &&
+        // A run that ended without a reply may still have done the work the parent waits for.
+        result.messageId !== null &&
+        repeatsLastResult(options.childTasks, task.id, result.text) &&
         (yield* childStartedRuns(
           childThreadId,
           taskRuns.map((run) => run.id),
@@ -18508,7 +18500,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cancelledRunId: childRun.id,
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
-          : addsNothing
+          : repeatsReply
             ? { completionDelivery: { state: "delivered" as const, observedByRunId: null } }
             : {}),
       };
