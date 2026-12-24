@@ -295,7 +295,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
 
   const passStartedAtMs = yield* Clock.currentTimeMillis;
   const dueRoots = [...candidates].filter(
-    ([, cwd]) => (pacing?.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
+    ([key]) => (pacing?.roots.get(key)?.retryAtMs ?? 0) <= passStartedAtMs,
   );
 
   yield* Effect.forEach(
@@ -351,7 +351,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const finishedAtMs = yield* Clock.currentTimeMillis;
         const backOff = failure !== undefined || notARepository;
         const consecutiveFailures = backOff
-          ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
+          ? (pacing.roots.get(key)?.consecutiveFailures ?? 0) + 1
           : 0;
         const nextDelayMs = Math.max(
           Math.min(
@@ -362,7 +362,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
             ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
             : 0,
         );
-        pacing.roots.set(cwd, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
+        pacing.roots.set(key, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
         if (failure) {
           yield* Effect.logWarning("Automatic project pull failed", {
             cwd,
