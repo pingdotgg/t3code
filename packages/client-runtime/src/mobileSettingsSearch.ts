@@ -204,7 +204,7 @@ const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
   { page: "maintenance", title: msg("Keep computer awake") },
   {
     page: "labs",
-    title: msg("Boring sidebar (group by project)"),
+    title: msg("Boring sidebar"),
     terms: [msg({ context: "settings search keyword" })`project folders`],
   },
   { page: "labs", title: msg("Group color background") },

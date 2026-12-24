@@ -115,7 +115,19 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
   });
 }
 
+/** Clients get a stored secret as dots, a masked part of a URL, or a flag next to an empty value. */
+const holdsRedactedSecret = (saved: unknown): boolean =>
+  typeof saved === "string"
+    ? /•••|redacted/i.test(saved)
+    : typeof saved === "object" &&
+      saved !== null &&
+      ((saved as { readonly valueRedacted?: unknown }).valueRedacted === true ||
+        Object.values(saved).some(holdsRedactedSecret));
+
 function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+  // A replaced secret comes back as the same marker as the one before it.
+  const redacted = isPlainObject(saved) ? saved.valueRedacted === true : holdsRedactedSecret(saved);
+  if (value !== null && redacted) return false;
   if (value === null) return before != null && Equal.equals(saved, before);
   if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
     const field = (source: unknown, key: string) =>
