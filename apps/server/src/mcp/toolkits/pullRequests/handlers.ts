@@ -55,10 +55,6 @@ import {
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
-import {
-  ownPullRequestRepositories,
-  pullRequestSyncKey,
-} from "../../../pullRequest/pullRequestSyncKey.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
@@ -331,28 +327,6 @@ function listThreadPullRequests(
       })),
     nextCursor: after.length > page.length ? page.at(-1)!.position : null,
   };
-}
-
-function projectForPullRequest(
-  projects: ReadonlyArray<OrchestrationProjectShell>,
-  target: { readonly host: string; readonly repository: string },
-  preferred: OrchestrationProjectShell | undefined,
-): OrchestrationProjectShell | undefined {
-  // Match the guide service's host-level repository key, including Azure DevOps org/project/_git/repo.
-  const matches = (project: OrchestrationProjectShell) => {
-    const own = pullRequestSyncKey(
-      { projectId: project.id, host: target.host, repository: target.repository, number: 1 },
-      project.repositoryIdentity ?? undefined,
-    );
-    return (
-      own !== null &&
-      ownPullRequestRepositories(project.repositoryIdentity).some(
-        ({ key }) => own.host === key.host && own.repository === key.repository,
-      )
-    );
-  };
-  if (preferred !== undefined && matches(preferred)) return preferred;
-  return projects.find(matches);
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
@@ -658,25 +632,44 @@ const make = Effect.gen(function* () {
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    // A pull request named by host and repository builds its URL through the project that holds
-    // it, which need not be the caller's.
-    const urlProject = (input: PullRequestTargetInput) =>
-      input.url === undefined && input.host !== undefined && input.repository !== undefined
-        ? (projectForPullRequest(
-            known,
-            { host: input.host, repository: input.repository },
-            callerProject,
-          ) ?? callerProject)
-        : callerProject;
+    const checkouts = yield* Effect.cached(pullRequests.projectCheckouts(known));
+    const guideProject = Effect.fnUntraced(function* (
+      target: Pick<ResolvedTarget, "host" | "repository">,
+    ) {
+      const matches = (project: OrchestrationProjectShell) =>
+        PullRequestReviewGuideService.checkoutFor(project, target) !== undefined;
+      if (callerProject && matches(callerProject)) return callerProject;
+      const root = known.find(matches);
+      if (root) return root;
+      const candidates = (yield* checkouts).filter(matches);
+      const local = candidates.find((project) => project.id === callerProject?.id);
+      if (local) return local;
+      const [first] = candidates;
+      if (candidates.some((candidate) => candidate.workspaceRoot !== first?.workspaceRoot)) {
+        // A stored guide can still be read through the caller. Generation checks the checkout again.
+        if (callerProject) return callerProject;
+        return yield* new PullRequestGuideFailedError({
+          detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
+        });
+      }
+      return first;
+    });
     return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
-        Effect.map((target) => ({
+      Effect.gen(function* () {
+        // Host and repository alone need the matching checkout to build the forge's URL.
+        const urlProject =
+          input.url === undefined && input.host !== undefined && input.repository !== undefined
+            ? yield* guideProject({ host: input.host, repository: input.repository })
+            : undefined;
+        const target = yield* resolveTarget(input, urlProject ?? callerProject);
+        return {
           input,
           target,
-          project: projectForPullRequest(known, target, callerProject),
+          project: yield* guideProject(target),
           callerProject,
           failure: null,
-        })),
+        };
+      }).pipe(
         Effect.catch((error) =>
           Effect.succeed({
             input,

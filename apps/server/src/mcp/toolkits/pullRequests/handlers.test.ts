@@ -768,7 +768,20 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             }),
             id: ProjectId.make("project-fork"),
           };
-          const harness = yield* makeHarness({ projects: [makeProject(), other, fork] });
+          const tracked = { name: "web", path: "/tools/web" };
+          const tools = {
+            ...makeProject(null),
+            id: fork.id,
+            workspaceRoot: "/tools",
+            trackedFolders: [tracked],
+          };
+          const harness = yield* makeHarness({
+            projects: [makeProject(), other, tools],
+            pullRequests: {
+              projectCheckouts: (projects) =>
+                Effect.succeed([...projects, { ...fork, workspaceRoot: tracked.path }]),
+            },
+          });
           const result = yield* harness.call("write_pull_request_guides", {
             pullRequests: [
               { url: "https://github.com/acme/web/pull/7" },

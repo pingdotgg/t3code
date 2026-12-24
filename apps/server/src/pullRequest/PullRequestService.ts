@@ -308,6 +308,9 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    readonly projectCheckouts: (
+      projects: ReadonlyArray<OrchestrationProjectShell>,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
@@ -1230,6 +1233,42 @@ const make = Effect.gen(function* () {
       Effect.succeed("")
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
+  const projectCheckouts = Effect.fn("PullRequestService.projectCheckouts")(function* (
+    rawShells: ReadonlyArray<OrchestrationProjectShell>,
+  ) {
+    const withIdentities = yield* Effect.forEach(
+      rawShells,
+      (project) =>
+        project.repositoryIdentity != null
+          ? Effect.succeed(project)
+          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+            ),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    );
+    // A multi-repository project's folder is usually not a repository itself: each tracked
+    // repository stands in as the project, checked out at its own folder.
+    return (yield* Effect.forEach(
+      withIdentities,
+      (project) =>
+        Effect.forEach(
+          project.trackedFolders ?? [],
+          (folder) =>
+            repositoryIdentities.resolve(folder.path).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) =>
+                repositoryIdentity === null
+                  ? []
+                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+              ),
+            ),
+          { concurrency: REPOSITORY_CONCURRENCY },
+        ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    )).flat();
+  });
+
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
@@ -1251,37 +1290,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const withIdentities = yield* Effect.forEach(
-      rawShells,
-      (project) =>
-        project.repositoryIdentity != null
-          ? Effect.succeed(project)
-          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
-            ),
-      { concurrency: REPOSITORY_CONCURRENCY },
-    );
-    // A multi-repository project's folder is usually not a repository itself: each tracked
-    // repository stands in as the project, checked out at its own folder.
-    const expanded = (yield* Effect.forEach(
-      withIdentities,
-      (project) =>
-        Effect.forEach(
-          project.trackedFolders ?? [],
-          (folder) =>
-            repositoryIdentities.resolve(folder.path).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((repositoryIdentity) =>
-                repositoryIdentity === null
-                  ? []
-                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-              ),
-            ),
-          { concurrency: REPOSITORY_CONCURRENCY },
-        ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
-      { concurrency: REPOSITORY_CONCURRENCY },
-    )).flat();
+    const expanded = yield* projectCheckouts(rawShells);
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
     const supported: Array<Omit<SupportedProject, "credentialScope">> = [];
     const unimplemented = new Map<
@@ -5397,6 +5406,7 @@ const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
+    projectCheckouts,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

@@ -11,6 +11,7 @@ import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -182,24 +183,28 @@ const makeService = (input: {
   readonly stored: Deferred.Deferred<void>;
   readonly activity?: PullRequestActivity;
   readonly detail?: Partial<ProviderChangeRequestDetail>;
+  readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly identity?: RepositoryIdentity;
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
 }) =>
   Effect.gen(function* () {
+    const identity = {
+      ...(input.identity ?? ACME_APP),
+      locator: input.locator ?? { ...ACME_APP.locator, remoteUrl: input.remote },
+    };
     const prHarness = yield* makePullRequestServiceHarness({
-      projects: [
+      resolveRepositoryIdentity: (path) =>
+        Effect.succeed(path === input.workspace ? identity : null),
+      projects: input.projects ?? [
         {
           id: projectId,
           title: "App",
           workspaceRoot: input.workspace,
           defaultModelSelection: null,
           scripts: [],
-          repositoryIdentity: {
-            ...(input.identity ?? ACME_APP),
-            locator: input.locator ?? { ...ACME_APP.locator, remoteUrl: input.remote },
-          },
+          repositoryIdentity: identity,
           createdAt: "2026-07-01T00:00:00.000Z",
           updatedAt: "2026-07-01T00:00:00.000Z",
         },
@@ -472,6 +477,53 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         { path: "feature.txt", side: "new", start: 1, end: 3, caption: "" },
       ]);
     }),
+  );
+
+  it.effect.each(["this", "another"] as const)(
+    "writes the guide from a checkout tracked by %s project",
+    (owner) =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const root = {
+          id: projectId,
+          title: "Other",
+          workspaceRoot: repositories.root,
+          repositoryIdentity: {
+            ...ACME_APP,
+            canonicalKey: "github.com/acme/other",
+            displayName: "acme/other",
+            name: "other",
+            locator: { ...ACME_APP.locator, remoteUrl: "https://github.com/acme/other.git" },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00.000Z",
+          updatedAt: "2026-07-01T00:00:00.000Z",
+        };
+        const trackedFolders = [{ name: "app", path: repositories.workspace, discovered: true }];
+        const other = {
+          ...root,
+          id: ProjectId.make("project-2"),
+          workspaceRoot: repositories.remote,
+          repositoryIdentity: null,
+          trackedFolders,
+        };
+        const service = yield* makeService({
+          ...repositories,
+          projects: owner === "this" ? [{ ...root, trackedFolders }] : [root, other],
+          stored: yield* Deferred.make<void>(),
+          generate: () => Effect.succeed({ stops: [] }),
+        });
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, reference);
+        const result = yield* runs.settled(service, reference);
+        assert.strictEqual(result.guide?.headSha, repositories.headSha);
+        assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
+        const wrong = yield* service
+          .generate({ ...reference, host: "elsewhere.example" })
+          .pipe(Effect.flip);
+        assert.strictEqual(wrong._tag, "PullRequestOperationError");
+      }),
   );
 
   it.effect("writes a guide for a pull request on a fork whose canonical key is its upstream", () =>
