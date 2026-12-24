@@ -45,4 +45,20 @@ describe("getProviderSummary", () => {
       detail: "Run codex login.",
     });
   });
+
+  it("shows the current Codex authentication method in the provider status", () => {
+    expect(
+      getProviderSummary({
+        ...provider,
+        auth: { status: "authenticated", type: "apiKey", label: "OpenAI API Key" },
+      }).headline,
+    ).toBe("Authenticated · OpenAI API Key");
+
+    expect(
+      getProviderSummary({
+        ...provider,
+        auth: { status: "authenticated", type: "chatgpt", label: "ChatGPT Plus Subscription" },
+      }).headline,
+    ).toBe("Authenticated · ChatGPT Plus Subscription");
+  });
 });

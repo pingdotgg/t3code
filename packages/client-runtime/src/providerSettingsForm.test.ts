@@ -71,6 +71,17 @@ describe("ProviderSettingsForm helpers", () => {
     ]);
   });
 
+  it("warns that a shared default Codex home can change this instance's auth method", () => {
+    const codex = providerClients.get(ProviderDriverKind.make("codex"));
+    expect(codex).toBeDefined();
+
+    expect(
+      deriveProviderSettingsFields(codex!).find((field) => field.key === "homePath")?.description,
+    ).toBe(
+      "When both home paths are blank, this instance uses the server's Codex home. If Codex CLI/Desktop shares it, signing in there can switch this instance between API-key and ChatGPT authentication. Configure a separate home or shadow home to isolate credentials.",
+    );
+  });
+
   it("preserves unknown config keys while omitting empty configurable fields", () => {
     const opencode = providerClients.get(ProviderDriverKind.make("opencode"));
     expect(opencode).toBeDefined();

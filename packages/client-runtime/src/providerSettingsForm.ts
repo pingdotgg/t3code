@@ -115,7 +115,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     "Path to the Codex binary used by this instance.",
     msg("Path to the Codex binary used by this instance."),
   ],
-  ["Custom Codex home and config directory.", msg("Custom Codex home and config directory.")],
+  [
+    "When both home paths are blank, this instance uses the server's Codex home. If Codex CLI/Desktop shares it, signing in there can switch this instance between API-key and ChatGPT authentication. Configure a separate home or shadow home to isolate credentials.",
+    msg(
+      "When both home paths are blank, this instance uses the server's Codex home. If Codex CLI/Desktop shares it, signing in there can switch this instance between API-key and ChatGPT authentication. Configure a separate home or shadow home to isolate credentials.",
+    ),
+  ],
   [
     "Account-specific Codex home. Keeps auth.json separate while sharing state from CODEX_HOME.",
     msg(

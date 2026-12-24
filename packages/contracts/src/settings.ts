@@ -842,7 +842,8 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "CODEX_HOME path",
-        description: "Custom Codex home and config directory.",
+        description:
+          "When both home paths are blank, this instance uses the server's Codex home. If Codex CLI/Desktop shares it, signing in there can switch this instance between API-key and ChatGPT authentication. Configure a separate home or shadow home to isolate credentials.",
         providerSettingsForm: {
           placeholder: "~/.codex",
           clearWhenEmpty: "omit",
