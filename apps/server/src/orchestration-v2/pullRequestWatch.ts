@@ -254,9 +254,9 @@ export function evaluatePullRequestWatch(
       // A gate check already running when this watch started (a restarted run) settling green
       // is news even on a baseline read, like CI that was pending at the start.
       const news =
-            gatePendingAtStart ||
-            (checksBaseline
-             ? watch.checksPending === true && (required.length === 0 || settled)
+        gatePendingAtStart ||
+        (checksBaseline
+          ? watch.checksPending === true && (required.length === 0 || settled)
           : required.length > 0 || ranBefore || !passedEarlier);
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
@@ -745,4 +745,3 @@ export function pullRequestWatchMessage(input: {
  */
 export const PULL_REQUEST_WATCH_CANDIDATE_CONDITION = `deleted_at IS NULL AND archived_at IS NULL
   AND (instr(payload_json, '"watch"') > 0 OR instr(payload_json, char(92) || 'u00') > 0)`;
-      
