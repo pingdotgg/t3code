@@ -3,7 +3,6 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
@@ -19,7 +18,6 @@ import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   closeThreadOverlay,
   makeThreadOverlayAtom,
@@ -156,8 +154,6 @@ useRightPanelStore.subscribe((state, previous) => {
 
 export function FilePreviewDialogHost(props: {
   readonly threadRef: ScopedThreadRef;
-  /** Shown without the thread's side panel, as in a workflow run, so the panel needs its page. */
-  readonly panelOnThreadPage: boolean;
   readonly workspaceRoot: string | undefined;
   readonly projectName: string | null;
   readonly projectId: ProjectId | undefined;
@@ -179,15 +175,8 @@ export function FilePreviewDialogHost(props: {
     setWasOpen(open);
     if (open) setOpener(readOpener(doc));
   }
-  const navigate = useNavigate();
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-    if (props.panelOnThreadPage) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      });
-    }
   };
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
