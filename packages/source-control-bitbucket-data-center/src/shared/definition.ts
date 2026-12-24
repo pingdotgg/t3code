@@ -201,7 +201,7 @@ export const definition = defineSourceControl({
     const url = httpUrl(repositoryUrl ?? undefined);
     const clone = url && httpCloneUrl(url);
     return clone && SAFE_SHELL_URL.test(clone)
-      ? `git fetch ${clone} refs/pull-requests/${number}/from && git checkout -B pr/${number} FETCH_HEAD`
+      ? `git fetch '${clone}' refs/pull-requests/${number}/from && git checkout -B pr/${number} FETCH_HEAD`
       : null;
   },
   // A page is found by the user's slug, which equals a plain name in lower case.

@@ -274,7 +274,8 @@ export const make = Effect.gen(function* () {
         accept: PATCH_ACCEPT,
         maxBytes: DIFF_MAX_BYTES,
       })
-      .pipe(Effect.map(({ body }) => countPatch(body)));
+      // Part of a patch would count as all of it.
+      .pipe(Effect.map(({ body, truncated }) => (truncated ? null : countPatch(body))));
 
   // Keyed by both commits, so an answer holds until either moves.
   const diffStats = yield* commitPairCache((pair) =>
@@ -622,7 +623,9 @@ export const make = Effect.gen(function* () {
         );
         return undefined;
       case "delete-branch": {
-        const { fromRef } = (yield* readPullRequest(target)).pullRequest;
+        const { pullRequest } = yield* readPullRequest(target);
+        yield* requireSameHead(pullRequest, input.expectedHeadSha);
+        const { fromRef } = pullRequest;
         const { project, slug } = fromRef.repository;
         yield* api.request({
           operation: "runAction",
@@ -688,7 +691,13 @@ export const make = Effect.gen(function* () {
       (comment) =>
         postComment(target, {
           text: comment.body,
-          anchor: { ...commentAnchor(comment.path, comment.position), diffType: "EFFECTIVE" },
+          anchor: {
+            ...commentAnchor(comment.path, comment.position),
+            ...(comment.oldPath === undefined || comment.oldPath === comment.path
+              ? {}
+              : { srcPath: comment.oldPath }),
+            diffType: "EFFECTIVE",
+          },
         }),
       { discard: true },
     );

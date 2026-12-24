@@ -167,9 +167,17 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     (recognizedKind === "gitcafe" ? recognizedKind : projectHost.kind);
   const definition = kind === null ? null : sourceControlDefinitions.get(kind);
   const ownIdentity = project?.repositoryIdentity;
+  // `onProjectHost` compares names only, and another port is another server.
+  const requestedHost = URL.parse(`https://${input.host}`);
+  const namesOtherPort =
+    onProjectHost &&
+    requestedHost !== null &&
+    requestedHost.port !== "" &&
+    requestedHost.host !== URL.parse(`https://${projectHost.host}`)?.host;
   const namesOwnRepository =
     ownIdentity != null &&
     onProjectHost &&
+    !namesOtherPort &&
     sourceControlDefinitions.repositorySelector(ownIdentity)?.toLowerCase() === repository;
   const url =
     definition?.changeRequestUrl({

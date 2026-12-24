@@ -165,9 +165,8 @@ function sshEndpoint(
   if (hostname === undefined) return null;
   const url = /^ssh:\/\//iu.test(remoteUrl) ? URL.parse(remoteUrl) : null;
   return url === null
-    ? // `git@host:path` cannot carry a port, which `~/.ssh/config` may set instead.
-      { hostname, port: null, path: remoteUrl.slice(remoteUrl.indexOf(":") + 1) }
-    : { hostname, port: url.port || "22", path: url.pathname };
+    ? { hostname, port: null, path: remoteUrl.slice(remoteUrl.indexOf(":") + 1) }
+    : { hostname, port: url.port || null, path: url.pathname };
 }
 
 const boundedText = (text: string) => {
@@ -273,7 +272,9 @@ export const make = Effect.gen(function* () {
           new BitbucketDataCenterError({
             operation,
             reason: "unauthenticated",
+            // Fixed text naming the secret provider, never the secret or its reference.
             detail: error.message,
+            cause: error,
           }),
       ),
     );
@@ -516,12 +517,19 @@ export const make = Effect.gen(function* () {
     const remote = sshEndpoint(remoteUrl);
     const repository = remote && parseTwoSegmentPath(remote.path);
     if (!remote || !repository) return null;
-    if (remote.hostname === base.hostname.toLowerCase()) return repository;
-    const endpoint = yield* requireServer("readSshEndpoint").pipe(
+    const onWebHost = remote.hostname === base.hostname.toLowerCase();
+    // Without a port in the remote, `~/.ssh/config` may set it.
+    if (onWebHost && remote.port === null) return repository;
+    const readEndpoint = requireServer("readSshEndpoint").pipe(
       Effect.flatMap((server) => Cache.get(sshEndpoints, server)),
     );
-    return endpoint?.hostname === remote.hostname &&
-      (remote.port === null || remote.port === endpoint.port)
+    // The web host is the configured server's own, so an unreadable port does not disown it.
+    const endpoint = yield* onWebHost
+      ? readEndpoint.pipe(Effect.orElseSucceed(() => null))
+      : readEndpoint;
+    if (endpoint === null) return onWebHost ? repository : null;
+    return (onWebHost || endpoint.hostname === remote.hostname) &&
+      (remote.port === null || remote.port === (endpoint.port ?? "22"))
       ? repository
       : null;
   });
