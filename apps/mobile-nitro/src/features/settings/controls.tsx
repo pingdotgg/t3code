@@ -1,15 +1,19 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
+import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
+import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
+import { alert } from "../../ui/uikit.ts";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -65,9 +69,15 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 
 function RowBody(props: {
   readonly icon?: string;
+  /** Drawn in the icon column for a mark that is no symbol, such as a logo. */
+  readonly leading?: ReactNode;
+  /** Spins in the icon's place, which keeps its size. */
+  readonly busy?: boolean;
   readonly title: string;
   readonly description?: string;
   readonly disabled?: boolean;
+  /** Cuts the description off after one line. */
+  readonly oneLine?: boolean;
   readonly trailing?: ReactNode;
 }) {
   const theme = useTheme();
@@ -84,7 +94,10 @@ function RowBody(props: {
         paddingBottom: 10,
       }}
     >
-      {props.icon === undefined ? null : (
+      {props.leading}
+      {props.icon === undefined ? null : props.busy === true ? (
+        <ActivityIndicator layout={{ width: 22, height: 22 }} />
+      ) : (
         <Icon
           name={props.icon}
           size={22}
@@ -100,7 +113,7 @@ function RowBody(props: {
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+          <Text fontSize={14} color={theme.muted} numberOfLines={props.oneLine === true ? 1 : 0}>
             {props.description}
           </Text>
         )}
@@ -113,6 +126,7 @@ function RowBody(props: {
 /** One option of a single-choice section; the selected one carries a checkmark. */
 export function ChoiceRow(props: {
   readonly icon?: string;
+  readonly leading?: ReactNode;
   readonly title: string;
   readonly description?: string;
   readonly selected: boolean;
@@ -125,6 +139,7 @@ export function ChoiceRow(props: {
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
+      leading={props.leading}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={props.disabled === true || props.dimmed === true}
@@ -147,6 +162,7 @@ export function SwitchGlyph(props: {
   readonly classic?: boolean;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const classic = props.classic === true || Platform.OS !== "ios";
   const width = classic ? 51 : 63;
   const height = classic ? 31 : 28;
@@ -179,6 +195,18 @@ export function SwitchGlyph(props: {
         layout={{ width: thumbWidth, height: thumbHeight }}
         style={{ background: "#ffffff", cornerRadius: thumbHeight / 2 }}
       />
+      {/* A Nitro View takes no accessibility value, so clear text over the switch says it. */}
+      <Text
+        fontSize={12}
+        numberOfLines={1}
+        iosRenderer="label"
+        color="#00000000"
+        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      >
+        {props.on
+          ? m(msg({ context: "state on one environment" })`On`)
+          : m(msg({ context: "state on one environment" })`Off`)}
+      </Text>
     </View>
   );
 }
@@ -217,6 +245,68 @@ export function ToggleRow(props: {
     />
   );
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+}
+
+/** One switch for every environment in scope. Off while they differ, with a line that says where. */
+export function ScopedToggleRow(props: {
+  readonly icon?: string;
+  readonly title: string;
+  /**
+   * What the setting is for, in one line; the state's own note replaces it. Longer text belongs in
+   * the section's footer.
+   */
+  readonly description?: string;
+  readonly state: ScopedSwitch<MatrixEnvironment>;
+  /**
+   * `state` already has the new value. The row keeps its look, ignores taps, and swaps its icon for
+   * a spinner when this takes long.
+   */
+  readonly saving: boolean;
+  readonly onChange: (on: boolean) => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { title, state, saving } = props;
+  const { details } = state;
+  const description = state.note ?? props.description;
+  const slow = useSlow(saving);
+  const body = (
+    <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
+      busy={slow}
+      title={title}
+      {...(description === undefined ? {} : { description })}
+      oneLine
+      trailing={
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {details === null ? null : (
+            <Pressable
+              onPress={() => alert(title, details)}
+              accessibilityTitle={m(msg`Details for ${{ setting: title }}`)}
+              // The margins keep the 44 pt target from making the row taller.
+              layout={{
+                width: 32,
+                height: 44,
+                marginTop: -10,
+                marginBottom: -10,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="info.circle" size={20} color={theme.iconMuted} />
+            </Pressable>
+          )}
+          <SwitchGlyph on={state.value} disabled={state.disabled} />
+        </View>
+      }
+    />
+  );
+  // Always a Pressable: swapping it out would redraw the row.
+  return (
+    <Pressable disabled={state.disabled || saving} onPress={() => props.onChange(!state.value)}>
+      {body}
+    </Pressable>
+  );
 }
 
 /**
@@ -296,6 +386,8 @@ export function ActionRow(props: {
   readonly busy?: boolean;
   /** That the row's last action failed, in one line. */
   readonly problem?: string | undefined;
+  /** What it does or how it went, in one line; `problem` replaces it. */
+  readonly line?: string | undefined;
   /** Spins while busy, for what can take minutes. */
   readonly spinner?: boolean;
   readonly disabled?: boolean;
@@ -305,12 +397,13 @@ export function ActionRow(props: {
   const theme = useTheme();
   const danger = props.destructive === true ? theme.danger : undefined;
   const inert = props.disabled === true || props.busy === true;
+  const line = props.problem ?? props.line;
   const title = (
     <Text
       fontSize={17}
       color={inert ? theme.tertiary : (danger ?? theme.foreground)}
       numberOfLines={0}
-      {...(props.problem === undefined ? { layout: { flex: 1 } } : {})}
+      {...(line === undefined ? { layout: { flex: 1 } } : {})}
     >
       {props.busy === true ? (props.busyTitle ?? `${props.title}…`) : props.title}
     </Text>
@@ -327,13 +420,18 @@ export function ActionRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
-      {props.problem === undefined ? (
+      {line === undefined ? (
         title
       ) : (
         <View layout={{ flex: 1, gap: 2, paddingTop: 10, paddingBottom: 10 }}>
           {title}
-          <Text fontSize={14} color={theme.danger} numberOfLines={1} ellipsizeMode="tail">
-            {props.problem}
+          <Text
+            fontSize={14}
+            color={props.problem === undefined ? theme.muted : theme.danger}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {line}
           </Text>
         </View>
       )}

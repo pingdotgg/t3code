@@ -6,12 +6,10 @@ import {
   hiddenAccessNote,
   offlineAccessNote,
   pairingLinksDeniedNote,
+  otherClientsScope,
   otherClientsTargets,
-  permissionDetails,
-  permissionRows,
   permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
-import type { MatrixRow } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -27,7 +25,9 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, showAlert } from "../../ui/uikit.ts";
+import { showAlert } from "../../ui/uikit.ts";
+import { PermissionTable } from "./PermissionTable.tsx";
+import { AccessSettingsSection } from "./AccessSettings.tsx";
 import {
   CLIENT_ICONS,
   confirmRevokeOthers,
@@ -65,7 +65,7 @@ export function AccessScreen() {
         <>
           <UnreadAccess environments={environments} />
           <Clients {...access} />
-          <GroupedSection title={m(msg("Settings"))}>
+          <AccessSettingsSection environments={online}>
             <MatrixListRow
               leading={<Icon name="person.crop.circle" size={22} color={theme.icon} />}
               title={m(msg("Your permissions"))}
@@ -73,7 +73,7 @@ export function AccessScreen() {
               chevron
               onPress={() => navigation.push("AccessPermissions")}
             />
-          </GroupedSection>
+          </AccessSettingsSection>
           <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
@@ -95,39 +95,29 @@ export function AccessPermissionsScreen() {
             : m(msg("Use the filter above to select a connected environment."))}
         </Note>
       ) : (
-        <EnvironmentMatrix
-          rows={permissionRows(online, m)}
-          environments={online}
-          renderIcon={() => null}
-          note={() => null}
-          {...(online.length === 1
-            ? {}
-            : {
-                onOpen: (row: MatrixRow) => alert(row.name, permissionDetails(row, online, m)),
-              })}
-        />
+        <PermissionTable environments={online} />
       )}
     </AccessPage>
   );
 }
 
-export function DisclosureIcon(props: { readonly open: boolean }) {
-  const theme = useTheme();
-  return <Icon name={props.open ? "chevron.up" : "chevron.down"} size={14} color={theme.chevron} />;
-}
-
 export function AccessPage(props: {
   readonly title: string;
+  readonly subtitle?: string | undefined;
   /** Shows the settings filter's environments, for a page that it narrows. */
   readonly filtered?: boolean;
   readonly children: ReactNode;
 }) {
+  const { title, subtitle } = props;
   return (
     <View layout={{ flex: 1 }}>
       {props.filtered === true ? (
-        <SettingsFilterBar title={props.title} projects={false} />
+        <SettingsFilterBar title={title} projects={false} />
       ) : (
-        <NavigationBar itemStyle="standard" title={{ text: props.title }} />
+        <NavigationBar
+          itemStyle="standard"
+          title={{ text: title, ...(subtitle === undefined ? {} : { subtitle }) }}
+        />
       )}
       <SettingsPage>{props.children}</SettingsPage>
     </View>
@@ -157,7 +147,13 @@ function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
       environments={accessColumns(environments)}
       renderIcon={(row: AccessClientRow) => (
         <Icon
-          name={row.kind === "link" ? "link" : CLIENT_ICONS[row.deviceType]}
+          name={
+            row.machine !== null
+              ? MACHINE_SYMBOLS[row.machine]
+              : row.kind === "link"
+                ? "link"
+                : CLIENT_ICONS[row.deviceType]
+          }
           size={22}
           color={theme.iconMuted}
         />
@@ -214,17 +210,22 @@ function RevokeOthers(props: {
   readonly deviceKey: string | null;
 }) {
   const m = useMessages();
+  const theme = useTheme();
   const [busy, setBusy] = useState(false);
   const targets = otherClientsTargets(props.environments, props.deviceKey);
   if (targets.length === 0 && !busy) return null;
   return (
     <GroupedSection>
-      <ActionRow
-        icon="xmark.circle"
-        destructive
-        title={m(msg("Revoke others"))}
-        busy={busy}
-        busyTitle={m(msg("Revoking…"))}
+      <MatrixListRow
+        leading={<Icon name="xmark.circle" size={22} color={theme.danger} />}
+        tone="danger"
+        title={m(msg("Sign out all other clients"))}
+        note={{
+          tone: "muted",
+          text: busy ? m(msg("Signing out…")) : m(otherClientsScope(targets)),
+        }}
+        oneLine
+        disabled={busy}
         onPress={() => void confirmRevokeOthers(targets, setBusy)}
       />
     </GroupedSection>
