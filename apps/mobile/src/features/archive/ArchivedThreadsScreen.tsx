@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import type {
@@ -50,6 +51,7 @@ function ArchivedThreadsHeader(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const symbolOf = useEnvironmentSymbol();
   const { width } = useWindowDimensions();
   const hasCustomFilter = props.selectedEnvironmentId !== null || props.sortOrder !== "newest";
   return (
@@ -84,6 +86,7 @@ function ArchivedThreadsHeader(props: {
                 ...props.environments.map((environment) => ({
                   id: `environment:${environment.environmentId}`,
                   title: environment.label,
+                  icon: symbolOf(environment.environmentId),
                   selected: props.selectedEnvironmentId === environment.environmentId,
                   onPress: () => props.onEnvironmentChange(environment.environmentId),
                 })),

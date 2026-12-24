@@ -2044,6 +2044,47 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("saves a large diff to an owner-only file named by its head commit", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const small =
+          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
+        const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
+        const pages: Record<string, PullRequestDiffResult> = {
+          first: {
+            patch: large,
+            truncated: true,
+            nextCursor: "2",
+            omittedFileStats: [{ path: "huge.json", additions: 7, deletions: 5 }],
+          },
+          "2": { patch: large, truncated: false, nextCursor: "3" },
+          "3": { patch: small, truncated: false, nextCursor: null },
+        };
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () => Effect.succeed(activity),
+            diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
+          },
+        });
+        const first = (yield* harness.call("pull_request_read", { include: ["diff"] })).diff!;
+        expect(first).toMatchObject({
+          files: "1\t1\told.sql => new.sql\n900\t0\tgen.ts\n7\t5\thuge.json (not in the patch)",
+          truncated: true,
+        });
+        expect(first.patch).toBeUndefined();
+        expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
+        expect(yield* fs.readFileString(first.patchFile!)).toBe(large);
+        expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
+        const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
+          .diff!;
+        expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
+        const last = yield* harness.call("pull_request_read", { cursor: second.nextCursor! });
+        expect(last.diff).toEqual({ patch: small, truncated: false, nextCursor: null });
+      }),
+    );
+
     it.effect("places review comments by the diff page that shows their line", () =>
       Effect.gen(function* () {
         const reviews: Array<PullRequestSubmitReviewInput> = [];
