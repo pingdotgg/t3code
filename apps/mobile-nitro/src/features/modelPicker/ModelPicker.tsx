@@ -3,6 +3,8 @@ import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
   isReasoningSelect,
   selectableProviderOptionChoices,
+  getDescriptorStringValue,
+  resolveEffortGlyph,
 } from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -48,6 +50,7 @@ import {
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -161,11 +164,18 @@ export function useModelSummary(ref: ThreadRef) {
   const m = useMessages();
   const { current, selection } = useThreadPicks(ref);
   const effort = optionDescriptors(current, selection).find(isReasoningSelect);
+  const effortDisplay = useAtomValue(preferencesAtom, (preferences) => preferences.effortDisplay);
+  const glyph =
+    effortDisplay === "bars" && effort
+      ? resolveEffortGlyph(effort, getDescriptorStringValue(effort, selection))
+      : null;
   return {
     driver: current?.driver ?? null,
     iconUrl: current?.providerIconUrl ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
     effortLabel: getProviderOptionCurrentLabel(effort, selection),
+    /** Set when the effort shows as bars; named levels such as Max keep their word. */
+    effortBars: glyph === null || glyph.special !== null ? null : glyph,
   };
 }
 

@@ -200,6 +200,7 @@ export function Switch(props: {
 
 /** A row with a drawn switch. `null` reads as mixed or unknown. */
 export function ToggleRow(props: {
+  readonly icon?: string;
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
@@ -210,6 +211,7 @@ export function ToggleRow(props: {
   const disabled = props.disabled === true || props.value === null;
   const body = (
     <RowBody
+      {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
