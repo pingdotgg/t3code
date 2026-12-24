@@ -14551,7 +14551,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const agentRelayed = isAgentRelayedPrompt(queuedMessage, false);
-    const isCommand = goalCommand !== null || (!agentRelayed && isSlashCommand(queuedMessage));
+    const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
     // The agent would decline this steer and queue it again, so it runs next like a command.
     const needsOwnTurn =
       !isCommand && !agentRelayed && target !== undefined && isLiveRun(target)
