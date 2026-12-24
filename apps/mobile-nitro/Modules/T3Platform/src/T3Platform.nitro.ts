@@ -175,6 +175,9 @@ export declare class T3Platform extends HybridObject {
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;
 
+  /** Has VoiceOver or TalkBack say `message` after what it is reading. */
+  announceForAccessibility(message: string): void;
+
   /** The clipboard's text, or undefined when it holds none (iOS may ask the user first). */
   pastedText(): Promise<string | undefined>;
 

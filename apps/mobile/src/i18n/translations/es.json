@@ -2768,6 +2768,7 @@
   "cc49f30722bb861a": "La transcripción de voz no admite ninguno de tus idiomas.",
   "48660c6ed5220a17": ["La transcripción de voz requiere un dispositivo compatible con ", ["platform"], " o posterior."],
   "71c5c59d780cc21a": "Falló la transcripción de voz.",
+  "b20d7fba1d01f61b": "Entrada de voz finalizada",
   "d5c3087874b4aaba": "No se pudo enviar la respuesta",
   "a39bd5adbd093b60": "Te necesitan",
   "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",

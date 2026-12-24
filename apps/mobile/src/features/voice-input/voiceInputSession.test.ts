@@ -58,6 +58,7 @@ function createSession(
     sampleRecording: () => null,
     publishAudioLevels,
     keepAwake,
+    announceFinished: vi.fn(),
     ...overrides,
   });
   return { session, recorder, prepare, keepAwake, releaseKeepAwake, publishAudioLevels };

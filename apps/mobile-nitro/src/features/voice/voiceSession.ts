@@ -20,8 +20,9 @@ import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { useMessages } from "../../i18n/messages.ts";
+import { m, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { t3Platform } from "../../platform/native.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -342,6 +343,8 @@ class GlobalVoiceSession {
         const pending = this.snapshot.pendingSend;
         if (pending !== null && pending.ownerKey === this.target?.ownerKey) {
           this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
+        } else {
+          t3Platform().announceForAccessibility(m(msg("Voice input finished")));
         }
       },
       onStateChange: (state) => this.handleStateChange(state),
