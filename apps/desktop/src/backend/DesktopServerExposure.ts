@@ -585,22 +585,37 @@ export const make = Effect.gen(function* () {
         enabled: input.enabled,
         ...(input.port === undefined ? {} : { port: input.port }),
       });
-      const result = yield* (input.enabled ? tailnetStore.forget : Effect.void).pipe(
-        Effect.andThen(
-          desktopSettings.setTailscaleServe({
-            enabled: input.enabled,
-            port: Option.fromNullishOr(input.port),
-          }),
-        ),
-        Effect.mapError(
-          (cause) =>
-            new DesktopTailscaleServePersistenceError({
-              enabled: input.enabled,
-              port: input.port ?? null,
-              cause,
-            }),
-        ),
-      );
+      const previous = yield* desktopSettings.getPreferences;
+      const result = yield* desktopSettings
+        .setTailscaleServe({
+          enabled: input.enabled,
+          port: Option.fromNullishOr(input.port),
+        })
+        .pipe(
+          // Forgotten last: if either write fails, the remembered tailnet still limits publishing.
+          Effect.tap(() =>
+            input.enabled
+              ? tailnetStore.forget.pipe(
+                  Effect.tapError(() =>
+                    desktopSettings
+                      .setTailscaleServe({
+                        enabled: previous.tailscaleServeEnabled,
+                        port: Option.some(previous.tailscaleServePort),
+                      })
+                      .pipe(Effect.ignore),
+                  ),
+                )
+              : Effect.void,
+          ),
+          Effect.mapError(
+            (cause) =>
+              new DesktopTailscaleServePersistenceError({
+                enabled: input.enabled,
+                port: input.port ?? null,
+                cause,
+              }),
+          ),
+        );
 
       const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
         ...current,

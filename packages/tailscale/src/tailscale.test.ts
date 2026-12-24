@@ -420,7 +420,7 @@ describe("tailscale", () => {
                           },
                         }),
                 });
-            if (state.serveStatusCalls > 1 && input.stallOnShutdown === "status")
+            if (state.serveStatusCalls > 2 && input.stallOnShutdown === "status")
               return Effect.never;
             return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
               ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
@@ -477,7 +477,7 @@ describe("tailscale", () => {
         yield* TestClock.adjust("1 second");
         assert.isDefined(closing.pollUnsafe());
         yield* Fiber.join(closing);
-        assert.equal(state.serveStatusCalls, 2);
+        assert.equal(state.serveStatusCalls, 3);
         assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       }),
   );
@@ -486,6 +486,7 @@ describe("tailscale", () => {
   it.effect("manageTailscaleServe publishes only on the tailnet it was turned on for", () =>
     Effect.gen(function* () {
       let active = "home";
+      let switchTo: string | null = null;
       let remembered: string | null = null;
       const served = new Set<string>();
       const layer = Layer.mergeAll(
@@ -501,6 +502,8 @@ describe("tailscale", () => {
             };
             return { stdout: JSON.stringify(served.has(active) ? { Web: web } : {}) };
           }
+          active = switchTo ?? active;
+          switchTo = null;
           if (args.at(-1) === "off") served.delete(active);
           else served.add(active);
           return {};
@@ -526,6 +529,13 @@ describe("tailscale", () => {
         served.clear();
         yield* TestClock.adjust("30 seconds");
         assert.deepEqual([...served], ["home"]);
+        served.clear();
+        switchTo = "work";
+        yield* TestClock.adjust("30 seconds");
+        assert.equal(active, "work");
+        assert.deepEqual([...served], []);
+        active = "home";
+        yield* TestClock.adjust("30 seconds");
         active = "work";
       }).pipe(Effect.scoped);
 
