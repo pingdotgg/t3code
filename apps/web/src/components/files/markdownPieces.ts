@@ -137,7 +137,9 @@ function toPiece(tree: Root, file: string, sizes: Sizes): MarkdownPiece {
     tree,
     source: file.slice(start, end),
     start,
-    ...(sizeOf(tree, sizes) > PIECE_MAX_SIZE ? { plainText: plainText(tree).trim() } : {}),
+    ...(sizeOf(tree, sizes) > PIECE_MAX_SIZE
+      ? { plainText: plainText(tree).replace(/^\n+/, "").trimEnd() }
+      : {}),
   };
 }
 

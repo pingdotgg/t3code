@@ -119,7 +119,7 @@ it("drops unsafe link protocols", () => {
 });
 
 it("cuts inside a wrapper around the whole file, and shows one huge block as text", () => {
-  const code = "x = 1\n".repeat(30_000);
+  const code = "    x = 1\n".repeat(20_000);
   const pieces = markdownPieces(
     `<div align="center" id="top">\n\n${`${filler}## Part\n\n`.repeat(3)}\`\`\`py\n${code}\`\`\`\n\n</div>\n\nEnd`,
     false,
@@ -130,5 +130,5 @@ it("cuts inside a wrapper around the whole file, and shows one huge block as tex
     pieces.slice(0, -1).map(() => "center"),
   );
   expect(wrappers.filter(({ node }) => node.properties.id !== undefined)).toHaveLength(1);
-  expect(pieces.flatMap((piece) => piece.plainText ?? [])).toEqual([code.trim()]);
+  expect(pieces.flatMap((piece) => piece.plainText ?? [])).toEqual([code.trimEnd()]);
 });

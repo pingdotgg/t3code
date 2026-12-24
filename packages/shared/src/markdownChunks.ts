@@ -181,6 +181,11 @@ export function markdownFlowLineLookup(source: string) {
           : piece.text.slice(0, piece.text.lastIndexOf("\n", parseBudget) + 1);
       parseBudget -= Math.max(text.length, MIN_FLOW_PARSE_COST);
       kinds = classifyFlowLines(text);
+      if (text.length < piece.text.length) {
+        // Nested code that reaches the cut may go on past it.
+        const cutLine = text.trimEnd().split(/\r\n?|\n/u).length;
+        if (kinds.get(cutLine) === "code-end") kinds.delete(cutLine);
+      }
     }
     return kinds.get(line - precedingLines);
   };

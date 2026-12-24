@@ -90,4 +90,11 @@ describe("splitMarkdown", () => {
     expect(() => splitMarkdown(deep)).not.toThrow();
     expect(markdownFlowLineLookup(deep)(1)).toBeUndefined();
   });
+
+  it("does not end nested code at the parse budget when the code goes on past it", () => {
+    const kindOf = markdownFlowLineLookup(`- item\n\n  ~~~\n${"      ```\n".repeat(4_000)}  ~~~\n`);
+    const kinds = Array.from({ length: 4_004 }, (_, index) => kindOf(index + 1));
+    expect(kinds[3]).toBe("indented-code");
+    expect(kinds).not.toContain("code-end");
+  });
 });
