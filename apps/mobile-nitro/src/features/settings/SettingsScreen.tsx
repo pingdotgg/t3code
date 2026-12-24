@@ -427,7 +427,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
             msg("Opening threads"),
-            msg("Open threads at your last message"),
+            msg("Open at your last message"),
             msg("Slash menu"),
             msg("Show skills"),
             msg("Screen reader"),

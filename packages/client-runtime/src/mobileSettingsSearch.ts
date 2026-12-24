@@ -111,7 +111,7 @@ const MOBILE_SETTINGS: ReadonlyArray<MobileSetting> = [
   },
   {
     page: "chat",
-    title: msg("Open threads at your last message"),
+    title: msg("Open at your last message"),
     terms: [msg("Opening threads")],
   },
   {

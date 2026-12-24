@@ -1,12 +1,11 @@
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { Platform, View } from "react-native";
+import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR, type FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   mobilePreferencesAtom,
@@ -18,6 +17,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
@@ -29,12 +29,12 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   {
     behavior: "queue",
     label: msg({ context: "verb, follow-up behavior" })`Queue`,
-    description: msg("Your message waits and runs after the current turn finishes."),
+    description: msg("Runs after the current turn."),
   },
   {
     behavior: "steer",
     label: msg({ context: "verb, follow-up behavior" })`Steer`,
-    description: msg("Your message reaches the agent right away, changing what it is working on."),
+    description: msg("Reaches the agent right away."),
   },
 ];
 
@@ -59,6 +59,7 @@ export function SettingsFollowUpRouteScreen() {
   const selectedBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
     : null;
+  const selectedOption = FOLLOW_UP_OPTIONS.find(({ behavior }) => behavior === selectedBehavior);
   const streamingHapticsEnabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.streamingHapticsEnabled === true
     : false;
@@ -77,34 +78,33 @@ export function SettingsFollowUpRouteScreen() {
       contentContainerClassName="gap-6 px-5 pt-4"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
     >
-      <View className="gap-3">
-        <SettingsSection title={gt`While the agent is running`}>
-          {FOLLOW_UP_OPTIONS.map((option, index) => (
-            <SettingsChoiceRow
-              key={option.behavior}
-              label={m(option.label)}
-              description={m(option.description)}
-              selected={selectedBehavior === option.behavior}
-              separated={index > 0}
-              disabled={!preferencesReady}
-              onPress={() => {
-                void savePreferences({ followUpBehavior: option.behavior });
-              }}
-            />
-          ))}
-        </SettingsSection>
-        <Text className="px-2 text-sm text-foreground-muted">
-          <T>
-            Long-press the send button to use the other option for a single message. With a hardware
-            keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while
-            sending.
-          </T>
-        </Text>
-      </View>
+      <SettingsSection
+        title={gt`While the agent is running`}
+        footer={gt`Long-press send to use the other option once, or hold ${{ modifier: Platform.OS === "android" ? "Ctrl" : "Command" }} on a keyboard.`}
+      >
+        <SettingsSelectRow
+          label={gt`Your messages`}
+          value={selectedOption === undefined ? "" : m(selectedOption.label)}
+          actions={
+            preferencesReady
+              ? FOLLOW_UP_OPTIONS.map((option) => ({
+                  id: option.behavior,
+                  title: m(option.label),
+                  subtitle: m(option.description),
+                  state: option === selectedOption ? "on" : "off",
+                }))
+              : []
+          }
+          onSelect={(id) => {
+            const option = FOLLOW_UP_OPTIONS.find(({ behavior }) => behavior === id);
+            if (option) void savePreferences({ followUpBehavior: option.behavior });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Opening threads`}>
         <SettingsSwitchRow
-          label={gt`Open threads at your last message`}
-          subtitle={gt`Show your last message at the top with the reply below it, instead of jumping to the end.`}
+          label={gt`Open at your last message`}
+          subtitle={gt`Instead of the end of the thread.`}
           value={openThreadsAtLastUserMessage}
           disabled={!preferencesReady}
           onValueChange={(value) => {
@@ -127,8 +127,8 @@ export function SettingsFollowUpRouteScreen() {
       </SettingsSection>
       <SettingsSection title={gt`Attachments`}>
         <SettingsSwitchRow
-          label={gt`Resize image attachments`}
-          subtitle={gt`Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.`}
+          label={gt`Resize images to 2000px`}
+          subtitle={gt`Some providers reject large ones.`}
           value={resizeImageAttachments}
           disabled={!preferencesReady}
           onValueChange={(value) => {

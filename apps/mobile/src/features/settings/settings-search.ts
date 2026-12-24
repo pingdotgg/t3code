@@ -250,7 +250,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`steer`,
     msg({ context: "settings search keyword" })`while the agent is running`,
     msg("Opening threads"),
-    msg("Open threads at your last message"),
+    msg("Open at your last message"),
     msg("Screen reader"),
     msg({ context: "settings search keyword" })`VoiceOver`,
     msg({ context: "settings search keyword" })`TalkBack`,
