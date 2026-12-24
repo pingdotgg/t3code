@@ -285,6 +285,7 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
+          ProcessRunner.layer.pipe(Layer.provide(layerNode)),
         ),
       ),
     ),

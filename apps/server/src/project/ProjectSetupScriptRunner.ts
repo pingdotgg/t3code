@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -171,6 +172,9 @@ const BRACKETED_PASTE_ON = "\x1b[?2004h";
 const BRACKETED_PASTE_OFF = "\x1b[?2004l";
 // Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
 const SHELL_QUIET_FALLBACK = "3 seconds";
+// Time for a shell to take a submitted command before its line editor counts as still waiting.
+const COMMAND_ACCEPT_GRACE = "1 second";
+const FISH_REJECTED = "rejected";
 
 function lineEditorReading(text: string, previous: boolean): boolean {
   const on = text.lastIndexOf(BRACKETED_PASTE_ON);
@@ -264,9 +268,7 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      // One submission: a script fish cannot parse must not take the sentinel down with it. Unlike `eval`,
-      // `source` checks the whole script before running any of it; psub leaves stdin on the terminal.
-      return `source (printf '%b' '${encodePosixScript(command.replace(/\r\n/g, "\n"))}' | psub); printf '\\n${sentinel}%s\\n' $status`;
+      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -292,6 +294,7 @@ export const make = Effect.gen(function* () {
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const random = yield* SecureRandom.SecureRandom;
   const serviceScope = yield* Effect.scope;
 
@@ -314,6 +317,8 @@ export const make = Effect.gen(function* () {
       // A line editor's redraw also needs bracketed paste back on: zsh enables it after drawing the
       // prompt, bash before it, often in a separate write.
       const promptReturned = yield* Deferred.make<void>();
+      const editorWaiting = yield* Deferred.make<void>();
+      let watchEditor = false;
       let lineBuffer = "";
       let settled = false;
       let lineEditor = false;
@@ -379,11 +384,16 @@ export const make = Effect.gen(function* () {
           }
           return Effect.forEach(lines, handleLine, { discard: true }).pipe(
             Effect.andThen(
-              Effect.suspend(() =>
-                settled && (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
+              Effect.suspend(() => {
+                if (!settled) {
+                  return watchEditor && reading
+                    ? Deferred.succeed(editorWaiting, undefined).pipe(Effect.asVoid)
+                    : Effect.void;
+                }
+                return (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
                   ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-              ),
+                  : Effect.void;
+              }),
             ),
           );
         }
@@ -410,9 +420,55 @@ export const make = Effect.gen(function* () {
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
       });
-      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
+      // A running command turns the line editor off, so one still reading may have refused the command.
+      const awaitEditorWaiting = Effect.sleep(COMMAND_ACCEPT_GRACE).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            watchEditor = true;
+            return reading && !settled ? Effect.void : Deferred.await(editorWaiting);
+          }),
+        ),
+      );
+      const reject = (message: string) =>
+        handleLine(message).pipe(
+          Effect.andThen(settle(1)),
+          Effect.andThen(Deferred.succeed(promptReturned, undefined)),
+        );
+      return {
+        completion,
+        unsubscribe,
+        flushPartialLine,
+        abandon,
+        expectLineEditor,
+        awaitEditorWaiting,
+        reject,
+      };
     },
   );
+
+  // Fish keeps a command it cannot parse in its line editor, and the sentinel typed after it too.
+  // `source` reports the error and `if false` keeps the command from running. A fish too old for
+  // these flags prints no verdict, so it never fails a working command.
+  const fishParseError = Effect.fn("ProjectSetupScriptRunner.fishParseError")(function* (input: {
+    readonly shell: string;
+    readonly command: string;
+    readonly cwd: string;
+  }) {
+    const { stdout, stderr } = yield* processRunner.run({
+      command: input.shell,
+      args: [
+        "--no-config",
+        "-c",
+        // Not stdin: fish 3 refuses to source the socket Node connects there.
+        `printf %s $argv[1] | source; or echo ${FISH_REJECTED}`,
+        `if false; begin\n${input.command.replace(/\r\n/g, "\n")}\nend; end`,
+      ],
+      cwd: input.cwd,
+    });
+    if (stdout.trim() !== FISH_REJECTED) return null;
+    const [message = ""] = stderr.split("\n");
+    return `fish: ${message.replace(/^- \(line \d+\): /, "")}`;
+  });
 
   // Input typed during shell startup can be read by an rc-file prompt (fnm, nvm) instead of the
   // shell, which loses the command. Subscribe before the terminal opens so no activity is missed.
@@ -593,7 +649,7 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
-    const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
+    const { shell, completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
       const opened = yield* terminalManager
         .open(
           {
@@ -625,7 +681,7 @@ export const make = Effect.gen(function* () {
       const { shell } = opened;
       if (shell === null) {
         yield* observed?.abandon() ?? Effect.void;
-        return { completionShell: null, commandLine: null, shellPid: null };
+        return { shell, completionShell: null, commandLine: null, shellPid: null };
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
@@ -641,7 +697,7 @@ export const make = Effect.gen(function* () {
         );
       }
       echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
-      return { completionShell, commandLine, shellPid: opened.pid };
+      return { shell, completionShell, commandLine, shellPid: opened.pid };
     }).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
@@ -672,10 +728,8 @@ export const make = Effect.gen(function* () {
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
-            // Fish redraws typed keys word by word, which would leak the wrapper into the setup output.
             data:
-              shell === "ready" &&
-              (completionShell === "posix" || (completionShell === "fish" && observe !== undefined))
+              shell === "ready" && completionShell === "posix"
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
@@ -699,7 +753,27 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(serviceScope),
     );
 
+    const failUnparsedCommand =
+      observed === undefined || shell === null || completionShell !== "fish"
+        ? Effect.never
+        : Fiber.await(commandWriter).pipe(
+            Effect.andThen(observed.awaitEditorWaiting),
+            Effect.andThen(fishParseError({ shell, command: script.command, cwd })),
+            Effect.flatMap((message) =>
+              message === null ? Effect.void : observed.reject(message),
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning("fish setup command could not be checked", {
+                ...errorContext,
+                terminalId,
+                error: error.message,
+              }),
+            ),
+            Effect.andThen(Effect.never),
+          );
+
     const completion = observed?.completion.pipe(
+      Effect.raceFirst(failUnparsedCommand),
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
