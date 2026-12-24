@@ -6,7 +6,9 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { expect as expectElement } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -75,4 +77,33 @@ it.live(
       const height = yield* mountRender("<p>Report</p>");
       expect(height()).toBe(640);
     }),
+);
+
+it.live("a link the frame cannot open is cancelled so the report stays, as apps/web (#63868)", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cancelled = Promise.withResolvers<boolean>();
+      const onMessage = (event: MessageEvent) => {
+        if (event.data?.linkClick) cancelled.resolve(event.data.cancelled);
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => window.addEventListener("message", onMessage)),
+        () => Effect.sync(() => window.removeEventListener("message", onMessage)),
+      );
+      yield* mountRender(
+        injectHtmlRenderBootstrap(`<!doctype html><html><body>
+          <a href="t3-thread://v2/environment/thread">Open owner</a>
+          <script>
+            window.addEventListener("click", (event) => {
+              parent.postMessage({ linkClick: true, cancelled: event.defaultPrevented }, "*");
+            });
+          </script>
+        </body></html>`),
+      );
+      yield* Effect.promise(() =>
+        page.frameLocator(page.getByTitle("Report")).getByRole("link").click(),
+      );
+      expect(yield* Effect.promise(() => cancelled.promise)).toBe(true);
+    }),
+  ),
 );

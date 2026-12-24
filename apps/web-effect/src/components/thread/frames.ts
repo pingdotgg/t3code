@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/mcp-apps";
 import {
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_INERT_LINKS_FRAGMENT,
   htmlRenderFileName,
   htmlRenderResult,
   htmlRenderShortcutsMessage,
@@ -193,7 +194,7 @@ export const MountHtmlRender = Mount.makeStream(
         frame.loading = fullscreen ? "eager" : "lazy";
         frame.className = mergeClasses("block size-full border-0", fullscreen && "outline-none");
         let theme = renderTheme(initial.theme);
-        frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
+        frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
         const postTheme = () =>
           frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
         // apps/web forwards app shortcuts the focused page would otherwise keep.
