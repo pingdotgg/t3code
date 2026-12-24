@@ -1,5 +1,6 @@
 import type { Clerk } from "@clerk/clerk-js";
 import { useClerk } from "@clerk/react";
+import { clerkUIScriptUrl } from "@clerk/react/internal";
 import {
   createCloudAccountService,
   isClientFromClerkApi,
@@ -82,10 +83,20 @@ const CLERK_RELOAD_MAX_RETRY_MS = 30_000;
  * again brings the client back without selecting a session.
  */
 async function restoreClerkSignIn(clerk: ClerkInstance): Promise<void> {
+  // Neither reload call is public API. If a Clerk update drops one, trying again cannot help.
   if (!clerk.loaded) {
     // Only a failed load may start over; a second one next to a running load would load Clerk twice.
     if (clerk.status === "error") {
-      await (clerk as ClerkInstance & { getEntryChunks: () => Promise<void> }).getEntryChunks();
+      const loader = clerk as ClerkInstance & {
+        readonly options: { __internal_clerkUIUrl?: string };
+        readonly getEntryChunks?: () => Promise<void>;
+      };
+      if (!loader.getEntryChunks) return;
+      // Without an address, @clerk/electron hands back its first failed script load for good.
+      loader.options.__internal_clerkUIUrl = clerkUIScriptUrl({
+        publishableKey: clerk.publishableKey,
+      });
+      await loader.getEntryChunks();
     }
     if (!clerk.loaded) throw new Error("Clerk has not loaded yet.");
   }
@@ -95,9 +106,11 @@ async function restoreClerkSignIn(clerk: ClerkInstance): Promise<void> {
     isClientFromClerkApi(readClient()) && readClient().signedInSessions.length === 0;
   if (clerk.session || answeredSignedOut) return;
   // useClerk() returns a wrapper that cannot reload; the global instance can.
-  await (
-    globalThis as unknown as { readonly Clerk: Clerk }
-  ).Clerk.__internal_reloadInitialResources();
+  const { Clerk: loaded } = globalThis as unknown as {
+    readonly Clerk: Partial<Pick<Clerk, "__internal_reloadInitialResources">>;
+  };
+  if (!loaded.__internal_reloadInitialResources) return;
+  await loaded.__internal_reloadInitialResources();
   const reloaded = readClient();
   // A refused reload can resolve like an empty one, but Clerk's API always answers with a client.
   if (!isClientFromClerkApi(reloaded)) throw new Error("Clerk's API did not answer.");

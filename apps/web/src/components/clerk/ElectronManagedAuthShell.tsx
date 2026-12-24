@@ -16,16 +16,9 @@ export default function ElectronManagedAuthShell({
   readonly publishableKey: string;
   readonly children: ReactNode;
 }) {
-  const clerkUIUrl = clerkUIScriptUrl({ publishableKey });
-  preloadClerkScript(clerkUIUrl);
+  preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
   return (
-    <ClerkProvider
-      appearance={clerkAppearance}
-      publishableKey={publishableKey}
-      passkeys={passkeys}
-      // Read but not typed by @clerk/electron, which otherwise keeps a failed script load for good.
-      {...{ __internal_clerkUIUrl: clerkUIUrl }}
-    >
+    <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey} passkeys={passkeys}>
       <ManagedRelayAuthProvider>{children}</ManagedRelayAuthProvider>
     </ClerkProvider>
   );
