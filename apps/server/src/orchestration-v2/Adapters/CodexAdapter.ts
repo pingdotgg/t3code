@@ -10821,17 +10821,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       (candidate) => candidate.providerThread.id === turnInput.providerThread.id,
                     )
                   : undefined);
-              // Subagents whose root turn ended have no other turn to confirm Stop for them.
-              const outlivingSubagents =
-                requestedInput.requestRuntimeRestart === true
-                  ? activeTurnContexts.filter(
-                      (context) =>
-                        isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
-                        !activeTurnContexts.includes(rootCodexTurn(context).owner),
-                    )
-                  : [];
+              // Finished root turns that still have subagents running, or commands those left behind.
               const outlivedRoots = new Set(
-                outlivingSubagents.map((context) => rootCodexTurn(context).owner),
+                requestedInput.requestRuntimeRestart === true
+                  ? [...activeTurnContexts, ...settledTurnContexts]
+                      .filter((context) =>
+                        isSubagentOfProviderThread(context, requestedInput.providerThread.id),
+                      )
+                      .map((context) => rootCodexTurn(context).owner)
+                      .filter((owner) => !activeTurnContexts.includes(owner))
+                  : [],
+              );
+              // These have no active root turn to confirm Stop for them.
+              const outlivingSubagents = activeTurnContexts.filter((context) =>
+                outlivedRoots.has(rootCodexTurn(context).owner),
               );
               const lineageRoots = Array.from(
                 new Set([
