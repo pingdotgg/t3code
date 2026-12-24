@@ -1426,6 +1426,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 // signed-out instances update from turns, auth watches and explicit refreshes instead.
 export const shouldRefreshCodexProviderOnInterval = (snapshot: ServerProvider): boolean =>
   snapshot.auth.status !== "unauthenticated" &&
-  (snapshot.status !== "ready" || snapshot.usageLimits?.unavailable?.reason === "probeFailed");
+  (snapshot.status !== "ready" ||
+    snapshot.modelsIncomplete === true ||
+    snapshot.usageLimits?.unavailable?.reason === "probeFailed");
 
 export { makePendingCodexProvider };

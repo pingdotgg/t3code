@@ -150,6 +150,35 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
       }
     }).pipe(Effect.scoped),
   );
+  it.effect("keeps pinned models ready and asks for a recheck only after a transient failure", () =>
+    Effect.gen(function* () {
+      const healthy = { status: "ready", models: [{ slug: "pinned" }] };
+      let respond = async (): Promise<Response> => new Response(null, { status: 404 });
+      const discovery = makeCodexCatalogProbe({
+        ...options,
+        config: automatic,
+        credentials: { LAB: "fixture" },
+        request: () => respond(),
+      });
+      const check = discovery.check((_, onRoute) => {
+        onRoute?.(customRoute);
+        return Effect.succeed(healthy);
+      });
+      for (const [next, expected] of [
+        [async () => Promise.reject(new DOMException("slow", "TimeoutError")), true],
+        [async () => new Response(null, { status: 404 }), undefined],
+        [async () => new Response(null, { status: 503 }), true],
+        [async () => new Response(null, { status: 403 }), undefined],
+        [async () => new Response("<html>"), undefined],
+      ] as const) {
+        respond = next;
+        const { draft } = yield* check;
+        assert.include(draft, healthy);
+        assert.strictEqual("modelsIncomplete" in draft || undefined, expected);
+        assert.strictEqual("message" in draft || undefined, expected);
+      }
+    }).pipe(Effect.scoped),
+  );
   it.effect(
     "preserves healthy probes when discovery cannot run and warns on configured failures",
     () =>
