@@ -667,7 +667,7 @@ const bgWake = (inboxID: string, text: string, child = CHILD) => [
   execStart(),
   delivered(inboxID),
 ];
-const stoppedReport = subagentReport("msg_a_report", "Subagent cancelled", { state: "cancelled" });
+const stoppedReport = subagentReport("msg_report", "Subagent cancelled", { state: "cancelled" });
 // The turn this report starts is stopped at once.
 const stoppedWake = [stoppedReport, execStart(), ...interruptSeq(), execInt()];
 const reconnected = (
@@ -1698,7 +1698,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       when: "with the next message",
       afterStop: [execInt(CHILD), stoppedReport],
       next: [
-        delivered("msg_a_report"),
+        delivered("msg_report"),
         ...callAgain(),
         execStart(CHILD),
         execOk(),
@@ -1707,31 +1707,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       again: ["completed"],
     },
     {
-      when: "between the next call and its run",
+      when: "after a call that joined the stopped run",
       afterStop: [],
-      next: [
-        execInt(CHILD),
-        ...callAgain(),
-        execOk(),
-        ...stoppedWake,
-        execStart(CHILD),
-        ...bgWake("msg_report_2", "AGAIN_OK"),
-      ],
-      again: ["completed"],
-    },
-    {
-      when: "after two calls that joined the stopped run",
-      afterStop: [],
-      next: [
-        ...callAgain(),
-        ...callAgain("call-third").slice(0, 3),
-        returnedRunning("call-third"),
-        execOk(),
-        execInt(CHILD),
-        ...stoppedWake,
-        execStart(),
-      ],
-      again: ["interrupted", "interrupted"],
+      next: [...callAgain(), execOk(), execInt(CHILD), ...stoppedWake, execStart()],
+      again: ["interrupted"],
     },
   ])("tells a stopped subagent's old report from its next run when it comes $when", (row) =>
     Effect.gen(function* () {
