@@ -460,6 +460,7 @@ interface ActiveOpenCodeTurn {
   lastRunningTextNode: string | null;
   nextItemOrdinal: number;
   nativeUserMessageId: string | null;
+  readonly rootPromptId: string | null;
   unsentRootPromptId: string | null;
   admissionMessageId: string | null;
   readonly priorWakePromptIds: Set<string>;
@@ -993,7 +994,10 @@ export function openCodeBoundaryAfterProviderTurn(
   const selected = providerTurns.find((turn) => turn.id === selectedProviderTurnId);
   if (selected === undefined) return undefined;
   return providerTurns
-    .filter((turn) => turn.ordinal > selected.ordinal)
+    .filter(
+      (turn) =>
+        turn.providerThreadId === selected.providerThreadId && turn.ordinal > selected.ordinal,
+    )
     .toSorted((left, right) => left.ordinal - right.ordinal)
     .map((turn) => turn.nativeTurnRef?.nativeId)
     .find((nativeId): nativeId is string => nativeId !== null && nativeId !== undefined);
@@ -3026,6 +3030,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             lastRunningTextNode: null,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
+            rootPromptId: message.id,
             unsentRootPromptId: null,
             admissionMessageId: null,
             priorWakePromptIds: new Set(),
@@ -3220,7 +3225,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             turn !== null &&
             (turn.admissionMessageId === null || turn.admissionMessageId === message.id);
           if (turn !== null && matchesAdmission) turn.usage.promptMessageIds.add(message.id);
-          if (turn !== null && matchesAdmission && turn.nativeUserMessageId === null) {
+          // A steer can replace the pending admission before the first prompt event arrives.
+          if (
+            turn !== null &&
+            turn.nativeUserMessageId === null &&
+            (turn.rootPromptId === null ||
+              turn.rootPromptId === message.id ||
+              turn.priorWakePromptIds.has(message.id))
+          ) {
             turn.nativeUserMessageId = message.id;
             yield* emitProviderTurn(state, turn, "running", null);
           }
@@ -4260,14 +4272,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               client.session.fork(params, { signal }),
             ),
           );
-          // The old session may change between validation and the native fork.
-          if (boundary && (rewindMessages || boundary.sessionId !== sessionId)) {
+          // Another client can change the source or the new copy before session.fork returns.
+          if (boundary) {
             const retained = yield* readMessages(fork.id);
             if (
               retained.length !== boundary.index ||
-              (boundary.sessionId !== sessionId &&
-                openCodeForkContent(retained) !==
-                  openCodeForkContent(boundary.messages.slice(0, boundary.index)))
+              openCodeForkContent(retained) !==
+                openCodeForkContent(boundary.messages.slice(0, boundary.index))
             )
               return yield* protocolError(
                 "OpenCode did not preserve the requested fork or rewind boundary.",
@@ -5011,6 +5022,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 lastRunningTextNode: null,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,
+                rootPromptId: admissionMessageId,
                 unsentRootPromptId: isCompaction ? null : admissionMessageId,
                 admissionMessageId,
                 priorWakePromptIds: new Set(),
@@ -5613,12 +5625,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           forkThread: Effect.fn("OpencodeAdapter.forkThread")(
             function* (forkInput) {
               const sourceSessionId = nativeThreadId(forkInput.sourceProviderThread);
-              const sourceState = threads.get(sourceSessionId);
-              if (sourceState?.activeTurn !== null && sourceState?.activeTurn !== undefined) {
-                return yield* protocolError(
-                  `Cannot fork OpenCode thread ${forkInput.sourceProviderThread.id} while a turn is active`,
-                );
-              }
               let boundaryMessageId: string | undefined;
               if (forkInput.providerTurnId !== undefined) {
                 const sourceTurns = forkInput.sourceProviderTurns ?? [];
@@ -5630,7 +5636,24 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 }
                 boundaryMessageId = openCodeBoundaryAfterProviderTurn(sourceTurns, selected.id);
               }
+              const sourceState = threads.get(sourceSessionId);
+              if (
+                boundaryMessageId === undefined &&
+                (forkInput.sourceBusy || sourceState?.activeTurn != null)
+              ) {
+                return yield* protocolError(
+                  `Cannot fork OpenCode thread ${forkInput.sourceProviderThread.id} while a turn is active`,
+                );
+              }
               const nativeSession = yield* forkAtBoundary(sourceSessionId, boundaryMessageId);
+              // Other OpenCode clients can use a fork as soon as it is created. Deletion also removes their children.
+              if (
+                boundaryMessageId === undefined &&
+                forkInput.sourceAdvanced &&
+                (yield* forkInput.sourceAdvanced)
+              ) {
+                return yield* protocolError("The OpenCode source changed during the fork.");
+              }
               const forkedAt = yield* DateTime.now;
               const providerThread = makeProviderThread({
                 idAllocator,
@@ -5649,6 +5672,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 },
                 now: forkedAt,
               });
+              if (nativeSession.directory && nativeSession.directory !== cwd) {
+                return yield* runtimeSession.resumeThread({ providerThread });
+              }
               registerThread(nativeSession, providerThread, null);
               return providerThread;
             },

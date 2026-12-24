@@ -2569,6 +2569,25 @@ export const layer: Layer.Layer<
             )).messages.find((message) => message.id === sourceRun.userMessageId);
             const forked = yield* Effect.result(
               session.forkThread({
+                sourceBusy,
+                sourceAdvanced:
+                  sourceProjection.thread.projectId === projection.thread.projectId &&
+                  sourceProjection.thread.worktreePath === projection.thread.worktreePath
+                    ? Effect.succeed(false)
+                    : projectionStore
+                        .getThreadRecords(nativeForkTransfer.sourceThreadId, ["runs"])
+                        .pipe(
+                          Effect.map(({ runs }) =>
+                            runs.some(
+                              (later) =>
+                                later.ordinal > sourceRun.ordinal &&
+                                later.providerThreadId === sourceProviderThread.id &&
+                                later.status !== "rolled_back" &&
+                                (later.startedAt !== null || isActiveRun(later)),
+                            ),
+                          ),
+                          Effect.orElseSucceed(() => true),
+                        ),
                 sourceProviderThread,
                 sourceRunHasAssistantMessage: projectionStore
                   .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
