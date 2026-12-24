@@ -226,7 +226,7 @@ function AccountRule({
               checked={account.rule?.useBankedResets === true}
               onCheckedChange={(useBankedResets) => onChange({ useBankedResets })}
             />
-            {gt`${{ count: account.bankedResets }} banked · used at 0% or 30 seconds before expiry`}
+            {gt`${{ count: account.bankedResets }} banked · used at 0% weekly or 30 seconds before expiry`}
           </span>
         </label>
       )}

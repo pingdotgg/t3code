@@ -1542,7 +1542,7 @@
   "35909301b5036b4a": "5-hour minimum",
   "62bfb671379a9844": "Weekly minimum",
   "4e24c9a14defef79": "Schedule banked reset",
-  "67b81578fd3ea124": [["count"], " banked · used at 0% or 30 seconds before expiry"],
+  "2223cdcdbe414216": [["count"], " banked · used at 0% weekly or 30 seconds before expiry"],
   "a8c6d7ce0c39c8e8": "Auto-start 5-hour window",
   "72b1931291d7bca7": "Sends a tiny request after each reset",
   "6ed1f6ebea9e3f63": "Send message",

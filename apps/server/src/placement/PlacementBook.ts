@@ -597,8 +597,8 @@ export function shareablePlacementCooldowns(
 }
 
 /**
- * The banked reset a wait should start for: the account ran out and its rule spends one. A provider
- * can refuse a run, here or on a linked environment, before a reading shows the account spent.
+ * The banked reset a wait should start for: the account's week ran out and its rule spends one. A
+ * provider can refuse a run, here or on a linked environment, before a reading shows what is spent.
  */
 export function dueBankedReset(
   book: PlacementBook,
@@ -613,15 +613,15 @@ export function dueBankedReset(
   if (input.settings.placementRules[account]?.useBankedResets !== true) return null;
   const { now } = input;
   const next = book.nextResetWait.get(account);
-  const banked = (ifSpent?: "session" | "weekly") =>
-    placementBankedReset(selection, input.providers, book.sources, now, ifSpent);
-  const spent = now >= (next?.spent ?? 0) ? banked() : null;
+  const banked = (ifWeekSpent: boolean) =>
+    placementBankedReset(selection, input.providers, book.sources, now, ifWeekSpent);
+  const spent = now >= (next?.spent ?? 0) ? banked(false) : null;
   if (spent !== null) return spent;
   const refused =
     now >= (next?.refused ?? 0) &&
     (placementLimitedUntil(book, selection, now) !== null ||
       peerLimitedUntil(book, selection, now) !== null);
-  return refused ? (banked("session") ?? banked("weekly")) : null;
+  return refused ? banked(true) : null;
 }
 
 export function decideProfile(
