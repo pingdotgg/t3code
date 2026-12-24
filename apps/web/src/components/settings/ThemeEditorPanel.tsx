@@ -371,6 +371,10 @@ export function ThemeEditorPanel({
   const [simpleColorsDirtyByAppearance, setSimpleColorsDirtyByAppearance] = useState<
     Record<ThemeAppearance, boolean>
   >({ light: false, dark: false });
+  const [editedAppearances, setEditedAppearances] = useState<Record<ThemeAppearance, boolean>>({
+    light: false,
+    dark: false,
+  });
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
@@ -388,6 +392,7 @@ export function ThemeEditorPanel({
   const colorEditSnapshotRef = useRef<{
     colorsByAppearance: ThemeEditorColorsByAppearance;
     simpleColorsDirtyByAppearance: Record<ThemeAppearance, boolean>;
+    editedAppearances: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
   const dragOffsetRef = useRef<{ dx: number; dy: number; width: number } | null>(null);
@@ -423,6 +428,7 @@ export function ThemeEditorPanel({
       // Open unmanaged themes in advanced mode to preserve imported or hand-tuned colors.
       setIsAdvanced(sourceTheme !== null && sourceTheme.managed !== true);
       setSimpleColorsDirtyByAppearance({ light: false, dark: false });
+      setEditedAppearances({ light: false, dark: false });
       setShouldRegenerateGuidedColors(sourceTheme !== null && sourceTheme.managed !== true);
       setColorsByAppearance(nextColors);
       setCss(sourceTheme?.css ?? "");
@@ -518,6 +524,7 @@ export function ThemeEditorPanel({
             : nextColors,
       };
     });
+    setEditedAppearances((current) => ({ ...current, [activeAppearance]: true }));
     if (!isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value)) {
       setSimpleColorsDirtyByAppearance((current) => ({
         ...current,
@@ -533,6 +540,7 @@ export function ThemeEditorPanel({
     colorEditSnapshotRef.current = {
       colorsByAppearance,
       simpleColorsDirtyByAppearance,
+      editedAppearances,
       shouldRegenerateGuidedColors,
     };
   };
@@ -543,6 +551,7 @@ export function ThemeEditorPanel({
     if (!snapshot) return;
     setColorsByAppearance(snapshot.colorsByAppearance);
     setSimpleColorsDirtyByAppearance(snapshot.simpleColorsDirtyByAppearance);
+    setEditedAppearances(snapshot.editedAppearances);
     setShouldRegenerateGuidedColors(snapshot.shouldRegenerateGuidedColors);
   };
 
@@ -920,16 +929,34 @@ export function ThemeEditorPanel({
           ...(mergeTarget.collection ? { collection: mergeTarget.collection } : {}),
         });
       } else {
+        const appearancesToSave = new Set<ThemeAppearance>([
+          activeAppearance,
+          ...(sourceTheme ? getThemeModes(sourceTheme) : []),
+          ...(Object.entries(editedAppearances) as Array<[ThemeAppearance, boolean]>)
+            .filter(([, edited]) => edited)
+            .map(([appearance]) => appearance),
+        ]);
+        const baseAppearance = sourceTheme?.appearance ?? activeAppearance;
+        const syntax = sourceTheme?.syntax ?? seedSyntax;
         savedTheme = installCustomTheme(
           parseThemeFile(
             {
               version: THEME_FILE_VERSION,
               name,
-              appearance: activeAppearance,
-              colors: colorsForSave[activeAppearance],
+              appearance: baseAppearance,
+              colors: colorsForSave[baseAppearance],
+              ...(appearancesToSave.size > 1
+                ? {
+                    variants: Object.fromEntries(
+                      [...appearancesToSave]
+                        .filter((appearance) => appearance !== baseAppearance)
+                        .map((appearance) => [appearance, colorsForSave[appearance]]),
+                    ),
+                  }
+                : {}),
               ...(isAdvanced ? {} : { managed: true }),
               ...(cssForSave ? { css: cssForSave } : {}),
-              syntax: seedSyntax,
+              ...(syntax ? { syntax } : {}),
             },
             messages,
           ),
