@@ -1,9 +1,9 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
-  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -193,6 +193,17 @@ type ProviderReadinessSnapshot = Pick<
   ServerProvider,
   "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
 >;
+
+/**
+ * Whether this is the placeholder a provider reports until its first check finishes, which also
+ * follows a settings change. It reads as not installed, but nothing is known yet. An ACP Registry
+ * agent that is not prepared reports the same fields for good.
+ */
+export function isProviderCheckPending(
+  snapshot: Pick<ServerProvider, "installed" | "status" | "auth">,
+): boolean {
+  return !snapshot.installed && snapshot.status === "warning" && snapshot.auth.status === "unknown";
+}
 
 /** A warning still offers the models of sub-providers that report no problem of their own. */
 export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
