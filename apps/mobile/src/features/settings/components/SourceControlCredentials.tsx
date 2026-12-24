@@ -7,7 +7,10 @@ import {
   type SourceControlCredential,
   sourceControlCredentials,
 } from "@t3tools/client-runtime/source-control-credentials";
-import { settingSecretSources } from "@t3tools/client-runtime/secret-request";
+import {
+  type SecretSettingDraft,
+  settingSecretSources,
+} from "@t3tools/client-runtime/secret-request";
 import type { SourceControlDefinition } from "@t3tools/client-runtime/source-control-clients";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
@@ -28,6 +31,8 @@ import { SecretCheckSection, SecretValueSections } from "../ProviderSecretSheets
 import type { SettingsTarget } from "../settings-environment-filter";
 import { MatrixListRow } from "./EnvironmentMatrix";
 import { saveFailure } from "./SourceControlProvidersSection";
+
+const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
 /** A forge's saved tokens, or the fields it names, each opening its own form. */
 export function SourceControlCredentialsSection(props: {
@@ -96,7 +101,8 @@ export function SourceControlCredentialSheet(props: {
   const credential: SourceControlCredential =
     sourceControlCredentials(settings, definition, m).find(({ id }) => id === credentialId) ??
     hostTokenCredential(settings, definition, credentialId ?? target, m);
-  const [opened] = useState(() => credentialDraft(credential));
+  // A token for another host never starts on the public host's reference.
+  const [opened] = useState(() => (adding ? EMPTY_DRAFT : credentialDraft(credential)));
   const [draft, setDraft] = useState(opened);
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
