@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
+import { CLOSE_INHERITED_FDS_THEN_EXEC } from "../electron/appImageRelaunch.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopReleaseClient from "./DesktopReleaseClient.ts";
@@ -132,7 +133,7 @@ describe("DesktopReleaseInstaller", () => {
           assert.equal(yield* fs.readFileString(target), "new-appimage");
           assert.equal(NodeFS.statSync(target).mode & 0o777, 0o755);
           assert.deepEqual(events, [
-            `spawn:bash:-p -c ${DesktopReleaseInstaller.CLOSE_INHERITED_FDS_THEN_EXEC} bash ${target}:true`,
+            `spawn:bash:-p -c ${CLOSE_INHERITED_FDS_THEN_EXEC} bash ${target}:true`,
             "exit:0",
           ]);
         }),

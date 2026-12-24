@@ -10,13 +10,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
+import { CLOSE_INHERITED_FDS_THEN_EXEC } from "../electron/appImageRelaunch.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as DesktopReleaseClient from "./DesktopReleaseClient.ts";
-
-/** Closes inherited FDs (> 2) before execing the updated AppImage so Electron/Chromium FDs do not leak. */
-export const CLOSE_INHERITED_FDS_THEN_EXEC =
-  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
 
 export class DesktopReleaseInstallError extends Schema.TaggedError<DesktopReleaseInstallError>()(
   "DesktopReleaseInstallError",
