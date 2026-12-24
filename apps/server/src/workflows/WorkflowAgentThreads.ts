@@ -265,6 +265,12 @@ const make = Effect.gen(function* () {
           reason: `Thread ${turn.threadId} no longer exists.`,
         });
       }
+      // A restart can cut the launch's workspace setup. Does nothing while that setup still runs.
+      yield* launches.prepareRun({
+        commandId: CommandId.make(turn.threadId),
+        threadId,
+        runId: turn.turnId as RunId,
+      });
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
       let quietSince = -1;
       while (true) {
