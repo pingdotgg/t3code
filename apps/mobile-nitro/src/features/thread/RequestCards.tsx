@@ -340,6 +340,10 @@ export function PendingUserInputCard(props: {
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
+  const submitDisabled = !props.canOperate || disabled || answers === null;
+  const submit = () => {
+    if (!submitDisabled) void submitUserInput(props.threadRef, request);
+  };
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -482,6 +486,7 @@ export function PendingUserInputCard(props: {
                               onPress={() =>
                                 selectUserInputOption(props.threadRef, request, question, value)
                               }
+                              onEnter={question.multiSelect ? submit : undefined}
                             />
                           )}
                         </View>
@@ -542,8 +547,8 @@ export function PendingUserInputCard(props: {
             label={m(msg("Submit answers"))}
             fullWidth
             tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
+            disabled={submitDisabled}
+            onPress={submit}
           />
         </View>
         {stop}

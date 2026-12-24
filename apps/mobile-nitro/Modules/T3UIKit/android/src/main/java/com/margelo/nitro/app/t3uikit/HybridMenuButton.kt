@@ -1,6 +1,8 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -33,6 +35,25 @@ private constructor(
 
   override fun setOnPress(listener: Callback<() -> Unit>?) {
     onPressListener = listener
+  }
+
+  override fun setOnEnter(listener: Callback<() -> Unit>?) {
+    if (listener == null) {
+      nativeState.view.setOnKeyListener(null)
+      return
+    }
+    nativeState.view.setOnKeyListener(
+      View.OnKeyListener { _, keyCode, event ->
+        val plainEnter =
+          (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+            event.hasNoModifiers()
+        if (plainEnter && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+          listener.callAndForget()
+        }
+        // The release is taken too: it is what clicks the view.
+        plainEnter
+      }
+    )
   }
 
   private fun showPopup() {

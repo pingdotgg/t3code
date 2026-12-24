@@ -33,27 +33,36 @@ export type MenuItem = NavigationFilter;
 
 /**
  * A native menu over its parent's frame: lay it last inside a view drawn in JS. It opens on tap,
- * or with `onPress` set, on long press while a tap calls `onPress`.
+ * or with `onPress` set, on long press while a tap calls `onPress`. With `onEnter` set, a hardware
+ * keyboard's Enter calls it instead of tapping (Android; iOS taps with Space only).
  */
 export function MenuOverlay(props: {
   readonly items: ReadonlyArray<MenuItem>;
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
+  readonly onEnter?: (() => void) | undefined;
   readonly accessibilityTitle?: string;
 }) {
-  const handlers = useRef({ onSelect: props.onSelect, onPress: props.onPress });
+  const { onSelect, onPress, onEnter } = props;
+  const handlers = useRef({ onSelect, onPress, onEnter });
   useLayoutEffect(() => {
-    handlers.current = { onSelect: props.onSelect, onPress: props.onPress };
+    handlers.current = { onSelect, onPress, onEnter };
   });
-  const ref = useCallback((view: MenuButton | null) => {
-    if (view === null) return;
-    view.setOnSelect((id) => handlers.current.onSelect(id));
-    view.setOnPress(() => handlers.current.onPress?.());
-    return () => {
-      view.setOnSelect(undefined);
-      view.setOnPress(undefined);
-    };
-  }, []);
+  const takesEnter = onEnter !== undefined;
+  const ref = useCallback(
+    (view: MenuButton | null) => {
+      if (view === null) return;
+      view.setOnSelect((id) => handlers.current.onSelect(id));
+      view.setOnPress(() => handlers.current.onPress?.());
+      if (takesEnter) view.setOnEnter(() => handlers.current.onEnter?.());
+      return () => {
+        view.setOnSelect(undefined);
+        view.setOnPress(undefined);
+        if (takesEnter) view.setOnEnter(undefined);
+      };
+    },
+    [takesEnter],
+  );
   return (
     <NativeMenuButton
       items={props.items}

@@ -29,6 +29,8 @@ final class HybridMenuButton: HybridMenuButtonSpec {
   func setOnPress(listener: (any Callback<(), Void>)?) throws {
     view.onPress = listener
   }
+
+  func setOnEnter(listener: (any Callback<(), Void>)?) throws {}
 }
 
 final class MenuButtonView: UIButton {

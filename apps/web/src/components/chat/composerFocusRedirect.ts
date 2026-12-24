@@ -73,6 +73,10 @@ const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
 const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
+export function pendingUserInputOptionsHaveFocus(doc: Document): boolean {
+  return doc.activeElement?.closest(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`) != null;
+}
+
 // The right-panel launcher registers its own window capture listener when it
 // mounts. When the panel opens after page load that listener runs after ours,
 // so we must leave its letters alone or the composer takes them first.
