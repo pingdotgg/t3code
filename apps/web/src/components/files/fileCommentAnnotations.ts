@@ -9,10 +9,6 @@ export interface FileCommentAnnotationEntry {
   startLine: number;
   endLine: number;
   text: string;
-  /** Read back from the composer draft rather than written in this view. */
-  restored?: true;
-  /** The file reloaded from disk since the quote was last known to match these lines. */
-  unverified?: true;
 }
 
 export interface FileCommentAnnotationGroup {
@@ -87,7 +83,6 @@ export function restoreFileCommentAnnotations(
       startLine: comment.startIndex + 1,
       endLine,
       text: comment.text,
-      restored: true,
     };
     const entries = entriesByLine.get(endLine);
     if (entries) entries.push(entry);

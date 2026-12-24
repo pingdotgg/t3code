@@ -1470,10 +1470,25 @@ describe("source file highlight quoting", () => {
       );
     }
     const changed = `// new a\n// new b\n${original}`;
+    let quoted = "const two = 2;";
     const openedOnOriginal = when.startsWith("after");
 
     await using screen = await render(show(openedOnOriginal ? original : changed));
     const annotation = () => screen.container.querySelector("[data-diff-comment-annotation]");
+    const reviewComment = () =>
+      useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0];
+    const typeOnLine = async (line: number, key: string, loaded: string) => {
+      const editor = await vi.waitFor(() => {
+        const content = screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+        expect(content?.textContent).toContain(loaded);
+        return content!;
+      });
+      await userEvent.click(editor.querySelector<HTMLElement>(`[data-line="${line}"]`)!);
+      await userEvent.keyboard(key);
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain(key));
+    };
     if (submittedHere) {
       const lineTwo = await vi.waitFor(() => {
         const cell = screen.container
@@ -1485,25 +1500,30 @@ describe("source file highlight quoting", () => {
       await userEvent.click(lineTwo);
       await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Rename this");
       await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+
+      // The composer is empty from sending until the send fails; the file changes meanwhile.
+      const sent = await vi.waitFor(() => {
+        expect(reviewComment()).toBeDefined();
+        return reviewComment()!;
+      });
+      useComposerDraftStore.getState().removeReviewComment(thread, sent.id);
+      await screen.rerender(show(original.replace("one", "uno")));
+      await typeOnLine(2, "Q", "uno");
+      useComposerDraftStore.getState().addReviewComment(thread, sent);
+      await typeOnLine(3, "Z", "uno");
+      quoted = state.optimistic!.contents.split("\n")[1]!;
+      expect(quoted).toContain("Q");
+      expect(reviewComment()?.diff).toBe(quoted);
+      state.optimistic = null;
     }
     if (openedOnOriginal) {
       await vi.waitFor(() => expect(annotation()?.textContent).toContain("Rename this"));
       await screen.rerender(show(changed));
     }
-    const editor = await vi.waitFor(() => {
-      const content = screen.container
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
-      expect(content?.textContent).toContain("// new b");
-      return content!;
-    });
-    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
-    await userEvent.keyboard("x");
-    await vi.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
+    await typeOnLine(1, "x", "// new b");
 
-    const comment = useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments[0];
-    expect(comment?.diff).toBe("const two = 2;");
-    expect(comment?.startIndex).toBe(1);
+    expect(reviewComment()?.diff).toBe(quoted);
+    expect(reviewComment()?.startIndex).toBe(1);
     expect(annotation()).toBeNull();
   });
 

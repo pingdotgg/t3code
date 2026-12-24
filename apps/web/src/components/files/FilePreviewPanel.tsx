@@ -99,7 +99,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   buildFileReviewComment,
-  fileReviewCommentMatches,
+  fileLineRange,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
@@ -1106,25 +1106,23 @@ function EditableFileSurface({
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
-    // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
-    const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    // The view can open on cached contents, so restored comments are checked again here.
+    const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
+    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
+    const linesAfter = fileLineRange(contents, 1, lastLine);
+    // The next edit requotes a comment from its lines, so one whose lines the reload changed is
+    // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
     const isStale = (entry: FileCommentAnnotationEntry) => {
-      if (entry.kind === "draft") return entry.endLine > lineCount;
-      if (!entry.restored) return false;
-      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
-      return !comment || !fileReviewCommentMatches(comment, contents);
+      if (entry.endLine > linesAfter.length) return true;
+      if (entry.kind === "draft") return false;
+      const start = entry.startLine - 1;
+      return linesBefore
+        .slice(start, entry.endLine)
+        .some((line, index) => line !== linesAfter[start + index]);
     };
-    if (lineAnnotations.length > 0) {
+    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          const entries = annotation.metadata.entries.flatMap((entry) => {
-            if (isStale(entry)) return [];
-            // Comments written here wait for the next edit: mid-send the composer lacks them.
-            return entry.kind === "comment" && !entry.restored
-              ? [{ ...entry, unverified: true as const }]
-              : [entry];
-          });
+          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
       );
@@ -1164,51 +1162,25 @@ function EditableFileSurface({
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
     if (!nextLineAnnotations) return;
-    const contentsBeforeEdit = editedContents ?? externalFile.contents;
-    let checkedReload = false;
-    const remapped = remapFileCommentAnnotations(nextLineAnnotations).flatMap(
-      (annotation, annotationIndex) => {
-        const entries = annotation.metadata.entries.flatMap((entry, entryIndex) => {
-          if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) return [entry];
-          const nextComment = buildFileReviewComment({
+    const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+    // The editor hands back the array it was given until an edit moves an annotation.
+    setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+    for (const annotation of remapped) {
+      for (const entry of annotation.metadata.entries) {
+        if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
+        addReviewComment(
+          composerDraftTarget,
+          buildFileReviewComment({
             id: entry.id,
             filePath: relativePath,
             startLine: entry.startLine,
             endLine: entry.endLine,
             text: entry.text,
             contents: nextContents,
-          });
-          if (!entry.unverified) {
-            addReviewComment(composerDraftTarget, nextComment);
-            return [entry];
-          }
-          checkedReload = true;
-          const comment = reviewComments.find((candidate) => candidate.id === entry.id);
-          const before = nextLineAnnotations[annotationIndex]?.metadata.entries[entryIndex];
-          // A quote this edit did not change needs no second look at the file. Otherwise the
-          // reload replaced the quoted lines, unless they still matched before this edit.
-          if (
-            comment &&
-            before &&
-            comment.diff !== nextComment.diff &&
-            !fileReviewCommentMatches(
-              { ...comment, startIndex: before.startLine - 1, endIndex: before.endLine - 1 },
-              contentsBeforeEdit,
-            )
-          ) {
-            return [];
-          }
-          addReviewComment(composerDraftTarget, nextComment);
-          const { unverified: _, ...verified } = entry;
-          return [verified];
-        });
-        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-      },
-    );
-    // The editor hands back the array it was given until an edit moves an annotation.
-    setLineAnnotations((current) =>
-      current === nextLineAnnotations && !checkedReload ? current : remapped,
-    );
+          }),
+        );
+      }
+    }
   };
 
   const removeAnnotationEntry = (entryId: string) => {
