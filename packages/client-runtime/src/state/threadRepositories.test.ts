@@ -3,13 +3,15 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
-  PROJECT_TRACKED_FOLDERS_MAX,
   RunId,
   ThreadId,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2CheckpointScope,
-  type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointScope,
+} from "@t3tools/contracts/orchestrationV2";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

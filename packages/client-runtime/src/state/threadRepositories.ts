@@ -1,22 +1,21 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { CheckpointScopeId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadTurnRepositoryDiff } from "@t3tools/contracts/checkpointDiff";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import {
-  PROJECT_TRACKED_FOLDERS_MAX,
   repositoryRewindCheckpoint,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "@t3tools/contracts/project";
+import {
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   type TaskFolder,
-} from "@t3tools/contracts";
-import type {
-  CheckpointScopeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2CheckpointScope,
-  OrchestrationV2ThreadProjection,
-  RunId,
-  ThreadTurnRepositoryDiff,
-  VcsStatusResult,
-  WorkspaceFolder,
-} from "@t3tools/contracts";
+  type WorkspaceFolder,
+} from "@t3tools/contracts/workspaceFolders";
 import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
 
