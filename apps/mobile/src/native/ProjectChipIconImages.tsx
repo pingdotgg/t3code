@@ -12,7 +12,6 @@ import * as Atom from "effect/reactivity/Atom";
 import { Component, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
-import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
 import { resolveSvgImageSize } from "../features/threads/markdownImageSize";
@@ -80,9 +79,15 @@ class ProjectIconRasterizeError extends Schema.TaggedError<ProjectIconRasterizeE
 
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
-function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
+async function svgTile(uri: string, scheme: FaviconColorScheme): Promise<TileContent> {
   const xml = Result.getOrThrow(Base64.decodeString(uri.slice(SVG_DATA_URL_PREFIX.length)));
-  const ast = parse(resolveSvgColorScheme(xml, scheme), inlineStyles);
+  const resolved = resolveSvgColorScheme(xml, scheme);
+  // parse() ignores <style> without this middleware, which is loaded on demand because
+  // its CSS parser is too large to evaluate at launch.
+  const inlineStyles = resolved.includes("<style")
+    ? (await import("react-native-svg/css")).inlineStyles
+    : undefined;
+  const ast = parse(resolved, inlineStyles);
   if (!ast) throw new Error("SVG has no root element");
   // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
   if (!ast.props.viewBox) {
@@ -98,10 +103,13 @@ function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
 // Keep a bitmap across short scrolls, without retaining every project's SVG and PNG for the session.
 const tileImageAtom = Atom.family((source: TileSource) =>
   Atom.make(
-    Effect.try({
-      try: () => (source.kind === "svg" ? svgTile(source.uri, source.scheme) : source),
-      catch: (cause) => new ProjectIconRasterizeError({ cause }),
-    }).pipe(Effect.flatMap(rasterize)),
+    (source.kind === "svg"
+      ? Effect.tryPromise({
+          try: () => svgTile(source.uri, source.scheme),
+          catch: (cause) => new ProjectIconRasterizeError({ cause }),
+        })
+      : Effect.succeed<TileContent>(source)
+    ).pipe(Effect.flatMap(rasterize)),
   ).pipe(Atom.setIdleTTL(60_000), Atom.withLabel("mobile-project-chip-image")),
 );
 
