@@ -24,6 +24,8 @@ describe("Muse approval choices", () => {
     };
     const offered = (toolName: string) =>
       museApprovalChoices({ toolName, availableChoices: [once, session] }).size;
-    expect(["tool_call", "t3-code.tool_call", "Bash"].map(offered)).toEqual([1, 1, 2]);
+    expect(
+      ["tool_call", "t3-code.tool_call", "mcp/t3-code/Tool_Call", "Bash"].map(offered),
+    ).toEqual([1, 1, 1, 2]);
   });
 });

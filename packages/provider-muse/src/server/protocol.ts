@@ -1,5 +1,4 @@
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
-import { isT3ToolCallProxy } from "@t3tools/shared/t3McpToolPresentation";
 import * as Schema from "effect/Schema";
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
@@ -238,8 +237,8 @@ export function museApprovalChoices(approval: Pick<MuseApproval, "availableChoic
     (choice.scope === "once" ? 0 : choice.scope === "session" ? 2 : 4) +
     (choice.decision.endsWith("PolicyAmendment") ? 1 : 0);
   // Muse remembers the outer tool_call, which would authorize every proxied tool. Its name format
-  // is undocumented, so a bare name counts too.
-  const onceOnly = approval.toolName === "tool_call" || isT3ToolCallProxy(approval.toolName);
+  // is undocumented, so any name that ends in it counts.
+  const onceOnly = /(^|[^a-z0-9])tool_call$/i.test(approval.toolName ?? "");
   for (const choice of approval.availableChoices) {
     if (onceOnly && choice.scope !== "once") continue;
     const decision = museApprovalDecision(choice);
