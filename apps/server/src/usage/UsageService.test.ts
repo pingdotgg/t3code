@@ -4225,6 +4225,116 @@ describe("UsageService", () => {
             );
           });
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 367);
+          yield* restarted.awaitPersisted;
+
+          // (1) Owner-exclusion reassignment: K1(F3)@10:00:00, K2(F2)@10:00:01, R1(F1)@10:00:02, R2(F2)@10:00:03
+          // must pair R1->K2 and R2->K1 (2 requests = 24, not 36).
+          // (2) Live cross-stem keyless R0 claiming K prevents K from evicting deleted same-stem keyless R1.
+          // (3) Partial live native-keyed archive (20 < cached 30) must NOT evict the cached 30-token entry.
+          const ownF1 = NodePath.join(dayDir, "rollout-2026-08-01T10-00-02-owner-aug.jsonl");
+          const ownF2 = NodePath.join(dayDir, "rollout-2026-08-01T10-00-01-owner-aug.jsonl");
+          const ownF3 = NodePath.join(archived, "rollout-2026-08-01T10-00-00-owner-aug.jsonl");
+          const crossClaimDel = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T10-00-00-cross-claim.jsonl",
+          );
+          const crossClaimLiveKeyed = NodePath.join(
+            archived,
+            "rollout-2026-08-01T10-00-00-cross-claim.jsonl.zst",
+          );
+          const crossClaimLiveKeyless = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T10-00-01-cross-claim-other.jsonl",
+          );
+          const partialKeyedDel = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T18-00-00-partial-native.jsonl",
+          );
+          const partialKeyedLive = NodePath.join(
+            archived,
+            "rollout-2026-08-01T18-00-00-partial-native.jsonl.zst",
+          );
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(ownF1, legacyRollout("owner-aug", 12, "2026-08-01T10:00:02Z"));
+            await NodeFSP.writeFile(
+              ownF2,
+              [
+                { type: "session_meta", payload: { id: "owner-aug" } },
+                { type: "turn_context", payload: { model: "gpt-6-astra" } },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T10:00:03Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      total_token_usage: { input_tokens: 100, output_tokens: 12 },
+                      last_token_usage: { input_tokens: 100, output_tokens: 12 },
+                    },
+                  },
+                },
+                {
+                  type: "token_usage_record",
+                  timestamp: "2026-08-01T10:00:01Z",
+                  payload: {
+                    response_id: "resp_own_k2",
+                    usage: { input_tokens: 100, output_tokens: 12 },
+                  },
+                },
+              ]
+                .map((line) => encodeUnknownJsonString(line))
+                .join("\n") + "\n",
+            );
+            await NodeFSP.writeFile(
+              ownF3,
+              keyedRollout("owner-aug", [
+                { id: "resp_own_k1", ts: "2026-08-01T10:00:00Z", out: 12 },
+              ]),
+            );
+            await NodeFSP.writeFile(
+              crossClaimDel,
+              legacyRollout("cross-claim", 15, "2026-08-01T10:00:02Z"),
+            );
+            await NodeFSP.writeFile(
+              partialKeyedDel,
+              keyedRollout("partial-native", [
+                { id: "resp_partial_max", ts: "2026-08-01T18:00:00Z", out: 30 },
+              ]),
+            );
+          });
+          // 367 + 24 (owner-aug: K1+K2, R1->K2, R2->K1) + 15 (crossClaimDel) + 30 (partialKeyedDel) = 436
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 436);
+          yield* restarted.awaitPersisted;
+
+          // Delete crossClaimDel + partialKeyedDel; add same-stem live keyed K + cross-stem live keyless R0
+          // and a lower-totals partial archive (20 < 30) for resp_partial_max.
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(crossClaimDel);
+            await NodeFSP.rm(partialKeyedDel);
+            await NodeFSP.writeFile(
+              crossClaimLiveKeyed,
+              NodeZlib.zstdCompressSync(
+                keyedRollout("cross-claim", [
+                  { id: "resp_cc_k", ts: "2026-08-01T10:00:00Z", out: 15 },
+                ]),
+              ),
+            );
+            await NodeFSP.writeFile(
+              crossClaimLiveKeyless,
+              legacyRollout("cross-claim", 15, "2026-08-01T10:00:01Z"),
+            );
+            await NodeFSP.writeFile(
+              partialKeyedLive,
+              NodeZlib.zstdCompressSync(
+                keyedRollout("partial-native", [
+                  { id: "resp_partial_max", ts: "2026-08-01T18:00:00Z", out: 20 },
+                ]),
+              ),
+            );
+          });
+          // cross-claim: K(15) + R1(15) retained (R0->K claimed) = 30 (+15 over previous 15);
+          // partial-native: max(30, 20) = 30 preserved (cached entry not evicted).
+          // 436 + 15 = 451
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 451);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),

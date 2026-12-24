@@ -361,14 +361,57 @@ function sharesOwner<Owner>(
   return false;
 }
 
+interface KeyedMatchResult<Owner> {
+  readonly matchedCopyIds: Set<string>;
+  readonly usedKeyed: Set<KeyedRecordRef<Owner>>;
+}
+
+interface LiveNativeCoverage<Owner> {
+  readonly ref: KeyedRecordRef<Owner>;
+  totals: {
+    uncachedInputTokens: number;
+    cachedInputTokens: number;
+    cacheCreationTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+  };
+  cacheCreation1hTokens: number;
+  modelCalls: number;
+  reportedCostUsd: number | null;
+}
+
+function liveCoverageCoversRecord<Owner>(
+  coverage: LiveNativeCoverage<Owner>,
+  record: UsageRecord,
+): boolean {
+  return (
+    coverage.totals.uncachedInputTokens >= record.totals.uncachedInputTokens &&
+    coverage.totals.cachedInputTokens >= record.totals.cachedInputTokens &&
+    coverage.totals.cacheCreationTokens >= record.totals.cacheCreationTokens &&
+    coverage.totals.outputTokens >= record.totals.outputTokens &&
+    coverage.totals.reasoningTokens >= record.totals.reasoningTokens &&
+    coverage.cacheCreation1hTokens >= (record.cacheCreation1hTokens ?? 0) &&
+    coverage.modelCalls >= (record.modelCalls ?? 1) &&
+    (record.reportedCostUsd === null ||
+      (coverage.reportedCostUsd !== null && coverage.reportedCostUsd >= record.reportedCostUsd))
+  );
+}
+
 function matchDistinctKeylessToKeyed<Owner>(
   keylessBySignature: ReadonlyMap<string, readonly KeylessCopyItem<Owner>[]>,
   keyedBySignature: ReadonlyMap<string, readonly KeyedRecordRef<Owner>[]>,
-): Set<string> {
-  const matched = new Set<string>();
+  excludedKeyed?: ReadonlySet<KeyedRecordRef<Owner>>,
+): KeyedMatchResult<Owner> {
+  const matchedCopyIds = new Set<string>();
+  const usedKeyed = new Set<KeyedRecordRef<Owner>>();
   for (const [signature, keyless] of keylessBySignature) {
     const rawKeyed = keyedBySignature.get(signature);
     if (rawKeyed === undefined || rawKeyed.length === 0) continue;
+    const eligibleKeyed =
+      excludedKeyed === undefined || excludedKeyed.size === 0
+        ? rawKeyed
+        : rawKeyed.filter((candidate) => !excludedKeyed.has(candidate));
+    if (eligibleKeyed.length === 0) continue;
     const sortedKeyless =
       keyless.length <= 1
         ? keyless
@@ -376,31 +419,84 @@ function matchDistinctKeylessToKeyed<Owner>(
             (a, b) => a.timestampMs - b.timestampMs || a.copyId.localeCompare(b.copyId),
           );
     const sortedKeyed =
-      rawKeyed.length <= 1 ? rawKeyed : [...rawKeyed].sort((a, b) => a.timestampMs - b.timestampMs);
-    const keyedUsed = new Uint8Array(sortedKeyed.length);
-    // Equal-width eligibility intervals mean earliest-deadline-first maximizes 1-to-1 matches.
+      eligibleKeyed.length <= 1
+        ? eligibleKeyed
+        : [...eligibleKeyed].sort((a, b) => a.timestampMs - b.timestampMs);
+    const matchKeyedForKeyless = new Int32Array(sortedKeyless.length).fill(-1);
+    const matchKeylessForKeyed = new Int32Array(sortedKeyed.length).fill(-1);
+    let matchedCount = 0;
+
+    // Fast Pass 1: earliest-deadline-first matches every unconstrained pair in O(n).
     let firstEligible = 0;
-    for (const item of sortedKeyless) {
+    for (let u = 0; u < sortedKeyless.length; u += 1) {
+      const item = sortedKeyless[u]!;
       const minKeyedMs = item.timestampMs - KEYED_COVERAGE_MAX_LAG_MS;
       const maxKeyedMs = item.timestampMs + KEYED_COVERAGE_MAX_LEAD_MS;
       while (
         firstEligible < sortedKeyed.length &&
-        (keyedUsed[firstEligible] === 1 || sortedKeyed[firstEligible]!.timestampMs < minKeyedMs)
+        (matchKeylessForKeyed[firstEligible]! >= 0 ||
+          sortedKeyed[firstEligible]!.timestampMs < minKeyedMs)
       ) {
         firstEligible += 1;
       }
-      for (let kPos = firstEligible; kPos < sortedKeyed.length; kPos += 1) {
-        if (keyedUsed[kPos] === 1) continue;
-        const candidate = sortedKeyed[kPos]!;
+      for (let k = firstEligible; k < sortedKeyed.length; k += 1) {
+        if (matchKeylessForKeyed[k]! >= 0) continue;
+        const candidate = sortedKeyed[k]!;
         if (candidate.timestampMs > maxKeyedMs) break;
         if (sharesOwner(candidate.owners, item.owners)) continue;
-        keyedUsed[kPos] = 1;
-        matched.add(item.copyId);
+        matchKeyedForKeyless[u] = k;
+        matchKeylessForKeyed[k] = u;
+        matchedCount += 1;
         break;
       }
     }
+
+    // Pass 2: augmenting paths handle owner-exclusion reassignments (Berge's theorem guarantees max cardinality).
+    if (matchedCount < sortedKeyless.length && matchedCount < sortedKeyed.length) {
+      const lowerBoundKeyed = (minMs: number) => {
+        let low = 0;
+        let high = sortedKeyed.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          if (sortedKeyed[mid]!.timestampMs < minMs) low = mid + 1;
+          else high = mid;
+        }
+        return low;
+      };
+      for (let start = 0; start < sortedKeyless.length; start += 1) {
+        if (matchKeyedForKeyless[start]! >= 0) continue;
+        const visitedKeyed = new Uint8Array(sortedKeyed.length);
+        const augment = (u: number): boolean => {
+          const item = sortedKeyless[u]!;
+          const minMs = item.timestampMs - KEYED_COVERAGE_MAX_LAG_MS;
+          const maxMs = item.timestampMs + KEYED_COVERAGE_MAX_LEAD_MS;
+          for (let k = lowerBoundKeyed(minMs); k < sortedKeyed.length; k += 1) {
+            const candidate = sortedKeyed[k]!;
+            if (candidate.timestampMs > maxMs) break;
+            if (visitedKeyed[k] === 1) continue;
+            if (sharesOwner(candidate.owners, item.owners)) continue;
+            visitedKeyed[k] = 1;
+            const prev = matchKeylessForKeyed[k]!;
+            if (prev < 0 || augment(prev)) {
+              matchKeylessForKeyed[k] = u;
+              matchKeyedForKeyless[u] = k;
+              return true;
+            }
+          }
+          return false;
+        };
+        if (augment(start)) matchedCount += 1;
+      }
+    }
+
+    for (let u = 0; u < sortedKeyless.length; u += 1) {
+      const k = matchKeyedForKeyless[u]!;
+      if (k < 0) continue;
+      matchedCopyIds.add(sortedKeyless[u]!.copyId);
+      usedKeyed.add(sortedKeyed[k]!);
+    }
   }
-  return matched;
+  return { matchedCopyIds, usedKeyed };
 }
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
@@ -1878,10 +1974,12 @@ export const make = Effect.gen(function* () {
           for (const sessionId of meta.sessionIds) candidateSessions.add(sessionId);
         }
         if (deletedCandidates.length > 0) {
-          const liveNativeKeys = new Map<string, KeyedRecordRef<string>>();
+          const liveNativeKeys = new Map<string, LiveNativeCoverage<string>>();
           const liveKeyedByStem = new Map<string, Map<string, KeyedRecordRef<string>[]>>();
+          const liveKeyedRefsByStem = new Map<string, Set<KeyedRecordRef<string>>>();
           const liveKeyedAll = new Map<string, KeyedRecordRef<string>[]>();
           const liveKeylessFiles: Array<{
+            readonly filePath: string;
             readonly stem: string;
             readonly records: UsageRecord[];
           }> = [];
@@ -1894,27 +1992,80 @@ export const make = Effect.gen(function* () {
             indexedLivePaths.add(filePath);
             const stem = transcriptBasenameStem(filePath);
             let stemKeyed = liveKeyedByStem.get(stem);
+            let stemKeyedRefs = liveKeyedRefsByStem.get(stem);
             let fileKeyless: UsageRecord[] | undefined;
             for (const rawRecord of records) {
               if (!candidateSessions.has(rawRecord.sessionId)) continue;
               const record = alreadyCorrected ? rawRecord : correctedRecord(rawRecord);
               if (record.dedupeKey !== null) {
-                if (liveNativeKeys.has(record.dedupeKey)) continue;
-                const ref: KeyedRecordRef<string> = { timestampMs: record.timestampMs };
-                liveNativeKeys.set(record.dedupeKey, ref);
-                appendKeyedRecordRef(liveKeyedAll, record, ref);
-                if (stemKeyed === undefined) {
-                  stemKeyed = new Map();
-                  liveKeyedByStem.set(stem, stemKeyed);
+                let coverage = liveNativeKeys.get(record.dedupeKey);
+                if (coverage === undefined) {
+                  const ref: KeyedRecordRef<string> = {
+                    timestampMs: record.timestampMs,
+                    owners: new Set([filePath]),
+                  };
+                  coverage = {
+                    ref,
+                    totals: { ...record.totals },
+                    cacheCreation1hTokens: record.cacheCreation1hTokens ?? 0,
+                    modelCalls: record.modelCalls ?? 1,
+                    reportedCostUsd: record.reportedCostUsd,
+                  };
+                  liveNativeKeys.set(record.dedupeKey, coverage);
+                  appendKeyedRecordRef(liveKeyedAll, record, ref);
+                } else {
+                  coverage.ref.owners?.add(filePath);
+                  coverage.totals.uncachedInputTokens = Math.max(
+                    coverage.totals.uncachedInputTokens,
+                    record.totals.uncachedInputTokens,
+                  );
+                  coverage.totals.cachedInputTokens = Math.max(
+                    coverage.totals.cachedInputTokens,
+                    record.totals.cachedInputTokens,
+                  );
+                  coverage.totals.cacheCreationTokens = Math.max(
+                    coverage.totals.cacheCreationTokens,
+                    record.totals.cacheCreationTokens,
+                  );
+                  coverage.totals.outputTokens = Math.max(
+                    coverage.totals.outputTokens,
+                    record.totals.outputTokens,
+                  );
+                  coverage.totals.reasoningTokens = Math.max(
+                    coverage.totals.reasoningTokens,
+                    record.totals.reasoningTokens,
+                  );
+                  coverage.cacheCreation1hTokens = Math.max(
+                    coverage.cacheCreation1hTokens,
+                    record.cacheCreation1hTokens ?? 0,
+                  );
+                  coverage.modelCalls = Math.max(coverage.modelCalls, record.modelCalls ?? 1);
+                  if (record.reportedCostUsd !== null) {
+                    coverage.reportedCostUsd =
+                      coverage.reportedCostUsd === null
+                        ? record.reportedCostUsd
+                        : Math.max(coverage.reportedCostUsd, record.reportedCostUsd);
+                  }
                 }
-                appendKeyedRecordRef(stemKeyed, record, ref);
+                if (stemKeyedRefs === undefined) {
+                  stemKeyedRefs = new Set();
+                  liveKeyedRefsByStem.set(stem, stemKeyedRefs);
+                }
+                if (!stemKeyedRefs.has(coverage.ref)) {
+                  stemKeyedRefs.add(coverage.ref);
+                  if (stemKeyed === undefined) {
+                    stemKeyed = new Map();
+                    liveKeyedByStem.set(stem, stemKeyed);
+                  }
+                  appendKeyedRecordRef(stemKeyed, record, coverage.ref);
+                }
               } else {
                 fileKeyless ??= [];
                 fileKeyless.push(record);
               }
             }
             if (fileKeyless !== undefined) {
-              liveKeylessFiles.push({ stem, records: fileKeyless });
+              liveKeylessFiles.push({ filePath, stem, records: fileKeyless });
             }
           };
           for (const file of read) {
@@ -1943,38 +2094,59 @@ export const make = Effect.gen(function* () {
             indexLiveRecords(filePath, cachedEntryRecords(entry), true);
           }
 
-          // Count only distinct uncovered keyless occurrences per stem (taking the per-file max,
-          // not the sum across duplicate live copies, and excluding live keyless mirrors of live keyed records).
-          const liveKeylessByStem = new Map<string, Map<string, number>>();
-          for (const { stem, records } of liveKeylessFiles) {
-            let coveredByKeyed: Set<string> | undefined;
+          // Reconcile live keyless copies against live keyed records globally first so:
+          // (1) keyed records already claimed by a live keyless copy cannot also justify evicting a deleted copy,
+          // (2) live keyless mirrors of live keyed records are excluded from liveKeylessByStem.
+          const preparedLiveKeyless: Array<{
+            readonly stem: string;
+            readonly entries: ReadonlyArray<{ readonly exactKey: string; readonly copyId: string }>;
+          }> = [];
+          const liveKeylessBySig = new Map<string, KeylessCopyItem<string>[]>();
+          const seenLiveCopyId = new Map<string, KeylessCopyItem<string>>();
+          for (const { filePath, stem, records } of liveKeylessFiles) {
             const fileOccurrences = new Map<string, number>();
-            const fileCopyIds: string[] = [];
-            if (liveKeyedAll.size > 0) {
-              const bySig = new Map<string, KeylessCopyItem<string>[]>();
-              for (const record of records) {
-                const exactKey = usageExactKey(record);
-                const occ = (fileOccurrences.get(exactKey) ?? 0) + 1;
-                fileOccurrences.set(exactKey, occ);
-                const copyId = `${exactKey}:${occ}`;
-                fileCopyIds.push(copyId);
+            const entries: Array<{ readonly exactKey: string; readonly copyId: string }> = [];
+            for (const record of records) {
+              const exactKey = usageExactKey(record);
+              const occ = (fileOccurrences.get(exactKey) ?? 0) + 1;
+              fileOccurrences.set(exactKey, occ);
+              const copyId = `${exactKey}:${occ}`;
+              entries.push({ exactKey, copyId });
+              if (liveKeyedAll.size === 0) continue;
+              const existing = seenLiveCopyId.get(copyId);
+              if (existing !== undefined) {
+                existing.owners?.add(filePath);
+              } else {
                 const sig = usageRequestSignature(record);
-                if (!liveKeyedAll.has(sig)) continue;
-                let list = bySig.get(sig);
-                if (list === undefined) {
-                  list = [];
-                  bySig.set(sig, list);
+                if (liveKeyedAll.has(sig)) {
+                  const item: KeylessCopyItem<string> = {
+                    copyId,
+                    timestampMs: record.timestampMs,
+                    owners: new Set([filePath]),
+                  };
+                  seenLiveCopyId.set(copyId, item);
+                  let list = liveKeylessBySig.get(sig);
+                  if (list === undefined) {
+                    list = [];
+                    liveKeylessBySig.set(sig, list);
+                  }
+                  list.push(item);
                 }
-                list.push({ copyId, timestampMs: record.timestampMs });
-              }
-              if (bySig.size > 0) {
-                coveredByKeyed = matchDistinctKeylessToKeyed(bySig, liveKeyedAll);
               }
             }
+            preparedLiveKeyless.push({ stem, entries });
+          }
+          const liveKeylessMatch =
+            liveKeylessBySig.size === 0
+              ? undefined
+              : matchDistinctKeylessToKeyed(liveKeylessBySig, liveKeyedAll);
+          const claimedByLiveKeyless = liveKeylessMatch?.usedKeyed;
+
+          const liveKeylessByStem = new Map<string, Map<string, number>>();
+          for (const { stem, entries } of preparedLiveKeyless) {
             const fileCounts = new Map<string, number>();
-            for (let index = 0; index < records.length; index += 1) {
-              if (coveredByKeyed !== undefined && coveredByKeyed.has(fileCopyIds[index]!)) continue;
-              const exactKey = usageExactKey(records[index]!);
+            for (const { exactKey, copyId } of entries) {
+              if (liveKeylessMatch?.matchedCopyIds.has(copyId)) continue;
               fileCounts.set(exactKey, (fileCounts.get(exactKey) ?? 0) + 1);
             }
             if (fileCounts.size === 0) continue;
@@ -2017,12 +2189,16 @@ export const make = Effect.gen(function* () {
               let missingNativeKey = false;
               for (const record of records) {
                 if (record.dedupeKey !== null) {
-                  const liveRef = liveNativeKeys.get(record.dedupeKey);
-                  if (liveRef === undefined) {
+                  const liveCoverage = liveNativeKeys.get(record.dedupeKey);
+                  if (
+                    liveCoverage === undefined ||
+                    !liveCoverageCoversRecord(liveCoverage, record)
+                  ) {
                     missingNativeKey = true;
-                  } else {
-                    liveRef.owners ??= new Set();
-                    liveRef.owners.add(filePath);
+                  }
+                  if (liveCoverage !== undefined) {
+                    liveCoverage.ref.owners ??= new Set();
+                    liveCoverage.ref.owners.add(filePath);
                   }
                   continue;
                 }
@@ -2070,7 +2246,11 @@ export const make = Effect.gen(function* () {
             for (const [stem, bySig] of deletedKeylessByStem) {
               const stemLiveKeyed = liveKeyedByStem.get(stem);
               if (stemLiveKeyed === undefined) continue;
-              const matched = matchDistinctKeylessToKeyed(bySig, stemLiveKeyed);
+              const { matchedCopyIds: matched } = matchDistinctKeylessToKeyed(
+                bySig,
+                stemLiveKeyed,
+                claimedByLiveKeyless,
+              );
               matchedCopyIdsByStem.set(stem, matched);
               for (const [sig, items] of bySig) {
                 if (items.some((item) => !matched.has(item.copyId))) {
@@ -2845,7 +3025,10 @@ export const make = Effect.gen(function* () {
         }
       }
       if (keylessBySig.size > 0) {
-        reconciledCopyIds = matchDistinctKeylessToKeyed(keylessBySig, crossFileKeyedBySignature);
+        reconciledCopyIds = matchDistinctKeylessToKeyed(
+          keylessBySig,
+          crossFileKeyedBySignature,
+        ).matchedCopyIds;
       }
     }
 
