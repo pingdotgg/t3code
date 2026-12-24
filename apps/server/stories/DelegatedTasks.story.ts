@@ -49,6 +49,14 @@ describe("Spec: Delegated Completion Delivery", () => {
     () => {
       const parent = Thread.ref("wake-parent");
       const child = Thread.ref("wake-child");
+      const wakeChild = (summary: string) =>
+        Thread.queue(child, summary, {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "background_task" }, outcome: "completed", summary },
+        });
+      const followUpReference =
+        /^Delegated task finished, a follow-up of task node:delegated-task:\S+ after its child ran again\. Read the result with task_status .*$/;
       return referenceStory(
         Story.runningTurn(parent, "delegate a review"),
         Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
@@ -72,6 +80,22 @@ describe("Spec: Delegated Completion Delivery", () => {
           assert.equal(task.result, "FOUND_BUG_42");
           assert.equal(task.completionDelivery?.state, "delivered");
         }),
+
+        // The child runs again on its own: the reference names the task it follows, as a new turn.
+        Story.when(wakeChild("First command finished")),
+        Story.turnStarts(child, /First command finished/),
+        Story.emit(Provider.assistantMessage(child, "FOUND_BUG_43")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, followUpReference),
+
+        // And as a steer into the running turn.
+        Story.when(wakeChild("Second command finished")),
+        Story.turnStarts(child, /Second command finished/),
+        Story.emit(Provider.assistantMessage(child, "FOUND_BUG_44")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: followUpReference }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(parent)),
       );
     },
   );
@@ -401,6 +425,19 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.turnStarts(child, /Second command finished/),
       Story.emit(Provider.turnCompleted(child)),
       Story.runs(parent, ["completed", "completed"]),
+
+      // A real reply that quotes the text of an empty result is not empty.
+      Story.when(wakeChild("Review finished")),
+      Story.turnStarts(child, /Review finished/),
+      Story.emit(
+        Provider.assistantMessage(
+          child,
+          "BLOCKED. The review said: Child task completed without an assistant result.",
+        ),
+      ),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BLOCKED/),
+      Story.emit(Provider.turnCompleted(parent)),
 
       // A new reply wakes the parent and names the task it follows.
       Story.when(wakeChild("Third command finished")),

@@ -1225,6 +1225,11 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Whether the run's agent wrote anything, which shows that it read its prompt. */
+  readonly hasRunAgentOutput: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** One run and node with the run's provider thread, active attempt and provider turn, read together. */
   readonly getRunProviderRecords: (
     threadId: ThreadId,
@@ -9340,6 +9345,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const hasRunAgentOutput: ProjectionStoreV2Shape["hasRunAgentOutput"] = Effect.fn(
+      "ProjectionStore.hasRunAgentOutput",
+    )(
+      function* (threadId, runId) {
+        yield* requireThread(threadId);
+        // The server adds app-owned subagent items itself, for other children that run again.
+        const rows = yield* sql<{ readonly found: number }>`
+          SELECT 1 AS found FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+          WHERE run_id = ${runId} AND thread_id = ${threadId}
+            AND (
+              type IN (
+                'assistant_message', 'reasoning', 'proposed_plan', 'todo_list',
+                'user_input_request', 'approval_request', 'file_change', 'command_execution',
+                'file_search', 'web_search', 'dynamic_tool'
+              )
+              OR (type = 'subagent' AND json_extract(payload_json, '$.origin') = 'provider_native')
+            )
+          LIMIT 1`;
+        return rows.length > 0;
+      },
+      (effect, threadId, _runId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const isNodeStored: ProjectionStoreV2Shape["isNodeStored"] = Effect.fn(
       "ProjectionStore.isNodeStored",
       { attributes: routineSpan },
@@ -15021,6 +15051,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
+      hasRunAgentOutput: readOnReader(hasRunAgentOutput),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),

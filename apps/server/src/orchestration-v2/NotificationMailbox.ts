@@ -9,10 +9,25 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
-export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
-  return taskIds.length === 1
-    ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
-    : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
+export function delegatedFollowUpLabel(originalTaskId: string | undefined): string {
+  return originalTaskId === undefined
+    ? ""
+    : `, a follow-up of task ${originalTaskId} after its child ran again`;
+}
+
+export function delegatedCompletionText(
+  taskIds: ReadonlyArray<string>,
+  followUpOfTaskIds: Readonly<Record<string, string>> = {},
+): string {
+  const [only] = taskIds;
+  if (taskIds.length === 1 && only !== undefined)
+    return `Delegated task finished${delegatedFollowUpLabel(followUpOfTaskIds[only])}. Read the result with task_status ${JSON.stringify({ taskId: only })}`;
+  const followUps = taskIds.flatMap((taskId) =>
+    followUpOfTaskIds[taskId] === undefined
+      ? []
+      : [` Task ${taskId} is${delegatedFollowUpLabel(followUpOfTaskIds[taskId]).slice(1)}.`],
+  );
+  return `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}${followUps.length === 0 ? "" : `.${followUps.join("")}`}`;
 }
 
 type PromptMessage =
@@ -53,7 +68,8 @@ export function withMessageReferences<Message extends PromptMessage>(
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
-    return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+    const { taskIds, followUpOfTaskIds } = message.delegatedCompletion;
+    return { ...message, text: delegatedCompletionText(taskIds, followUpOfTaskIds) };
   }
   if (!isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
