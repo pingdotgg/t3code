@@ -145,6 +145,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     return clearAutoAdvance;
   }, [activeQuestion?.id, disabled]);
 
+  // Typing replaces the picked option, so its delayed advance must not carry off the draft.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the auto-advance timer once the answer draft has text
+  useEffect(() => {
+    if (progress.customAnswer.length === 0 || autoAdvanceTimerRef.current === null) return;
+    window.clearTimeout(autoAdvanceTimerRef.current);
+    autoAdvanceTimerRef.current = null;
+  }, [progress.customAnswer]);
+
   // The panel's own window: a thread pop-out has its own keys and focus.
   const ownerDocument = useOwnerWindow().document;
 
