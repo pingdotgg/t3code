@@ -751,11 +751,6 @@ private class TableGridView(context: Context) : View(context) {
     canvas.drawRoundRect(box, radius, radius, stroke)
   }
 
-  private fun urlAt(x: Float, y: Float): String? {
-    val cell = grid?.cellAt(x, y) ?: return null
-    return linkAt(cell.layout, x.toInt() - cell.left, y.toInt() - cell.top)
-  }
-
   override fun onTouchEvent(event: MotionEvent): Boolean {
     val forward = touchForward
     if (forward != null && event.actionMasked != MotionEvent.ACTION_DOWN) {
@@ -773,8 +768,9 @@ private class TableGridView(context: Context) : View(context) {
         clearPress()
         downX = event.x
         downY = event.y
-        activeUrl = urlAt(event.x, event.y)
-        if (activeUrl == null && onCellLongClick != null) pressedCell = grid?.cellAt(event.x, event.y)
+        val cell = grid?.cellAt(event.x, event.y) ?: return false
+        activeUrl = linkAt(cell.layout, event.x.toInt() - cell.left, event.y.toInt() - cell.top)
+        if (activeUrl == null && onCellLongClick != null) pressedCell = cell
         if (pressedCell != null) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
         return activeUrl != null || pressedCell != null
       }
