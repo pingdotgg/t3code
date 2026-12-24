@@ -280,7 +280,15 @@ export async function addUsageSourceTo(
   return {
     sent: {
       source,
-      replaces: [...new Set([...(earlier?.replaces ?? []), ...replaced])],
+      replaces: [
+        ...new Set([
+          // Another source's replacements say nothing about this one.
+          ...(earlier && sameSentUsageSource(earlier, { source, replaces: [] })
+            ? earlier.replaces
+            : []),
+          ...replaced,
+        ]),
+      ],
     },
     outcome: await writeToEnvironments(environments, ({ environmentId }) =>
       update(environmentId, { usageLimitSources: { [ids.get(environmentId)!.id]: source } }),
