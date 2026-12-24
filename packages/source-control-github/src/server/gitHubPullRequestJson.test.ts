@@ -30,6 +30,7 @@ import {
   ConversationThreadComments,
   PullRequestConversation,
   ReviewThreadComments,
+  ReviewThreadPages,
   ReviewThreads,
 } from "./pullRequestReviews.graphql.ts";
 
@@ -62,6 +63,7 @@ const row = (fields: Record<string, unknown>) => ({
   isDraft: false,
   mergeable: "UNKNOWN",
   reviewDecision: null,
+  latestOpinionatedReviews: { nodes: [] },
   latestReviews: { nodes: [] },
   createdAt: "2026-07-01T00:00:00Z",
   updatedAt: "2026-07-02T00:00:00Z",
@@ -98,11 +100,8 @@ const reactionGroups = (groups: ReadonlyArray<Json> | undefined) =>
   (groups ?? []).map(({ reactors, ...group }) => ({
     viewerHasReacted: false,
     ...group,
-    reactors: {
-      totalCount: 0,
-      ...reactors,
-      nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })),
-    },
+    reactors: { totalCount: 0, ...reactors },
+    named: { nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })) },
   }));
 const remark = ({ author, reactionGroups: groups, ...raw }: Json) => ({
   body: "",
@@ -126,21 +125,6 @@ const requestedReviewer = (raw: Json | null) =>
     : "login" in raw
       ? { name: null, ...actor(raw) }
       : { __typename: "Team", ...raw };
-const reviewCommit = ({ commit: { authors, ...commit } }: Json) => ({
-  commit: {
-    messageHeadline: "",
-    committedDate: "",
-    ...commit,
-    authors: {
-      nodes: nodesIn(authors).map((author) => ({
-        name: null,
-        avatarUrl: "",
-        user: null,
-        ...author,
-      })),
-    },
-  },
-});
 const withReviewDefaults = (raw: string): string => {
   const { data } = JSON.parse(raw) as { data: Json };
   const pr = data["repository"]?.["pullRequest"];
@@ -153,7 +137,6 @@ const withReviewDefaults = (raw: string): string => {
       reviews,
       reviewRequests,
       latestReviews,
-      commits,
       ...rest
     } = pr;
     data["repository"]["pullRequest"] = {
@@ -178,7 +161,6 @@ const withReviewDefaults = (raw: string): string => {
           author: actor(node["author"]),
         })),
       },
-      commits: { nodes: nodesIn(commits).map(reviewCommit) },
       reviewThreads: {
         totalCount: nodesIn(reviewThreads).length,
         pageInfo: LAST_PAGE,
@@ -289,6 +271,13 @@ describe("pull request list decoding", () => {
               { author: user("drive-by"), state: "CHANGES_REQUESTED", isMinimized: true },
             ],
           },
+          {
+            reviewDecision: null,
+            latestReviews: [{ author: user("macroscopeapp"), state: "COMMENTED" }],
+            latestOpinionatedReviews: {
+              nodes: [{ state: "APPROVED", isMinimized: false }],
+            },
+          },
         ]),
       ),
     );
@@ -297,6 +286,7 @@ describe("pull request list decoding", () => {
       "changes-requested",
       "approved",
       null,
+      "approved",
       "approved",
     ]);
   });
@@ -451,10 +441,7 @@ describe("pull request detail decoding", () => {
         oid: "abc1234",
         messageHeadline: "Ship the timeline",
         committedDate: "2026-07-05T00:00:00Z",
-        authors: [
-          { login: "octocat", name: "Octo Cat", email: "octo@example.com" },
-          { name: "Pair Author", email: "pair@example.com" },
-        ],
+        authors: [{ login: "octocat", name: "Octo Cat" }, { name: "Pair Author" }],
       },
     ],
   });
@@ -501,7 +488,7 @@ describe("pull request detail decoding", () => {
                       nodes: ((authors ?? []) as ReadonlyArray<Record<string, unknown>>).map(
                         ({ login, ...author }) => ({
                           name: null,
-                          email: null,
+                          avatarUrl: "https://avatars/a",
                           ...author,
                           user: login === undefined ? null : { login },
                         }),
@@ -527,9 +514,24 @@ describe("pull request detail decoding", () => {
     const detail = detailOf([
       check({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }),
       check({ name: "contributor tests", status: "COMPLETED", conclusion: "ACTION_REQUIRED" }),
+      check({
+        name: "deploy after review",
+        status: "WAITING",
+        pendingDeploymentRequest: { reviewers: { totalCount: 1 } },
+      }),
+      check({
+        name: "deploy after timer",
+        status: "WAITING",
+        pendingDeploymentRequest: { reviewers: { totalCount: 0 } },
+      }),
     ]);
 
-    expect(detail.checks.map((check) => check.status)).toEqual(["success", "action-required"]);
+    expect(detail.checks.map((check) => check.status)).toEqual([
+      "success",
+      "action-required",
+      "action-required",
+      "pending",
+    ]);
     expect(detail.checksState).toBe("pending");
   });
 
@@ -560,6 +562,26 @@ describe("pull request detail decoding", () => {
       [running, finished],
       [finished, queued],
       [queued, finished],
+    ]) {
+      expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
+    }
+    const held = {
+      ...running,
+      status: "WAITING",
+      pendingDeploymentRequest: { reviewers: { totalCount: 1 } },
+    };
+    for (const rollup of [
+      [finished, held],
+      [held, finished],
+    ]) {
+      expect(checksOf(rollup)).toEqual([[["check", "action-required"]], "pending"]);
+    }
+    const timer = { ...held, pendingDeploymentRequest: { reviewers: { totalCount: 0 } } };
+    for (const rollup of [
+      [timer, held],
+      [held, timer],
+      [running, held],
+      [held, running],
     ]) {
       expect(checksOf(rollup)).toEqual([[["check", "pending"]], "pending"]);
     }
@@ -787,11 +809,17 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "READ",
-            pullRequest: { viewerCanUpdate: false, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              headRefOid: "abc123",
+              viewerCanUpdate: false,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ),
     ).toEqual({
+      headSha: "abc123",
       autoMergeAllowed: true,
       canWrite: false,
       canTriage: false,
@@ -902,6 +930,9 @@ describe("ReviewThreads", () => {
     expect(comments).not.toBeNull();
     if (match === null || comments === null) throw new Error("expected review-thread connections");
     expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
+    // A page of names for each remark made this query 14 points. Only the description has one.
+    expect(ReviewThreads.document.match(/\.\.\.Reactors/gu)).toHaveLength(1);
+    expect(ReviewThreadPages.document).not.toContain("...Reactors");
   });
 });
 

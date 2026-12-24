@@ -2,20 +2,11 @@
   "eb8939d7f18bd058": "T3 Code başlatılamadı",
   "eb7a98801da6a8d7": "Bu T3 ana dizini kullanılamıyor",
   "a296e790f9a214aa": [["requestedApp"], " uygulamasına geçilsin mi?"],
-  "0ce4afa127b42905": [
-    "Geçiş yapıldığında ",
-    ["runningApp"],
-    " kapatılacak. Yerel terminallerdeki komutlar duracak ve çalışan ajanlar kesintiye uğrayabilir."
-  ],
+  "0ce4afa127b42905": ["Geçiş yapıldığında ", ["runningApp"], " kapatılacak. Yerel terminallerdeki komutlar duracak ve çalışan ajanlar kesintiye uğrayabilir."],
   "ca6445ddae9080f7": [["requestedApp"], " uygulamasına geç"],
   "a1f25b9eb19f653d": [["requestedApp"], " uygulamasına geçilemiyor"],
   "e596d72661bcd5cc": "Uygulamanın hâlâ yüklü olduğunu ve onu açma izniniz bulunduğunu kontrol edin.",
-  "bc6141a0927f0417": [
-    ["runningApp"],
-    " bu mesajdan sonra kapanacak. Devam etmek için ",
-    ["requestedApp"],
-    " uygulamasını kendiniz açın."
-  ],
+  "bc6141a0927f0417": [["runningApp"], " bu mesajdan sonra kapanacak. Devam etmek için ", ["requestedApp"], " uygulamasını kendiniz açın."],
   "64e0499bb84f2dbc": "Bu cihazda, yerel ağınızda (LAN) veya tailnet ağınızda çalışan bir T3 Code geliştirme sunucusunun kök URL'sini girin.",
   "be9c862bf6362cf6": "index.html dosyasını içeren derleme klasörünün tam yolunu girin.",
   "2fcf62b16083c240": "Ön yüz tercihi kaydedilemedi",
@@ -33,13 +24,9 @@
   "2a1bb6d6e945a5e9": "Ayrıntıları kopyala",
   "36376190a4b2e0fa": "Çık",
   "8ac85f6f6b935f15": "Sunucu herhangi bir çıktı yazmadı.",
+  "7ac6c5e098aabe51": "wslpath, WSL'nin yanıt vermesini beklerken zaman aşımına uğradı.",
   "4b99117c06a10209": ["Sürüm ", ["version"], ". Günlükler: ", ["logDir"]],
-  "c7854618856ecd2f": [
-    "Sürüm ",
-    ["version"],
-    ". T3 Code arka planda tekrar deniyor. Günlükler: ",
-    ["logDir"]
-  ],
+  "c7854618856ecd2f": ["Sürüm ", ["version"], ". T3 Code arka planda tekrar deniyor. Günlükler: ", ["logDir"]],
   "4f12f349194f1c68": "WSL arka ucu hâlâ kullanılamıyor",
   "1f0546c43b56fda7": "T3 Code bu başlatma için Windows arka ucunu kullanacak ve uygulama bir sonraki açılışında WSL'yi tekrar deneyecek.",
   "1d2cdba7f33a334f": "WSL arka ucu başlatılamadı",
@@ -50,26 +37,8 @@
     ["flag"],
     "` bayrağını ekleyin. Ardından T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
   ],
-  "da633553704329ef": [
-    "T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", sürüm ",
-    ["version"],
-    "). Hizmeti `",
-    ["command"],
-    "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
-  ],
-  "8d2a42527fff502b": [
-    "T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Hizmeti `",
-    ["command"],
-    "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."
-  ],
+  "da633553704329ef": ["T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ", ["pid"], ", port ", ["port"], ", sürüm ", ["version"], "). Hizmeti `", ["command"], "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."],
+  "8d2a42527fff502b": ["T3 Code arka plan hizmeti bu T3 ana dizinini kullanıyor (PID ", ["pid"], ", port ", ["port"], "). Hizmeti `", ["command"], "` komutuyla durdurup T3 Code'u yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleştirebilirsiniz."],
   "57a607f86f2e172e": [
     "Başka bir T3 Code sunucusu (örneğin `t3 serve` veya SSH üzerinden başlatılmış bir sunucu) bu T3 ana dizinini kullanıyor (PID ",
     ["pid"],
@@ -153,17 +122,7 @@
   "2a756fa33474e953": "Yeniden başlat",
   "ff98238d55935e08": "Güncelleme denetimi başarısız oldu",
   "fd5639b545281ae6": "Güncellemeler denetlenemedi.",
-  "e370358afa225f8f": [
-    "Bu ",
-    ["build"],
-    " derlemesi ",
-    ["saved"],
-    " kanalından kendi başına güncellenemez. Güncelleme kanalını yeniden ",
-    ["build"],
-    " olarak değiştirin veya ",
-    ["saved"],
-    " kanalına geçişi yeniden denemek için Güncelleme kanalı yanındaki İncele seçeneğini kullanın."
-  ],
+  "e370358afa225f8f": ["Bu ", ["build"], " derlemesi ", ["saved"], " kanalından kendi başına güncellenemez. Güncelleme kanalını yeniden ", ["build"], " olarak değiştirin veya ", ["saved"], " kanalına geçişi yeniden denemek için Güncelleme kanalı yanındaki İncele seçeneğini kullanın."],
   "1f5f812f6dfbddce": "Bilinmeyen bir hata oluştu. Lütfen daha sonra tekrar deneyin.",
   "21f3082feec7a4a3": "Güncellemeler kullanılamıyor",
   "f50c240922fc42a6": "Otomatik güncellemeler şu anda kullanılamıyor.",
