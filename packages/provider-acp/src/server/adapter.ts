@@ -1991,6 +1991,8 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  // The agent replaced text it had sent with nothing.
+  withdrawn?: boolean;
 }
 
 interface ActiveTextStream {
@@ -4297,6 +4299,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
           const text = segment.text;
+          // Clients hide an empty cancelled reply.
+          const status = !completed
+            ? "running"
+            : kind === "assistant" && segment.withdrawn === true && text.length === 0
+              ? "cancelled"
+              : "completed";
           const now = yield* DateTime.now;
           const ordinal = yield* resolveItemOrdinal(context, segment.nativeItemId);
           const nodeId = providerNodeId(segment.nativeItemId);
@@ -4317,7 +4325,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 parentNodeId: context.input.rootNodeId,
                 rootNodeId: context.input.rootNodeId,
                 kind: kind === "assistant" ? "assistant_message" : "reasoning",
-                status: completed ? "completed" : "running",
+                status,
                 countsForRun: false,
                 providerThreadId: context.input.providerThread.id,
                 providerTurnId: context.providerTurnId,
@@ -4364,7 +4372,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       nativeItemRef,
                       parentItemId: null,
                       ordinal,
-                      status: completed ? "completed" : "running",
+                      status,
                       title: null,
                       startedAt: segment.startedAt,
                       completedAt: completed ? now : null,
@@ -4389,7 +4397,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       nativeItemRef,
                       parentItemId: null,
                       ordinal,
-                      status: completed ? "completed" : "running",
+                      status,
                       title: null,
                       startedAt: segment.startedAt,
                       completedAt: completed ? now : null,
@@ -4418,7 +4426,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               nativeItemRef,
               parentItemId: null,
               ordinal,
-              status: completed ? "completed" : "running",
+              status,
               title: null,
               startedAt: segment.startedAt,
               completedAt: completed ? now : null,
@@ -4754,6 +4762,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* closeTextStream(context, kind);
             segment = yield* openTextSegment(context, kind, messageId);
           }
+          if (text.length === 0 && segment.text.length > 0) segment.withdrawn = true;
           segment.text = text;
           yield* publishTextSegment(context, kind);
         });

@@ -44,7 +44,10 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  antigravityReplyWasDiscarded,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -61,6 +64,7 @@ import {
   extractAntigravityUserInputQuestion,
   isAntigravityForwardedChildToolUpdate,
   makeAntigravityReadRepair,
+  makeAntigravityReplyGaps,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
@@ -233,6 +237,7 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
+      const replyGaps = makeAntigravityReplyGaps();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
@@ -275,6 +280,7 @@ export function makeAntigravityAcpAdapterFlavor(
         ) {
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
             reads.reset();
+            replyGaps.prompted();
             return yield* prompt(payload, promptOptions);
           }
           // A steer sent while the first prompt starts up must reach agy after that prompt.
@@ -308,6 +314,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 profileMcpChecked = true;
               }
               reads.reset();
+              replyGaps.prompted();
               const first = startupDone ? undefined : yield* Deferred.make<void>();
               startupActivity = first;
               const sending = yield* prompt(payload, { ...promptOptions, dispatched }).pipe(
@@ -347,9 +354,33 @@ export function makeAntigravityAcpAdapterFlavor(
             const repaired = reads.repair(notification);
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
             const update = plans(repaired);
+            const suspect = replyGaps.gapBefore(repaired);
+            const project = update === undefined ? Effect.void : handler(update);
             return started.pipe(
               Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+                updates.withPermit(
+                  suspect === undefined || profileDirectory === undefined
+                    ? project
+                    : antigravityReplyWasDiscarded(
+                        profileDirectory,
+                        notification.sessionId,
+                        suspect.step,
+                      ).pipe(
+                        Effect.flatMap((discarded) =>
+                          discarded
+                            ? handler({
+                                sessionId: notification.sessionId,
+                                update: {
+                                  sessionUpdate: "agent_message",
+                                  messageId: suspect.messageId,
+                                  content: [],
+                                },
+                              })
+                            : Effect.void,
+                        ),
+                        Effect.andThen(project),
+                      ),
+                ),
               ),
             );
           });

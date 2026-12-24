@@ -415,6 +415,55 @@ function turnFailure(
 }
 
 const conversationSegments = ["antigravity-acp", "conversations"];
+const DISCARDED_REPLY = "A response attempt was discarded";
+
+/**
+ * True when agy threw this reply away to try again. ACP never says so: the session log marks
+ * the reply's step as failed and records the reason in the error step right after it.
+ */
+export const antigravityReplyWasDiscarded = Effect.fn("AntigravityTurnOutcome.replyWasDiscarded")(
+  function* (profileDirectory: string, sessionId: string, step: number) {
+    if (!NATIVE_SESSION_ID.test(sessionId)) return false;
+    const file = yield* Effect.tryPromise({
+      try: async () => {
+        const root = await antigravityProfileRoot(profileDirectory);
+        return root === undefined
+          ? undefined
+          : await antigravityManagedPath(
+              root,
+              [...conversationSegments, `${sessionId}.db`],
+              "file",
+            );
+      },
+      catch: sessionLogError,
+    });
+    if (file === undefined) return false;
+    const payload = yield* readSteps(
+      file.path,
+      (database) =>
+        database
+          .prepare(
+            `SELECT substr(error.step_payload, 1, ?) AS payload
+             FROM steps AS reply JOIN steps AS error ON error.idx = reply.idx + 1
+             WHERE reply.idx = ? AND reply.step_type = ? AND reply.status <> ? AND error.step_type = ?`,
+          )
+          .get(
+            MAX_ERROR_PAYLOAD_BYTES,
+            step,
+            PLANNER_RESPONSE_STEP_TYPE,
+            DONE_STEP_STATUS,
+            ERROR_STEP_TYPE,
+          )?.payload,
+    );
+    return (
+      payload instanceof Uint8Array && new TextDecoder().decode(payload).includes(DISCARDED_REPLY)
+    );
+  },
+  Effect.tapError(() =>
+    Effect.logWarning("Could not read the Antigravity session log for a discarded reply."),
+  ),
+  Effect.orElseSucceed(() => false),
+);
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,

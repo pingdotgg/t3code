@@ -944,6 +944,50 @@ export function makeAntigravityUpdateStepsPlans() {
   };
 }
 
+// agy names a reply's messages after its step in the session log.
+const REPLY_STEP_ID = /^step-(\d{1,15})$/;
+
+/**
+ * agy logs one step per prompt, per reply, which ends in `usage_update`, and per tool call. When the
+ * next message's step is further on than those explain, agy logged something it did not report, such as
+ * the error that discards a reply. Returns the reply before that gap, the only one worth checking.
+ */
+export function makeAntigravityReplyGaps() {
+  let reply: { readonly sessionId: string; readonly step: number; nextStep: number } | undefined;
+  const prompted = () => {
+    if (reply !== undefined) reply.nextStep += 1;
+  };
+  const gapBefore = (
+    notification: EffectAcpSchema.SessionNotification,
+  ): { readonly messageId: string; readonly step: number } | undefined => {
+    const { sessionId, update } = notification;
+    if (reply !== undefined && reply.sessionId !== sessionId) return undefined;
+    if (update.sessionUpdate === "usage_update" || update.sessionUpdate === "tool_call") {
+      if (reply !== undefined && !isAntigravityForwardedChildToolUpdate(notification)) {
+        reply.nextStep += 1;
+      }
+      return undefined;
+    }
+    if (
+      update.sessionUpdate !== "agent_message_chunk" &&
+      update.sessionUpdate !== "agent_thought_chunk"
+    ) {
+      return undefined;
+    }
+    const step = Number(REPLY_STEP_ID.exec(update.messageId ?? "")?.[1] ?? Number.NaN);
+    if (Number.isNaN(step) || step === reply?.step) return undefined;
+    const previous = reply;
+    reply =
+      update.sessionUpdate === "agent_message_chunk"
+        ? { sessionId, step, nextStep: step }
+        : undefined;
+    return previous !== undefined && step > previous.nextStep
+      ? { messageId: `step-${previous.step}`, step: previous.step }
+      : undefined;
+  };
+  return { prompted, gapBefore };
+}
+
 function localImagePath(imagePath: string | undefined): string | undefined {
   if (!imagePath || imagePath.length > TOOL_TEXT_LIMIT) {
     return undefined;

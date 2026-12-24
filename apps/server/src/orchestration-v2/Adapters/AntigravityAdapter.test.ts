@@ -138,8 +138,9 @@ const agyStartResult = (
 });
 
 const u = {
-  msg: (text: string): EffectAcpSchema.SessionUpdate => ({
+  msg: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_message_chunk",
+    ...(messageId === undefined ? {} : { messageId }),
     content: { type: "text", text },
   }),
   thought: (text: string): EffectAcpSchema.SessionUpdate => ({
@@ -295,11 +296,10 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.exec(
           "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
         );
-        db.prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)").run(
-          type,
-          status,
-          Buffer.from(payload),
-        );
+        // agy counts steps from 0 and names a reply's messages after its step.
+        db.prepare(
+          "INSERT INTO steps (idx, step_type, status, step_payload) SELECT coalesce(max(idx), -1) + 1, ?, ?, ? FROM steps",
+        ).run(type, status, Buffer.from(payload));
       } finally {
         db.close();
       }
@@ -1424,6 +1424,42 @@ describe("AntigravityAdapter discarded response attempts", () => {
       }
       const texts = [...shown.values()].filter((text) => text.length > 0);
       assert.deepEqual(texts, [retried]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("drops a discarded attempt whose retry opens with a tool call", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-discarded-tool-");
+      yield* profile.appendStep(14, 3, "Write the report.");
+      const usage = { sessionUpdate: "usage_update", used: 1, size: 2 } as const;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("discardedTool.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate(u.msg("Far too long.", "step-1"));
+            yield* profile.appendStep(15, 7, "Far too long.");
+            yield* ctrl.emitSessionUpdate(usage);
+            yield* profile.appendStep(17, 3, "A response attempt was discarded because");
+            yield* profile.appendStep(15, 3, "");
+            yield* ctrl.emitSessionUpdate(usage);
+            yield* ctrl.emitSessionUpdate(u.tc("call_1", "echo hi", "execute", "completed"));
+            yield* profile.appendStep(132, 3, "hi");
+            yield* ctrl.emitSessionUpdate(u.msg("Done.", "step-5"));
+            yield* profile.appendStep(15, 3, "Done.");
+            yield* ctrl.emitSessionUpdate(usage);
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("Write the report.");
+      yield* turn.awaitTerminal();
+      const replies = new Map<string, string>();
+      for (const event of agy.harness.events()) {
+        if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+          replies.set(event.turnItem.id, `${event.turnItem.status}:${event.turnItem.text}`);
+        }
+      }
+      assert.deepEqual([...replies.values()], ["cancelled:", "completed:Done."]);
     }).pipe(Effect.provide(layerSession)),
   );
 });
