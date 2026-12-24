@@ -39,6 +39,9 @@ import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const CODEX_TIMEOUT_MS = 180_000;
+const CODEX_INPUT_LIMIT = 1_048_576;
+const inputLimitDetail = (actual: number, limit: number) =>
+  `Codex rejected the input: ${actual} characters exceeds its ${limit}-character limit. Select fewer changes or shorten the supplied context.`;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
 // Codex also reads the legacy connectors key for apps.
@@ -275,6 +278,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     TextGenerationError,
     S["DecodingServices"]
   > {
+    if (prompt.length > CODEX_INPUT_LIMIT)
+      return yield* new TextGenerationError({
+        operation,
+        detail: inputLimitDetail(prompt.length, CODEX_INPUT_LIMIT),
+      });
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -428,9 +436,16 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
 
       if (exitCode !== 0) {
+        // Codex echoes the full prompt before its final diagnostic; never expose that output.
+        const diagnostic = stderr.trimEnd().split("\n").at(-1) ?? "";
+        const inputLimit = diagnostic.match(
+          /^Error: .*Input exceeds the maximum length of (\d+) characters\..*"input_error_code"\s*:\s*"input_too_large".*"actual_chars"\s*:\s*(\d+)/,
+        );
         return yield* new TextGenerationError({
           operation,
-          detail: `Codex CLI command failed with code ${exitCode}.`,
+          detail: inputLimit
+            ? inputLimitDetail(Number(inputLimit[2]), Number(inputLimit[1]))
+            : `Codex CLI command failed with code ${exitCode}.`,
           cause: { exitCode, stdout, stderr },
         });
       }

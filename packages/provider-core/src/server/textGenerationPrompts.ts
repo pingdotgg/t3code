@@ -70,6 +70,8 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
 }
 
 export interface CommitPlanPromptInput {
+  planningPhase?: "partition" | "inspect" | "reconcile" | undefined;
+  preserveHunkDescriptions?: boolean | undefined;
   branch: string | null;
   changeUnitSummary: string;
   annotatedPatch: string;
@@ -121,6 +123,22 @@ export function buildCommitPlanPrompt(input: CommitPlanPromptInput) {
     input.changeUnitSummary,
     "",
     "Detailed change units:",
+    ...(input.planningPhase === "partition"
+      ? [
+          "This is a reading-partition pass, not the final commit plan. The details below give each change unit's size. Return the fewest reading partitions whose combined detail sizes each fit within 750000 characters. Use commits as partitions and assignments to allocate every ID. Prefer related changes together, but a partition may span concerns or split hunks of the same file. All partitions will be inspected in full and reconciled into one final commit plan.",
+        ]
+      : input.planningPhase === "inspect"
+        ? [
+            "This is a detailed reading pass within a larger change. Inspect every supplied change unit in full. In each proposed commit body, describe the actual change and intent of EACH assigned hunk ID explicitly, using one bullet per ID. These temporary reading notes override final body formatting, including the empty-body rule for fixup proposals; final reconciliation restores the requested format. These descriptions will let a later reconciliation pass combine related changes across reading partitions. A hunk's @@ header can name the preceding symbol, so identify changed code from the actual diff lines rather than that header.",
+          ]
+        : input.planningPhase === "reconcile"
+          ? [
+              "This is a reconciliation pass. Every change unit was inspected in full in separate reading partitions. The details below contain their proposed commits and descriptions of the actual changes for each hunk ID. Produce one plan across all partitions. You may merge or split any proposed group and reassign individual hunk IDs, including hunks from the same file. Use those descriptions as evidence; an @@ header may name the preceding symbol rather than the changed code. Preserve dependency order, writing instructions, and valid fixup targets. Reading partitions are not commit boundaries.",
+              input.preserveHunkDescriptions
+                ? "This reconciliation feeds another reading pass. Preserve the actual change and intent for EACH assigned hunk ID in the proposed commit bodies, one bullet per ID. These temporary reading notes override final body formatting, including the empty-body rule for fixup proposals."
+                : "Write ordinary final commit bodies, without the per-ID reading notes.",
+            ]
+          : []),
     input.annotatedPatch,
     ...(input.correction
       ? [

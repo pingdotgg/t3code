@@ -5269,7 +5269,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         mode === "commit-failure"
       ) {
         const error = yield* operation.pipe(Effect.flip);
+        if (mode === "invalid-plan" || mode === "invalid-fixup") {
+          expect(error.message).not.toContain("Recovery refs");
+          expect(
+            (yield* runGit(repoDir, ["for-each-ref", "refs/t3/commit-workflow/"])).stdout.trim(),
+          ).toBe("");
+        }
         if (mode === "commit-failure") {
+          expect(error.message).toContain("Recovery refs:");
           const snapshot = (yield* manager
             .subscribeWorkflowProgress({ cwd: repoDir })
             .pipe(Stream.take(1), Stream.runCollect))[0];

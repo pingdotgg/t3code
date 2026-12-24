@@ -19,6 +19,9 @@ Git staging and commits are covered by the server's GitManager integration tests
 The `binary-assets-plan` regression reproduces a December 2026 input-limit failure with a
 synthetic 900 KB mesh buffer and its descriptor. It checks that both units form one commit
 without sending the encoded binary payload to the model.
+The `recursive-text-plan` case exceeds the CLI input limit with four complete hunks in one file.
+It checks that recursive reading partitions still yield two concerns that each combine separate
+hunks from that file, with the original working tree and index preserved.
 
 ```sh
 cd evals
@@ -27,11 +30,12 @@ pnpm commit-workflow --model <model> --out runs/commit-plans
 
 Uses the actual Codex text-generation implementation and local login, with an isolated generation
 folder and read-only execution. The model receives the supplied diff, not a task to manipulate Git.
-`--case missing-instructions`, `--case present-instructions`, `--case omitted-unit-correction`, `--case large-fixture-plan`, `--case branch-history-fixup`, `--case branch-history-unrelated`, or `--case binary-assets-plan`
+`--case missing-instructions`, `--case present-instructions`, `--case omitted-unit-correction`, `--case large-fixture-plan`, `--case branch-history-fixup`, `--case branch-history-unrelated`, `--case binary-assets-plan`, or `--case recursive-text-plan`
 selects one fixture. Each case defaults
 to three samples; `--samples 1` runs a first check. JSON responses and per-sample grades are retained.
 A case fails when at least half its samples fail. `--baseline` copies earlier JSON results for review;
 compare only runs of the same planner and model.
 
-A full run makes twenty-one paid calls through the local subscription. The CLI does not report per-call
-cost; the runner reports the call count. Fixtures contain no real project or application state.
+A full run makes twenty-four planner requests through the local subscription. Oversized requests
+use multiple CLI calls for partitioning and reconciliation. The CLI does not report per-call cost.
+Fixtures contain no real project or application state.

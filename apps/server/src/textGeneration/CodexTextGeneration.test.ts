@@ -30,28 +30,55 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
   prefix: "t3code-codex-text-generation-test-",
 }).pipe(Layer.provideMerge(NodeServices.layer));
 
-it.live("keeps echoed prompts and CLI output out of generation failure messages", () =>
-  withFakeCodexEnv(
-    {
-      output: "",
-      exitCode: 1,
-      stderr: `OpenAI Codex\nuser\n${"private prompt data".repeat(60_000)}\nError: input too large`,
-    },
-    (generation) =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          generation.generateCommitMessage({
-            cwd: process.cwd(),
-            branch: null,
-            stagedSummary: "M\tfile.txt",
-            stagedPatch: "+content",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-          }),
-        );
-        expect(error.detail).toBe("Codex CLI command failed with code 1.");
-        expect(error.message).not.toContain("private prompt data");
-        expect(error.cause).toBeDefined();
-      }),
+it.live.each([
+  { diagnostic: "Error: input too large", detail: "Codex CLI command failed with code 1." },
+  {
+    diagnostic:
+      'Error: turn/start: turn/start failed: Input exceeds the maximum length of 1048576 characters. (code -32602), data: {"input_error_code":"input_too_large","max_chars":1048576,"actual_chars":1165848}',
+    detail:
+      "Codex rejected the input: 1165848 characters exceeds its 1048576-character limit. Select fewer changes or shorten the supplied context.",
+  },
+])(
+  "keeps echoed prompts private while reporting known CLI failures: $diagnostic",
+  ({ diagnostic, detail }) =>
+    withFakeCodexEnv(
+      {
+        output: "",
+        exitCode: 1,
+        stderr: `OpenAI Codex\nuser\n${"private prompt data".repeat(60_000)}\n${diagnostic}`,
+      },
+      (generation) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            generation.generateCommitMessage({
+              cwd: process.cwd(),
+              branch: null,
+              stagedSummary: "M\tfile.txt",
+              stagedPatch: "+content",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            }),
+          );
+          expect(error.detail).toBe(detail);
+          expect(error.message).not.toContain("private prompt data");
+          expect(error.cause).toBeDefined();
+        }),
+    ).pipe(Effect.provide(layerCodexTextGenerationTest)),
+);
+
+it.live("rejects oversized input before launching the CLI", () =>
+  withFakeCodexEnv({ output: "", exitCode: 99 }, (generation) =>
+    Effect.gen(function* () {
+      const error = yield* generation
+        .generateTranscriptionPostProcessing({
+          cwd: process.cwd(),
+          prompt: "x".repeat(1_048_577),
+          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+        })
+        .pipe(Effect.flip);
+      expect(error.detail).toContain("1048576-character limit");
+      expect(error.detail).not.toContain("code 99");
+      expect(error.cause).toBeUndefined();
+    }),
   ).pipe(Effect.provide(layerCodexTextGenerationTest)),
 );
 
@@ -131,7 +158,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "}",
         "let stdin = ''; for await (const chunk of process.stdin) stdin += chunk;",
         "if (check.stdinMustContain && !stdin.includes(check.stdinMustContain)) process.exit(2);",
-        "if (check.stderr) process.stderr.write(check.stderr);",
+        "if (check.stderr) await new Promise((resolve) => process.stderr.write(check.stderr, resolve));",
         "if (check.exitCode) process.exit(check.exitCode);",
         "function fail(message, code) {",
         '  process.stderr.write(message + "\\n");',

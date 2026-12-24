@@ -449,14 +449,27 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
     _branchHistory?: Parameters<ProviderTextGeneration["generateCommitPlan"]>[0]["branchHistory"],
   ) =>
     effect.pipe(
-      Effect.mapError(
-        (cause) =>
-          new GitManagerError({
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const hasRecoveryRefs = yield* git
+            .execute({
+              operation: "LogicalCommitWorkflow.recoveryRefs",
+              cwd: request.cwd,
+              args: ["for-each-ref", "--format=%(refname)", `${backupRoot}/`],
+              maxOutputBytes: 4096,
+            })
+            .pipe(
+              Effect.map((result) => result.stdout.trim().length > 0),
+              Effect.orElseSucceed(() => false),
+            );
+          return yield* new GitManagerError({
             operation: "splitCommits",
             cwd: request.cwd,
-            detail: `${isGitManagerError(cause) ? cause.detail : cause.message} Recovery refs, if created: ${backupRoot}`,
+            detail: `${isGitManagerError(cause) ? cause.detail : cause.message}${hasRecoveryRefs ? ` Recovery refs: ${backupRoot}` : ""}`,
             cause,
-          }),
+          });
+        }),
       ),
     ),
 );

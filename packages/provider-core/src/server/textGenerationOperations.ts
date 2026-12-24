@@ -6,7 +6,11 @@ import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import type {
+  CommitPlanGenerationInput,
+  CommitPlanGenerationResult,
+  ProviderTextGeneration,
+} from "./textGeneration.ts";
 import {
   buildTurnCompletionPrompt,
   buildBranchNamePrompt,
@@ -121,6 +125,124 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
+// Leave space below Codex's 1,048,576-character turn limit for provider-added context.
+const COMMIT_PLAN_PROMPT_LIMIT = 900_000;
+
+const generateBoundedCommitPlan = Effect.fn("TextGeneration.generateBoundedCommitPlan")(function* (
+  run: Runner,
+  input: CommitPlanGenerationInput,
+  depth = 0,
+): Effect.fn.Return<CommitPlanGenerationResult, TextGenerationError> {
+  const fail = (detail: string) =>
+    new TextGenerationError({ operation: "generateCommitPlan", detail });
+  const generate = Effect.fn("TextGeneration.planPartition")(function* (
+    context: typeof input,
+    planningPhase?: "partition" | "inspect" | "reconcile",
+  ) {
+    const request = buildCommitPlanPrompt({
+      ...context,
+      planningPhase,
+      preserveHunkDescriptions: depth > 0,
+    });
+    if (request.prompt.length > COMMIT_PLAN_PROMPT_LIMIT)
+      return yield* fail(
+        `Commit planning context exceeds ${COMMIT_PLAN_PROMPT_LIMIT} characters. Select fewer changes or use a single commit with a custom message.`,
+      );
+    return yield* normalizeCommitPlan(
+      yield* run({
+        operation: "generateCommitPlan",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        ...request,
+      }),
+    );
+  });
+  if (
+    buildCommitPlanPrompt({ ...input, planningPhase: depth > 0 ? "inspect" : undefined }).prompt
+      .length <= COMMIT_PLAN_PROMPT_LIMIT
+  )
+    return yield* generate(input, depth > 0 ? "inspect" : undefined);
+
+  const summaryLines = input.changeUnitSummary.split(/\r?\n/).filter(Boolean);
+  if (summaryLines.length <= 1)
+    return yield* fail(
+      "A single change unit exceeds the commit planner's input limit. Its contents cannot be split safely for planning. Use a single commit with a custom message for this change.",
+    );
+  const sections = new Map(
+    input.annotatedPatch
+      .split(/(?=^### H\d+(?:\s|$))/m)
+      .filter(Boolean)
+      .map((text) => [text.match(/^### (H\d+)/)?.[1], text]),
+  );
+  const units = summaryLines.map((summary) => ({
+    id: summary.split("\t")[0]!,
+    summary,
+    details: sections.get(summary.split("\t")[0]!),
+  }));
+  if (units.some((unit) => unit.details === undefined))
+    return yield* fail(
+      "The oversized commit plan could not be partitioned into complete change units. Select fewer changes or use a single commit with a custom message.",
+    );
+
+  const inventory = {
+    ...input,
+    correction: undefined,
+    annotatedPatch: units
+      .map((unit) => `${unit.id}\t${unit.details!.length} characters`)
+      .join("\n"),
+  };
+  const partition = depth < 8 ? yield* generate(inventory, "partition") : undefined;
+  let groups =
+    partition?.commits
+      .filter((commit) => commit.hunkIds.length > 0)
+      .map((commit) => commit.hunkIds) ?? [];
+  if (groups.length < 2) {
+    const middle = Math.ceil(units.length / 2);
+    groups = [
+      units.slice(0, middle).map((unit) => unit.id),
+      units.slice(middle).map((unit) => unit.id),
+    ];
+  }
+  const assigned = groups.flat();
+  const assignedIds = new Set(assigned);
+  if (
+    assigned.length !== units.length ||
+    assignedIds.size !== units.length ||
+    units.some((unit) => !assignedIds.has(unit.id))
+  )
+    return yield* fail(
+      "The reading partitions did not assign every change unit exactly once. No commits were created.",
+    );
+  const proposals: CommitPlanGenerationResult["commits"] = [];
+  for (const ids of groups) {
+    const groupIds = new Set(ids);
+    const selected = units.filter((unit) => groupIds.has(unit.id));
+    const result = yield* generateBoundedCommitPlan(
+      run,
+      {
+        ...input,
+        correction: undefined,
+        changeUnitSummary: selected.map((unit) => unit.summary).join("\n"),
+        annotatedPatch: selected.map((unit) => unit.details!).join("\n"),
+      },
+      depth + 1,
+    );
+    proposals.push(...result.commits);
+  }
+  return yield* generate(
+    {
+      ...input,
+      annotatedPatch: proposals
+        .map(
+          (commit, index) =>
+            `### Proposed commit ${index + 1}\n${commit.subject}\n${commit.body}\nChange units: ${commit.hunkIds.join(", ")}`,
+        )
+        .join("\n\n"),
+    },
+    "reconcile",
+  );
+});
+
 export function fromRunner(
   name: string,
   runner: Runner,
@@ -161,20 +283,7 @@ export function fromRunner(
   const generateCommitPlan: ProviderTextGeneration["generateCommitPlan"] = Effect.fn(
     `${name}.generateCommitPlan`,
   )(function* (input) {
-    const generated = yield* run({
-      operation: "generateCommitPlan",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      ...buildCommitPlanPrompt({
-        branch: input.branch,
-        changeUnitSummary: input.changeUnitSummary,
-        annotatedPatch: input.annotatedPatch,
-        branchHistory: input.branchHistory,
-        correction: input.correction,
-        policy: input.policy,
-      }),
-    });
-    return yield* normalizeCommitPlan(generated);
+    return yield* generateBoundedCommitPlan(run, input);
   });
 
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(

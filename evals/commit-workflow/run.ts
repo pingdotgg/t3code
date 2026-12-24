@@ -38,6 +38,7 @@ const fixtures = [
   { id: "branch-history-fixup", instructions: false },
   { id: "branch-history-unrelated", instructions: false },
   { id: "binary-assets-plan", instructions: false },
+  { id: "recursive-text-plan", instructions: false },
 ].filter((fixture) => values.case === undefined || fixture.id === values.case);
 if (fixtures.length === 0) throw new Error("Unknown case.");
 const output = NodePath.resolve(values.out);
@@ -78,6 +79,16 @@ for (const fixture of fixtures) {
         fixture.id === "branch-history-fixup" ? "alhpa\n" : "alpha\n",
       );
       await NodeFSP.writeFile(NodePath.join(cwd, "beta.txt"), "beta\n");
+      if (fixture.id === "recursive-text-plan") {
+        await NodeFSP.writeFile(
+          NodePath.join(cwd, "shared.ts"),
+          Array.from(
+            { length: 4 },
+            (_, index) =>
+              `export const ${index % 2 === 0 ? "alpha" : "beta"}${index} = "old";\n${"// unchanged separator\n".repeat(15)}`,
+          ).join(""),
+        );
+      }
       await NodeFSP.writeFile(NodePath.join(cwd, "AGENTS.md"), "Preserve both text files.\n");
       if (fixture.id === "branch-history-unrelated") {
         await NodeFSP.writeFile(
@@ -104,6 +115,17 @@ for (const fixture of fixtures) {
         fixture.id === "branch-history-fixup" ? "alpha\n" : "alpha\nindependent alpha change\n",
       );
       await NodeFSP.writeFile(NodePath.join(cwd, "beta.txt"), "beta\nindependent beta change\n");
+      if (fixture.id === "recursive-text-plan") {
+        git("restore", "alpha.txt", "beta.txt");
+        await NodeFSP.writeFile(
+          NodePath.join(cwd, "shared.ts"),
+          Array.from(
+            { length: 4 },
+            (_, index) =>
+              `export const ${index % 2 === 0 ? "alpha" : "beta"}${index} = "${"x".repeat(310_000)}";\n${"// unchanged separator\n".repeat(15)}`,
+          ).join(""),
+        );
+      }
       if (fixture.id === "branch-history-unrelated") {
         await NodeFSP.writeFile(
           NodePath.join(cwd, "alpha.txt"),
@@ -159,9 +181,12 @@ for (const fixture of fixtures) {
         NodePath.join(NodeOS.tmpdir(), "t3-commit-writer-"),
       );
       process.stdout.write(`${fixture.id} sample ${sample}: starting\n`);
-      const instructions = fixture.instructions
-        ? await NodeFSP.readFile(NodePath.join(cwd, ".t3code/commit-message.md"), "utf8")
-        : "";
+      const instructions =
+        fixture.id === "recursive-text-plan"
+          ? "Group the alpha constant edits into one commit and the independent beta constant edits into another commit, even though all four hunks are in shared.ts."
+          : fixture.instructions
+            ? await NodeFSP.readFile(NodePath.join(cwd, ".t3code/commit-message.md"), "utf8")
+            : "";
       let generated;
       try {
         generated = await runtime.runPromise(
@@ -254,6 +279,18 @@ for (const fixture of fixtures) {
           JSON.stringify(units.map((unit) => unit.id).toSorted()) &&
         (!fixture.instructions || subjects.every((subject) => subject.startsWith("EVAL:"))) &&
         (fixture.id !== "binary-assets-plan" || generated.commits.length === 1) &&
+        (fixture.id !== "recursive-text-plan" ||
+          (generated.commits.length === 2 &&
+            generated.commits.some(
+              (commit) =>
+                JSON.stringify(commit.hunkIds.toSorted()) ===
+                JSON.stringify([units[0]!.id, units[2]!.id]),
+            ) &&
+            generated.commits.some(
+              (commit) =>
+                JSON.stringify(commit.hunkIds.toSorted()) ===
+                JSON.stringify([units[1]!.id, units[3]!.id]),
+            ))) &&
         (fixture.id !== "branch-history-unrelated" ||
           (generated.commits.length === 1 &&
             subjects.every((subject) => !/^(?:fixup|squash|amend)!/.test(subject)))) &&
@@ -300,5 +337,5 @@ for (const fixture of fixtures) {
 await NodeFSP.writeFile(NodePath.join(output, "cases.json"), JSON.stringify(cases, null, 2));
 process.exitCode = cases.every((fixture) => fixture.passed) ? 0 : 1;
 process.stdout.write(
-  `${results.filter((row) => row.passed).length}/${results.length} passed. Paid CLI calls: ${results.length}; cost is not reported by the CLI.\n`,
+  `${results.filter((row) => row.passed).length}/${results.length} passed. Planner requests: ${results.length}; recursive requests use multiple CLI calls. Cost is not reported by the CLI.\n`,
 );
