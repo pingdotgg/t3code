@@ -6799,6 +6799,7 @@
   "87b0fa38f9b4a6f9": "Detener",
   "6f4adb92c63e4dd7": [["count", "plural", { "one": ["Expandir la entrada del usuario, ", ["count"], " pregunta"], "other": ["Expandir la entrada del usuario, ", ["count"], " preguntas"] }]],
   "14e81fc5c0d311d9": "Contraer la entrada del usuario",
+  "2e34de0062311a6e": "Enviar respuesta",
   "d6b5637818cf8693": "Selecciona todas las opciones que correspondan",
   "545e67cafc32dc6b": "Esta conexión no puede enviar respuestas.",
   "24072b0c95f5549b": ["Clonando ", { "i": 1, "v": "v" }],
