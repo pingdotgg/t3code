@@ -23,7 +23,7 @@ import { useEnvironmentScope } from "../../state/server.ts";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs.ts";
 import type { HeaderMenu } from "../../ui/NavigationBar.tsx";
 import { alert, hideToast, showToast } from "../../ui/uikit.ts";
-import { openExistingPullRequest, withChosenPushRemote } from "../thread/git/threadGit.ts";
+import { openExistingPullRequest } from "../thread/git/threadGit.ts";
 import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -114,19 +114,16 @@ export function useDraftGitMenu(
       );
       return;
     }
-    const input = await withChosenPushRemote(
-      {
-        action: quickAction.action,
-        // The server refuses if the checkout moved off the branch this menu showed.
-        ...(status?.refName ? { expectedBranch: status.refName } : {}),
-      },
-      status,
-    );
-    if (!input) return;
     const result = await runAtomCommand(
       appAtomRegistry,
       vcsActionManager.runStackedAction({ environmentId, cwd }),
-      { ...input, actionId: randomUUID(), projectId: project.id },
+      {
+        actionId: randomUUID(),
+        action: quickAction.action,
+        projectId: project.id,
+        // The server refuses if the checkout moved off the branch this menu showed.
+        ...(status?.refName ? { expectedBranch: status.refName } : {}),
+      },
       { reportFailure: false },
     );
     if (AsyncResult.isFailure(result)) {

@@ -43,7 +43,6 @@ vi.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
 vi.mock("../../../state/use-selected-thread-git-actions", () => ({
-  withChosenPushRemote: (input: object) => Promise.resolve(input),
   useSelectedThreadGitActions: () => ({
     canWriteSourceControl: true,
     canCreateFeatureBranch: true,

@@ -493,8 +493,6 @@ function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
       ? { sourceControlProvider: status.sourceControlProvider }
       : {}),
     hasPrimaryRemote: status.hasPrimaryRemote,
-    ...(status.pushRemoteChoices ? { pushRemoteChoices: status.pushRemoteChoices } : {}),
-    ...(status.pushRemote ? { pushRemote: status.pushRemote } : {}),
     isDefaultRef: status.isDefaultRef,
     refName: status.refName,
     ...(status.headSha ? { headSha: status.headSha } : {}),

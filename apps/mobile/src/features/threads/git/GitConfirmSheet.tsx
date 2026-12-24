@@ -1,23 +1,18 @@
 import {
   resolveDefaultBranchActionDialogCopy,
   type DefaultBranchConfirmableAction,
-  type GitActionRequestInput,
 } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { msg, useGT, useMessages } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { useCallback, useMemo } from "react";
 import { View } from "react-native";
 
-import * as Dialog from "../../../components/ui/Dialog";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
-import {
-  useSelectedThreadGitActions,
-  withChosenPushRemote,
-} from "../../../state/use-selected-thread-git-actions";
+import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -95,57 +90,40 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     [branchName, confirmAction, includesCommit, messages, terminology],
   );
 
-  // Ask where to push while this sheet is still up, and before creating a branch, so cancelling
-  // leaves both the sheet and the checkout as they are.
-  const chooseRemote = (input: GitActionRequestInput) =>
-    withChosenPushRemote(input, gitStatus.data);
-
   const continuePendingAction = async () => {
     if (!canWriteSourceControl || !confirmAction || !copy || !branchName) return;
-    const chosen = await chooseRemote({ action: confirmAction, expectedBranch: branchName });
-    if (chosen === null) return;
     returnToThread({ environmentId, threadId });
-    await gitActions.onRunSelectedThreadGitAction(chosen);
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      expectedBranch: branchName,
+    });
   };
 
-  const movePendingActionToFeatureBranch = async () => {
+  const movePendingActionToFeatureBranch = useCallback(async () => {
     if (!canCreateFeatureBranch || !confirmAction || !copy) return;
-    const chosen = await chooseRemote({ action: confirmAction, featureBranch: true });
-    if (chosen === null) return;
+    returnToThread({ environmentId, threadId });
+
     if (includesCommit) {
-      returnToThread({ environmentId, threadId });
-      await gitActions.onRunSelectedThreadGitAction(chosen);
+      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
       return;
     }
 
     const branches = await gitActions.refreshSelectedThreadBranches();
-    if (branches === null) {
-      // The thread shows why; this sheet would cover it.
-      returnToThread({ environmentId, threadId });
-      return;
-    }
-    // Another client may have switched branches while the remote chooser was open.
-    const startBranch = branches.find((branch) => branch.current)?.name;
-    if (startBranch === undefined || startBranch !== branchName) {
-      Dialog.alert(messages(msg("Git action failed")), messages(msg("The branch changed")));
-      return;
-    }
-    returnToThread({ environmentId, threadId });
+    if (branches === null) return;
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
-    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName, startBranch);
+    const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({
-      action: confirmAction,
-      expectedBranch: newBranchName,
-      ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote } : {}),
-    });
-  };
-
-  const [isRunning, setIsRunning] = useState(false);
-  const runOnce = (run: () => Promise<void>) => {
-    setIsRunning(true);
-    void run().finally(() => setIsRunning(false));
-  };
+    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+  }, [
+    canCreateFeatureBranch,
+    confirmAction,
+    copy,
+    gitActions,
+    includesCommit,
+    returnToThread,
+    environmentId,
+    threadId,
+  ]);
 
   return (
     <FitSheet
@@ -162,15 +140,15 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
         <SheetActionButton
           icon="arrow.right.circle"
           label={copy?.continueLabel ?? gt`Continue`}
-          disabled={!canWriteSourceControl || !copy || isRunning}
-          onPress={() => runOnce(continuePendingAction)}
+          disabled={!canWriteSourceControl || !copy}
+          onPress={() => void continuePendingAction()}
         />
         <SheetActionButton
           icon="arrow.branch"
           label={gt`Feature branch & continue`}
-          disabled={!canCreateFeatureBranch || !copy || isRunning}
+          disabled={!canCreateFeatureBranch || !copy}
           tone="primary"
-          onPress={() => runOnce(movePendingActionToFeatureBranch)}
+          onPress={() => void movePendingActionToFeatureBranch()}
         />
       </View>
     </FitSheet>

@@ -139,7 +139,6 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { pushRemoteChoicesFor } from "@t3tools/client-runtime/state/vcs";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
 
@@ -205,7 +204,6 @@ interface RunGitActionWithToastInput {
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
   filePaths?: string[];
-  pushRemote?: string;
 }
 
 interface InlineGitActionSuccess {
@@ -1059,10 +1057,6 @@ function CheckoutGitActionsControl({
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
-  const [pendingPushRemoteAction, setPendingPushRemoteAction] = useState<{
-    readonly input: RunGitActionWithToastInput;
-    readonly choices: ReadonlyArray<string>;
-  } | null>(null);
   const sourceControlScope = { environmentId: activeEnvironmentId, cwd: gitCwd };
   const vcsActionState = useAtomValue(vcsActionManager.stateAtom(sourceControlScope));
   const inlineSuccessExpired = useDeadlinePassed(inlineSuccess?.expiresAtMs ?? null);
@@ -1251,18 +1245,16 @@ function CheckoutGitActionsControl({
     ),
   );
 
-  async function runGitActionWithToast(input: RunGitActionWithToastInput) {
-    const {
-      action,
-      commitMessage,
-      onConfirmed,
-      skipDefaultBranchPrompt = false,
-      expectedBranch,
-      statusOverride,
-      featureBranch = false,
-      filePaths,
-      pushRemote,
-    } = input;
+  async function runGitActionWithToast({
+    action,
+    commitMessage,
+    onConfirmed,
+    skipDefaultBranchPrompt = false,
+    expectedBranch,
+    statusOverride,
+    featureBranch = false,
+    filePaths,
+  }: RunGitActionWithToastInput) {
     if (
       activeEnvironmentId === null ||
       !readEnvironmentScope(activeEnvironmentId, AuthSourceControlWriteScope) ||
@@ -1300,22 +1292,6 @@ function CheckoutGitActionsControl({
       });
       return false;
     }
-    const pushRemoteChoices = pushRemoteChoicesFor(
-      { action, featureBranch, ...(pushRemote ? { pushRemote } : {}) },
-      actionStatus,
-    );
-    if (pushRemoteChoices) {
-      setPendingPushRemoteAction({
-        // The choice waits on the user, so the push stays on the branch they started from.
-        input: {
-          ...input,
-          skipDefaultBranchPrompt: true,
-          ...(actionBranch ? { expectedBranch: expectedBranch ?? actionBranch } : {}),
-        },
-        choices: pushRemoteChoices,
-      });
-      return false;
-    }
     onConfirmed?.();
     setInlineSuccess(null);
 
@@ -1333,7 +1309,6 @@ function CheckoutGitActionsControl({
       ...(featureBranch ? { featureBranch } : {}),
       ...(expectedBranch !== undefined ? { expectedBranch } : {}),
       ...(filePaths ? { filePaths } : {}),
-      ...(pushRemote ? { pushRemote } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
@@ -2220,52 +2195,6 @@ function CheckoutGitActionsControl({
               disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
             >
               <T>Check out feature branch & continue</T>
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
-
-      <Dialog
-        open={pendingPushRemoteAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingPushRemoteAction(null);
-        }}
-      >
-        <DialogPopup className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>
-              <T>Push to which remote?</T>
-            </DialogTitle>
-          </DialogHeader>
-          {/* A list, so any number of remotes scrolls above Abort at any width. */}
-          <DialogPanel>
-            <div className="flex flex-col gap-2">
-              {pendingPushRemoteAction?.choices.map((remoteName) => (
-                <Button
-                  key={remoteName}
-                  className="w-full wrap-anywhere"
-                  variant="outline"
-                  size="sm-multiline"
-                  disabled={!canWriteSourceControl}
-                  onClick={() => {
-                    const { input } = pendingPushRemoteAction;
-                    setPendingPushRemoteAction(null);
-                    void runGitActionWithToast({ ...input, pushRemote: remoteName });
-                  }}
-                >
-                  {remoteName}
-                </Button>
-              ))}
-            </div>
-          </DialogPanel>
-          <DialogFooter variant="bare">
-            <Button
-              className="w-full sm:w-auto"
-              variant="outline"
-              size="sm"
-              onClick={() => setPendingPushRemoteAction(null)}
-            >
-              <T>Abort</T>
             </Button>
           </DialogFooter>
         </DialogPopup>

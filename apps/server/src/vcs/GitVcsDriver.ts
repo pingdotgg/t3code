@@ -508,8 +508,6 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
-        /** A remote from `resolvePushRemoteChoices`, used only when Git config names none. */
-        readonly chosenRemoteName?: string | undefined;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
@@ -517,27 +515,8 @@ export class GitVcsDriver extends Context.Service<
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
-      current: {
-        readonly branch: string;
-        readonly hasUpstream: boolean;
-        readonly chosenRemoteName?: string | undefined;
-      },
-    ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
-    /**
-     * The remotes to ask between before publishing a branch: null unless there are several, none
-     * is `origin`, and `remote.pushDefault` is unset. `currentRemoteName` is where `branch`
-     * already pushes, or null when a push would need the choice.
-     */
-    readonly resolvePushRemoteChoices: (
-      cwd: string,
       current: { readonly branch: string; readonly hasUpstream: boolean },
-    ) => Effect.Effect<
-      {
-        readonly remoteNames: ReadonlyArray<string>;
-        readonly currentRemoteName: string | null;
-      } | null,
-      GitCommandError
-    >;
+    ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,
       baseRef: string,
@@ -816,6 +795,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       readonly maxOutputBytes?: number;
       readonly outputMode?: VcsProcess.VcsProcessInput["outputMode"];
       readonly appendTruncationMarker?: boolean;
+      readonly classifyFailure?: VcsProcess.VcsProcessInput["classifyFailure"];
     },
   ) =>
     process.run({
@@ -836,6 +816,9 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       ...(options?.outputMode !== undefined ? { outputMode: options.outputMode } : {}),
       ...(options?.appendTruncationMarker !== undefined
         ? { appendTruncationMarker: options.appendTruncationMarker }
+        : {}),
+      ...(options?.classifyFailure !== undefined
+        ? { classifyFailure: options.classifyFailure }
         : {}),
     }),
 );
@@ -1310,6 +1293,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
+  // `> NUL` in a POSIX shell creates a real file on Windows that Git can neither open nor remove,
+  // which fails all of `git add` and `git clean`. Git matches a pathspec against every path, so
+  // only folders where staging has failed on such a file pay for one.
+  const nulFileFolders = new Set<string>();
+  // Keep the wildcard: add fails on an ignored path that a literal pathspec names, even to exclude it.
+  const excludeNulFiles = ":(exclude,icase,glob)**/nul";
+  // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
+  const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
   const readHeadMoves = (cwd: string) =>
@@ -2390,11 +2381,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
-        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
-          execute({
+        const addFiles = (exclusions: ReadonlyArray<string>, ignoreErrors: boolean) =>
+          gitCommand(
+            vcsProcess,
             operation,
-            cwd: input.cwd,
-            args: [
+            input.cwd,
+            [
               ...indexConfig,
               ...durableWrite,
               ...longPaths,
@@ -2410,10 +2402,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...exclusionPathspecs,
+              ...(nulFileFolders.has(input.cwd) ? [excludeNulFiles] : []),
               ...exclusions,
             ],
-            env: commitEnv,
-            ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+            {
+              env: commitEnv,
+              ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+              classifyFailure: (stderr) => {
+                if (hostPlatform === "win32" && /["'/]nul["']/i.test(stderr))
+                  nulFileFolders.add(input.cwd);
+                return null;
+              },
+            },
+          );
+        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
+          Effect.suspend(() => {
+            const excluded = nulFileFolders.has(input.cwd);
+            return addFiles(exclusions, ignoreErrors).pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "VcsProcessExitError" &&
+                  !excluded &&
+                  nulFileFolders.has(input.cwd),
+                () => addFiles(exclusions, ignoreErrors),
+              ),
+            );
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
@@ -3177,7 +3190,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const clean = execute({
         operation,
         cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", "--", ...scope],
+        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
         env: { LC_ALL: "C" },
         allowNonZeroExit: true,
         onSpawn,
@@ -3197,7 +3210,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const remaining = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "clean", "-dn", "--", ...scope],
+          args: [...longPaths, "clean", "-dn", ...keepDeviceFiles, "--", ...scope],
           env: { LC_ALL: "C" },
         });
         if (/^Would remove /m.test(remaining.stdout)) {

@@ -1,4 +1,12 @@
+// oxlint-disable effecttsgo/global-date -- Clients call this from React handlers and store snapshots, outside an Effect runtime.
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
+
+import {
+  messageFoldRunId,
+  threadFeedEntryMatchesSource,
+  type ThreadFeedEntry,
+  type ThreadFeedLatestRun,
+} from "./work-log/threadFeed.ts";
 
 // A palette message result opens its thread at that message. The thread
 // screen reads the request while it shows that thread, and finishes it once
@@ -39,4 +47,25 @@ export function subscribeThreadMessageJump(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+/** What a timeline does next to show the message or tool item a jump names. */
+export function threadMessageJumpStep(input: {
+  readonly sourceId: string;
+  readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly presented: ReadonlyArray<ThreadFeedEntry>;
+  readonly latestRun: ThreadFeedLatestRun | null;
+}) {
+  const { sourceId, feed, presented, latestRun } = input;
+  const entry = presented.find((row) => threadFeedEntryMatchesSource(row, sourceId));
+  if (entry) return { _tag: "show", entry } as const;
+  if (!feed.some((row) => threadFeedEntryMatchesSource(row, sourceId))) {
+    return { _tag: "load" } as const;
+  }
+  const runId = messageFoldRunId(feed, sourceId, presented, latestRun);
+  const fold = presented.find(
+    (row): row is Extract<ThreadFeedEntry, { type: "run-fold" }> =>
+      row.type === "run-fold" && row.runId === runId && !row.expanded,
+  );
+  return fold ? ({ _tag: "unfold", fold } as const) : ({ _tag: "hidden" } as const);
 }
