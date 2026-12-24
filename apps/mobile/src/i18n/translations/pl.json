@@ -7823,7 +7823,7 @@
   "cad1b4daa85f3b10": "Filtruj środowiska i projekty ustawień",
   "2cc08647bf57a097": [["count", "plural", { "few": [["count"], " środowiska"], "many": [["count"], " środowisk"], "one": [["count"], " środowisko"], "other": [["count"], " środowisk"] }]],
   "934dbff92115ad4d": "Są we własnych konfiguracjach agentów, których T3 Code nigdy nie zmienia.",
-  "9d4d6599f0fad84d": "Po wyłączeniu go w środowisku Claude i Codex przestają go tam wczytywać. Inni agenci nadal to robią.",
+  "169e4fc028407576": "Po wyłączeniu go w środowisku Claude, Codex i GitHub Copilot przestają go tam wczytywać. Inni agenci nadal to robią.",
   "be76cdbc306079a9": ["Brama MCP jest wyłączona w: ", ["environments"], ". Logowania nie są tam używane."],
   "02696cd6db3aca1f": "Wszystkie połączone środowiska",
   "a5e29a3587e3625c": [["project"], " · Zarchiwizowane"],

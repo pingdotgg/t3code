@@ -6820,7 +6820,7 @@
   "cad1b4daa85f3b10": "Filter settings environments and projects",
   "2cc08647bf57a097": [["count", "plural", { "one": [["count"], " environment"], "other": [["count"], " environments"] }]],
   "934dbff92115ad4d": "These are in the agents' own configs, which T3 Code never changes.",
-  "9d4d6599f0fad84d": "Turning it off for an environment stops Claude and Codex from loading it there. Other agents still do.",
+  "169e4fc028407576": "Turning it off for an environment stops Claude, Codex and GitHub Copilot from loading it there. Other agents still do.",
   "be76cdbc306079a9": ["The MCP gateway is off on ", ["environments"], ", so sign-ins aren't used there."],
   "02696cd6db3aca1f": "All connected environments",
   "a5e29a3587e3625c": [["project"], " · Archived"],
