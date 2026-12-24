@@ -3255,6 +3255,7 @@
   "5207923ffaa3ba45": ["Spracheingabe · ", ["provider"]],
   "ca93748c6174daf2": "Aktualisiere dort zuerst T3 Code.",
   "d99cb2581eb7dc00": "Diese Verbindung kann es dort nicht ändern.",
+  "663d705def9eac8b": "Diese App kann es dort nicht bearbeiten.",
   "9664f8c1deb81b2d": "Keine Einstellung liest daraus. Die Secrets selbst bleiben unverändert.",
   "22580e4e50b5aaa5": [["setting"], " wird geleert. Die Secrets selbst bleiben unverändert."],
   "46e8aff29e5041b6": [["setting"], " und ", ["count"], " weitere werden geleert. Die Secrets selbst bleiben unverändert."],

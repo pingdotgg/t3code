@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/secret-providers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
@@ -127,6 +128,10 @@ export function SecretsScreen() {
   );
 }
 
+const samePicks = (left: SecretProviderFormChoice, right: SecretProviderFormChoice) =>
+  left.picked.size === right.picked.size &&
+  [...left.picked].every((entry) => right.picked.has(entry));
+
 /** Adds a 1Password account, or edits or removes the one with this id. */
 export function SecretProviderScreen() {
   const { id } = useRoute().params as SettingsRoutes["SecretProvider"];
@@ -142,13 +147,7 @@ export function SecretProviderScreen() {
     row === null ? { name: "", account: "" } : draftFromSecretProvider(row.config),
   );
   const editable = !projectSelected && row?.unsupported == null;
-  const { draft, setDraft, leave } = useGuardedDraft<SecretProviderDraft>({
-    key: `secret-provider:${id ?? ""}`,
-    initial: opened,
-    changed: (next) => editable && !sameSecretProviderDraft(next, opened),
-    reopen: () => navigation.push("SecretProvider", { id }),
-  });
-  const [choice, setChoice] = useState<SecretProviderFormChoice>(() =>
+  const [openedChoice] = useState<SecretProviderFormChoice>(() =>
     environmentFormChoice(
       row === null
         ? environments.flatMap((environment) =>
@@ -157,10 +156,32 @@ export function SecretProviderScreen() {
         : [...row.added],
     ),
   );
+  // Held together, so Keep editing brings back the environments and what was saved so far.
+  const {
+    draft: form,
+    setDraft: setForm,
+    leave,
+  } = useGuardedDraft<{
+    readonly draft: SecretProviderDraft;
+    readonly choice: SecretProviderFormChoice;
+    readonly sentId: SecretProviderId | null;
+  }>({
+    key: `secret-provider:${id ?? ""}`,
+    initial: { draft: opened, choice: openedChoice, sentId: null },
+    changed: (next) =>
+      editable &&
+      (!sameSecretProviderDraft(next.draft, opened) || !samePicks(next.choice, openedChoice)),
+    reopen: () => navigation.push("SecretProvider", { id }),
+  });
+  const { draft, choice, sentId } = form;
+  const setDraft = (change: (current: SecretProviderDraft) => SecretProviderDraft) =>
+    setForm((now) => ({ ...now, draft: change(now.draft) }));
+  const setChoice = (next: SecretProviderFormChoice) =>
+    setForm((now) => ({ ...now, choice: next }));
   const [attempted, setAttempted] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeProblem, setRemoveProblem] = useState<string | undefined>();
-  const { targets, result } = secretProviderForm(id, environments, draft, choice, m);
+  const { targets, result } = secretProviderForm(id, environments, draft, choice, sentId, m);
   const { listed, chosen, waiting, fixed } = targets;
   const saving = choice.saving.size > 0;
   const several = listed.length > 1;
@@ -178,24 +199,30 @@ export function SecretProviderScreen() {
       return;
     }
     if (chosen.length === 0 || Result.isFailure(result)) return;
-    setChoice(startFormSave(choice, chosen));
+    setForm((now) => ({
+      ...now,
+      sentId: result.success.id,
+      choice: startFormSave(choice, chosen),
+    }));
     const outcome = await writeSecretProvider(
       chosen,
       result.success.id,
       result.success.config,
       save,
     );
-    if (outcome.failed.length === 0 && waiting.length === 0) {
-      leave();
-      return;
-    }
     setChoice(settleFormSave(choice, draft, targets.reached, outcome, sameSecretProviderDraft));
+    if (outcome.failed.length === 0 && waiting.length === 0) leave();
   };
 
-  const removable = (row?.entries ?? []).flatMap(({ environment: { environmentId } }) => {
-    const now = environments.find((environment) => environment.environmentId === environmentId);
-    return now?.online && secretProviderLock(now) === null ? [now] : [];
-  });
+  const removable =
+    row === null
+      ? []
+      : environments.filter(
+          (environment) =>
+            environment.online &&
+            secretProviderLock(environment) === null &&
+            environment.config?.settings.secretProviders[row.id] !== undefined,
+        );
   const remove = async (from: ReadonlyArray<ProvidersEnvironment>) => {
     if (row === null || busy) return;
     const confirmed = await confirmAlert({

@@ -3221,6 +3221,7 @@
   "5207923ffaa3ba45": ["Voice · ", ["provider"]],
   "ca93748c6174daf2": "Update T3 Code there first.",
   "d99cb2581eb7dc00": "This connection can't change it there.",
+  "663d705def9eac8b": "This app can't edit it there.",
   "9664f8c1deb81b2d": "No setting reads from it. The secrets themselves are untouched.",
   "22580e4e50b5aaa5": [["setting"], " will be unset. The secrets themselves are untouched."],
   "46e8aff29e5041b6": [["setting"], " and ", ["count"], " more will be unset. The secrets themselves are untouched."],
