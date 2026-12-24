@@ -64,15 +64,13 @@ function ThreadDetailsPrLinkRow({
   const pr = linked?.pr ?? null;
   const summary = linked?.summary;
   const snapshot = link.snapshot;
-  const fallback =
-    summary && snapshot && summary.updatedAt !== snapshot.updatedAt
-      ? { isDraft: snapshot.isDraft, checksState: snapshot.checksState }
-      : snapshot;
+  const fallback = summary?.updatedAt === snapshot?.updatedAt ? snapshot : null;
+  const { isDraft = snapshot?.isDraft, checksState = snapshot?.checksState } = summary ?? {};
   return (
     <ThreadDetailsPrRow
       environmentId={environmentId}
       pr={pr}
-      summary={summary ? { ...fallback, ...summary } : snapshot}
+      summary={summary ? { ...fallback, ...summary, isDraft, checksState } : snapshot}
       number={link.number}
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
