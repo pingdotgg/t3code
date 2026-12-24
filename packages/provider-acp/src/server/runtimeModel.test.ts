@@ -1202,6 +1202,16 @@ describe("AcpRuntimeModel", () => {
         undefined,
         (key) => key === "old",
       );
+    const append = (terminalId: string, seed?: () => string) =>
+      terminals.update(
+        terminalId,
+        {
+          sessionUpdate: "terminal_output_chunk",
+          terminalId,
+          data: Buffer.from("!").toString("base64"),
+        },
+        seed,
+      );
 
     finish("forgotten");
     finish("old");
@@ -1221,11 +1231,7 @@ describe("AcpRuntimeModel", () => {
     });
     expect(terminals.get("running")?.output).toBe("live");
     expect(terminals.get("299")?.output).toBe("done");
-    terminals.update("292", {
-      sessionUpdate: "terminal_output_chunk",
-      terminalId: "292",
-      data: Buffer.from("!").toString("base64"),
-    });
+    append("292");
     finish("300");
     expect(terminals.get("292")?.output).toBe("");
     expect(terminals.get("293")?.output).toBe("done");
@@ -1241,18 +1247,17 @@ describe("AcpRuntimeModel", () => {
     expect(unrecoverable.outputKnown).toBe(false);
     expect(terminals.get("old")?.exitStatus).toEqual({ exitCode: 0 });
 
-    const chunk = {
-      sessionUpdate: "terminal_output_chunk" as const,
-      terminalId: "old",
-      data: Buffer.from("!").toString("base64"),
-    };
-    expect(terminals.update("old", chunk).outputKnown).toBe(false);
+    expect(append("old").outputKnown).toBe(false);
+    // The projected text predates the missing chunk. Only a replacement closes the gap.
+    expect(append("old", () => "done").outputKnown).toBe(false);
+    expect(terminals.get("old")?.output).toBe("");
+    expect(finish("old").outputKnown).toBe(true);
     terminals.update("old", {
       sessionUpdate: "terminal_update",
       terminalId: "old",
       exitStatus: null,
     });
-    expect(terminals.update("old", chunk).outputKnown).toBe(false);
+    expect(append("old").outputKnown).toBe(false);
     const rejected = terminals.update(
       "old",
       {
@@ -1264,12 +1269,7 @@ describe("AcpRuntimeModel", () => {
       () => "done",
     );
     expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done!" } });
-    const late = terminals.update("old", {
-      sessionUpdate: "terminal_output_chunk",
-      terminalId: "old",
-      data: Buffer.from("!").toString("base64"),
-    });
-    expect(late).toMatchObject({
+    expect(append("old")).toMatchObject({
       outputKnown: true,
       state: { output: "done!!", exitStatus: { exitCode: 0 } },
     });

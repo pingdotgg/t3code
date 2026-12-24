@@ -2980,7 +2980,17 @@ describe("AcpAdapter", () => {
   it.effect("keeps projected output when late updates reach evicted ACP terminals", () =>
     Effect.gen(function* () {
       let firstTurn = true;
-      const out = (text: string) => ({ data: Buffer.from(text).toString("base64") });
+      const tool = (id: string, name: string, ...ids: string[]) =>
+        u.tc(id, `Run ${name}`, "execute", "in_progress", {
+          rawInput: { command: `run ${name}` },
+          content: ids.map((terminalId) => ({ type: "terminal" as const, terminalId })),
+        });
+      const finish = (id: string, text: string, command?: string) =>
+        u.term(id, {
+          ...(command === undefined ? {} : { command }),
+          output: { data: Buffer.from(text).toString("base64") },
+          exitStatus: { exitCode: 0 },
+        });
       const acp = yield* openAcpHarness({
         runtime: {
           onPrompt: Effect.fn("evictedTerm.onPrompt")(function* (_p, _o, ctrl) {
@@ -2991,59 +3001,21 @@ describe("AcpAdapter", () => {
             firstTurn = false;
             yield* emit(
               ctrl,
-              u.term("prior", {
-                command: "prior command",
-                output: out("original"),
-                exitStatus: { exitCode: 0 },
-              }),
-              u.tc("shared", "Run both", "execute", "in_progress", {
-                rawInput: { command: "run both" },
-                content: [
-                  { type: "terminal", terminalId: "a" },
-                  { type: "terminal", terminalId: "b" },
-                ],
-              }),
-              u.tc("first", "Run c and d", "execute", "in_progress", {
-                rawInput: { command: "run c and d" },
-                content: [
-                  { type: "terminal", terminalId: "c" },
-                  { type: "terminal", terminalId: "d" },
-                ],
-              }),
-              u.tc("second", "Run c", "execute", "in_progress", {
-                rawInput: { command: "run c" },
-                content: [{ type: "terminal", terminalId: "c" }],
-              }),
-              u.tc("third", "Run e", "execute", "in_progress", {
-                rawInput: { command: "run e" },
-                content: [{ type: "terminal", terminalId: "e" }],
-              }),
-              u.tc("swap", "Run f and g", "execute", "in_progress", {
-                rawInput: { command: "run f and g" },
-                content: [
-                  { type: "terminal", terminalId: "f" },
-                  { type: "terminal", terminalId: "g" },
-                ],
-              }),
-              u.term("b", { output: out("bee"), exitStatus: { exitCode: 0 } }),
-              u.term("a", { output: out("done"), exitStatus: { exitCode: 0 } }),
-              u.term("c", { output: out("done"), exitStatus: { exitCode: 0 } }),
-              u.term("d", { output: out("bee"), exitStatus: { exitCode: 0 } }),
-              u.term("e", { output: out("done"), exitStatus: { exitCode: 0 } }),
-              u.term("f", { output: out("done"), exitStatus: { exitCode: 0 } }),
-              u.term("g", { output: out("bee"), exitStatus: { exitCode: 0 } }),
-              u.term("solo", {
-                command: "echo done",
-                output: out("done"),
-                exitStatus: { exitCode: 0 },
-              }),
-              ...Array.from({ length: 8 }, (_, i) =>
-                u.term(`other-${i}`, {
-                  command: `other ${i}`,
-                  output: out("x"),
-                  exitStatus: { exitCode: 0 },
-                }),
-              ),
+              finish("prior", "original", "prior command"),
+              tool("shared", "both", "a", "b"),
+              tool("first", "c and d", "c", "d"),
+              tool("second", "c", "c"),
+              tool("third", "e", "e"),
+              tool("swap", "f and g", "f", "g"),
+              finish("b", "bee"),
+              finish("a", "done"),
+              finish("c", "done"),
+              finish("d", "bee"),
+              finish("e", "done"),
+              finish("f", "done"),
+              finish("g", "bee"),
+              finish("solo", "done", "echo done"),
+              ...Array.from({ length: 8 }, (_, i) => finish(`other-${i}`, "x", `other ${i}`)),
               u.tcu("shared", {
                 content: [
                   { type: "terminal", terminalId: "a" },
@@ -3074,25 +3046,21 @@ describe("AcpAdapter", () => {
         },
       });
       yield* acp.thread.turn("run");
-      const last = (command: string) =>
-        acp
+      const last = (command: string) => {
+        const item = acp
           .items()
-          .filter((i) => i.type === "command_execution" && i.input === command)
-          .at(-1);
-      const shared = last("run both");
-      const solo = last("echo done");
-      const second = last("run c");
-      const third = last("run e");
-      const swap = last("run f and g");
-      assert.equal(second?.type === "command_execution" ? second.output : undefined, "done!");
-      assert.equal(third?.type === "command_execution" ? third.output : undefined, "done!");
-      assert.equal(swap?.type === "command_execution" ? swap.output : undefined, "bee");
-      assert.equal(shared?.type === "command_execution" ? shared.output : undefined, "done!?");
-      assert.equal(solo?.type === "command_execution" ? solo.output : undefined, "done!");
-      assert.equal(solo?.status, "completed");
+          .findLast((i) => i.type === "command_execution" && i.input === command);
+        assert.ok(item?.type === "command_execution");
+        return item;
+      };
+      assert.equal(last("run c").output, "done!");
+      assert.equal(last("run e").output, "done!");
+      assert.equal(last("run f and g").output, "bee");
+      assert.equal(last("run both").output, "done!?");
+      assert.equal(last("echo done").output, "done!");
+      assert.equal(last("echo done").status, "completed");
       yield* acp.thread.turn("next");
-      const prior = last("prior command");
-      assert.equal(prior?.type === "command_execution" ? prior.output : undefined, "original");
+      assert.equal(last("prior command").output, "original");
     }).pipe(Effect.provide(layerTest)),
   );
 

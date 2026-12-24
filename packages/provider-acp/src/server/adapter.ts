@@ -2999,17 +2999,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         >();
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
-        // The root's last `state_update` background snapshot; null while the agent reports none.
-        let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
         const agentTerminalsById = makeAcpAgentTerminals();
-        // The terminal whose output a tool's rawOutput holds; an agent patch replacing it ends that.
+        // Replacing rawOutput also drops the previous terminal's ownership.
         const projectedOutputTerminal = new WeakMap<object, string>();
-        const clearAgentTerminals = () => {
-          agentBackgroundWork = null;
-          agentTerminalsById.clear();
-          embeddedTerminalsByToolCallId.clear();
-          toolCallIdsByAgentTerminalId.clear();
-        };
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
           readonly toolCallId: string;
@@ -3089,6 +3081,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
+        // The root's last `state_update` background snapshot; null while the agent reports none.
+        let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
+        const clearAgentTerminals = () => {
+          agentBackgroundWork = null;
+          agentTerminalsById.clear();
+          embeddedTerminalsByToolCallId.clear();
+          toolCallIdsByAgentTerminalId.clear();
+        };
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -6422,10 +6422,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return textFromUnknown(toolCall.data.rawOutput) ?? "";
         };
 
-        // Projection falls back to `content` when `rawOutput` is empty, so recovery must too.
-        const toolDisplayedOutput = (toolCall: AcpToolCallState): string =>
-          toolOutputText(toolCall) || (textFromUnknown(toolCall.data.content) ?? "");
-
         const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => ({
           ...toolCall,
           data: {
@@ -8163,39 +8159,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
-          const syntheticId = `acp-agent-terminal:${update.terminalId}`;
           const { state: next, outputKnown } = agentTerminalsById.update(
             terminalKey,
             update,
             () => {
               if (context?.nativeThreadId !== notification.sessionId) return undefined;
-              const recover = (tool: AcpToolCallState) => {
-                const text = toolDisplayedOutput(tool);
-                // Unresolved terminal content is a placeholder, not output.
-                return text === `[terminal ${update.terminalId}]` ? undefined : text;
-              };
-              if (embeddedToolCallIds === undefined || embeddedToolCallIds.size === 0) {
-                const tool = context.tools.get(syntheticId);
-                return tool === undefined ? undefined : recover(tool);
-              }
-              for (const toolCallId of embeddedToolCallIds) {
-                const tool = context.tools.get(toolCallId);
+              const links = toolCallIdsByAgentTerminalId.get(terminalKey);
+              for (const id of links ?? [`acp-agent-terminal:${update.terminalId}`]) {
+                const tool = context.tools.get(id);
                 if (tool === undefined) continue;
-                const rawOutput = tool.data.rawOutput;
-                const owner =
-                  typeof rawOutput === "object" && rawOutput !== null
-                    ? projectedOutputTerminal.get(rawOutput)
-                    : undefined;
-                // A shared tool's output can belong to a different terminal.
-                const owned =
-                  owner === undefined
-                    ? embeddedTerminalsByToolCallId.get(
-                        sessionScopedId(notification.sessionId, toolCallId),
-                      )?.terminalIds.length === 1
-                    : owner === terminalKey;
-                const text = owned ? recover(tool) : undefined;
-                if (text !== undefined) return text;
+                if (links) {
+                  const raw = unknownRecord(tool.data.rawOutput);
+                  const owner = raw && projectedOutputTerminal.get(raw);
+                  const key = sessionScopedId(notification.sessionId, id);
+                  const linked = embeddedTerminalsByToolCallId.get(key);
+                  if (owner ? owner !== terminalKey : linked?.terminalIds.length !== 1) continue;
+                }
+                const text = toolOutputText(tool) || (textFromUnknown(tool.data.content) ?? "");
+                if (text !== `[terminal ${update.terminalId}]`) return text;
               }
               return undefined;
             },
@@ -8218,9 +8199,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : next.exitStatus.exitCode === 0
                 ? ("completed" as const)
                 : ("failed" as const);
+          const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
           const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
-          const projectedToolCallIds = linked ? [...embeddedToolCallIds] : [syntheticId];
+          const projectedToolCallIds = linked
+            ? [...embeddedToolCallIds]
+            : [`acp-agent-terminal:${update.terminalId}`];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+          const projectOutput = (tool: AcpToolCallState) => {
+            if (!outputKnown) return tool;
+            const projected = setToolOutputText(tool, output);
+            const raw = unknownRecord(projected.data.rawOutput);
+            if (raw) projectedOutputTerminal.set(raw, terminalKey);
+            return projected;
+          };
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
             if (!outputKnown && existing === undefined) continue;
@@ -8234,19 +8225,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ...(next.command === undefined ? {} : { command: next.command }),
                 data: { toolCallId },
               } satisfies AcpToolCallState);
-            const patched: AcpToolCallState = {
-              ...seeded,
-              // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-              status: (linked ? existing?.status : undefined) ?? status,
-              ...(next.command === undefined ? {} : { command: next.command }),
-            };
-            if (outputKnown) {
-              const projected = setToolOutputText(patched, output);
-              projectedOutputTerminal.set(projected.data.rawOutput as object, terminalKey);
-              yield* emitTool(context, projected);
-            } else {
-              yield* emitTool(context, patched);
-            }
+            yield* emitTool(
+              context,
+              projectOutput({
+                ...seeded,
+                // An agent-reported tool owns its status; terminal state only drives the synthetic one.
+                status: (linked ? existing?.status : undefined) ?? status,
+                ...(next.command === undefined ? {} : { command: next.command }),
+              }),
+            );
           }
           return true;
         });
