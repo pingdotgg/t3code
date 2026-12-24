@@ -6657,6 +6657,43 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       expectedClass: "provider_error" as const,
       expectedCode: "api_error_529",
     },
+    {
+      name: "AbortError session crash after a blank error",
+      isError: true,
+      subtype: "error_during_execution",
+      result: "",
+      errors: ["", "[session_crash] error_name=AbortError api_error_status=none cause_name=none"],
+      apiErrorStatus: undefined,
+      terminalReason: undefined,
+      expected:
+        "Claude Code aborted the session (AbortError). A hook timeout or stopping the Claude Code process can cause this.",
+      expectedClass: "provider_error" as const,
+      expectedCode: "error_during_execution",
+    },
+    {
+      name: "TypeError session crash after a blank error",
+      isError: true,
+      subtype: "error_during_execution",
+      result: "",
+      errors: ["", "[session_crash] error_name=TypeError api_error_status=none cause_name=none"],
+      apiErrorStatus: undefined,
+      terminalReason: undefined,
+      expected: "Claude Code crashed (TypeError).",
+      expectedClass: "provider_error" as const,
+      expectedCode: "error_during_execution",
+    },
+    {
+      name: "only blank and diagnostic errors",
+      isError: true,
+      subtype: "error_during_execution",
+      result: "",
+      errors: ["", "[ede_diagnostic] internal detail"],
+      apiErrorStatus: undefined,
+      terminalReason: undefined,
+      expected: "Provider turn failed.",
+      expectedClass: "provider_error" as const,
+      expectedCode: "error_during_execution",
+    },
   ])("reports terminal API failure for $name", (row) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness(
@@ -6670,6 +6707,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         F.result({
           result: row.result,
           isError: row.isError,
+          ...("subtype" in row ? { subtype: row.subtype } : {}),
           ...(row.terminalReason === undefined ? {} : { terminalReason: row.terminalReason }),
           ...(row.apiErrorStatus === undefined ? {} : { apiErrorStatus: row.apiErrorStatus }),
           ...("errors" in row ? { errors: row.errors } : {}),

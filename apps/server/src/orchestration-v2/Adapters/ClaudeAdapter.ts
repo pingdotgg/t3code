@@ -5636,9 +5636,19 @@ function resultUserFacingError(result: SDKResultMessage): string | undefined {
   if (result.subtype === "success" && !result.is_error) {
     return undefined;
   }
-  return errors.find(
-    (error): error is string => typeof error === "string" && !error.startsWith("[ede_diagnostic]"),
+  const listedError = errors.find(
+    (error): error is string =>
+      typeof error === "string" && error.trim() !== "" && !error.startsWith("[ede_diagnostic]"),
   );
+  if (listedError === undefined) return undefined;
+
+  const crashName = /^\[session_crash\] error_name=([A-Za-z][A-Za-z0-9_]*)(?=\s|$)/.exec(
+    listedError,
+  )?.[1];
+  if (crashName === undefined) return listedError;
+  return crashName === "AbortError"
+    ? "Claude Code aborted the session (AbortError). A hook timeout or stopping the Claude Code process can cause this."
+    : `Claude Code crashed (${crashName}).`;
 }
 
 const CONTEXT_WINDOW_FULL_ERROR =
@@ -5939,7 +5949,7 @@ function providerFailureFromResult(
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
     return makeProviderFailure({
-      message: listedError ?? structuredError ?? message.errors.join("\n"),
+      message: listedError ?? structuredError ?? "",
       code: message.subtype,
       class: failureClass,
     });
