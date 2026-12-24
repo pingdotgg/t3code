@@ -1,11 +1,11 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   IMPORT_PERMISSION_MESSAGE,
   IMPORT_SCAN_LIMIT_MESSAGE,
   filterProjectImport,
   importSourceNames,
   type ProjectImportRow,
+  projectImportReasons,
   projectImportRunAtom,
   projectImportSections,
   projectImportTitle,
@@ -22,7 +22,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 import { Fragment, type ReactNode, useState } from "react";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes } from "../../routes.ts";
 import { agentSessionEnvironment } from "../../state/agentSessions.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -63,10 +63,6 @@ function startImport(
         runAtomCommand(appAtomRegistry, agentSessionEnvironment.importThreads, input, QUIET),
     },
     hasAccess: () => readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-    errorText: (error) =>
-      error === null
-        ? mNow(msg("The connection dropped before this finished."))
-        : (errorDisplayMessage(error, mNow) ?? mNow(msg("An error occurred."))),
     refreshScan,
   });
 }
@@ -283,7 +279,7 @@ export function ImportProjectsScreen() {
                   title={m(
                     msg`${plural({ count: result.failures.size }, { one: part`${{ count: result.failures.size }} project not imported`, other: part`${{ count: result.failures.size }} projects not imported` })}`,
                   )}
-                  reason={[...new Set(result.failures.values())].join("\n\n")}
+                  reason={projectImportReasons(result.failures, m)}
                 />
               )}
             </GroupedSection>
