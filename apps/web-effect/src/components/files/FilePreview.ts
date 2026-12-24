@@ -1742,6 +1742,7 @@ export const FilePreviewNoDeps = Html.component({
                   name: props.relativePath,
                   isLocalFile,
                   positionKey: JSON.stringify([props.environmentId, props.cwd, props.relativePath]),
+                  reconnects: model.reconnects,
                   keybindings,
                   save: {
                     threadId: urlThreadId(props),

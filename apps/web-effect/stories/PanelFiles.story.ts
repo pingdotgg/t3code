@@ -18,6 +18,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { MountPdfPages } from "../src/components/files/pdfPages.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -320,6 +321,59 @@ it.effect(
                 threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
               },
               workspace: { files: { "page.html": "<p>Hello</p>" } },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+const pdfPages = Locator.and(Locator.attr("role", "region"), Locator.attr("aria-label", "doc.pdf"));
+
+/** Drops the connection, then lets it come back. */
+const reconnect = Effect.gen(function* () {
+  const { host } = (yield* PlayServers).primary;
+  host.endpointBehavior().failSocketOpen = true;
+  host.dropSockets();
+  yield* TestClock.adjust("1 second");
+  host.endpointBehavior().failSocketOpen = false;
+  yield* TestClock.adjust("10 seconds");
+});
+
+it.effect(
+  "the in-app PDF viewer loads again after a reconnect only if it had not loaded, as apps/web (#63166)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "doc.pdf" }));
+      yield* play.expect(pdfPages).toExist();
+      const unloaded = Locator.query(play.root.container, pdfPages);
+      assert.isDefined(unloaded);
+
+      // Its download may have been cut off, so it starts again.
+      yield* reconnect;
+      yield* play.expect(pdfPages).toExist();
+      assert.notStrictEqual(Locator.query(play.root.container, pdfPages), unloaded);
+
+      // A loaded document keeps its place.
+      yield* play.mounted(pdfPages, MountPdfPages, { _tag: "Loaded", pages: 3, zoom: null });
+      yield* play.expect(Locator.text("1 / 3 pages")).toExist();
+      const loaded = Locator.query(play.root.container, pdfPages);
+      yield* reconnect;
+      yield* play.expect(Locator.text("1 / 3 pages")).toExist();
+      assert.strictEqual(Locator.query(play.root.container, pdfPages), loaded);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              workspace: { files: { "doc.pdf": "%PDF-1.4" } },
             },
           }),
           TestGlobalEvents.layer,

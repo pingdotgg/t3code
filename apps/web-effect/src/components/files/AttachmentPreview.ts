@@ -691,6 +691,7 @@ export const AttachmentPreviewNoDeps = Html.component({
                                 url,
                                 name: attachment.name,
                                 isLocalFile,
+                                reconnects: model.reconnects,
                                 keybindings: keybindingsOf(h.queries.config),
                               },
                             })
