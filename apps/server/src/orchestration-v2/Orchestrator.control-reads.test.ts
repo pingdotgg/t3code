@@ -3169,6 +3169,58 @@ it.effect("background work blocks settling when an automatic message is queued a
   }).pipe(Effect.provide(layerTest)),
 );
 
+type CompiledStatement = ReturnType<Statement.Statement<unknown>["compile"]>;
+
+/** Run, message, prompt, attempt and task reads that grow with a thread's history. */
+const threadWideReads = Effect.fnUntraced(function* (
+  commandType: string,
+  statements: ReadonlyArray<CompiledStatement>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const reads: Array<string> = [];
+  for (const [query, params] of statements) {
+    if (
+      commandType === "queued-run.cancel" &&
+      /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_run_attempts\b/.test(query) &&
+      !query.includes("attempt_id IN")
+    ) {
+      reads.push(
+        `${commandType}: unfiltered run_attempts\n  in: ${query.replace(/\s+/g, " ").trim()}`,
+      );
+      continue;
+    }
+    if (
+      commandType === "queued-run.cancel" &&
+      /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_subagents\b/.test(query) &&
+      !query.includes("run_id IN") &&
+      !query.includes("subagent_id IN")
+    ) {
+      reads.push(
+        `${commandType}: unfiltered subagents\n  in: ${query.replace(/\s+/g, " ").trim()}`,
+      );
+      continue;
+    }
+    if (
+      !/^\s*SELECT payload_json\s+FROM orchestration_v2_projection_(runs|messages|turn_items)\b/.test(
+        query,
+      )
+    ) {
+      continue;
+    }
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+    for (const { detail } of plan) {
+      if (
+        /^SEARCH .*(runs|messages|turn_items) .*\(thread_id=\?( AND type=\?)?\)$/.test(detail) &&
+        // Partial index holding only failed errors.
+        !detail.includes("failed_error_idx")
+      ) {
+        reads.push(`${commandType}: ${detail}\n  in: ${query.replace(/\s+/g, " ").trim()}`);
+      }
+    }
+  }
+  return reads;
+});
+
 const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3389,10 +3441,12 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       },
     });
 
-    const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const statements: Array<CompiledStatement> = [];
     const stopReads: typeof statements = [];
+    const recordReads: typeof statements = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
+      recordReads.push(compiled);
       // Row reads and the message-ordering pass; a MAX(ordinal) probe reads one index entry.
       if (/_(nodes|turn_items)\b/.test(compiled[0]) && /payload_json|GROUP BY/.test(compiled[0])) {
         statements.push(compiled);
@@ -3440,6 +3494,40 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
     const walks = yield* historyWalks("message.dispatch");
     const queuedRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(queuedRun.status, "queued");
+    // A steer that fell back to the queue keeps its prompt item, which an edit must update.
+    const retainedPromptId = TurnItemId.make("item:long-history-reads:queued:prompt");
+    yield* projections.apply({
+      id: EventId.make("event:long-history-reads:queued:prompt"),
+      type: "turn-item.updated",
+      threadId,
+      runId: queuedRun.id,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: retainedPromptId,
+        threadId,
+        runId: queuedRun.id,
+        nodeId: queuedRun.rootNodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextOrdinal,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: queuedRun.userMessageId,
+        inputIntent: "steer",
+        text: "Request queued",
+        attachments: [],
+      },
+    });
+    recordReads.length = 0;
     yield* observed(
       orchestrator.dispatch({
         type: "queued-run.edit",
@@ -3450,7 +3538,14 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.edit")));
-    stopReads.length = 0;
+    walks.push(...(yield* threadWideReads("queued-run.edit", recordReads.splice(0))));
+    const retainedPrompt = (yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemId: retainedPromptId,
+    })).turnItems[0];
+    assert.equal(
+      retainedPrompt?.type === "user_message" ? retainedPrompt.text : undefined,
+      "Request queued, edited",
+    );
     yield* observed(
       orchestrator.dispatch({
         type: "queued-message.promote-to-steer",
@@ -3461,18 +3556,31 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-message.promote-to-steer")));
-    const unboundedSteerReads: Array<string> = [];
-    for (const [query, params] of stopReads) {
-      const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
-      if (plan.some(({ detail }) => /^SEARCH .*(runs|messages) .*\(thread_id=\?\)$/.test(detail))) {
-        unboundedSteerReads.push(query.replace(/\s+/g, " ").trim());
-      }
-    }
-    assert.deepEqual(unboundedSteerReads, [], "steering read every run or user message");
+    walks.push(
+      ...(yield* threadWideReads("queued-message.promote-to-steer", recordReads.splice(0))),
+    );
     yield* dispatch("cancelled");
     const cancelledRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
     assert.equal(cancelledRun.status, "queued");
     statements.splice(0);
+    yield* observed(
+      orchestrator.dispatch({
+        type: "queued-run.reorder",
+        commandId: CommandId.make("reorder:long-history-reads"),
+        threadId,
+        runId: cancelledRun.id,
+        beforeRunId: queuedRun.id,
+      }),
+    );
+    walks.push(...(yield* historyWalks("queued-run.reorder")));
+    walks.push(...(yield* threadWideReads("queued-run.reorder", recordReads.splice(0))));
+    const queue = (yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+    })).runs;
+    assert.deepEqual(Object.fromEntries(queue.map((run) => [run.id, run.queuePosition])), {
+      [queuedRun.id]: 2,
+      [cancelledRun.id]: 1,
+    });
     yield* observed(
       orchestrator.dispatch({
         type: "queued-run.cancel",
@@ -3482,6 +3590,7 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       }),
     );
     walks.push(...(yield* historyWalks("queued-run.cancel")));
+    walks.push(...(yield* threadWideReads("queued-run.cancel", recordReads.splice(0))));
     stopReads.length = 0;
     const commandId = CommandId.make(`${type}:long-history-reads`);
     const result = yield* observed(
@@ -3520,8 +3629,8 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
         "Request 2",
         "Request 3",
         "/compact",
-        "Request cancelled",
         "Request queued, edited",
+        "Request cancelled",
       ],
     );
     assert.deepEqual(
@@ -4855,6 +4964,7 @@ it.effect.each(["cancels", "settles"] as const)(
     const parentRead = Deferred.makeUnsafe<void>();
     const releaseRead = Deferred.makeUnsafe<void>();
     const threadId = ThreadId.make("thread:delivery-settlement-race");
+    let parentRunId: RunId | undefined;
     let deliveryRunId: RunId | undefined;
     const layer = makeTestLayer((store) => ({
       ...store,
@@ -4863,10 +4973,14 @@ it.effect.each(["cancels", "settles"] as const)(
           .getThreadRecords(id, fields, filter)
           .pipe(
             Effect.tap(() =>
+              id === threadId &&
               deliveryRunId !== undefined &&
-              (step === "cancels" ? filter?.messageRunIds : filter?.runIds)?.includes(
-                deliveryRunId,
-              ) &&
+              (step === "cancels"
+                ? filter?.messageRunIds?.includes(deliveryRunId) ||
+                  (parentRunId !== undefined &&
+                    filter?.runIds?.includes(parentRunId) &&
+                    filter?.subagentRunIds?.includes(parentRunId))
+                : filter?.runIds?.includes(deliveryRunId)) &&
               fields.some((field) => field === "subagents")
                 ? Deferred.succeed(parentRead, undefined).pipe(
                     Effect.andThen(Deferred.await(releaseRead)),
@@ -4911,6 +5025,7 @@ it.effect.each(["cancels", "settles"] as const)(
         dispatchMode: { type: "start_immediately" },
       });
       const parent = yield* runFor(parentMessageId);
+      parentRunId = parent.id;
       // The second task keeps the cohort open after the first one's wake is cancelled.
       for (const name of ["finished", "running"]) {
         yield* orchestrator.dispatch({
@@ -4979,14 +5094,23 @@ it.effect.each(["cancels", "settles"] as const)(
         delegatedCompletion: { parentRunId: parent.id, generation: 1, taskIds: [task.id] },
       });
       deliveryRunId = (yield* runFor(deliveryMessageId)).id;
-      const cancel = yield* orchestrator
-        .dispatch({
-          type: "queued-run.cancel",
-          commandId: CommandId.make("cancel:delivery-settlement-race"),
-          threadId,
-          runId: deliveryRunId,
-        })
-        .pipe(Effect.forkChild);
+      const statements: Array<CompiledStatement> = [];
+      const cancelDispatch = orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cancel:delivery-settlement-race"),
+        threadId,
+        runId: deliveryRunId,
+      });
+      const cancel = yield* (
+        step === "cancels"
+          ? cancelDispatch.pipe(
+              Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                statements.push(statement.compile());
+                return Effect.succeed(statement);
+              }),
+            )
+          : cancelDispatch
+      ).pipe(Effect.forkChild);
 
       yield* Deferred.await(parentRead);
       yield* eventSink.write({
@@ -5009,6 +5133,15 @@ it.effect.each(["cancels", "settles"] as const)(
       assert.equal(settled.status, "completed");
       assert.deepEqual(settled.completedAt, completedAt);
       assert.deepEqual(settled.delegatedCompletion, { ...cohort, delivery: null });
+      const tasks = (yield* projections.getThreadRecords(threadId, ["subagents"])).subagents;
+      assert.deepEqual(
+        Object.fromEntries(tasks.map((each) => [each.prompt, each.completionDelivery?.state])),
+        { finished: "disposed", running: undefined },
+      );
+      if (step === "cancels") {
+        const reads = yield* threadWideReads("queued-run.cancel", statements);
+        assert.deepEqual(reads, [], reads.join("\n"));
+      }
 
       const nextMessageId = MessageId.make("message:delivery-settlement-race:next");
       yield* orchestrator.dispatch({
