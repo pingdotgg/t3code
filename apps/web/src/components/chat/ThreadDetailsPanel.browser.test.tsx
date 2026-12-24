@@ -539,7 +539,7 @@ it.each([
   if (!row.leavesFirst) await screen.unmount();
 
   using _after = open(row.returnsOn);
-  await using _returned = await render(gitActions);
+  await using returned = await render(gitActions);
   await openCommitDialog();
   await expect.element(message).toHaveValue("Explain the change");
   await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
@@ -552,14 +552,9 @@ it.each([
   await expect.element(message).toHaveValue("Explain the change");
   await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
 
-  await _returned.unmount();
-  using _away = setup({
-    workspaceRoot: "/work/away",
-    folder: "/work/away",
-    repo: { currentBranch: "away", refs: [] },
-    workingTree: { insertions: 1, deletions: 0, files: ["away.txt"] },
-  });
-  using _back = open(row.returnsOn);
+  await message.fill("Edited, not submitted");
+  await returned.unmount();
+  using _later = open(row.branch);
   await using _returnedAgain = await render(gitActions);
   await openCommitDialog();
   await expect.element(message).toHaveValue("Explain the change");
