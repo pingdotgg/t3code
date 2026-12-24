@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { AuthSourceControlWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
@@ -10,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -26,6 +29,7 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -147,6 +151,8 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
       ...actual.environmentSession,
       sessionStateAtom: (() => session) as never,
     },
+    useEnvironmentScope: (_environmentId, scope) => scope === AuthSourceControlWriteScope,
+    readEnvironmentScope: (_environmentId, scope) => scope === AuthSourceControlWriteScope,
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
@@ -183,6 +189,30 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
           Effect.succeed({ refName: target.input.refName }),
       } as never,
     },
+    // Every commit waits for the hook, which rejects it.
+    vcsActionManager: {
+      ...actual.vcsActionManager,
+      runStackedAction: () => ({
+        label: "commit",
+        run: (_registry, input) =>
+          Effect.promise(() => state.commitHook.promise).pipe(
+            Effect.tap((created) =>
+              Effect.sync(() =>
+                input.onProgress?.({
+                  actionId: input.actionId,
+                  cwd: state.folder,
+                  action: input.action,
+                  kind: "action_failed",
+                  phase: "commit",
+                  message: "Rejected by hook",
+                  ...created,
+                }),
+              ),
+            ),
+            Effect.andThen(Effect.fail("Rejected by hook")),
+          ),
+      }),
+    },
   };
 });
 
@@ -190,7 +220,9 @@ import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { GitActionsControl } from "../GitActionsControl";
 import { PopoverCreateHandle } from "../ui/popover";
+import { toastManager } from "../ui/toast";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
@@ -210,7 +242,7 @@ function setup(input: {
   configLoaded?: boolean;
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
-  workingTree?: { insertions: number; deletions: number };
+  workingTree?: { insertions: number; deletions: number; files?: readonly string[] };
   draftId?: DraftId;
 }) {
   state.configLoaded = input.configLoaded ?? true;
@@ -242,7 +274,11 @@ function setup(input: {
           hasWorkingTreeChanges: input.workingTree !== undefined,
           workingTree: {
             rootPath: input.workspaceRoot,
-            files: [],
+            files: (input.workingTree?.files ?? []).map((path) => ({
+              path,
+              insertions: 1,
+              deletions: 0,
+            })),
             insertions: input.workingTree?.insertions ?? 0,
             deletions: input.workingTree?.deletions ?? 0,
           },
@@ -265,6 +301,7 @@ function setup(input: {
         }),
       )
     : null;
+  state.commitHook = Promise.withResolvers();
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -440,6 +477,62 @@ it("names the Changes row's line counts in words for screen readers", async () =
 
   const changes = page.getByRole("button", { name: /^Changes/ });
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+});
+
+it.each([
+  { name: "restores a commit that failed off the page", branch: "feature", left: true, kept: true },
+  { name: "restores it on the branch it created", branch: "feature/new", left: true, kept: true },
+  { name: "drops it on another branch", branch: "other", left: true, kept: false },
+  { name: "keeps a commit that failed on the page", branch: "feature", left: false, kept: true },
+])("commit dialog: $name", async ({ branch, left, kept }) => {
+  const folder = "/work/repo";
+  const open = (currentBranch: string) =>
+    setup({
+      workspaceRoot: folder,
+      folder,
+      repo: { currentBranch, refs: [] },
+      workingTree: { insertions: 2, deletions: 0, files: ["now.txt", "later.txt"] },
+    });
+  const openCommitDialog = async () => {
+    await page.getByRole("button", { name: "Git action options" }).click();
+    await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  };
+  const gitActions = (
+    <StrictMode>
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <GitActionsControl
+          target={{ key: folder, cwd: folder, name: "repo" }}
+          threadRef={threadRef}
+        />
+      </RegistryContext.Provider>
+    </StrictMode>
+  );
+  const message = page.getByPlaceholder("Leave empty to auto-generate");
+  const createsBranch = branch === "feature/new";
+
+  using _before = open("feature");
+  await using screen = await render(gitActions);
+  await openCommitDialog();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Include later.txt" }).click();
+  await message.fill("Explain the change");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: createsBranch ? "Commit on new branch" : "Commit", exact: true })
+    .click();
+  await expect.element(message).not.toBeInTheDocument();
+
+  using toast = vi.spyOn(toastManager, "add");
+  const { commitHook } = state;
+  if (left) await screen.unmount();
+  commitHook.resolve(createsBranch ? { createdBranch: branch } : {});
+  await vi.waitFor(() => expect(toast).toHaveBeenCalled());
+
+  using _after = open(branch);
+  await using _returned = left ? await render(gitActions) : undefined;
+  await openCommitDialog();
+  await expect.element(message).toHaveValue(kept ? "Explain the change" : "");
+  await expect.element(page.getByText("Excluded", { exact: true })).toHaveLength(kept ? 1 : 0);
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {

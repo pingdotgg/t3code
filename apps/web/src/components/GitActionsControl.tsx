@@ -53,6 +53,7 @@ import {
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
+  keepFailedCommit,
   type GitActionProgressPresentation,
   type GitActionIconName,
   type GitActionMenuItem,
@@ -69,6 +70,7 @@ import {
   resolveThreadBranchMetadataPatch,
   resolveQuickAction,
   resolveThreadBranchUpdate,
+  takeFailedCommit,
 } from "./GitActionsControl.logic";
 import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
@@ -204,6 +206,7 @@ interface RunGitActionWithToastInput {
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
   filePaths?: string[];
+  onFailed?: (createdBranch: string | undefined) => void;
 }
 
 interface InlineGitActionSuccess {
@@ -1049,6 +1052,15 @@ function CheckoutGitActionsControl({
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
+  const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
+  const isOnPageRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a commit that outlives this control that its state is gone
+  useEffect(() => {
+    isOnPageRef.current = true;
+    return () => {
+      isOnPageRef.current = false;
+    };
+  }, []);
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
     readonly createdBranch: string | null;
   } | null>(null);
@@ -1254,6 +1266,7 @@ function CheckoutGitActionsControl({
     statusOverride,
     featureBranch = false,
     filePaths,
+    onFailed,
   }: RunGitActionWithToastInput) {
     if (
       activeEnvironmentId === null ||
@@ -1328,6 +1341,7 @@ function CheckoutGitActionsControl({
     }
 
     if (result._tag === "Failure") {
+      onFailed?.(createdBranch);
       if (isAtomCommandInterrupted(result)) {
         if (featureBranch && createdBranch && gitCwd !== null && branchFollower?.canFollow()) {
           const status = await refreshVcsStatus({
@@ -1362,6 +1376,7 @@ function CheckoutGitActionsControl({
 
     const actionResult = result.value;
     if (actionResult.commit.status === "created") {
+      takeFailedCommit(failedCommitKey);
       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
     }
     const branchUpdate = resolveThreadBranchUpdate(actionResult);
@@ -1418,6 +1433,14 @@ function CheckoutGitActionsControl({
       statusOverride: commitFilesStatus,
       featureBranch,
       skipDefaultBranchPrompt: featureBranch,
+      onFailed: (createdBranch) => {
+        if (isOnPageRef.current) return;
+        keepFailedCommit(failedCommitKey, {
+          branch: createdBranch ?? commitFilesStatus?.refName ?? null,
+          message: commitMessage,
+          excludedFiles,
+        });
+      },
     });
     if (!committed && commitMessage) {
       // Keep a typed message for the retry unless the user already started a new one.
@@ -1491,6 +1514,16 @@ function CheckoutGitActionsControl({
     if (item.dialogAction === "create_pr") {
       void runGitActionWithToast({ action: "create_pr" });
       return;
+    }
+    const failedCommit = takeFailedCommit(failedCommitKey);
+    if (
+      failedCommit &&
+      failedCommit.branch === gitStatusForActions?.refName &&
+      !dialogCommitMessage &&
+      excludedFiles.size === 0
+    ) {
+      setDialogCommitMessage(failedCommit.message);
+      setExcludedFiles(failedCommit.excludedFiles);
     }
     setIsEditingFiles(false);
     setIsCommitDialogOpen(true);
