@@ -1,15 +1,17 @@
+import { mFallback } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, type ModelCapabilities } from "@t3tools/contracts";
 
 import {
-  DESCRIPTOR_PRESETS_BY_KIND,
-  descriptorFromPreset,
   definitionFromDraft,
-  descriptorsFromCapabilities,
   draftFromDefinition,
+  optionPresets,
   validateDraft,
+  settleCustomModel,
+  withCopiedOptions,
+  withNewOption,
   type CustomModelDraft,
-} from "./customModelEditor.logic";
+} from "./customModelEditor.ts";
 
 const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   slug: "my-model",
@@ -18,7 +20,14 @@ const draft = (overrides: Partial<CustomModelDraft>): CustomModelDraft => ({
   ...overrides,
 });
 
-describe("customModelEditor.logic", () => {
+const descriptorsFromCapabilities = (capabilities: ModelCapabilities, kind: ProviderDriverKind) =>
+  withCopiedOptions(
+    draft({}),
+    { slug: "built-in", name: "Built-in", isCustom: false, capabilities },
+    kind,
+  ).descriptors;
+
+describe("custom model editor", () => {
   it("round-trips a definition through the draft, marking the current value as default", () => {
     const definition = definitionFromDraft(
       draft({
@@ -134,9 +143,10 @@ describe("customModelEditor.logic", () => {
     );
     expect(copied.capabilities?.optionDescriptors).toEqual([capabilities.optionDescriptors![1]]);
     const presets = definitionFromDraft(
-      draft({
-        descriptors: (DESCRIPTOR_PRESETS_BY_KIND[claude] ?? []).map(descriptorFromPreset),
-      }),
+      optionPresets(claude, mFallback).reduce(
+        (current, preset) => withNewOption(current, preset).draft,
+        draft({}),
+      ),
     );
     expect(
       presets.capabilities?.optionDescriptors?.some((option) => option.id === "contextWindow"),
@@ -178,5 +188,21 @@ describe("customModelEditor.logic", () => {
       validateDraft(draft({ descriptors: [select("effort", [{ id: "a" }, { id: "a" }])] })),
     ).toBe('Option 1: choice "a" is used twice.');
     expect(validateDraft(draft({ descriptors: [select("effort", [{ id: "a" }])] }))).toBeNull();
+  });
+
+  it("keeps editing the model a lost reply had added", () => {
+    const sent = definitionFromDraft(draft({}));
+    const settle = (next: CustomModelDraft, stored = [sent]) =>
+      settleCustomModel({ kind: "add" }, next, [], stored, sent, mFallback);
+    const option = { key: "a", type: "select", id: "", label: "", choices: [] } as const;
+
+    expect(settle(draft({}))).toEqual({ kind: "saved" });
+    expect(settle(draft({ descriptors: [option] }))).toMatchObject({ field: "options" });
+    expect(settle(draft({ name: "Renamed" }))).toMatchObject({
+      kind: "write",
+      customModels: [{ slug: "my-model", name: "Renamed" }],
+    });
+    // Someone else's model of that name is still a duplicate.
+    expect(settle(draft({}), [{ ...sent, name: "Theirs" }])).toMatchObject({ field: "slug" });
   });
 });

@@ -922,6 +922,22 @@
     "./provider-update-all": {
       "types": "./src/providerUpdateAll.ts",
       "default": "./src/providerUpdateAll.ts"
+    },
+    "./custom-model-editor": {
+      "types": "./src/customModelEditor.ts",
+      "default": "./src/customModelEditor.ts"
+    },
+    "./grouped-row-drag": {
+      "types": "./src/groupedRowDrag.ts",
+      "default": "./src/groupedRowDrag.ts"
+    },
+    "./model-ordering": {
+      "types": "./src/modelOrdering.ts",
+      "default": "./src/modelOrdering.ts"
+    },
+    "./provider-models": {
+      "types": "./src/providerModels.ts",
+      "default": "./src/providerModels.ts"
     }
   },
   "scripts": {

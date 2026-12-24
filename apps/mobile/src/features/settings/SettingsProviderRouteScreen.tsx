@@ -63,6 +63,7 @@ import {
   ProviderEnvironmentSection,
   ProviderSetupSections,
 } from "./ProviderFields";
+import { ProviderModelsRow } from "./ProviderModelsRow";
 import {
   ProviderSecretSheet,
   ProviderVariableSheet,
@@ -537,6 +538,11 @@ function ProviderDetail(props: {
             onApply={(next) => void saveNow(next)}
           />
         )}
+        <ProviderModelsRow
+          environment={environment}
+          description={description}
+          providers={providers}
+        />
         <ProviderEnvironmentSection
           description={description}
           disabled={disabled}

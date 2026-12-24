@@ -4,6 +4,9 @@ import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "./AppText";
 
+export const LIST_SECTION_RADIUS =
+  Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
+
 export function ListSection(props: {
   readonly title?: string;
   readonly titleIcon?: ReactNode;
@@ -37,10 +40,7 @@ export function ListSection(props: {
       ) : null}
       <View
         className="overflow-hidden border-continuous bg-grouped-card"
-        style={{
-          borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
-        }}
+        style={{ borderRadius: LIST_SECTION_RADIUS }}
       >
         {props.separated
           ? Children.toArray(props.children).map((row, index) => (
