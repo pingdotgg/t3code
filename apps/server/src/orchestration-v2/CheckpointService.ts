@@ -652,11 +652,17 @@ export const layer: Layer.Layer<
             });
             if (oversizedScopes.has(id) || (yield* FiberMap.has(preparations, cwd))) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
-              yield* checkpointStore.captureCheckpoint({
-                cwd,
-                checkpointRef,
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-              });
+              yield* checkpointStore
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef,
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                })
+                .pipe(
+                  Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
+                    Effect.sync(() => oversizedScopes.add(id)),
+                  ),
+                );
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }

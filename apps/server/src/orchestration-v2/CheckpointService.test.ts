@@ -141,7 +141,17 @@ it.effect(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
-            layerNoTrackedFolders,
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [
+                    { name: "fresh", path: "/repo/oversized/fresh", isGitRepository: true },
+                  ],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
             checkpointStoreTestLayer({
               isGitRepository: () => Effect.succeed(true),
               hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef.endsWith("/0")),
@@ -197,10 +207,10 @@ it.effect(
 
         // A tracked repository's next turn is recorded even when it ends clean, or a rewind past it
         // would take a later turn's start for the state before it.
-        const endRepositoryTurn = (ordinalWithinScope: number) =>
+        const endRepositoryTurn = (ordinalWithinScope: number, scope = repository) =>
           checkpoints
             .captureRepository({
-              scope: repository,
+              scope,
               runId: repository.runId!,
               nodeId: repository.nodeId!,
               ordinalWithinScope,
@@ -212,6 +222,15 @@ it.effect(
         assert.deepEqual(yield* endRepositoryTurn(2), Option.some("error"));
         yield* Ref.set(cleanHead, "committed");
         assert.deepEqual(yield* endRepositoryTurn(3), Option.some("ready"));
+
+        // So is one whose first refusal in this process came at turn start, as after a restart.
+        const thread = { projectId: ProjectId.make("project:oversized"), worktreePath: null };
+        const [fresh] = yield* checkpoints.repositoryScopes({ rootScope: scope, ...thread });
+        yield* Ref.set(cleanHead, null);
+        // The thread's own folder is refused as well, which fails the call.
+        yield* Effect.flip(checkpoints.captureBaseline({ scope, ordinalWithinScope: 3, thread }));
+        yield* Ref.set(cleanHead, "committed");
+        assert.deepEqual(yield* endRepositoryTurn(4, fresh), Option.some("ready"));
         yield* Ref.set(captures, []);
 
         // Snapshots at turn start return once a turn fits again.
