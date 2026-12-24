@@ -95,7 +95,7 @@ export function ColorRow(props: ColorRowProps) {
           />
         </Pressable>
       ) : null}
-      <NativeThemeHost key={well.version} style={{ width: 44, height: 44 }}>
+      <NativeThemeHost key={well.version} alignment="trailing" style={{ width: 44, height: 44 }}>
         <ColorPicker
           selection={well.color ?? null}
           supportsOpacity={false}
