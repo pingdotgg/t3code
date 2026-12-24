@@ -103,6 +103,45 @@ describe("AcpSessionRuntime", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keeps the last root model when startup updates withdraw the picker", () =>
+    Effect.gen(function* () {
+      // ACP v1 can advertise both legacy models and live config options.
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          command: process.execPath,
+          args: [
+            "-e",
+            `const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+             const picker = currentValue => [{
+               id: "model", type: "select", name: "Model", category: "model", currentValue, options: []
+             }];
+             const update = (sessionId, configOptions) => send({
+               method: "session/update",
+               params: { sessionId, update: { sessionUpdate: "config_option_update", configOptions } }
+             });
+             require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+               const { id, method } = JSON.parse(line);
+               if (method === "initialize")
+                 send({ id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+               if (method !== "session/new") return;
+               update("root", picker("latest"));
+               update("root", []);
+               update("child", picker("foreign"));
+               send({ id, result: {
+                 sessionId: "root", models: { currentModelId: "initial", availableModels: [] }
+               }});
+             });`,
+          ],
+        },
+      });
+      const started = yield* runtime.start();
+      expect(yield* runtime.getConfigOptions).toEqual([]);
+      expect(started.sessionSetupResult.models?.currentModelId).toBe("latest");
+      expect((yield* runtime.start()).sessionSetupResult.models?.currentModelId).toBe("latest");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("publishes model changes returned by a config request and live notifications", () =>
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.make(mockRuntimeOptions);

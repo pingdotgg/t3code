@@ -3078,23 +3078,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.make<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>(null);
         // A live picker can disappear. Keep the legacy fallback in sync with this session only.
         const recordSessionModel = (sessionId: string, model: string) =>
-          Ref.update(activeSessionSetup, (setup) => {
-            const models = setup?.sessionSetupResult.models;
-            if (
-              setup?.sessionId !== sessionId ||
-              models == null ||
-              models.currentModelId === model
-            ) {
-              return setup;
-            }
-            return {
-              ...setup,
-              sessionSetupResult: {
-                ...setup.sessionSetupResult,
-                models: { ...models, currentModelId: model },
-              },
-            };
-          });
+          Ref.update(activeSessionSetup, (setup) =>
+            setup?.sessionId === sessionId
+              ? AcpSessionRuntime.withCurrentModel(setup, model)
+              : setup,
+          );
         // The runtime replays startup metadata and can prefer a notification over
         // an in-flight write's response. Read the picker it actually accepted.
         const recordLivePicker = Effect.fnUntraced(function* (

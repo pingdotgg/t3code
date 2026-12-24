@@ -186,6 +186,21 @@ export interface AcpSessionRuntimeStartResult {
   readonly acceptsHttpMcpServers?: boolean;
 }
 
+export function withCurrentModel(
+  setup: AcpSessionRuntimeStartResult,
+  model: string | undefined,
+): AcpSessionRuntimeStartResult {
+  const { models } = setup.sessionSetupResult;
+  if (model === undefined || models == null || models.currentModelId === model) return setup;
+  return {
+    ...setup,
+    sessionSetupResult: {
+      ...setup.sessionSetupResult,
+      models: { ...models, currentModelId: model },
+    },
+  };
+}
+
 export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -357,9 +372,12 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const configOptionsRef = yield* SubscriptionRef.make(sessionConfigOptionsFromSetup(undefined));
   const initializeStateRef = yield* Ref.make<AcpInitializeState>({ _tag: "NotStarted" });
   const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
-  const startupMetadataRef = yield* Ref.make<ReadonlyArray<EffectAcpSchema.SessionNotification>>(
-    [],
-  );
+  const startupMetadataRef = yield* Ref.make<
+    ReadonlyArray<{
+      readonly notification: EffectAcpSchema.SessionNotification;
+      readonly model: string | undefined;
+    }>
+  >([]);
   const notificationSemaphore = yield* Semaphore.make(1);
   const terminationErrorRef = yield* Ref.make<Option.Option<EffectAcpErrors.AcpError>>(
     Option.none(),
@@ -652,16 +670,24 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const startState = yield* Ref.get(startStateRef);
         if (startState._tag === "Starting") {
           if (isStartupMetadataUpdate(notification)) {
-            yield* Ref.update(startupMetadataRef, (current) =>
-              [
-                ...current.filter(
-                  (previous) =>
-                    previous.sessionId !== notification.sessionId ||
-                    previous.update.sessionUpdate !== notification.update.sessionUpdate,
-                ),
-                notification,
-              ].slice(-maxStartupMetadataUpdates),
-            );
+            yield* Ref.update(startupMetadataRef, (current) => {
+              const { sessionId, update } = notification;
+              const previous = current.find(
+                (entry) =>
+                  entry.notification.sessionId === sessionId &&
+                  entry.notification.update.sessionUpdate === update.sessionUpdate,
+              );
+              // Coalesce config snapshots, but keep the last model for the legacy fallback
+              // if a later update removes the picker before session setup completes.
+              const model =
+                update.sessionUpdate === "config_option_update"
+                  ? (findModelConfigOption(update.configOptions)?.currentValue ?? previous?.model)
+                  : undefined;
+              return [
+                ...current.filter((entry) => entry !== previous),
+                { notification, model },
+              ].slice(-maxStartupMetadataUpdates);
+            });
           }
           return;
         }
@@ -1168,21 +1194,25 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         case "NotStarted":
           return [
             startOnce.pipe(
-              Effect.tap((result) =>
+              Effect.flatMap((result) =>
                 notificationSemaphore.withPermit(
                   Effect.gen(function* () {
                     const error = yield* Ref.get(terminationErrorRef);
                     if (Option.isSome(error)) {
                       return yield* error.value;
                     }
-                    yield* Ref.set(startStateRef, { _tag: "Started", result });
                     const metadata = yield* Ref.getAndSet(startupMetadataRef, []);
-                    for (const notification of metadata) {
-                      if (notification.sessionId === result.sessionId) {
-                        yield* processSessionUpdate(notification);
-                      }
+                    const root = metadata.filter(
+                      ({ notification }) => notification.sessionId === result.sessionId,
+                    );
+                    const model = root.find((entry) => entry.model !== undefined)?.model;
+                    const started = withCurrentModel(result, model);
+                    yield* Ref.set(startStateRef, { _tag: "Started", result: started });
+                    for (const { notification } of root) {
+                      yield* processSessionUpdate(notification);
                     }
-                    yield* Deferred.succeed(deferred, result);
+                    yield* Deferred.succeed(deferred, started);
+                    return started;
                   }),
                 ),
               ),
