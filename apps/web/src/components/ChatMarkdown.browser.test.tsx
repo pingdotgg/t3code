@@ -1681,14 +1681,14 @@ describe("ChatMarkdown copy", () => {
       from: "Configure",
       to: "Deploy",
       text: "2. [x] Configure\n3. [ ] Test\n4. [x] Deploy",
-      htmlText: "2. Configure\n3. Test\n4. Deploy",
+      htmlText: "2. \\[x] Configure\n3. \\[ ] Test\n4. \\[x] Deploy",
     },
     {
       source:
         "1. First\n2. [x] Outer\n   1. [ ] Setup\n   2. [ ] Configure\n   3. [x] Deploy\n\nAfter.",
       from: "Configure",
       text: "2. [x] 2. [ ] Configure\n   3. [x] Deploy\n\nAfter.",
-      htmlText: "2. 2. Configure\n   3. Deploy\n\nAfter.",
+      htmlText: "2. \\[x]\n   2. \\[ ] Configure\n   3. \\[x] Deploy\n\nAfter.",
     },
   ])(
     "copies task items with the markers its list shows: $text",
@@ -1709,7 +1709,7 @@ describe("ChatMarkdown copy", () => {
       selection.addRange(range);
       const payload = chatMarkdownClipboardPayload(selection);
       expect(payload?.text).toBe(text);
-      // HTML sanitization strips form controls.
+      // Form controls do not paste, so the rich copy spells the states out as text.
       expect(
         serializeRenderedMarkdownFragment(
           new DOMParser().parseFromString(payload!.html, "text/html").body,
