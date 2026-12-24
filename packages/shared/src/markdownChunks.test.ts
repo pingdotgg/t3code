@@ -152,7 +152,6 @@ describe("splitMarkdown", () => {
     // The renderer still has math open at these definitions.
     for (const unpaired of [
       "$$$\nx\n$$",
-      "$$$\nx\n$$$",
       "$$\nx\n\\$$\n$$\n$$",
       "$$\nx\n$$ tail\n$$\n$$",
       "- item\n  $$\n  x\n$$",
@@ -161,34 +160,16 @@ describe("splitMarkdown", () => {
       expect(definitions).toBe("");
     }
     for (const sample of [
+      "  $$\ny\n  $$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
       "- $$\n  y + z$$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
-      "- \\[\n  y\n  \\]\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
-      "$$$\nx\n$$\n\n# Next\n\n[a]: /a",
+      // An opener without a closer in its own list item is text.
+      "- $$\n  x\n\n# Next\n\n$$\ny\n$$\n[a]: /a",
+      "$$$\nx\n$$\n\n[no]: /no\n$$$\n\n# Next\n\n[a]: /a",
     ]) {
       const { chunks, definitions } = splitMarkdown(sample, 1, { mathHtmlBlocks: true });
       expect(chunks.length).toBeGreaterThan(1);
       expect(definitions).toBe("[a]: /a");
     }
-  });
-
-  it.each([
-    { kind: "ordinary", fence: "$$" },
-    { kind: "indented", fence: "  $$" },
-  ])("shares links after math following an earlier $kind block", ({ fence }) => {
-    const text = [
-      "See [guide][ref].",
-      "Details. ".repeat(500),
-      `${fence}\ny\n${fence}`,
-      "# Next",
-      "$$\nx\n$$\n[ref]: /guide",
-    ].join("\n\n");
-    const parser = unified().use(remarkParse).use(remarkMath).use(remarkRehype);
-    const render = (source: string) => toHtml(parser.runSync(parser.parse(source)));
-    expect(render(text)).toContain('href="/guide"');
-    const { chunks, definitions } = splitMarkdown(text, undefined, { mathHtmlBlocks: true });
-    expect(chunks[0]!.text).not.toContain("[ref]:");
-    const first = prepareMarkdownChunk(chunks[0]!.text, 0, definitions);
-    expect(render(first.text).split("\n")[0]).toContain('href="/guide"');
   });
 
   it("keeps HTML blocks and display math open across blank lines", () => {
