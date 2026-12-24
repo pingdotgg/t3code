@@ -68,7 +68,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
-import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { isNonRepositoryGitStderr, upstreamRefreshEnvironment } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
   removeLinkedWorktree,
@@ -1017,6 +1017,14 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const TAG_LIST_MAX_BYTES = 16 * 1024 * 1024;
+
+  /** One sweep's `<object id>\t<ref>` tag listings, by remote URL and by submodule repository. */
+  interface SubmoduleRemoteTags {
+    readonly byUrl: Map<string, ReadonlySet<string>>;
+    readonly byDirectory: Map<string, ReadonlyArray<ReadonlySet<string>>>;
+  }
+
   type Gitlink = { readonly repository: string; readonly file: string };
 
   // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
@@ -1248,84 +1256,201 @@ const make = Effect.gen(function* () {
     return nested;
   });
 
+  const inspectSubmodules = (cwd: string, args: string[], stdin?: string) =>
+    git.execute({
+      operation: "StorageCleanup.submodules",
+      cwd,
+      args,
+      ...(stdin === undefined ? {} : { stdin }),
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+    });
+
+  // Every submodule repository of a checkout, including nested and deinitialized ones.
+  const submoduleRepositories = Effect.fn("StorageCleanup.submoduleRepositories")(function* (
+    cwd: string,
+  ) {
+    const directories: string[] = [];
+    const found = (paths: string[], stored: boolean, reason: string | null = null) => ({
+      directories,
+      paths,
+      stored,
+      reason,
+    });
+    const exceeded = found([], false, "submodule inspection exceeded the limit");
+    const admin = yield* inspectSubmodules(cwd, ["rev-parse", "--absolute-git-dir"]);
+    if (admin.stdoutTruncated || admin.stderrTruncated) return exceeded;
+    const modules = path.join(admin.stdout.replace(/\n$/, ""), "modules");
+    const stored = yield* fs.exists(modules);
+    if (!stored && !(yield* fs.exists(path.join(cwd, ".gitmodules")))) return found([], false);
+    const populated = yield* inspectSubmodules(cwd, [
+      "submodule",
+      "foreach",
+      "--recursive",
+      "--quiet",
+      'printf "%s\\0" "$toplevel/$sm_path"',
+    ]);
+    if (populated.stdoutTruncated || populated.stderrTruncated) return exceeded;
+    const paths = populated.stdout.split("\0").filter(Boolean);
+    const pending = [modules];
+    for (const submodule of paths) {
+      const directory = yield* inspectSubmodules(cwd, [
+        "-C",
+        submodule,
+        "rev-parse",
+        "--absolute-git-dir",
+      ]);
+      if (directory.stdoutTruncated || directory.stderrTruncated) return exceeded;
+      pending.push(directory.stdout.replace(/\n$/, ""));
+    }
+    const visited = new Set<string>();
+    while (pending.length > 0) {
+      const directory = pending.pop()!;
+      if (!(yield* fs.exists(directory))) continue;
+      const canonical = yield* fs.realPath(directory);
+      if (visited.has(canonical)) continue;
+      visited.add(canonical);
+      if (visited.size > 10_000) return exceeded;
+      if ((yield* fs.stat(directory)).type !== "Directory")
+        return found([], false, "submodule repository could not be inspected");
+      if (yield* fs.exists(path.join(directory, "HEAD"))) {
+        directories.push(canonical);
+        pending.push(path.join(directory, "modules"));
+      } else {
+        for (const name of yield* fs.readDirectory(directory))
+          pending.push(path.join(directory, name));
+      }
+    }
+    return found(paths, stored);
+  });
+
+  // Checkpoint refs hold workspace snapshots, not commits a user could lose.
+  const submoduleHistory = ["HEAD", "--exclude=refs/t3/*", "--all", "--reflog"];
+  const unpushedReason = Effect.fn("StorageCleanup.unpushedReason")(function* (
+    cwd: string,
+    directory: string,
+    revisions: string[],
+    stdin?: string,
+  ) {
+    const unpushed = yield* inspectSubmodules(
+      cwd,
+      [
+        "--git-dir",
+        directory,
+        "--work-tree",
+        cwd,
+        "rev-list",
+        "--max-count=1",
+        ...(stdin === undefined ? [] : ["--stdin"]),
+        ...revisions,
+      ],
+      stdin,
+    );
+    if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
+      return "submodule inspection exceeded the limit";
+    return unpushed.stdout.trim() === ""
+      ? null
+      : "submodule has commits not on a remote-tracking ref";
+  });
+
+  // Asks remotes for their tags when tags are all that keeps a submodule. Provider startup waits
+  // on the workspace lease, so this runs before it and `submoduleRemoval` compares under it.
+  const readSubmoduleRemoteTags = Effect.fn("StorageCleanup.readSubmoduleRemoteTags")(
+    function* (cwd: string, remoteTags: SubmoduleRemoteTags) {
+      for (const directory of (yield* submoduleRepositories(cwd)).directories) {
+        const history = [...submoduleHistory, "--not", "--remotes"];
+        if ((yield* unpushedReason(cwd, directory, history)) === null) continue;
+        if ((yield* unpushedReason(cwd, directory, [...history, "--tags"])) !== null) continue;
+        const gitDir = ["--git-dir", directory];
+        const remotes = yield* inspectSubmodules(cwd, [...gitDir, "remote"]);
+        const listings: Array<ReadonlySet<string>> = [];
+        for (const remote of remotes.stdout.split("\n").filter(Boolean)) {
+          const url = (yield* inspectSubmodules(cwd, [
+            ...gitDir,
+            "ls-remote",
+            "--get-url",
+            "--",
+            remote,
+          ])).stdout.trim();
+          // A relative path names a different repository from each checkout.
+          if (!path.isAbsolute(url) && !url.includes(":")) continue;
+          let listing = remoteTags.byUrl.get(url);
+          if (listing === undefined) {
+            listing = yield* git
+              .execute({
+                operation: "StorageCleanup.remoteTags",
+                cwd,
+                args: [...gitDir, "ls-remote", "--tags", "--refs", "--", remote],
+                env: yield* upstreamRefreshEnvironment,
+                timeoutMs: 20_000,
+                maxOutputBytes: TAG_LIST_MAX_BYTES,
+              })
+              .pipe(
+                Effect.map((result) => new Set(result.stdout.split("\n").filter(Boolean))),
+                // Cached too, so an unreachable remote costs one timeout per sweep.
+                Effect.orElseSucceed(() => new Set<string>()),
+              );
+            remoteTags.byUrl.set(url, listing);
+          }
+          listings.push(listing);
+        }
+        remoteTags.byDirectory.set(directory, listings);
+      }
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  const unpushedSubmoduleReason = Effect.fn("StorageCleanup.unpushedSubmoduleReason")(function* (
+    cwd: string,
+    directory: string,
+    listings: ReadonlyArray<ReadonlySet<string>>,
+  ) {
+    const history = [...submoduleHistory, "--not", "--remotes"];
+    const reason = yield* unpushedReason(cwd, directory, history);
+    if (reason === null || listings.every((listing) => listing.size === 0)) return reason;
+    const tags = yield* git.execute({
+      operation: "StorageCleanup.submodules",
+      cwd,
+      args: [
+        "--git-dir",
+        directory,
+        "for-each-ref",
+        "--format=%(objectname)%09%(refname)",
+        "refs/tags",
+      ],
+      maxOutputBytes: TAG_LIST_MAX_BYTES,
+    });
+    let published = "";
+    let local = "";
+    for (const tag of tags.stdout.split("\n").filter(Boolean)) {
+      const objectId = tag.slice(0, tag.indexOf("\t"));
+      if (listings.some((listing) => listing.has(tag))) published += `^${objectId}\n`;
+      else local += `${objectId}\n`;
+    }
+    if (published === "") return reason;
+    // Checked alone: a local tag can sit on a commit that a published tag would exclude.
+    const localReason =
+      local === "" ? null : yield* unpushedReason(cwd, directory, ["--not", "--remotes"], local);
+    return localReason ?? (yield* unpushedReason(cwd, directory, history, published));
+  });
+
   const submoduleRemoval = Effect.fn("StorageCleanup.submoduleRemoval")(
     function* (
       cwd: string,
       rules: WorktreeCleanupRules,
       gitlinks: Gitlink[],
+      remoteTags: SubmoduleRemoteTags,
       nestedCheckouts?: ReadonlySet<string>,
     ) {
-      const inspect = (args: string[]) =>
-        git.execute({
-          operation: "StorageCleanup.submodules",
+      const { directories, paths, stored, reason } = yield* submoduleRepositories(cwd);
+      if (reason !== null) return { force: false, reason };
+      for (const directory of directories) {
+        const unpushed = yield* unpushedSubmoduleReason(
           cwd,
-          args,
-          maxOutputBytes: 64 * 1024,
-          appendTruncationMarker: true,
-        });
-      const admin = yield* inspect(["rev-parse", "--absolute-git-dir"]);
-      if (admin.stdoutTruncated || admin.stderrTruncated)
-        return { force: false, reason: "submodule inspection exceeded the limit" };
-      const modules = path.join(admin.stdout.replace(/\n$/, ""), "modules");
-      const stored = yield* fs.exists(modules);
-      let paths: string[] = [];
-      if (stored || (yield* fs.exists(path.join(cwd, ".gitmodules")))) {
-        const populated = yield* inspect([
-          "submodule",
-          "foreach",
-          "--recursive",
-          "--quiet",
-          'printf "%s\\0" "$toplevel/$sm_path"',
-        ]);
-        if (populated.stdoutTruncated || populated.stderrTruncated)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
-        paths = populated.stdout.split("\0").filter(Boolean);
-      } else if (gitlinks.length === 0) {
-        return { force: false, reason: null };
-      }
-      const pending = [modules];
-      for (const submodule of paths) {
-        const directory = yield* inspect(["-C", submodule, "rev-parse", "--absolute-git-dir"]);
-        if (directory.stdoutTruncated || directory.stderrTruncated)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
-        pending.push(directory.stdout.replace(/\n$/, ""));
-      }
-      const visited = new Set<string>();
-      while (pending.length > 0) {
-        const directory = pending.pop()!;
-        if (!(yield* fs.exists(directory))) continue;
-        const canonical = yield* fs.realPath(directory);
-        if (visited.has(canonical)) continue;
-        visited.add(canonical);
-        if (visited.size > 10_000)
-          return { force: false, reason: "submodule inspection exceeded the limit" };
-        if ((yield* fs.stat(directory)).type !== "Directory")
-          return { force: false, reason: "submodule repository could not be inspected" };
-        if (yield* fs.exists(path.join(directory, "HEAD"))) {
-          const unpushed = yield* inspect([
-            "--git-dir",
-            directory,
-            "--work-tree",
-            cwd,
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
-            "--all",
-            "--reflog",
-            "--not",
-            "--remotes",
-          ]);
-          if (unpushed.stdoutTruncated || unpushed.stderrTruncated)
-            return { force: false, reason: "submodule inspection exceeded the limit" };
-          if (unpushed.stdout.trim() !== "")
-            return { force: false, reason: "submodule has commits not on a remote-tracking ref" };
-          pending.push(path.join(directory, "modules"));
-        } else {
-          for (const name of yield* fs.readDirectory(directory))
-            pending.push(path.join(directory, name));
-        }
+          directory,
+          remoteTags.byDirectory.get(directory) ?? [],
+        );
+        if (unpushed !== null) return { force: false, reason: unpushed };
       }
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
@@ -1495,6 +1620,7 @@ const make = Effect.gen(function* () {
       return { waiting: false, kept: [] };
     let waiting = false;
     const kept: string[] = [];
+    const submoduleRemoteTags: SubmoduleRemoteTags = { byDirectory: new Map(), byUrl: new Map() };
     const roots: Array<string> = [];
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
@@ -1639,6 +1765,7 @@ const make = Effect.gen(function* () {
           checkoutPath,
           rules,
           gitlinks,
+          submoduleRemoteTags,
           phase === "teardown" ? nestedCheckouts : undefined,
         );
         if (submodules.reason !== null)
@@ -2104,6 +2231,10 @@ const make = Effect.gen(function* () {
         ) {
           const blockedTaskFolder = yield* blockedSinceCheck(false);
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
+          for (const checkout of taskFolder.repositories)
+            yield* readSubmoduleRemoteTags(checkout.worktreePath, submoduleRemoteTags);
+          if (taskFolder.projectIsWorktree)
+            yield* readSubmoduleRemoteTags(taskFolder.projectPath, submoduleRemoteTags);
           return yield* withWorkspaceLease(
             worktreePath,
             Effect.gen(function* () {
@@ -2461,6 +2592,7 @@ const make = Effect.gen(function* () {
         const inspection = yield* measureWorktree(worktreePath, true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
+        yield* readSubmoduleRemoteTags(worktreePath, submoduleRemoteTags);
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
@@ -2484,7 +2616,12 @@ const make = Effect.gen(function* () {
             );
             if (finalChanges !== null) return keep(finalChanges);
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
-            const submodules = yield* submoduleRemoval(worktreePath, settings, gitlinks);
+            const submodules = yield* submoduleRemoval(
+              worktreePath,
+              settings,
+              gitlinks,
+              submoduleRemoteTags,
+            );
             if (submodules.reason !== null) return keep(submodules.reason);
             if (submodules.force) {
               const changes = yield* localChangesReason(worktreePath, settings);
