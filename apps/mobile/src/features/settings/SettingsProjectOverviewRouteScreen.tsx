@@ -12,8 +12,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  checkoutGroupingChoices,
   deriveProjectGroupLabel,
+  derivePhysicalProjectKey,
   type ProjectGroup,
+  projectGroupKeyAfterChange,
+  type ProjectGroupingSelection,
+  withProjectGroupingOverride,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   type EnvironmentProject,
@@ -21,9 +26,16 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { Menu } from "../../components/ui/Menu";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useProjects } from "../../state/entities";
+import { saveMobilePreferences } from "../../state/preferences";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { projectEnvironment } from "../../state/projects";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentShell } from "../../state/shell";
@@ -126,6 +138,7 @@ export function SettingsProjectOverviewRouteScreen() {
             finishRemoval={finishRemoval}
             projectKey={selectedProjectKey}
             onProjectRemoved={finishProjectRemoval}
+            onMoved={selectProject}
           />
         )}
       </ScrollView>
@@ -146,6 +159,8 @@ function ProjectOverviewContent(props: {
   readonly finishRemoval: () => void;
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
+  /** A new grouping rule left this project without checkouts and moved its last one to `groupKey`. */
+  readonly onMoved: (groupKey: string) => void;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -414,43 +429,26 @@ function ProjectOverviewContent(props: {
         </SettingsSection>
       ) : null}
 
-      <SettingsSection title={gt`Checkouts`}>
-        {props.members.map((member, index) => {
-          const environment = props.environments.find(
-            (entry) => entry.environmentId === member.environmentId,
-          );
-          return (
-            <View
-              key={`${member.environmentId}:${member.id}`}
-              className={index === 0 ? "gap-1 p-4" : "gap-1 border-t border-border-subtle p-4"}
-            >
-              <Text
-                className={
-                  Platform.OS === "android"
-                    ? "text-base text-foreground"
-                    : "text-lg text-foreground"
-                }
-              >
-                {environment?.label ?? gt`Environment`}
-              </Text>
-              {environment?.displayUrl ? (
-                <Text className="text-sm leading-normal text-foreground-muted">
-                  {environment.displayUrl}
-                </Text>
-              ) : null}
-              <Text className="text-sm leading-normal text-foreground-muted" selectable>
-                {member.workspaceRoot}
-              </Text>
-              {props.members.length > 1 || props.hasOtherMembers ? (
-                <RemoveCheckoutAction
-                  member={member}
-                  disabled={isRemoving}
-                  onPress={() => removeMembers([member])}
-                />
-              ) : null}
-            </View>
-          );
-        })}
+      <SettingsSection
+        title={gt`Checkouts`}
+        footer={gt`The grouping rule decides which project a checkout belongs to on this device. Changing it can move the checkout to another project.`}
+      >
+        {props.members.map((member) => (
+          <CheckoutRow
+            key={`${member.environmentId}:${member.id}`}
+            member={member}
+            environmentLabel={
+              props.environments.find((entry) => entry.environmentId === member.environmentId)
+                ?.label ?? gt`Environment`
+            }
+            groupKey={props.group.key}
+            onMoved={props.onMoved}
+            {...(props.members.length > 1 || props.hasOtherMembers
+              ? { onRemove: () => removeMembers([member]) }
+              : {})}
+            isRemoving={isRemoving}
+          />
+        ))}
       </SettingsSection>
       {props.members.map((member) => {
         const environment = props.environments.find(
@@ -500,24 +498,111 @@ function ProjectOverviewContent(props: {
   );
 }
 
-function RemoveCheckoutAction(props: {
+/** One checkout. Its menu sets the grouping rule, copies the folder's path and removes it. */
+function CheckoutRow(props: {
   readonly member: EnvironmentProject;
-  readonly disabled: boolean;
-  readonly onPress: () => void;
+  readonly environmentLabel: string;
+  readonly groupKey: string;
+  readonly onMoved: (groupKey: string) => void;
+  readonly onRemove?: () => void;
+  readonly isRemoving: boolean;
 }) {
+  const { member } = props;
   const gt = useGT();
-  const canRemove = useEnvironmentScope(props.member.environmentId, AuthOrchestrationOperateScope);
+  const m = useMessages();
+  const canRemove = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
+  const settings = useMobileProjectGroupingSettings();
+  const projects = useProjects();
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const { selected, ownLabel, choices } = checkoutGroupingChoices(member, settings, m);
+  const pickRule = async (rule: ProjectGroupingSelection) => {
+    if (rule === selected) return;
+    const key = derivePhysicalProjectKey(member);
+    const next = {
+      ...settings,
+      sidebarProjectGroupingOverrides: withProjectGroupingOverride(
+        settings.sidebarProjectGroupingOverrides,
+        key,
+        rule,
+      ),
+    };
+    const movedTo = projectGroupKeyAfterChange(props.groupKey, member, projects, next);
+    if (movedTo !== props.groupKey) props.onMoved(movedTo);
+    const result = await savePreferences({
+      transform: (current) => ({
+        projectGroupingOverrides: withProjectGroupingOverride(
+          current.projectGroupingOverrides,
+          key,
+          rule,
+        ),
+      }),
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        gt`Could not save grouping rule`,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+      );
+    }
+  };
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt`Remove checkout ${{ path: props.member.workspaceRoot }}`}
-      disabled={props.disabled || !canRemove}
-      onPress={props.onPress}
-      className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+    <Menu
+      actions={[
+        {
+          id: "rules",
+          title: gt`Grouping rule`,
+          subtitle: choices.find(({ id }) => id === selected)?.label,
+          subactions: choices.map(({ id, label }) => ({
+            id: `rule:${id}`,
+            title: label,
+            state: id === selected ? ("on" as const) : undefined,
+          })),
+        },
+        { id: "copy-path", title: gt`Copy path`, image: "doc.on.doc" },
+        ...(props.onRemove
+          ? [
+              {
+                id: "remove",
+                title: gt`Remove checkout`,
+                image: "trash",
+                attributes: { destructive: true, disabled: props.isRemoving || !canRemove },
+              },
+            ]
+          : []),
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        const { event } = nativeEvent;
+        if (event === "copy-path") {
+          copyTextWithHaptic(member.workspaceRoot, { target: "checkout path" });
+        } else if (event === "remove") {
+          props.onRemove?.();
+        } else {
+          const choice = choices.find(({ id }) => event === `rule:${id}`);
+          if (choice) void pickRule(choice.id);
+        }
+      }}
     >
-      <Text className="font-t3-medium text-xs text-danger-foreground">
-        <T>Remove checkout</T>
-      </Text>
-    </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[props.environmentLabel, member.workspaceRoot, ownLabel]
+          .filter(Boolean)
+          .join(", ")}
+        className="active:opacity-70"
+      >
+        <ListRowLayout
+          label={props.environmentLabel}
+          description={member.workspaceRoot}
+          detail={ownLabel ?? undefined}
+          oneLine
+          accessory={
+            <SymbolView
+              name="chevron.down"
+              size={14}
+              tintColorClassName="accent-chevron"
+              type="monochrome"
+            />
+          }
+        />
+      </Pressable>
+    </Menu>
   );
 }

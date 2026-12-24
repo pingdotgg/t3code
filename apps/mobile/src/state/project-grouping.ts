@@ -1,25 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  DEFAULT_PROJECT_GROUPING_SETTINGS,
+  sameProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom } from "./preferences";
-import {
-  DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
-  resolveMobileProjectGroupingSettings,
-} from "./project-grouping.logic";
+import { resolveMobileProjectGroupingSettings } from "./project-grouping.logic";
 
 export * from "./project-grouping.logic";
 
-const settingsOf = (preferences: Atom.Type<typeof mobilePreferencesAtom>) =>
-  AsyncResult.isSuccess(preferences)
+/** Keeps its value while other preferences change, so lists grouped by it stay as they are. */
+export const mobileProjectGroupingAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
     ? resolveMobileProjectGroupingSettings(preferences.value)
-    : DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS;
+    : DEFAULT_PROJECT_GROUPING_SETTINGS;
+}).pipe(Atom.withEquality(sameProjectGroupingSettings), Atom.withLabel("mobile:project-grouping"));
 
 export function useMobileProjectGroupingSettings() {
-  return settingsOf(useAtomValue(mobilePreferencesAtom));
+  return useAtomValue(mobileProjectGroupingAtom);
 }
 
 export function readMobileProjectGroupingSettings() {
-  return settingsOf(appAtomRegistry.get(mobilePreferencesAtom));
+  return appAtomRegistry.get(mobileProjectGroupingAtom);
 }

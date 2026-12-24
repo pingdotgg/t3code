@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type SidebarProjectGroupingMode,
-  DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
-} from "@t3tools/contracts/settings";
+  DEFAULT_PROJECT_GROUPING_SETTINGS,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts/settings";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
@@ -19,7 +20,7 @@ export interface HomeListOptions {
 }
 
 export interface ResolvedHomeListOptions extends HomeListOptions {
-  readonly projectGroupingMode: SidebarProjectGroupingMode;
+  readonly projectGrouping: ProjectGroupingSettings;
 }
 
 function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
@@ -36,17 +37,17 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
 interface HomeListOptionsContextValue {
   readonly options: HomeListOptions;
   readonly updateOptions: (patch: Partial<HomeListOptions>) => void;
-  readonly projectGroupingMode: SidebarProjectGroupingMode;
+  readonly projectGrouping: ProjectGroupingSettings;
 }
 
 const HomeListOptionsContext = createContext<HomeListOptionsContextValue | null>(null);
 
 export function HomeListOptionsProvider({
   children,
-  projectGroupingMode,
+  projectGrouping,
   savedFilters,
 }: PropsWithChildren<{
-  readonly projectGroupingMode: SidebarProjectGroupingMode;
+  readonly projectGrouping: ProjectGroupingSettings;
   readonly savedFilters?: ThreadListFilters | undefined;
 }>) {
   const registry = useContext(RegistryContext);
@@ -71,7 +72,7 @@ export function HomeListOptionsProvider({
       });
     }
   };
-  const value = { options, updateOptions, projectGroupingMode };
+  const value = { options, updateOptions, projectGrouping };
   return createElement(HomeListOptionsContext, { value }, children);
 }
 
@@ -93,7 +94,7 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
       : { ...options, selectedEnvironmentId };
   const resolvedOptions: ResolvedHomeListOptions = {
     ...availableOptions,
-    projectGroupingMode: shared?.projectGroupingMode ?? "repository",
+    projectGrouping: shared?.projectGrouping ?? DEFAULT_PROJECT_GROUPING_SETTINGS,
   };
 
   const setSelectedEnvironmentId = (value: EnvironmentId | null) => {

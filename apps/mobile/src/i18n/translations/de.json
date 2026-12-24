@@ -1570,11 +1570,8 @@
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
   "20651692094c6a10": "Next machine",
-  "e98b74aba820f414": "Nach Repository gruppieren",
   "ce4805a94237702f": "Gleiche Repositorys erscheinen als ein Projekt.",
-  "fb8cee9666e6d0f8": "Nach Repository-Pfad gruppieren",
   "465e9e6cae78694f": "Monorepo-Pfade getrennt halten.",
-  "1cdde5b4c81d4040": "Getrennt halten",
   "d27dc4544061a91e": "Jeden Workspace als eigenes Projekt anzeigen.",
   "4289aa2fe13992f5": "Sprache",
   "2d305326dda2e5da": "Systemstandard",
@@ -6603,11 +6600,9 @@
     ["count", "plural", { "one": ["Löscht ", ["count"], " Checkout-Eintrag und seine Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."], "other": ["Löscht alle ", ["count"], " Checkout-Einträge und ihre Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."] }]
   ],
   "d179fae673996bf1": "Löscht den Projekteintrag und seine Threads. Dateien auf der Festplatte bleiben unberührt.",
-  "f6847180c0cc3391": ["Checkout ", ["path"], " entfernen"],
   "82c158f932fbb0db": "Wähle mit dem Filter oben ein Projekt, um Name, Checkouts und Entfernen zu verwalten.",
   "fa38c677c3af4f00": "Dieses Projekt hat keinen Checkout in den ausgewählten verbundenen Umgebungen. Ändere den Filter oben.",
   "4614a422f1430cd7": "Name",
-  "89c5ab924f851b78": "Checkout entfernen",
   "e127a4080352792f": "Verbinden, um Modelle zu laden",
   "4a5edce8eacf5f5a": "Unvollständige Verbindung entfernen",
   "b10bfbe51249874f": "Erneut versuchen",
@@ -8181,5 +8176,12 @@
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
   "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
-  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen."
+  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
+  "88a0f31d58ce8711": "Die Gruppierungsregel bestimmt auf diesem Gerät, zu welchem Projekt ein Checkout gehört. Eine Änderung kann den Checkout in ein anderes Projekt verschieben.",
+  "e3da1d6d6694b748": "Nach Repository gruppieren",
+  "36831bc0db6942ef": "Nach Repository-Pfad gruppieren",
+  "8d8e2265dc1a2795": "Getrennt halten",
+  "078a838cc1bfe7d2": ["Standard (", ["mode"], ")"],
+  "0aed6e958d5fffcd": "Gruppierungsregel konnte nicht gespeichert werden",
+  "343ad973a83f137b": "Gruppierungsregel"
 }

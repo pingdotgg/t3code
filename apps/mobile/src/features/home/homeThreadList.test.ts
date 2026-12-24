@@ -1,3 +1,7 @@
+import {
+  DEFAULT_PROJECT_GROUPING_SETTINGS,
+  derivePhysicalProjectKey,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -81,7 +85,10 @@ describe("home project scopes", () => {
     const scopes = buildHomeProjectScopes({
       projects,
       environmentId: null,
-      projectGroupingMode: "separate",
+      projectGrouping: {
+        ...DEFAULT_PROJECT_GROUPING_SETTINGS,
+        sidebarProjectGroupingMode: "separate",
+      },
     });
     expect(scopes).toHaveLength(2);
     const scratchScope = scopes.find((scope) => scope.representative.isScratch)!;
@@ -101,7 +108,10 @@ describe("home project scopes", () => {
     const remoteScopes = buildHomeProjectScopes({
       projects,
       environmentId: remoteEnvironmentId,
-      projectGroupingMode: "separate",
+      projectGrouping: {
+        ...DEFAULT_PROJECT_GROUPING_SETTINGS,
+        sidebarProjectGroupingMode: "separate",
+      },
     });
     const remoteScratch = remoteScopes.find((scope) => scope.representative.isScratch)!;
     expect(remoteScratch.key).toBe(scratchScope.key);
@@ -117,6 +127,35 @@ describe("home project scopes", () => {
         now: "2026-06-01T00:00:00.000Z",
       }).items.map((item) => item.thread.id),
     ).toEqual([threads[1]!.id]);
+  });
+
+  it("follows a checkout's own grouping rule over the setting for every project", () => {
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/app",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "git@github.com:example/app.git",
+      },
+    };
+    const projects = ["laptop", "server"].map((name) =>
+      makeProject({
+        environmentId: EnvironmentId.make(name),
+        id: ProjectId.make(`project-${name}`),
+        title: "app",
+        repositoryIdentity,
+      }),
+    );
+    const scopesWith = (projectGrouping: typeof DEFAULT_PROJECT_GROUPING_SETTINGS) =>
+      buildHomeProjectScopes({ projects, environmentId: null, projectGrouping });
+
+    expect(scopesWith(DEFAULT_PROJECT_GROUPING_SETTINGS)).toHaveLength(1);
+    expect(
+      scopesWith({
+        ...DEFAULT_PROJECT_GROUPING_SETTINGS,
+        sidebarProjectGroupingOverrides: { [derivePhysicalProjectKey(projects[1]!)]: "separate" },
+      }).map((scope) => scope.projects.map((project) => project.id)),
+    ).toEqual([["project-laptop"], ["project-server"]]);
   });
 
   it("does not merge unrelated repositories that share a title", () => {
@@ -141,7 +180,7 @@ describe("home project scopes", () => {
       buildHomeProjectScopes({
         projects,
         environmentId: null,
-        projectGroupingMode: "repository",
+        projectGrouping: DEFAULT_PROJECT_GROUPING_SETTINGS,
       }),
     ).toHaveLength(2);
   });

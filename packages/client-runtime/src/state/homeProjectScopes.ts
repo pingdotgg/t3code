@@ -1,9 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type {
-  SidebarProjectGroupingMode,
-  SidebarProjectSortOrder,
-} from "@t3tools/contracts/settings";
+import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { mSource, type M } from "gt-i18n";
@@ -13,6 +10,7 @@ import {
   buildProjectGroups,
   memberIconFallbacks,
   pickableProjectGroups,
+  type ProjectGroupingSettings,
   resolveScratchProjectScopeKey,
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
@@ -48,7 +46,7 @@ export function buildHomeProjectScopes(
   input: {
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly environmentId: EnvironmentId | null;
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
+    readonly projectGrouping: ProjectGroupingSettings;
   },
   resolve: M = mSource,
 ): ReadonlyArray<HomeProjectScope> {
@@ -59,10 +57,7 @@ export function buildHomeProjectScopes(
     {
       projects,
       groupScratchProjects: true,
-      settings: {
-        sidebarProjectGroupingMode: input.projectGroupingMode,
-        sidebarProjectGroupingOverrides: {},
-      },
+      settings: input.projectGrouping,
     },
     resolve,
   ).map((group) => {
@@ -98,15 +93,16 @@ export function resolveHomeProjectFilterScope(
   projects: ReadonlyArray<EnvironmentProject>,
   options: {
     readonly selectedProjectKey: string | null;
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
+    readonly projectGrouping: ProjectGroupingSettings;
   },
 ): HomeProjectScope | null {
   // A legacy per-environment scratch key resolves here; the stored value is only
   // rewritten when the user picks a filter.
-  const key = resolveScratchProjectScopeKey(options.selectedProjectKey, projects, {
-    sidebarProjectGroupingMode: options.projectGroupingMode,
-    sidebarProjectGroupingOverrides: {},
-  });
+  const key = resolveScratchProjectScopeKey(
+    options.selectedProjectKey,
+    projects,
+    options.projectGrouping,
+  );
   return pickableProjectGroups(scopes).find((scope) => scope.key === key) ?? null;
 }
 
@@ -197,7 +193,7 @@ export function homeProjectGroupOrder(
   input: {
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-    readonly projectGroupingMode: SidebarProjectGroupingMode;
+    readonly projectGrouping: ProjectGroupingSettings;
   },
   resolve: M = mSource,
 ) {
@@ -206,7 +202,7 @@ export function homeProjectGroupOrder(
       {
         projects: input.projects,
         environmentId: null,
-        projectGroupingMode: input.projectGroupingMode,
+        projectGrouping: input.projectGrouping,
       },
       resolve,
     ),

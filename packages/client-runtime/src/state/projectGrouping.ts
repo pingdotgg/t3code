@@ -12,7 +12,7 @@ import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
 import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
@@ -22,6 +22,99 @@ export interface ProjectGroupingSettings {
 }
 
 export type ProjectGroupingMode = SidebarProjectGroupingMode;
+
+export const DEFAULT_PROJECT_GROUPING_SETTINGS: ProjectGroupingSettings = {
+  sidebarProjectGroupingMode: "repository",
+  sidebarProjectGroupingOverrides: {},
+};
+
+export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string | Msg> = {
+  repository: msg({ context: "sidebar project grouping mode" })`Group by repository`,
+  repository_path: msg({ context: "sidebar project grouping mode" })`Group by repository path`,
+  separate: msg({ context: "sidebar project grouping mode" })`Keep separate`,
+};
+
+/** A checkout's own rule, or "inherit" to follow the setting for every project. */
+export type ProjectGroupingSelection = SidebarProjectGroupingMode | "inherit";
+
+export function withProjectGroupingOverride(
+  overrides: Readonly<Record<string, SidebarProjectGroupingMode>> | undefined,
+  overrideKey: string,
+  selection: ProjectGroupingSelection,
+): Record<string, SidebarProjectGroupingMode> {
+  const next = { ...overrides };
+  if (selection === "inherit") delete next[overrideKey];
+  else next[overrideKey] = selection;
+  return next;
+}
+
+/** For atoms that derive the settings from a larger preferences object. */
+export function sameProjectGroupingSettings(
+  left: ProjectGroupingSettings,
+  right: ProjectGroupingSettings,
+): boolean {
+  if (left.sidebarProjectGroupingMode !== right.sidebarProjectGroupingMode) return false;
+  const previous = left.sidebarProjectGroupingOverrides;
+  const next = right.sidebarProjectGroupingOverrides;
+  if (previous === next) return true;
+  const keys = Object.keys(previous);
+  return (
+    keys.length === Object.keys(next).length && keys.every((key) => previous[key] === next[key])
+  );
+}
+
+/** The rules a checkout can have, in menu order, with the one in effect. */
+export function checkoutGroupingChoices(
+  project: Pick<EnvironmentProject, "environmentId" | "workspaceRoot">,
+  settings: ProjectGroupingSettings,
+  resolve: M = mSource,
+): {
+  readonly selected: ProjectGroupingSelection;
+  /** The checkout's own rule, or null while it follows the setting for every project. */
+  readonly ownLabel: string | null;
+  readonly choices: ReadonlyArray<{
+    readonly id: ProjectGroupingSelection;
+    readonly label: string;
+  }>;
+} {
+  const selected =
+    settings.sidebarProjectGroupingOverrides[derivePhysicalProjectKey(project)] ?? "inherit";
+  const labelOf = (mode: SidebarProjectGroupingMode) => resolve(PROJECT_GROUPING_MODE_LABELS[mode]);
+  return {
+    selected,
+    ownLabel: selected === "inherit" ? null : labelOf(selected),
+    choices: [
+      {
+        id: "inherit",
+        label: resolve(msg`Default (${{ mode: labelOf(settings.sidebarProjectGroupingMode) }})`),
+      },
+      { id: "repository", label: labelOf("repository") },
+      { id: "repository_path", label: labelOf("repository_path") },
+      { id: "separate", label: labelOf("separate") },
+    ],
+  };
+}
+
+/**
+ * The group a page about `groupKey` shows once `project` has a new rule: still that group while it
+ * has a checkout, else the one `project` moved to.
+ */
+export function projectGroupKeyAfterChange(
+  groupKey: string,
+  project: EnvironmentProject,
+  projects: ReadonlyArray<EnvironmentProject>,
+  settings: ProjectGroupingSettings,
+): string {
+  const groups = buildProjectGroups({ projects, settings });
+  if (groups.some((group) => group.key === groupKey)) return groupKey;
+  return (
+    groups.find((group) =>
+      group.memberProjectRefs.some(
+        (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
+      ),
+    )?.key ?? groupKey
+  );
+}
 
 export function selectProjectGroupingSettings(settings: ClientSettings): ProjectGroupingSettings {
   return {
@@ -259,10 +352,7 @@ export function resolveScratchProjectScopeKey(
       "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
     >
   >,
-  settings: ProjectGroupingSettings = {
-    sidebarProjectGroupingMode: "repository",
-    sidebarProjectGroupingOverrides: {},
-  },
+  settings: ProjectGroupingSettings = DEFAULT_PROJECT_GROUPING_SETTINGS,
 ): string | null {
   if (key === null || key === SCRATCH_PROJECT_SCOPE_KEY) return key;
   if (
