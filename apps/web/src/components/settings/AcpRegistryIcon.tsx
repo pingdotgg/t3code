@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { useId } from "react";
+import { useId, useState } from "react";
 import {
   resolveOfficialAcpRegistryIconUrl,
   officialAcpRegistryIconUrlForAgentId,
@@ -72,31 +72,28 @@ function loadCachedAcpRegistryIcon(iconUrl: string): Promise<Blob> {
   return load;
 }
 
-// Falls back to the raw allowlisted URL: the CDN sends no CORS headers, so the fetch is often
-// blocked where a native <img> loads. Resolves once the image has loaded (null when it cannot) and
-// holds on to it, so an icon drawn while the atom is mounted paints with its first frame.
+// Falls back to the raw allowlisted CDN URL when the validating fetch fails: the
+// CDN serves no CORS headers, so the fetch is often blocked cross-origin while
+// native <img> loading still works. The object URL is shared per agent and
+// revoked when the last icon unmounts.
 const acpRegistryIconSourceAtom = Atom.family((iconUrl: string) =>
   Atom.make((get) => {
     let disposed = false;
     let objectUrl: string | null = null;
-    const image = new Image();
-    image.referrerPolicy = "no-referrer";
     get.addFinalizer(() => {
       disposed = true;
-      image.src = "";
       if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
     });
-    return Effect.promise(async () => {
-      const blob = await loadCachedAcpRegistryIcon(iconUrl).catch(() => null);
-      if (disposed) return null;
-      if (blob !== null) objectUrl = URL.createObjectURL(blob);
-      const source = objectUrl ?? iconUrl;
-      return new Promise<string | null>((resolve) => {
-        image.addEventListener("load", () => resolve(source));
-        image.addEventListener("error", () => resolve(null));
-        image.src = source;
-      });
-    });
+    return Effect.promise(() =>
+      loadCachedAcpRegistryIcon(iconUrl).then(
+        (blob) => {
+          if (disposed) return iconUrl;
+          objectUrl = URL.createObjectURL(blob);
+          return objectUrl;
+        },
+        () => iconUrl,
+      ),
+    );
   }).pipe(Atom.withLabel(`acp-registry-icon:${iconUrl}`)),
 );
 
@@ -108,18 +105,31 @@ const whenIdle = () =>
       : setTimeout(resolve, 1_000),
   );
 
+// Holding the image keeps it in memory, so an icon with this source paints with its first frame.
+const preloadedImages = new Map<string, HTMLImageElement>();
+
 /** Loads the icon once the page is idle and keeps it for the life of the page. */
 export async function preloadAcpRegistryIcon(iconUrl: string): Promise<void> {
   await whenIdle();
   const atom = acpRegistryIconSourceAtom(iconUrl);
   const release = appAtomRegistry.mount(atom);
   const source = await Effect.runPromise(AtomRegistry.getResult(appAtomRegistry, atom));
-  if (source !== null) return;
-  release();
-  throw new Error("ACP registry icon could not be loaded.");
+  const image = new Image();
+  image.referrerPolicy = "no-referrer";
+  try {
+    await new Promise((resolve, reject) => {
+      image.addEventListener("load", resolve);
+      image.addEventListener("error", reject);
+      image.src = source;
+    });
+    preloadedImages.set(source, image);
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
-const NO_ICON_SOURCE_ATOM = Atom.make(AsyncResult.initial<string | null>());
+const NO_ICON_SOURCE_ATOM = Atom.make(AsyncResult.initial<string>());
 
 export function AcpRegistryAgentIcon({
   icon,
@@ -132,10 +142,25 @@ export function AcpRegistryAgentIcon({
 }) {
   const colorFilterId = useId();
   const iconUrl = resolveOfficialAcpRegistryIconUrl(icon);
+  // Render only after the load pipeline resolves, so the fallback icon does
+  // not flash a broken image.
   const source = AsyncResult.getOrElse(
     useAtomValue(iconUrl === null ? NO_ICON_SOURCE_ATOM : acpRegistryIconSourceAtom(iconUrl)),
     () => null,
   );
+  const [image, setImage] = useState<{
+    readonly source: string;
+    readonly status: "loaded" | "failed";
+  } | null>(null);
+  const status =
+    source === null
+      ? "loading"
+      : image?.source === source
+        ? image.status
+        : preloadedImages.has(source)
+          ? "loaded"
+          : "loading";
+
   return (
     <span
       aria-hidden
@@ -154,21 +179,27 @@ export function AcpRegistryAgentIcon({
           </filter>
         </defs>
       </svg>
-      {source === null ? (
+      {status !== "loaded" ? (
         <ACPRegistryIcon
           className={cn("size-4", fallbackClassName)}
           data-slot="acp-icon-fallback"
         />
-      ) : (
+      ) : null}
+      {source !== null && status !== "failed" ? (
         <img
           alt=""
-          className="size-full object-contain"
+          className={cn(
+            "size-full object-contain",
+            status !== "loaded" && "invisible absolute inset-0",
+          )}
           style={{ filter: `url(#${colorFilterId})` }}
           decoding="sync"
           referrerPolicy="no-referrer"
           src={source}
+          onError={() => setImage({ source, status: "failed" })}
+          onLoad={() => setImage({ source, status: "loaded" })}
         />
-      )}
+      ) : null}
     </span>
   );
 }
