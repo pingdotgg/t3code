@@ -560,6 +560,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
           ? Option.none()
           : Option.some({
               ...current,
+              ...offer(Exit.isSuccess(managed) ? managed.value.version : null),
               phase: Exit.isSuccess(managed) ? "succeeded" : "idle",
               source: Exit.isSuccess(managed) ? "managed" : null,
               installedVersion: Exit.isSuccess(managed) ? managed.value.version : null,
