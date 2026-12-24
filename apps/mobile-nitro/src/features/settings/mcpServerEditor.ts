@@ -5,10 +5,10 @@ import {
   type McpServerFormMode,
   takenServerNames,
 } from "@t3tools/client-runtime/mcp-server-form";
+import { environmentFormChoice } from "@t3tools/client-runtime/environment-form";
 import {
   saveServerDraftTo,
   type ToolFormChoice,
-  toolFormChoice,
   toolFormDraft,
   toolFormTargets,
   toolNames,
@@ -52,7 +52,7 @@ export function startMcpServerEditor(target: McpServerEditorTarget): void {
     id: ++editors,
     draft: toolFormDraft(target.mode, readToolsEnvironments(), target.environmentIds),
     attempted: false,
-    choice: toolFormChoice(target.environmentIds),
+    choice: environmentFormChoice(target.environmentIds),
   });
 }
 
