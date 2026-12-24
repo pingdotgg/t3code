@@ -2,6 +2,7 @@ import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { SshConnectionProfile } from "../src/connection/catalog.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -969,19 +970,34 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Relay.linkHost(box),
         Story.Client.registerRelay(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        // An SSH fallback the reconnect never reaches does not hold up the restart.
+        Story.PullRequests.registerSshHost(box, {
+          profile: new SshConnectionProfile({
+            connectionId: "ssh:hidden-tab",
+            environmentId: box.environmentId,
+            label: "Hidden Tab",
+            target: { alias: "hidden-tab", hostname: "hidden-tab", username: null, port: null },
+          }),
+          bearerToken: "ssh-token",
+        }),
+        Connection.reverseRoutes(box),
+        Story.settle(40),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
         // The reconnect that starts while the tab is hidden never gets an answer.
         Auth.setRelayDpop(box, null),
         Connection.setOAuthTokenBehavior(box, "hang"),
         Connection.remember(box),
         Story.Host.dropSockets(box),
-        Story.advance("2 seconds"),
+        Story.advance("1 second"),
         Story.Client.awaitPhase(box, "connecting"),
+        Story.settle(40),
         Connection.expectTransport(box, {
           httpRequests: { pathname: "/oauth/token", minIncrease: 1 },
         }),
         // The host reads its behavior a few turns after it records the request.
         Story.settle(12),
+        Story.advance("4 seconds"),
 
         // The network is healthy again when the tab returns.
         Connection.setOAuthTokenBehavior(box, "ok"),

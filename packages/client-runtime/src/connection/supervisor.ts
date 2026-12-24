@@ -66,6 +66,8 @@ const establishmentTimeout = Duration.fromInputUnsafe(CONNECTION_ESTABLISHMENT_T
 const synchronizationTimeout = Duration.fromInputUnsafe("75 seconds");
 const CONNECTION_PROBE_TIMEOUT = "15 seconds";
 const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
+// Longer than the head start a silent LAN route gets, during which nothing is reported.
+const STALLED_ATTEMPT_AFTER_NANOS = Duration.toNanosUnsafe("3 seconds");
 // After a long suspension pooled connections are often dead too, so the host
 // check can hang with the socket. A replacement is cheaper than the wait.
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
@@ -838,12 +840,27 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
+  let lastProgress = { at: 0n, preparingSsh: false };
+  // Set when an interrupted attempt had stalled, so the next one does not wait on its requests.
+  let replacesStalledAttempt = false;
+  const noteProgress = (progress: ConnectionDriver.ConnectionDriverProgress) =>
+    Effect.map(Clock.monotonicTimeNanos, (at) => {
+      lastProgress = {
+        at,
+        preparingSsh:
+          progress.stage === "preparing" &&
+          progress.route !== undefined &&
+          connectionRouteKind(progress.route) === "ssh",
+      };
+    });
+
   const reportProgress = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     progress: ConnectionDriver.ConnectionDriverProgress,
   ) {
+    yield* noteProgress(progress);
     if ("prepared" in progress) {
       yield* setLease(prepared, Option.some(progress.prepared));
       yield* setLease(
@@ -865,8 +882,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
-    restartPendingRenewals: boolean,
   ) {
+    const restartPendingRenewals = replacesStalledAttempt;
+    replacesStalledAttempt = false;
     // Only the first attempt after a session leads with its route; retries use the saved order.
     const plan = yield* planFrom(yield* Ref.getAndSet(lastRouteId, Option.none()));
     return yield* driver.connect(
@@ -988,16 +1006,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     synchronizedRoutes: Ref.Ref<number>,
-    restartPendingRenewals: boolean,
   ) =>
     traceEstablishment(
-      establishConnection(
-        attempt,
-        nextGeneration,
-        lastFailure,
-        synchronizedRoutes,
-        restartPendingRenewals,
-      ),
+      establishConnection(attempt, nextGeneration, lastFailure, synchronizedRoutes),
       attempt,
       nextGeneration,
       pendingRetry,
@@ -1043,9 +1054,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
-      progress.stage === "synchronizing"
+      (progress.stage === "synchronizing"
         ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
+        : Effect.void
+      ).pipe(Effect.andThen(noteProgress(progress))),
     );
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
@@ -1120,6 +1132,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return exit !== undefined && Exit.isSuccess(exit) && exit.value.upgraded === true;
   };
 
+  const untilStalled = (progress: typeof lastProgress) =>
+    Clock.monotonicTimeNanos.pipe(
+      Effect.flatMap((now) => {
+        const left = progress.at + STALLED_ATTEMPT_AFTER_NANOS - now;
+        return left > 0n ? Effect.sleep(Duration.nanos(left)) : Effect.void;
+      }),
+      Effect.as(undefined),
+    );
+
   let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (
     ignoreOffline: boolean,
@@ -1128,8 +1149,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
     let deviceOffline = (yield* connectivity.status) === "offline";
+    // What the attempt had last done when the tab returned.
+    let progressOnReturn: typeof lastProgress | undefined;
     for (;;) {
-      const next = yield* Queue.take(signals);
+      const next = yield* progressOnReturn === undefined
+        ? Queue.take(signals)
+        : Effect.raceFirst(Queue.take(signals), untilStalled(progressOnReturn));
+      if (next === undefined) {
+        // A restarted SSH preparation could ask for the password again.
+        if (lastProgress === progressOnReturn && !lastProgress.preparingSsh) return true;
+        progressOnReturn = undefined;
+        continue;
+      }
       switch (next._tag) {
         case "DisconnectRequested":
           return false;
@@ -1159,16 +1190,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (next.reason === "application-active-long") {
             return true;
           }
-          // So is a reconnect that ran while the tab was hidden. An SSH one may be
-          // waiting for a password, and a restart would ask for it again.
-          if (
-            next.reason === "application-active" &&
-            reconnecting &&
-            !connectionRoutes(yield* Ref.get(currentEntry)).some(
-              (route) => connectionRouteKind(route) === "ssh",
-            )
-          ) {
-            return true;
+          // A reconnect may have stalled while the tab was hidden. A healthy one keeps going.
+          if (next.reason === "application-active" && reconnecting) {
+            progressOnReturn = lastProgress;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
@@ -1575,8 +1599,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               lastFailure,
               pendingRetry,
               synchronizedRoutes,
-              // Set when this attempt replaces a running one, on a wake or an explicit retry.
-              ignoreOffline,
             ),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
@@ -1622,6 +1644,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ]);
 
     if (establishment._tag === "Interrupted") {
+      replacesStalledAttempt =
+        (yield* Clock.monotonicTimeNanos) - lastProgress.at >= STALLED_ATTEMPT_AFTER_NANOS;
       return {
         _tag: "Interrupted",
         established: false,
