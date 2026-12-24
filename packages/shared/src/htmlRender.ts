@@ -12,8 +12,10 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
+  SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
+  INERT_LINKS_FRAGMENT_KEY,
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
@@ -23,6 +25,7 @@ import {
   bootstrap,
   escape,
   nativeOpenImage,
+  selection,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
@@ -486,6 +489,9 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
 
+/** For a frame whose sandbox cannot open links such as `mailto:`; clicking one does nothing. */
+export const HTML_RENDER_INERT_LINKS_FRAGMENT = `&${INERT_LINKS_FRAGMENT_KEY}`;
+
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {
     jsonrpc: "2.0",
@@ -625,4 +631,28 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
     method: FILE_PREVIEW_RESTORE_SCROLL_METHOD,
     params: { x: scroll.x, y: scroll.y },
   } as const;
+}
+
+export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
+export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
+export const HTML_RENDER_NATIVE_SELECTION_SCRIPT = `${selection}true;`;
+
+export function readHtmlRenderSelection(data: unknown) {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { text, left, top, bottom } = params as Record<string, unknown>;
+  if (
+    typeof text !== "string" ||
+    text.length > 8001 ||
+    typeof left !== "number" ||
+    !Number.isFinite(left) ||
+    typeof top !== "number" ||
+    !Number.isFinite(top) ||
+    typeof bottom !== "number" ||
+    !Number.isFinite(bottom)
+  )
+    return undefined;
+  return text.trim() ? { text, left, top, bottom } : null;
 }

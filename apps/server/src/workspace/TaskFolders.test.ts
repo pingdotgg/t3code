@@ -9,12 +9,9 @@ import * as NodeFSP from "node:fs/promises";
 import type * as NodeNet from "node:net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
-import {
-  EventId,
-  type ManagedPolicyDocument,
-  type ProjectTrackedFolder,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1866,4 +1863,39 @@ it.effect("findWorktreeThreadIds matches threads that store a symlink alias of t
     );
     assert.deepEqual(matched, [aliasOwnerId]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live.each([
+  { source: "deleted from the project", copy: "left behind" },
+  { source: "deleted from the project", copy: "deleted too" },
+  { source: "kept in the project", copy: "replaced by a clone" },
+])("resumes once a found repository is $source, its worktree $copy", ({ source, copy }) =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, run, repository } = yield* fixture;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const project = yield* repository("app");
+      const dependency = yield* repository("app/vendor/lib");
+      state.workspaceRoot = project;
+      const { taskFolder } = yield* create("feature");
+      assert.lengthOf(taskFolder.repositories, 1);
+      const worktree = path.join(taskFolder.projectPath, "vendor", "lib");
+      if (source === "deleted from the project") {
+        yield* fileSystem.remove(dependency, { recursive: true });
+      }
+      if (copy !== "left behind") yield* fileSystem.remove(worktree, { recursive: true });
+      if (copy === "replaced by a clone") {
+        yield* run(project, "clone", dependency, worktree);
+      }
+
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: ({ repositoryPath }) =>
+          Effect.die(`nothing to recreate from ${path.relative(project, repositoryPath)}`),
+      });
+      assert.deepEqual((yield* taskFolders.find(taskFolder.root))?.repositories, []);
+    }),
+  ),
 );

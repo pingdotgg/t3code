@@ -1,16 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  ProjectId,
-  ProviderInstanceId,
-  type ProviderReplayEntry,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Command,
+  ProviderReplayEntry,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { readProviderReplayTranscript } from "@t3tools/provider-testing/replayTranscript";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -125,6 +122,59 @@ const layerReplayDeps = IdAllocator.layer.pipe(
 
 describe("OpenCode replay fixtures", () => {
   itRunsReplayFixtures("opencode", runOpenCodeReplayFixture);
+
+  it.effect(
+    "completes a steered OpenCode turn and starts the queued turn after a missed delivery",
+    () => {
+      const fixture = findReplayFixture("opencode2_inbox");
+      const driver = fixture?.providers[0];
+      assert.isDefined(fixture);
+      assert.isDefined(driver);
+      return runOpenCodeReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver,
+        transformTranscript: (transcript) => {
+          const sessionID = transcript.metadata?.["nativeSessionId"];
+          assert.isString(sessionID);
+          return {
+            ...transcript,
+            entries: transcript.entries.flatMap((entry): ReadonlyArray<ProviderReplayEntry> => {
+              if (entry.type !== "emit_inbound") return [entry];
+              if (entry.label === "session.prompt.response.2") {
+                return [reply("session.prompt", "<hang>")];
+              }
+              if (entry.label === "session.inbox.delivered.2") return [];
+              if (entry.label !== "session.execution.succeeded") return [entry];
+              return [
+                undecodableEvent(entry),
+                out("session.inbox.list", { sessionID }),
+                reply("session.inbox.list", { data: [] }),
+                out("message.list", { sessionID, order: "desc", limit: "50" }),
+                reply("message.list", {
+                  data: [
+                    {
+                      id: "msg_0eb7aed80002steeredTurnEnd",
+                      time: { created: 1790657098035 },
+                      type: "idle",
+                      outcome: "succeeded",
+                    },
+                    {
+                      id: "msg_0eb7ab3f0001ECNoIc3JkrrTSL",
+                      time: { created: 1790657082353 },
+                      type: "user",
+                      text: "Also mention the word STEERED in your final reply.",
+                    },
+                  ],
+                  cursor: {},
+                }),
+              ];
+            }),
+          };
+        },
+      });
+    },
+  );
 
   it.effect.each(
     (

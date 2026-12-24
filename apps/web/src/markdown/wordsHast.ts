@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
   GITHUB_ALERT_MARKER,
@@ -32,6 +33,7 @@ import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuatio
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
+import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -84,6 +86,8 @@ export interface WordsHastOptions {
   /** An agent's reply: a Codex question block that ends it renders without its `:::` lines. */
   readonly questions?: boolean;
   readonly localFileLinks?: boolean;
+  /** Find is open: formulas carry the text the server searches, which costs a second parse. */
+  readonly mathSearch?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -723,6 +727,11 @@ function sanitizeMath(node: Element): Element | null {
   return { ...node, properties, children };
 }
 
+interface StashedMath {
+  readonly svg: Element;
+  searchText: string;
+}
+
 interface Walk {
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
@@ -730,8 +739,10 @@ interface Walk {
   readonly definitions: (markdown: string) => string;
   readonly source: string;
   readonly options: WordsHastOptions;
+  readonly renderOptions: RenderOptions;
   readonly mathEnabled: boolean;
-  readonly math: Map<string, Element>;
+  readonly math: Map<string, StashedMath>;
+  readonly mathEntries: StashedMath[];
   /** A per-render id prefix for math placeholders, which authored ids cannot share. */
   readonly mathKey: string;
   /** What insightSource opened each insight block with, when it opened any. */
@@ -865,7 +876,12 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
-  transform(recovered, { ...walk, source }, inLink, inCode);
+  const recoveredWalk: Walk = { ...walk, source, mathEntries: [] };
+  transform(recovered, recoveredWalk, inLink, inCode);
+  if (recoveredWalk.mathEntries.length > 0) {
+    populateMathSearchText(recoveredWalk);
+    for (const entry of recoveredWalk.mathEntries) delete entry.svg.position;
+  }
   transform(item, walk, inLink, inCode);
   let blocks = recovered.children.filter(
     (child) => !(child.type === "text" && child.value.trim() === ""),
@@ -1026,8 +1042,10 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
       const clean = walk.mathEnabled && child.position ? sanitizeMath(child) : null;
       if (clean) {
+        const entry: StashedMath = { svg: clean, searchText: "" };
+        walk.mathEntries.push(entry);
         const key = `${walk.mathKey}-${walk.math.size}`;
-        walk.math.set(key, clean);
+        walk.math.set(key, entry);
         children[index] = {
           type: "element",
           tagName: "span",
@@ -1315,7 +1333,199 @@ const MATH_SCROLL = [
   "in-[.chat-markdown-table-container]:overflow-visible",
 ];
 
-function mathWrapper(svg: Element): Element {
+const THREAD_FIND_MATH_SEGMENT_SEPARATOR = "\u001e";
+const MATH_SEARCH_MARKDOWN_SYNTAX = /[\\*_~&<`[\]!@:|\r\n]|www\./i;
+// Non-CJK Unicode Po punctuation keeps CommonMark/GFM/CJK flanking identical to `$`, `\`, `)`, `]`.
+const MATH_MARKER_BOUND = "\u205c";
+const MATH_MARKER_OPEN = "\u205d";
+const MATH_MARKER_CLOSE = "\u205e";
+const MATH_MARKER_DIGITS = ["\u2058", "\u2059", "\u205a", "\u205b"] as const;
+
+function encodeMathMarker(fence: string, kind: string, index: number): string {
+  let digits = "";
+  let value = index;
+  do {
+    digits = MATH_MARKER_DIGITS[value % 4]! + digits;
+    value = Math.floor(value / 4);
+  } while (value > 0);
+  return `${fence}${kind}${digits}${fence}`;
+}
+
+function decodeMathMarkerIndex(digits: string): number {
+  let value = 0;
+  for (let index = 0; index < digits.length; index++) {
+    value = value * 4 + (digits.charCodeAt(index) - 0x2058);
+  }
+  return value;
+}
+
+interface MathSearchTarget {
+  readonly entry: StashedMath;
+  readonly start: number;
+  readonly end: number;
+  readonly raw: string;
+}
+
+/** Search text normalized as ordinary Markdown without math, matching `threadFindText.ts`. */
+function populateMathSearchText(walk: Walk): void {
+  const targets: MathSearchTarget[] = [];
+  let needsParse = false;
+  for (const entry of walk.mathEntries) {
+    const tex = String(entry.svg.properties.ariaLabel ?? "").trim();
+    const start = entry.svg.position?.start.offset;
+    const end = entry.svg.position?.end.offset;
+    if (start === undefined || end === undefined || start >= end) {
+      entry.searchText = tex;
+      continue;
+    }
+    const raw = walk.source.slice(start, end);
+    if (/^(?:`{3,}|~{3,})/.test(raw)) {
+      entry.searchText = tex;
+      continue;
+    }
+    entry.searchText = raw;
+    if (MATH_SEARCH_MARKDOWN_SYNTAX.test(raw)) needsParse = true;
+    targets.push({ entry, start, end, raw });
+  }
+  if (!needsParse || !walk.options.mathSearch) return;
+
+  targets.sort((left, right) => left.start - right.start);
+  const disjoint: MathSearchTarget[] = [];
+  let prevEnd = 0;
+  for (const target of targets) {
+    if (target.start < prevEnd) continue;
+    disjoint.push(target);
+    prevEnd = target.end;
+  }
+
+  let fence = MATH_MARKER_BOUND;
+  while (walk.source.includes(fence)) fence += MATH_MARKER_BOUND;
+
+  let marked = "";
+  let cursor = 0;
+  for (let index = 0; index < disjoint.length; index++) {
+    const target = disjoint[index]!;
+    marked += walk.source.slice(cursor, target.start);
+    marked += encodeMathMarker(fence, MATH_MARKER_OPEN, index);
+    marked += target.raw;
+    marked += encodeMathMarker(fence, MATH_MARKER_CLOSE, index);
+    cursor = target.end;
+  }
+  marked += walk.source.slice(cursor);
+
+  const plain = sanitizeChatHast(
+    tokenize(
+      decoder.decode(
+        renderToHtml(marked, {
+          ...walk.renderOptions,
+          math: false,
+          texDelimiters: false,
+          leadingWhitespace: false,
+        }),
+      ),
+      () => 0,
+    ).root,
+  );
+
+  const markerRe = new RegExp(`${fence}([\u205d\u205e])([\u2058-\u205b]+)${fence}`, "g");
+  const results: Array<string | undefined> = Array.from({ length: disjoint.length });
+  const sawOpen = new Uint8Array(disjoint.length);
+  const sawClose = new Uint8Array(disjoint.length);
+  const breaks = walk.options.breaks;
+  let active = -1;
+  let segments: string[] = [];
+  let text = "";
+  let crossedBlock = false;
+
+  const resetActive = () => {
+    active = -1;
+    segments = [];
+    text = "";
+    crossedBlock = false;
+  };
+  const flushActive = () => {
+    if (active < 0) return;
+    crossedBlock = true;
+    if (text.trim()) segments.push(text);
+    text = "";
+  };
+  const appendText = (chunk: string, inPre: boolean) => {
+    if (active < 0 || chunk.length === 0) return;
+    if (inPre) {
+      text += chunk;
+    } else if (breaks && /[\r\n]/.test(chunk)) {
+      const [first, ...rest] = chunk.split(/\r\n|\r|\n/);
+      text += first!;
+      for (const line of rest) {
+        flushActive();
+        text = ` ${line}`;
+      }
+    } else {
+      text += chunk.replace(/\r\n|\r|\n/g, " ");
+    }
+  };
+
+  const visit = (current: Root | Root["children"][number], inPre: boolean) => {
+    if (current.type === "text") {
+      const value = current.value;
+      if (!value.includes(fence)) {
+        appendText(value, inPre);
+        return;
+      }
+      markerRe.lastIndex = 0;
+      let offset = 0;
+      for (const match of value.matchAll(markerRe)) {
+        const matchIndex = match.index;
+        if (matchIndex > offset) appendText(value.slice(offset, matchIndex), inPre);
+        const idx = decodeMathMarkerIndex(match[2]!);
+        if (idx < disjoint.length) {
+          if (match[1] === MATH_MARKER_OPEN) {
+            sawOpen[idx] = 1;
+            resetActive();
+            active = idx;
+          } else {
+            sawClose[idx] = 1;
+            if (active === idx) {
+              if (crossedBlock ? text.trim() : text.length > 0) segments.push(text);
+              results[idx] = segments.join(THREAD_FIND_MATH_SEGMENT_SEPARATOR);
+            }
+            resetActive();
+          }
+        }
+        offset = matchIndex + match[0].length;
+      }
+      if (offset < value.length) appendText(value.slice(offset), inPre);
+      return;
+    }
+    if (current.type !== "element") return;
+    const className = current.properties.className;
+    if (Array.isArray(className) && className.includes("sr-only")) return;
+    const block = THREAD_FIND_BLOCK_TAGS.has(current.tagName);
+    if (block) flushActive();
+    const outer = active;
+    for (const child of current.children) visit(child, inPre || current.tagName === "pre");
+    if (block) flushActive();
+    // An unescaped pipe splits cells, and a row drops extra cells, closing marker included.
+    if (current.tagName === "tr" && active >= 0 && active !== outer) {
+      results[active] = segments.join(THREAD_FIND_MATH_SEGMENT_SEPARATOR);
+      resetActive();
+    }
+  };
+
+  for (const child of plain.children) visit(child, false);
+
+  for (let index = 0; index < disjoint.length; index++) {
+    const result = results[index];
+    const target = disjoint[index]!;
+    if (result !== undefined) {
+      target.entry.searchText = result;
+    } else if (!sawOpen[index] && !sawClose[index]) {
+      target.entry.searchText = "";
+    }
+  }
+}
+
+function mathWrapper(svg: Element, searchText?: string): Element {
   const tex = String(svg.properties.ariaLabel ?? "").trim();
   const display = /display:\s*block/.test(String(svg.properties.style ?? ""));
   // Read aloud tints the formula whose words it is saying by this markdown range.
@@ -1328,6 +1538,7 @@ function mathWrapper(svg: Element): Element {
     tagName: "span",
     properties: {
       ...source,
+      dataThreadFindMath: searchText ?? tex,
       // An inherited rtl direction misplaces and clips the SVG's glyphs.
       dir: "ltr",
       ...(display
@@ -1347,14 +1558,14 @@ function mathWrapper(svg: Element): Element {
   };
 }
 
-function restoreMath(node: Root | Element, math: Map<string, Element>) {
+function restoreMath(node: Root | Element, math: Map<string, StashedMath>) {
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "element") continue;
     const id = child.properties.id;
-    const svg = typeof id === "string" ? math.get(id.replace(/^user-content-/, "")) : undefined;
-    if (svg) children[index] = mathWrapper(svg);
+    const entry = typeof id === "string" ? math.get(id.replace(/^user-content-/, "")) : undefined;
+    if (entry) children[index] = mathWrapper(entry.svg, entry.searchText);
     else restoreMath(child, math);
   }
 }
@@ -1384,7 +1595,7 @@ interface InsightSource {
  */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
-  const code: Array<readonly [number, number]> = [];
+  const code: Array<MarkdownRange> = [];
   const findCode = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
@@ -1394,6 +1605,8 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     }
   };
   findCode(parse(text, options));
+  // Footnotes are the last elements, wherever the message defines them.
+  code.sort((a, b) => a[0] - b[0]);
   const nonce = Math.random().toString(36).slice(2);
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
   const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
@@ -1406,12 +1619,13 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
     let original = 0;
     let rewritten = 0;
     let opened = 0;
+    const isCode = ascendingRangeLookup(code);
     let indent: string | undefined;
     const source = lines
       .map((line, lineIndex) => {
         const value = line.replace(/[\r\n]+$/u, "");
         const ending = line.slice(value.length);
-        const inCode = code.some(([start, end]) => original >= start && original < end);
+        const inCode = isCode(original);
         let output = line;
         if (indent === undefined) {
           const opening = inCode
@@ -1549,13 +1763,18 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
       const svg = node.children[0];
       children.push(
         node.properties.dataMarkdownMath === "display" && svg?.type === "element"
-          ? mathWrapper({
-              ...svg,
-              properties: {
-                ...svg.properties,
-                style: "display:inline;vertical-align:middle;overflow:visible",
+          ? mathWrapper(
+              {
+                ...svg,
+                properties: {
+                  ...svg.properties,
+                  style: "display:inline;vertical-align:middle;overflow:visible",
+                },
               },
-            })
+              typeof node.properties.dataThreadFindMath === "string"
+                ? node.properties.dataThreadFindMath
+                : undefined,
+            )
           : node,
       );
       return;
@@ -1724,20 +1943,26 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
       }),
     source,
     options,
+    renderOptions,
     mathEnabled,
     math: new Map(),
+    mathEntries: [],
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
     breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };
   transform(tree, walk, false, false);
+  if (walk.mathEntries.length > 0) populateMathSearchText(walk);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
   if (insights) {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
-    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+    restorePositions(
+      { type: "root", children: [...walk.math.values()].map((entry) => entry.svg) },
+      insights.toOriginal,
+    );
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
