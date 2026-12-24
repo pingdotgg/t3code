@@ -62,10 +62,12 @@ function ThreadDetailsPrLinkRow({
         ) ?? null);
   const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
+  const summary = linked?.summary;
   return (
     <ThreadDetailsPrRow
       environmentId={environmentId}
       pr={pr}
+      summary={summary ? { ...link.snapshot, ...summary } : link.snapshot}
       number={link.number}
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
