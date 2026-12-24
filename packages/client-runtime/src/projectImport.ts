@@ -1,4 +1,6 @@
 import {
+  AgentSessionImportProjectChangedError,
+  AgentSessionImportProjectNotFoundError,
   type AgentSessionImportResult,
   type AgentSessionProjectCandidate,
   type AgentSessionScanResult,
@@ -6,6 +8,7 @@ import {
 } from "@t3tools/contracts/agentSessions";
 import { CommandId, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { foldSearchText } from "@t3tools/shared/path";
+import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, mSource, msg, part, plural } from "gt-i18n";
@@ -242,6 +245,10 @@ type ImportOutcome =
   | { readonly status: "failed"; readonly error: unknown }
   | ({ readonly status: "imported"; readonly projectId: ProjectId } & AgentSessionImportResult);
 
+const isProjectGone = Schema.is(
+  Schema.Union([AgentSessionImportProjectNotFoundError, AgentSessionImportProjectChangedError]),
+);
+
 /** Creates one project unless it exists, then imports its threads. */
 export async function importProject(input: {
   readonly candidate: ProjectImportCandidate;
@@ -291,7 +298,13 @@ export async function importProject(input: {
     environmentId,
     input: { projectId, expectedWorkspaceRoot: candidate.path },
   });
-  if (imported._tag === "Failure") return fail(imported);
+  if (imported._tag === "Failure") {
+    if (isAtomCommandInterrupted(imported)) return { status: "interrupted" };
+    const error = squashAtomCommandFailure(imported);
+    // The project exists, so a retry goes on with it, unless the server says it is gone or moved.
+    if (isProjectGone(error)) attempts.delete(candidate.key);
+    return { status: "failed", error };
+  }
   return { status: "imported", projectId, ...imported.value };
 }
 

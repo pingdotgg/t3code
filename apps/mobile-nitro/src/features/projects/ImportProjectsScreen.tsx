@@ -131,6 +131,8 @@ export function ImportProjectsScreen() {
             msg`${plural({ count: candidate.threadCount }, { one: part`${{ count: candidate.threadCount }} thread`, other: part`${{ count: candidate.threadCount }} threads` })}`,
           );
           const failed = result?.failures.has(candidate.key) === true;
+          const subtitle = [folder, threads, age].filter(Boolean).join(" · ");
+          const title = `${row.label}, ${subtitle}`;
           return (
             <GroupedRow
               key={candidate.key}
@@ -142,7 +144,10 @@ export function ImportProjectsScreen() {
                     : "arrow.triangle.branch"
               }
               title={row.label}
-              subtitle={[folder, threads, age].filter(Boolean).join(" · ")}
+              subtitle={subtitle}
+              accessibilityTitle={
+                row.picked ? m(msg`${{ title }} (selected)`) : m(msg`${{ title }} (not selected)`)
+              }
               subtitleLines={1}
               {...(isNew ? {} : { detail: m(msg("Added")) })}
               accessory={
