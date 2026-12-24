@@ -49,6 +49,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -1336,36 +1337,30 @@ const make = Effect.gen(function* () {
       let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
       const listings = yield* Effect.forEach(
         taskPlan.repositories,
-        (repository) =>
-          git
+        (repository) => {
+          const listing = git
             .listLocalBranchNames(repository.path)
-            .pipe(
-              Effect.mapError(fail("create", `Could not list branches in ${repository.name}`)),
-              Effect.exit,
-            ),
+            .pipe(Effect.mapError(fail("create", `Could not list branches in ${repository.name}`)));
+          // A folder holding only a bare repository and its worktrees passes for one until Git runs.
+          // A layout command checks out every repository itself, so it can leave none out.
+          return optional.has(repository.path) && !taskPlan.laysOutFolder
+            ? Effect.result(listing)
+            : Effect.map(listing, Result.succeed);
+        },
         { concurrency: REPOSITORY_CONCURRENCY },
       );
       const repositories: ProjectTrackedFolder[] = [];
       const names: ReadonlyArray<string>[] = [];
       for (const [index, listing] of listings.entries()) {
         const repository = taskPlan.repositories[index]!;
-        if (Exit.isSuccess(listing)) {
+        if (Result.isSuccess(listing)) {
           repositories.push(repository);
-          names.push(listing.value);
+          names.push(listing.success);
           continue;
         }
-        // A folder holding only a bare repository and its worktrees passes for one until Git runs.
-        // A layout command checks out every repository itself, so it can leave none out.
-        if (
-          taskPlan.laysOutFolder ||
-          !optional.has(repository.path) ||
-          listing.cause.reasons.length === 0 ||
-          !listing.cause.reasons.every(Cause.isFailReason)
-        )
-          return yield* Effect.failCause(listing.cause);
-        const detail = failureDetail(Cause.squash(listing.cause));
+        const detail = failureDetail(listing.failure);
         leftOut.push({ name: repository.name, path: repository.path, detail });
-        firstLeftOutCause ??= listing.cause;
+        firstLeftOutCause ??= Cause.fail(listing.failure);
       }
       if (
         !taskPlan.projectIsRepository &&
