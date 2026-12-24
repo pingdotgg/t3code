@@ -649,10 +649,12 @@ it("notifies when a side chat finishes", async () => {
   app.start();
   // Its requests notify through the parent, so only the result is its own.
   state.shells.set("one", sideChat(thread.latestTurn, true));
-  state.shells.set(
-    "one",
-    sideChat({ turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" }),
-  );
+  const completed = sideChat({
+    turnId: "turn",
+    state: "completed",
+    completedAt: "2026-09-13T07:00:01.000Z",
+  });
+  state.shells.set("one", completed);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent[0]?.title).toBe("Thread completed");
   expect(TestNotification.sent[0]?.options.body).toBe("Side question");
@@ -661,6 +663,13 @@ it("notifies when a side chat finishes", async () => {
     to: "/$environmentId/$threadId",
     params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
   });
+
+  // A side chat can also arrive already at rest, after the alert for its last turn.
+  state.shells.set("one", shell({ id: "parent" }));
+  app.alert("one", { id: "late", threadId: "side-chat", body: "Job finished" });
+  state.shells.set("one", completed);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent[1]?.options.body).toBe("Job finished");
 });
 
 it("shows an agent's alert once as a desktop notification that opens its thread", async () => {

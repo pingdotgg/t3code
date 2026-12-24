@@ -385,6 +385,7 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     entry: WatchedEnvironment,
     threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    alertThreads: ReadonlySet<ThreadId> | null,
   ) => {
     const previous = entry.previous;
     const next = new Map<ThreadId, NotificationState>();
@@ -407,8 +408,14 @@ export function startThreadNotifications(
         continue;
       }
       const prior = previous.get(rawThread.id);
-      // A side chat first seen at rest has nothing to announce, so it is tracked from its next run.
-      if (sideChat && prior === undefined && isAtRest(rawThread)) continue;
+      // A side chat first seen at rest can still have an explicit alert from the run that just ended.
+      if (
+        sideChat &&
+        prior === undefined &&
+        isAtRest(rawThread) &&
+        !alertThreads?.has(rawThread.id)
+      )
+        continue;
       const subagentRequest = subagentRequests.get(rawThread.id) ?? null;
       if (
         !entry.reconnecting &&
@@ -536,7 +543,11 @@ export function startThreadNotifications(
     };
     const reobserve = () => {
       if (threads === null) return;
-      observeThreads(environmentId, entry, threads);
+      const alertThreads =
+        pendingAlerts.size === 0
+          ? null
+          : new Set(Array.from(pendingAlerts.values(), ({ alert }) => alert.threadId));
+      observeThreads(environmentId, entry, threads, alertThreads);
       flushAlerts();
     };
     const unsubscribeShell = registry.subscribe(
@@ -591,7 +602,10 @@ export function startThreadNotifications(
             visitedAt: state && visitedAtMs(state.thread),
             presenting: false,
           });
-          flushAlerts();
+          if (state) flushAlerts();
+          // An idle side chat may already be in the snapshot but not tracked yet.
+          else if (threads?.some((row) => row.id === alert.threadId && row.lineage.sideChat))
+            reobserve();
         },
         { immediate: true },
       );
