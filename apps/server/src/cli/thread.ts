@@ -419,6 +419,24 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
+const listSuperprojectWorkingTree = Effect.fn("cli.thread.listSuperprojectWorkingTree")(function* (
+  directory: string,
+) {
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
+  const result = yield* processRunner
+    .run({
+      command: "git",
+      args: ["rev-parse", "--show-superproject-working-tree"],
+      cwd: directory,
+      env,
+    })
+    .pipe(Effect.option);
+  if (Option.isNone(result) || result.value.code !== 0) return undefined;
+  const superproject = result.value.stdout.trim();
+  return superproject === "" ? undefined : superproject;
+});
+
 const PROJECT_ID_PATTERN =
   /^(?:[a-z][a-z0-9-]*:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -577,19 +595,49 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     return match;
   });
 
-  const listed = yield* listGitCheckouts(gitDirectory).pipe(
+  let listed = yield* listGitCheckouts(gitDirectory).pipe(
     Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
     Effect.provide(ProcessRunner.layer),
   );
-  const ownCheckout = listed
+  let ownCheckout = listed
     .filter((checkout) => contains(checkout, checkoutTarget))
     .toSorted((left, right) => right.length - left.length)[0];
+  while (ownCheckout === undefined) {
+    const superproject = yield* listSuperprojectWorkingTree(gitDirectory).pipe(
+      Effect.provide(ProcessRunner.layer),
+    );
+    if (superproject === undefined) break;
+    const parentDirectory = yield* realPath(superproject);
+    if (parentDirectory === gitDirectory) break;
+    gitDirectory = parentDirectory;
+    listed = yield* listGitCheckouts(gitDirectory).pipe(
+      Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
+      Effect.provide(ProcessRunner.layer),
+    );
+    ownCheckout = listed
+      .filter((checkout) => contains(checkout, checkoutTarget))
+      .toSorted((left, right) => right.length - left.length)[0];
+  }
   if (ownCheckout === undefined) return yield* resolveTrackedFolder();
+  const trackedRoots = yield* Effect.forEach(
+    projects.flatMap((project) =>
+      (project.trackedFolders ?? [])
+        .filter((folder) => folder.discovered !== true)
+        .map((folder) => ({ project, path: folder.path })),
+    ),
+    ({ project, path: trackedPath }) =>
+      Effect.map(realPath(trackedPath), (root) => ({ project, root })),
+  );
+  const checkoutContainingRoots = (candidate: string) =>
+    [
+      ...containingRoots(candidate),
+      ...trackedRoots.filter(({ root }) => contains(root, candidate)),
+    ].toSorted((left, right) => right.root.length - left.root.length);
   const relative = path.relative(ownCheckout, checkoutTarget);
   const matches = new Map<ProjectId, (typeof projects)[number]>();
   for (const checkout of listed) {
     if (checkout === ownCheckout) continue;
-    const checkoutMatches = containingRoots(path.join(checkout, relative));
+    const checkoutMatches = checkoutContainingRoots(path.join(checkout, relative));
     const deepestLength = checkoutMatches[0]?.root.length;
     for (const { project, root } of checkoutMatches) {
       if (root.length !== deepestLength) break;

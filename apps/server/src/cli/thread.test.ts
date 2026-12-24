@@ -1205,3 +1205,79 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live("resolves submodules and tracked folders inside git worktrees", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-thread-nested-worktree-",
+    });
+    const makeRepository = (name: string) =>
+      Effect.gen(function* () {
+        const directory = path.join(root, name);
+        yield* fileSystem.makeDirectory(directory);
+        yield* git(directory, ["init", "--quiet", "-b", "main"]);
+        yield* fileSystem.writeFileString(path.join(directory, "README"), `${name}\n`);
+        yield* commitAll(directory);
+        return directory;
+      });
+    const library = yield* makeRepository("library");
+    const superproject = yield* makeRepository("superproject");
+    yield* git(superproject, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      "--quiet",
+      library,
+      "vendor/library",
+    ]);
+    yield* commitAll(superproject);
+    const superWorktree = path.join(root, "super-worktree");
+    yield* git(superproject, ["worktree", "add", "--quiet", "-b", "feature", superWorktree]);
+    yield* git(superWorktree, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "update",
+      "--init",
+      "--quiet",
+    ]);
+
+    const trackedRepository = yield* makeRepository("api");
+    const trackedWorktree = path.join(root, "api-worktree");
+    yield* git(trackedRepository, ["worktree", "add", "--quiet", "-b", "feature", trackedWorktree]);
+    const trackedProjectRoot = path.join(root, "application");
+    yield* fileSystem.makeDirectory(trackedProjectRoot);
+
+    const project = (
+      id: string,
+      workspaceRoot: string,
+      trackedFolders?: ReadonlyArray<{ path: string; name: string }>,
+    ) => ({
+      id: ProjectId.make(id),
+      title: path.basename(workspaceRoot),
+      workspaceRoot,
+      ...(trackedFolders === undefined ? {} : { trackedFolders }),
+    });
+    const superprojectProject = project("superproject", superproject);
+    const trackedProject = project("application", trackedProjectRoot, [
+      { path: trackedRepository, name: "api" },
+    ]);
+    const resolveFrom = (
+      projects: ReadonlyArray<ReturnType<typeof project>>,
+      workingDirectory: string,
+    ) =>
+      resolveProject(
+        scriptedTools({ t3_project_list: [{ projects, nextCursor: null }] }).tools,
+        ".",
+      ).pipe(Effect.provideService(HostProcess.WorkingDirectory, workingDirectory));
+
+    assert.deepStrictEqual(
+      yield* resolveFrom([superprojectProject], path.join(superWorktree, "vendor/library")),
+      superprojectProject,
+    );
+    assert.deepStrictEqual(yield* resolveFrom([trackedProject], trackedWorktree), trackedProject);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
