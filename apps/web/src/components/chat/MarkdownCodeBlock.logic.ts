@@ -31,6 +31,11 @@ const FENCE_FILENAME_TOKEN_REGEX = new RegExp(
 // Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
 const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
 
+function fencePathToken(token: string): string {
+  if (token.startsWith("\\")) return token;
+  return token.replaceAll("\\", "/").replace(/^[A-Za-z]:(?=\/)/, "");
+}
+
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
   const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(meta);
@@ -38,8 +43,8 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   if (attrTitle) return attrTitle;
   const tokens = meta.split(/\s+/);
   return (
-    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ??
-    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(candidate)) ??
+    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
+    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     null
   );
 }
