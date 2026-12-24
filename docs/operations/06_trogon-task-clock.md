@@ -46,6 +46,10 @@ inboxes and the JetStream consumer info, fetch and acknowledgement subjects for
 this consumer. Keep stream management, publishing to delivery subjects and access
 to other consumers with the administrator.
 
+Update every T3 Code server before upgrading to a scheduler that writes schedule IDs
+as `sch_<uuid>`. Servers that expect the older 32-digit form permanently discard that
+scheduler's deliveries, so their tasks miss those runs.
+
 ## Select the clock
 
 In the target environment, configure a [secret provider](../user/secrets.md)
