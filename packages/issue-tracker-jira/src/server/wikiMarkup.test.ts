@@ -159,6 +159,7 @@ describe("saving a description unchanged", () => {
       "GET /users/\\{id} costs \\*5\\* &nbsp;H~2~O `x` {{it's}}",
       "[*Docs* and {{a_b}}|https://example.com/a)b] {{ x }} https://example.com/a_b_",
       "{noformat}\nUse {code}foo{code}\n{noformat}",
+      "\\{code}x\\{code} \\{quote}y\\{quote}\n{code:java}\na\\{code}b\n{code}",
     ]) {
       expect(saved(wiki)?.replace(/\n+/g, "\n")).toBe(
         wiki.replace(/\n+/g, "\n").replace("## c", "*# c"),

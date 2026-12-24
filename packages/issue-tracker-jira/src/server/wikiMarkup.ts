@@ -22,7 +22,15 @@ const LITERALS = "*_-+~^#!?{}[]|\\";
 const ESCAPED = /\\([*_\-+~^#!?{}[\]|\\])/g;
 const ENTITY = /(?<!\\)&(?=(?:#\d+|#x[\da-f]+|[a-z]+\d*);)/gi;
 
-const BLOCK_WIKI = /(?<!\{)\{(code|noformat)(?::([^}]*))?\}\n?([\s\S]*?)\n?\{\1\}/g;
+/** Before a macro tag, an odd run of backslashes makes it literal. An even run is line breaks. */
+const LIVE = String.raw`(?<=(?<!\\)(?:\\\\)*)`;
+const BLOCK_WIKI = new RegExp(
+  String.raw`(?<!\{)${LIVE}\{(code|noformat)(?::([^}]*))?\}\n?([\s\S]*?)\n?${LIVE}\{\1\}`,
+  "g",
+);
+const QUOTE_WIKI = new RegExp(String.raw`${LIVE}\{quote\}([\s\S]*?)${LIVE}\{quote\}`, "g");
+const CODE_END = new RegExp(String.raw`${LIVE}\{code\}`);
+const NOFORMAT_END = new RegExp(String.raw`${LIVE}\{noformat\}`);
 const CODE_WIKI = /(?<!\\)\{\{([^\n]+?)\}\}(?!\})/g;
 const LINK_WIKI = /\[([^\]|\n]+)\|((?:https?:\/\/|mailto:)[^\]|\s]+)\]/g;
 const URL_WIKI = /\[((?:https?:\/\/|mailto:)[^\]|\s]+)\]/g;
@@ -260,7 +268,7 @@ export function wikiToMarkdown(wiki: string): string {
           return block("code", `${fence}${language}\n${code}\n${fence}`, macro, at, all);
         },
       )
-      .replace(/\{quote\}([\s\S]*?)\{quote\}/g, (macro, inner: string, at: number, all: string) =>
+      .replace(QUOTE_WIKI, (macro, inner: string, at: number, all: string) =>
         block("quote", indented(convert(inner.trim()), "> "), macro, at, all),
       ),
   );
@@ -296,8 +304,8 @@ export function markdownToWiki(markdown: string): string | null {
 
   const codeMacro = (code: string, language: string): string => {
     // `{code}` inside would close the macro, and only `{noformat}` can show it.
-    const macro = code.includes("{code}") ? "noformat" : "code";
-    if (macro === "noformat" && code.includes("{noformat}")) representable = false;
+    const macro = CODE_END.test(code) ? "noformat" : "code";
+    if (macro === "noformat" && NOFORMAT_END.test(code)) representable = false;
     const named = macro === "code" && LANGUAGES.has(language.toLowerCase());
     return `{${macro}${named ? `:${language}` : ""}}\n${code}\n{${macro}}`;
   };
