@@ -482,6 +482,59 @@ describe("tailscale", () => {
       }),
   );
 
+  // regression: #64479 - another Tailscale account has no routes, which looked like an empty port.
+  it.effect("manageTailscaleServe publishes only on the tailnet it was turned on for", () =>
+    Effect.gen(function* () {
+      let active = "home";
+      let remembered: string | null = null;
+      const served = new Set<string>();
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") {
+            return { stdout: JSON.stringify({ Self: { DNSName: `desktop.${active}.ts.net.` } }) };
+          }
+          if (args[1] === "status") {
+            const web = {
+              [`desktop.${active}.ts.net:8443`]: {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+              },
+            };
+            return { stdout: JSON.stringify(served.has(active) ? { Web: web } : {}) };
+          }
+          if (args.at(-1) === "off") served.delete(active);
+          else served.add(active);
+          return {};
+        }),
+        Layer.mock(NetService.NetService, {}),
+      );
+      const start = manageTailscaleServe({
+        localPort: 3773,
+        servePort: 8443,
+        tailnetStore: {
+          read: Effect.sync(() => remembered),
+          write: (tailnet) => Effect.sync(() => void (remembered = tailnet)),
+          forget: Effect.sync(() => void (remembered = null)),
+        },
+      }).pipe(Effect.provide(layer));
+
+      yield* Effect.gen(function* () {
+        assert.isTrue(yield* start);
+        active = "work";
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual([...served], ["home"]);
+        active = "home";
+        served.clear();
+        yield* TestClock.adjust("30 seconds");
+        assert.deepEqual([...served], ["home"]);
+        active = "work";
+      }).pipe(Effect.scoped);
+
+      assert.isFalse(yield* start.pipe(Effect.scoped));
+      assert.deepEqual([...served], ["home"]);
+      assert.equal(remembered, "home.ts.net");
+    }),
+  );
+
   it.effect("manageTailscaleServe claims an empty Serve port after a failed startup read", () =>
     Effect.gen(function* () {
       const { state, layer } = layerEmptyServePort({ failServeStatus: (call) => call === 1 });

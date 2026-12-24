@@ -12,13 +12,18 @@ import type {
   AdvertisedEndpoint,
   AdvertisedEndpointProvider,
 } from "@t3tools/contracts/remoteAccess";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
+import {
+  isTailscaleIpv4Address,
+  makeTailscaleServeTailnetStore,
+  readTailscaleStatus,
+} from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -28,6 +33,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
@@ -463,6 +469,10 @@ export const make = Effect.gen(function* () {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const tailnetStore = yield* makeTailscaleServeTailnetStore(environment.stateDir).pipe(
+    Effect.provideService(Path.Path, environment.path),
+  );
   const stateRef = yield* Ref.make(initialRuntimeState());
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
@@ -587,6 +597,8 @@ export const make = Effect.gen(function* () {
           ),
         );
 
+      if (input.enabled) yield* tailnetStore.forget.pipe(Effect.ignore({ log: true }));
+
       const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
         ...current,
         tailscaleServeEnabled: withinPolicy(result.settings).tailscaleServeEnabled,
@@ -620,6 +632,9 @@ export const make = Effect.gen(function* () {
       port: state.port,
       serveEnabled: state.tailscaleServeEnabled,
       servePort: state.tailscaleServePort,
+      serveTailnet: state.tailscaleServeEnabled
+        ? yield* tailnetStore.read.pipe(Effect.orElseSucceed(() => null))
+        : null,
       networkInterfaces: currentNetworkInterfaces,
       readStatus: Cache.get(
         tailscaleStatusCache,

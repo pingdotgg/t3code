@@ -10,6 +10,7 @@ import {
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
+  tailnetOfMagicDnsName,
   type TailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Effect from "effect/Effect";
@@ -128,6 +129,7 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   readonly localHttpUrl: string;
   readonly serveEnabled: boolean;
   readonly servePort?: number;
+  readonly serveTailnet?: string | null;
   readonly probe?: (baseUrl: string) => Effect.Effect<boolean, never, HttpClient.HttpClient>;
 }): Effect.fn.Return<Option.Option<AdvertisedEndpoint>, never, HttpClient.HttpClient> {
   if (!input.dnsName) {
@@ -141,11 +143,21 @@ const resolveTailscaleMagicDnsAdvertisedEndpoint = Effect.fn(
   const probe = (input.probe ?? probeServesThisBackend(input.localHttpUrl))(httpBaseUrl);
   const isReachable = input.serveEnabled ? yield* probe : false;
 
+  const pausedFor =
+    !isReachable &&
+    input.serveTailnet &&
+    input.serveTailnet !== tailnetOfMagicDnsName(input.dnsName)
+      ? input.serveTailnet
+      : null;
+
   return Option.some(
     createAdvertisedEndpoint({
       provider: TAILSCALE_ENDPOINT_PROVIDER,
       source: "desktop-addon",
-      id: `tailscale-magicdns:${httpBaseUrl}`,
+      id:
+        pausedFor === null
+          ? `tailscale-magicdns:${httpBaseUrl}`
+          : `tailscale-magicdns:paused:${pausedFor}`,
       label: "Tailscale HTTPS",
       httpBaseUrl,
       reachability: "private-network",
@@ -163,6 +175,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
     readonly port: number;
     readonly serveEnabled?: boolean;
     readonly servePort?: number;
+    readonly serveTailnet?: string | null;
     readonly networkInterfaces: NetworkInterfaces;
     readonly statusJson?: string | null;
     readonly readStatus?: Effect.Effect<
@@ -190,6 +203,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
       localHttpUrl: `http://127.0.0.1:${input.port}`,
       serveEnabled: input.serveEnabled === true,
       ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
+      serveTailnet: input.serveTailnet ?? null,
       ...(input.probe === undefined ? {} : { probe: input.probe }),
     });
 

@@ -117,6 +117,8 @@ export class ServerConfig extends Context.Service<
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
+    /** Turned on by this command line, so for the tailnet active now, not a remembered one. */
+    readonly tailscaleServeRequested?: boolean | undefined;
   }
 >()("t3/config/ServerConfig") {
   static readonly layerTest = (
