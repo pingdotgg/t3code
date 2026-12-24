@@ -1542,7 +1542,7 @@
   "35909301b5036b4a": "Minimum sur 5 heures",
   "62bfb671379a9844": "Minimum hebdomadaire",
   "4e24c9a14defef79": "Planifier la réinitialisation en réserve",
-  "67b81578fd3ea124": [["count"], " en réserve · utilisée à 0 % ou 30 secondes avant son expiration"],
+  "2223cdcdbe414216": [["count"], " en réserve · utilisée à 0 % de la limite hebdomadaire ou 30 secondes avant son expiration"],
   "a8c6d7ce0c39c8e8": "Démarrer automatiquement la fenêtre de 5 heures",
   "72b1931291d7bca7": "Envoie une toute petite requête après chaque réinitialisation",
   "6ed1f6ebea9e3f63": "Envoyer le message",

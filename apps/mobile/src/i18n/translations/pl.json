@@ -1542,7 +1542,7 @@
   "35909301b5036b4a": "Minimum 5-godzinne",
   "62bfb671379a9844": "Minimum tygodniowe",
   "4e24c9a14defef79": "Zaplanuj zgromadzony reset",
-  "67b81578fd3ea124": ["Zgromadzone: ", ["count"], " · użycie przy 0% lub 30 sekund przed wygaśnięciem"],
+  "2223cdcdbe414216": ["Zgromadzone: ", ["count"], " · użycie przy 0% limitu tygodniowego lub 30 sekund przed wygaśnięciem"],
   "a8c6d7ce0c39c8e8": "Automatycznie rozpoczynaj okno 5-godzinne",
   "72b1931291d7bca7": "Wysyła maleńkie zapytanie po każdym resecie",
   "6ed1f6ebea9e3f63": "Wyślij wiadomość",

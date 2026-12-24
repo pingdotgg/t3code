@@ -12850,7 +12850,7 @@
   "62bfb671379a9844": "Mínimo semanal",
   "4e24c9a14defef79": "Programar restablecimiento acumulado",
   "e791916a6beab422": ["Programar restablecimiento acumulado para ", ["account"]],
-  "67b81578fd3ea124": [["count"], " acumulados · se usa al 0 % o 30 segundos antes de caducar"],
+  "2223cdcdbe414216": [["count"], " acumulados · se usa al 0 % del límite semanal o 30 segundos antes de caducar"],
   "a8c6d7ce0c39c8e8": "Iniciar automáticamente la ventana de 5 horas",
   "067c84b678a100d5": ["Iniciar automáticamente la ventana de 5 horas para ", ["account"]],
   "72b1931291d7bca7": "Envía una solicitud mínima después de cada restablecimiento",

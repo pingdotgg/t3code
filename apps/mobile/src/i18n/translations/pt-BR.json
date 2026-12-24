@@ -1542,7 +1542,7 @@
   "35909301b5036b4a": "Mínimo de 5 horas",
   "62bfb671379a9844": "Mínimo semanal",
   "4e24c9a14defef79": "Agendar redefinição guardada",
-  "67b81578fd3ea124": [["count"], " guardadas · usada em 0% ou 30 segundos antes de expirar"],
+  "2223cdcdbe414216": [["count"], " guardadas · usada em 0% do limite semanal ou 30 segundos antes de expirar"],
   "a8c6d7ce0c39c8e8": "Iniciar janela de 5 horas automaticamente",
   "72b1931291d7bca7": "Envia uma solicitação mínima após cada redefinição",
   "6ed1f6ebea9e3f63": "Enviar mensagem",
