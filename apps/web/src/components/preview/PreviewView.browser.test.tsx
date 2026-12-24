@@ -334,4 +334,23 @@ describe("PreviewView", () => {
       .element(page.getByRole("button", { name: "Float preview over chat" }))
       .toBeEnabled();
   });
+
+  it("disables empty-state browser cards until a server tab is controllable", async () => {
+    setup();
+    mocks.idleServerTab = true;
+    mocks.servers = [
+      {
+        source: "scanner",
+        host: "localhost",
+        port: 5173,
+        url: "http://localhost:5173/",
+        requestedUrl: "http://localhost:5173/",
+        processName: "Vite",
+        pid: null,
+        terminal: null,
+      },
+    ];
+    await using _screen = await render(view());
+    await expect.element(page.getByRole("button", { name: /Vite/ })).toBeDisabled();
+  });
 });

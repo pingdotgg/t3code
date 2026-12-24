@@ -11,11 +11,12 @@ import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 interface Props {
   threadRef: ScopedThreadRef;
   entry: BrowserHistoryEntry;
+  disabled?: boolean;
   onOpen: () => void;
   onRemove: () => void;
 }
 
-export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Props) {
+export function PreviewRecentUrlCard({ threadRef, entry, disabled, onOpen, onRemove }: Props) {
   const gt = useGT();
   const parsed = new URL(entry.url);
   const path = parsed.pathname === "/" ? "" : parsed.pathname;
@@ -28,6 +29,7 @@ export function PreviewRecentUrlCard({ threadRef, entry, onOpen, onRemove }: Pro
       <button
         type="button"
         onClick={onOpen}
+        disabled={disabled}
         className="flex w-full items-center gap-3 px-3 py-3 pr-10 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <PreviewFaviconIcon threadRef={threadRef} url={entry.url} />
