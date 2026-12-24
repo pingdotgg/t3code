@@ -663,36 +663,46 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(failStorage));
     // A token no row names could never be removed.
     const previous = yield* Effect.gen(function* () {
-      const previous = yield* readRow(peer.environmentId);
-      // Another link can land during the sign-in, and plain http must not replace it unchecked.
-      const written = yield* sql`
-        INSERT INTO peer_environment_links (
-          environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-          last_reached_at, last_error, fenced
-        ) VALUES (
-          ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
-          ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-          ${DateTime.formatIso(now)}, NULL, 1
+      const { previous, landed } = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const previous = yield* readRow(peer.environmentId);
+            // Another link can land during the sign-in, and plain http must not replace it unchecked.
+            const landed = sendsInClear(primary)
+              ? Option.filter(
+                  previous,
+                  ({ secret_name }) => Option.isNone(row) || secret_name !== row.value.secret_name,
+                )
+              : Option.none();
+            if (Option.isNone(landed)) {
+              yield* sql`
+                INSERT INTO peer_environment_links (
+                  environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
+                  last_reached_at, last_error, fenced
+                ) VALUES (
+                  ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
+                  ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
+                  ${DateTime.formatIso(now)}, NULL, 1
+                )
+                ON CONFLICT (environment_id) DO UPDATE SET
+                  secret_name = excluded.secret_name,
+                  fenced = excluded.fenced,
+                  label = excluded.label,
+                  urls_json = excluded.urls_json,
+                  access = excluded.access,
+                  linked_at = excluded.linked_at,
+                  expires_at = excluded.expires_at,
+                  last_reached_at = excluded.last_reached_at,
+                  last_error = NULL
+              `;
+            }
+            return { previous, landed };
+          }),
         )
-        ON CONFLICT (environment_id) DO UPDATE SET
-          secret_name = excluded.secret_name,
-          fenced = excluded.fenced,
-          label = excluded.label,
-          urls_json = excluded.urls_json,
-          access = excluded.access,
-          linked_at = excluded.linked_at,
-          expires_at = excluded.expires_at,
-          last_reached_at = excluded.last_reached_at,
-          last_error = NULL
-        WHERE ${sendsInClear(primary) ? 0 : 1} = 1
-          OR peer_environment_links.secret_name = ${Option.isSome(row) ? row.value.secret_name : ""}
-        RETURNING environment_id
-      `.pipe(Effect.catch(failStorage));
-      if (written.length === 0) {
-        // Through the link that landed: it may be encrypted, and this one's other addresses never saw the token.
-        const landed = yield* readRow(peer.environmentId);
-        const kept = Option.isSome(landed) ? landed.value.urls_json : urlsJson;
-        yield* revokeAtPeer(peer.environmentId, kept, issued.access_token);
+        .pipe(Effect.catchTags({ SqlError: failStorage }));
+      if (Option.isSome(landed)) {
+        // It may be encrypted, and this link's other addresses never saw the token.
+        yield* revokeAtPeer(peer.environmentId, landed.value.urls_json, issued.access_token);
         return yield* new PeerLinkError({
           reason: "pairing_rejected",
           message: `${peer.label} was linked again while this link was being made, so plain http (${primary}) did not replace it.`,
