@@ -107,8 +107,11 @@ const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 // Claude Code abandons an MCP OAuth flow five minutes after it starts; the flow dies with the process.
 const MCP_SIGN_IN_HOLD_MS = 5 * 60 * 1000;
+interface McpSignInHold {
+  readonly until: number;
+}
 const mcpSignInPending = (entry: Pick<LiveSessionEntry, "mcpSignInHolds">, nowMs: number) =>
-  [...(entry.mcpSignInHolds?.values() ?? [])].some((until) => until > nowMs);
+  [...(entry.mcpSignInHolds?.values() ?? [])].some((hold) => hold.until > nowMs);
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -410,7 +413,7 @@ interface LiveSessionEntry {
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
   /** When each started MCP sign-in can no longer be finished; idle release waits for the last. */
-  readonly mcpSignInHolds?: ReadonlyMap<string, number>;
+  readonly mcpSignInHolds?: ReadonlyMap<string, McpSignInHold>;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
@@ -2994,47 +2997,41 @@ export const layerWithOptions = (
         const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
           makeEventSubscription(eventSubscribers, accept);
         const mcpSignIn = runtime.mcpSignIn;
-        /** Succeeds with false when the session was released, so there is nothing to hold. */
-        const holdForMcpSignIn = (
-          input: Pick<
-            Parameters<ProviderAdapter.ProviderAdapterMcpSignIn["start"]>[0],
-            "providerThread" | "server"
-          >,
-          held: boolean,
+        type McpSignInTarget = Pick<
+          Parameters<ProviderAdapter.ProviderAdapterMcpSignIn["start"]>[0],
+          "providerThread" | "server"
+        >;
+        /** Succeeds with false when the session was released, so it has no holds to change. */
+        const changeMcpSignInHold = (
+          input: McpSignInTarget,
+          change: (current: McpSignInHold | undefined) => McpSignInHold | undefined,
         ) =>
-          Clock.currentTimeMillis.pipe(
-            Effect.flatMap((now) =>
-              Ref.modify(sessions, (current) => {
-                const entry = current.get(sessionKey(providerSessionId));
-                if (entry?.runtime !== runtime) return [false, current] as const;
-                const mcpSignInHolds = new Map(entry.mcpSignInHolds);
-                const key = `${input.providerThread.id}\u0000${input.server}`;
-                if (held) mcpSignInHolds.set(key, now + MCP_SIGN_IN_HOLD_MS);
-                else mcpSignInHolds.delete(key);
-                return [
-                  true,
-                  new Map(current).set(sessionKey(providerSessionId), {
-                    ...entry,
-                    mcpSignInHolds,
-                  }),
-                ] as const;
-              }),
-            ),
-            Effect.tap(observeActivity(providerSessionId, touchActivity(providerSessionId))),
-          );
+          Ref.modify(sessions, (current) => {
+            const entry = current.get(sessionKey(providerSessionId));
+            if (entry?.runtime !== runtime) return [false, current] as const;
+            const mcpSignInHolds = new Map(entry.mcpSignInHolds);
+            const key = `${input.providerThread.id}\u0000${input.server}`;
+            const next = change(mcpSignInHolds.get(key));
+            if (next === undefined) mcpSignInHolds.delete(key);
+            else mcpSignInHolds.set(key, next);
+            return [
+              true,
+              new Map(current).set(sessionKey(providerSessionId), { ...entry, mcpSignInHolds }),
+            ] as const;
+          }).pipe(Effect.tap(observeActivity(providerSessionId, touchActivity(providerSessionId))));
         // The adapter would start an agent process that nothing closes on a released session.
-        const requireMcpSignInHold = (input: Parameters<typeof holdForMcpSignIn>[0]) =>
-          holdForMcpSignIn(input, true).pipe(
-            Effect.flatMap((held) =>
-              held
-                ? Effect.void
-                : Effect.fail(
-                    new ProviderAdapter.ProviderAdapterSessionStoppedError({
-                      driver: runtime.driver,
-                    }),
-                  ),
-            ),
-          );
+        const holdForMcpSignIn = Effect.fnUntraced(function* (input: McpSignInTarget) {
+          const hold = { until: (yield* Clock.currentTimeMillis) + MCP_SIGN_IN_HOLD_MS };
+          if (!(yield* changeMcpSignInHold(input, () => hold))) {
+            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+              driver: runtime.driver,
+            });
+          }
+          return hold;
+        });
+        /** A newer start to the same server replaces the hold, and then keeps it. */
+        const dropMcpSignInHold = (input: McpSignInTarget, hold: McpSignInHold) =>
+          changeMcpSignInHold(input, (current) => (current === hold ? undefined : current));
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
             counter: providerTurnsTotal,
@@ -3242,19 +3239,20 @@ export const layerWithOptions = (
                 mcpSignIn: {
                   ...mcpSignIn,
                   // Held from before the start: a slow agent launch can outlast the idle timeout.
-                  start: (input) =>
-                    requireMcpSignInHold(input).pipe(
-                      Effect.andThen(mcpSignIn.start(input)),
-                      Effect.tap(({ authorizationUrl }) =>
-                        holdForMcpSignIn(input, authorizationUrl !== null),
-                      ),
-                      Effect.onError(() => holdForMcpSignIn(input, false)),
-                    ),
-                  complete: (input) =>
-                    requireMcpSignInHold(input).pipe(
-                      Effect.andThen(mcpSignIn.complete(input)),
-                      Effect.tap(() => holdForMcpSignIn(input, false)),
-                    ),
+                  start: Effect.fnUntraced(function* (input) {
+                    const hold = yield* holdForMcpSignIn(input);
+                    const started = yield* mcpSignIn
+                      .start(input)
+                      .pipe(Effect.onError(() => dropMcpSignInHold(input, hold)));
+                    if (started.authorizationUrl === null) yield* dropMcpSignInHold(input, hold);
+                    else yield* holdForMcpSignIn(input);
+                    return started;
+                  }),
+                  complete: Effect.fnUntraced(function* (input) {
+                    const hold = yield* holdForMcpSignIn(input);
+                    yield* mcpSignIn.complete(input);
+                    yield* dropMcpSignInHold(input, hold);
+                  }),
                 },
               }),
           startTurn: (input) =>

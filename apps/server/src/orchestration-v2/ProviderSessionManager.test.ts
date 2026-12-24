@@ -2029,12 +2029,32 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
       yield* TestClock.adjust("10 seconds");
       yield* Fiber.join(second);
 
-      // Finishing one sign-in leaves the other's time.
-      const callbackUrl = "http://localhost:1/callback?code=c";
-      yield* runtime.mcpSignIn!.complete({ providerThread, server: "linear", callbackUrl });
+      // Finishing a sign-in leaves the time of a newer one to the same server, and of the other's.
+      const complete = (server: string) =>
+        runtime
+          .mcpSignIn!.complete({
+            providerThread,
+            server,
+            callbackUrl: "http://localhost:1/callback?code=c",
+          })
+          .pipe(Effect.forkScoped);
+      const older = yield* complete("linear");
+      yield* TestClock.adjust("5 seconds");
+      const newer = yield* runtime
+        .mcpSignIn!.start({ providerThread, server: "linear" })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      yield* Fiber.join(newer);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(older);
+      const other = yield* complete("notion");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(other);
       yield* TestClock.adjust("4 minutes");
       assert.isTrue(yield* manager.isLive(providerSessionId));
-      yield* runtime.mcpSignIn!.complete({ providerThread, server: "notion", callbackUrl });
+      const last = yield* complete("linear");
+      yield* TestClock.adjust("20 seconds");
+      yield* Fiber.join(last);
       yield* TestClock.adjust("2 seconds");
       assert.isFalse(yield* manager.isLive(providerSessionId));
 
@@ -2055,7 +2075,7 @@ it.effect("ProviderSessionManagerV2 keeps a session loaded while an MCP sign-in 
                 Effect.sleep("10 seconds").pipe(
                   Effect.as({ authorizationUrl: "https://mcp.example/authorize" }),
                 ),
-              complete: () => Effect.void,
+              complete: () => Effect.sleep("20 seconds"),
             },
           },
         }),

@@ -300,6 +300,7 @@ const make = Effect.gen(function* () {
   );
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
+  const startAgain = (server: string) => fail(server, `Start the sign-in to ${server} again.`);
   const unsupported = (server: string) =>
     fail(server, "This agent can't sign MCP servers in from T3 Code.");
 
@@ -322,9 +323,10 @@ const make = Effect.gen(function* () {
       if (live.mcpSignIn === undefined) return yield* unsupported(input.server);
       return { providerThread, mcpSignIn: live.mcpSignIn };
     }
+    // The released process held the started sign-in, so a new one could not finish it.
+    if (released === "leave") return yield* startAgain(input.server);
     // Only the thread's current agent is reopened, the way a turn would open it.
     if (
-      released === "leave" ||
       thread.deletedAt !== null ||
       providerThread.id !== thread.activeProviderThreadId ||
       providerThread.providerInstanceId !== thread.modelSelection.instanceId
@@ -365,16 +367,18 @@ const make = Effect.gen(function* () {
   });
 
   /** Adapter and lookup failures can echo URLs or tokens, so callers see only a generic line. */
-  const toSignInError = (input: ProviderMcpSignInStartInput, detail: string) => (cause: unknown) =>
-    isSignInError(cause)
-      ? Effect.fail(cause)
-      : Predicate.isTagged(cause, "ProviderAdapterSessionStoppedError")
-        ? Effect.fail(stopped(input.server))
-        : Effect.logWarning("mcp-sign-in.failed", {
-            threadId: input.threadId,
-            server: input.server,
-            cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
-          }).pipe(Effect.andThen(Effect.fail(fail(input.server, detail))));
+  const toSignInError =
+    (input: ProviderMcpSignInStartInput, detail: string, ended = stopped(input.server)) =>
+    (cause: unknown) =>
+      isSignInError(cause)
+        ? Effect.fail(cause)
+        : Predicate.isTagged(cause, "ProviderAdapterSessionStoppedError")
+          ? Effect.fail(ended)
+          : Effect.logWarning("mcp-sign-in.failed", {
+              threadId: input.threadId,
+              server: input.server,
+              cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
+            }).pipe(Effect.andThen(Effect.fail(fail(input.server, detail))));
 
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
@@ -452,12 +456,15 @@ const make = Effect.gen(function* () {
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
     if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
-    // A released session connects the server itself when the next message opens it.
+    // A released session, or one whose process ended, connects the server itself when the next
+    // message opens it.
     const live = yield* resolve(input, "leave").pipe(Effect.option);
     if (Option.isNone(live)) return;
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);
-    yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
+    yield* reconnect({ providerThread: live.value.providerThread, server: input.server }).pipe(
+      Effect.catchTags({ ProviderAdapterSessionStoppedError: () => Effect.void }),
+    );
   });
 
   const complete = Effect.fn("McpSignIn.complete")(
@@ -465,7 +472,7 @@ const make = Effect.gen(function* () {
       const key = ownerKey(input);
       const attempt = owners.get(key);
       if (attempt === undefined) {
-        return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
+        return yield* startAgain(input.server);
       }
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
@@ -475,7 +482,7 @@ const make = Effect.gen(function* () {
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
           forget();
-          return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
+          return yield* startAgain(input.server);
         }
         yield* target.oauth
           .complete(target.server, input.callbackUrl)
@@ -485,7 +492,7 @@ const make = Effect.gen(function* () {
         yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
-      const { providerThread, mcpSignIn } = yield* resolve(input);
+      const { providerThread, mcpSignIn } = yield* resolve(input, "leave");
       yield* mcpSignIn.complete({
         providerThread,
         server: input.server,
@@ -496,7 +503,13 @@ const make = Effect.gen(function* () {
     },
     (effect, input) =>
       effect.pipe(
-        Effect.catch(toSignInError(input, `Couldn't finish the sign-in to ${input.server}.`)),
+        Effect.catch(
+          toSignInError(
+            input,
+            `Couldn't finish the sign-in to ${input.server}.`,
+            startAgain(input.server),
+          ),
+        ),
       ),
   );
 

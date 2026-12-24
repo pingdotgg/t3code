@@ -5772,9 +5772,23 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       const stall = Effect.all({ opening: Deferred.make<void>(), release: Deferred.make<void>() });
       const turnRace = yield* stall;
       const closeRace = yield* stall;
+      const preparing = {
+        opening: Promise.withResolvers<void>(),
+        release: Promise.withResolvers<void>(),
+      };
+      let stallPreparation = false;
       const authorizationUrl = "https://linear.example/authorize";
       const h = yield* makeClaudeHarness({
         environment: yield* savedClaudeHome(NATIVE_SESSION),
+        // The last sign-in stalls here, before it looks for a process, until a turn has opened one.
+        resolveSettings: async (options) => {
+          if (stallPreparation) {
+            stallPreparation = false;
+            preparing.opening.resolve();
+            await preparing.release.promise;
+          }
+          return NOOP_RESOLVE_SETTINGS(options);
+        },
         query: {
           mcp: { mcpAuthenticate: () => Effect.succeed(authorizationUrl) },
           // The second sign-in's process stalls until a turn has opened its own, and the third's
@@ -5808,9 +5822,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         });
         return {
           signIn: session.mcpSignIn!.start({ providerThread, server: "linear" }),
-          startTurn: h
-            .buildTurnInput("Use Linear.", { providerThread, nativeThreadHasTurns: true })
-            .pipe(Effect.flatMap(session.startTurn)),
+          finish: session.mcpSignIn!.complete({
+            providerThread,
+            server: "linear",
+            callbackUrl: "http://localhost:1/callback?code=c",
+          }),
+          startTurn: (runtimeMode: "full-access" | "approval-required" = "full-access") =>
+            h
+              .buildTurnInput("Use Linear.", {
+                providerThread,
+                nativeThreadHasTurns: true,
+                runtimePolicy: { runtimeMode },
+              })
+              .pipe(Effect.flatMap(session.startTurn)),
         };
       });
 
@@ -5818,14 +5842,14 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       assert.deepStrictEqual(yield* idle.signIn, { authorizationUrl });
       assert.isDefined(h.claude.openedInputs()[1]?.options.resume);
       // The sign-in's process has none of a turn's launch settings, so the turn replaces it.
-      yield* idle.startTurn;
+      yield* idle.startTurn();
       assert.equal(h.claude.processCount(), 3);
       assert.equal(h.claude.closeCount(), 1);
 
       const racing = yield* reopen("provider-session-sign-in-race");
       const signIn = yield* racing.signIn.pipe(Effect.forkScoped);
       yield* Deferred.await(turnRace.opening);
-      yield* racing.startTurn;
+      yield* racing.startTurn();
       yield* Deferred.succeed(turnRace.release, undefined);
       assert.deepStrictEqual(yield* Fiber.join(signIn), { authorizationUrl });
       assert.equal(h.claude.processCount(), 5);
@@ -5842,6 +5866,21 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       yield* Deferred.succeed(closeRace.release, undefined);
       assert.equal((yield* Fiber.join(abandoned))._tag, "ProviderAdapterSessionStoppedError");
       assert.equal(h.claude.processCount(), 6);
+      assert.equal(h.claude.closeCount(), 3);
+
+      // The turn's policy differs from the one the session opened with.
+      const restricted = yield* reopen("provider-session-sign-in-prepare");
+      // Finishing needs the process that started the sign-in, so it opens none.
+      const unowned = yield* Effect.flip(restricted.finish);
+      assert.equal(unowned._tag, "ProviderAdapterSessionStoppedError");
+      assert.equal(h.claude.processCount(), 6);
+      stallPreparation = true;
+      const late = yield* restricted.signIn.pipe(Effect.forkScoped);
+      yield* Effect.promise(() => preparing.opening.promise);
+      yield* restricted.startTurn("approval-required");
+      preparing.release.resolve();
+      assert.deepStrictEqual(yield* Fiber.join(late), { authorizationUrl });
+      assert.equal(h.claude.processCount(), 7);
       assert.equal(h.claude.closeCount(), 3);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

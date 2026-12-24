@@ -16167,6 +16167,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
+          const signInOnly = turnInput.appThread === undefined;
+          // A turn can open its process while a sign-in prepares; the sign-in uses that one as it is.
+          if (signInOnly && existing !== null && !existing.stopping) return existing;
           // Continuations keep the live process regardless of selection; one the process can
           // run live still applies, so a thread that only wakes follows its model change.
           if (
@@ -16563,7 +16566,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               },
             );
           }
-          const signInOnly = turnInput.appThread === undefined;
           // A sign-in and a turn can each open a process; a turn's process is never displaced.
           const openedMeanwhile = (current: ClaudeLiveQueryContext | null) =>
             current !== null && current !== existing && !current.stopping ? current : null;
@@ -16868,7 +16870,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 yield* opened.query.close.pipe(Effect.ignore);
                 return yield* liveQueryForThread(providerThread);
               }
-              return opened;
+              return opened.signInOnly ? opened : yield* liveQueryForThread(providerThread);
             }),
           );
 
@@ -18702,7 +18704,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               callbackUrl,
             }) {
               const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
-              const liveQuery = yield* signInQuery(providerThread);
+              // Only the process that started the sign-in can finish it.
+              const liveQuery = yield* liveQueryForThread(providerThread);
               const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
                 Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
               );
