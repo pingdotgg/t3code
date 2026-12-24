@@ -70,14 +70,14 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      hostView.actionsBackgroundColor = parseSwipeCssColor(value)
+      hostView.actionsBackgroundColor = parseCssColor(value)
     }
 
   override var labelColor: String = ""
     set(value) {
       if (field == value) return
       field = value
-      hostView.labelTextColor = parseSwipeCssColor(value) ?: 0xFF71717A.toInt()
+      hostView.labelTextColor = parseCssColor(value) ?: 0xFF71717A.toInt()
     }
 
   override var resetKey: String = ""
@@ -427,10 +427,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     val radius = pillRect.height() / 2f
     pillPath.reset()
     pillPath.addRoundRect(pillRect, radius, radius, Path.Direction.CW)
-    bgPaint.color = parseSwipeCssColor(action.fill) ?: 0xFF3F3F46.toInt()
+    bgPaint.color = parseCssColor(action.fill) ?: 0xFF3F3F46.toInt()
     canvas.drawPath(pillPath, bgPaint)
 
-    val iconColor = parseSwipeCssColor(action.iconColor) ?: Color.WHITE
+    val iconColor = parseCssColor(action.iconColor) ?: Color.WHITE
     val glyph = (if (compact) 20f else 24f) * density * iconScale
     val cx = pillRect.centerX()
     val cy = pillRect.centerY()
@@ -593,7 +593,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   }
 }
 
-private fun parseSwipeCssColor(raw: String?): Int? {
+internal fun parseCssColor(raw: String?): Int? {
   if (raw.isNullOrBlank()) return null
   val text = raw.trim()
   return try {
