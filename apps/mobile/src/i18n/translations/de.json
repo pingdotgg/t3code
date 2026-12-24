@@ -2487,6 +2487,7 @@
   "1da0581ed9634ac7": "Diese Verbindung kann nicht auf Genehmigungsanfragen antworten.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " Frage"], "other": [["count"], " Fragen"] }]],
   "65ad422d24f5314e": "Wähle alle zutreffenden Optionen aus",
+  "f0974c4ebb196184": "Gib deine Antwort ein",
   "ae12c2b2be63ee1b": "Oder gib eine eigene Antwort ein",
   "3e6dabf84db3ba18": "Antworten senden",
   "fab1b6c87b210073": "Ohne Antwort schließen",

@@ -2459,6 +2459,7 @@
   "1da0581ed9634ac7": "Esta conexão não pode responder a aprovações.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " pergunta"], "other": [["count"], " perguntas"] }]],
   "65ad422d24f5314e": "Selecione todas as opções aplicáveis",
+  "f0974c4ebb196184": "Digite sua resposta",
   "ae12c2b2be63ee1b": "Ou digite uma resposta personalizada",
   "3e6dabf84db3ba18": "Enviar respostas",
   "fab1b6c87b210073": "Dispensar sem responder",

@@ -2462,6 +2462,7 @@
   "1da0581ed9634ac7": "To połączenie nie może odpowiadać na zatwierdzenia.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " question"], "other": [["count"], " questions"] }]],
   "65ad422d24f5314e": "Zaznacz wszystkie pasujące odpowiedzi",
+  "f0974c4ebb196184": "Wpisz swoją odpowiedź",
   "ae12c2b2be63ee1b": "Albo wpisz własną odpowiedź",
   "3e6dabf84db3ba18": "Prześlij odpowiedzi",
   "fab1b6c87b210073": "Odrzuć bez odpowiadania",

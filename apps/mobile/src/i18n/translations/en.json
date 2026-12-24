@@ -2459,6 +2459,7 @@
   "1da0581ed9634ac7": "This connection cannot respond to approvals.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " question"], "other": [["count"], " questions"] }]],
   "65ad422d24f5314e": "Select all that apply",
+  "f0974c4ebb196184": "Type your answer",
   "ae12c2b2be63ee1b": "Or type a custom answer",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
