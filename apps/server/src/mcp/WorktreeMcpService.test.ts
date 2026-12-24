@@ -287,16 +287,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
       totalCount: options.existingBranchWorktreePath === undefined ? 0 : 1,
     }),
   );
-  const localStatus = vi.fn((_: unknown) =>
-    Effect.succeed({
-      isRepo: options.notARepo !== true,
-      hasPrimaryRemote: true,
-      isDefaultRef: false,
-      refName: options.currentBranch === undefined ? "dev" : options.currentBranch,
-      hasWorkingTreeChanges: false,
-      workingTree: { files: [], insertions: 0, deletions: 0 },
-    }),
-  );
   const refreshStatus = vi.fn((_: string) => Effect.die("refreshStatus stub"));
   const refreshAfterCheckout = vi.fn((_: string) => Effect.void);
   const runForThread = vi.fn((input: { readonly worktreePath: string }) => {
@@ -350,13 +340,16 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(GitWorkflowService.GitWorkflowService)({
           listRefs,
           listLocalBranchNames,
-          localStatus,
-          currentBranch: () =>
+          repositoryRoot: (cwd) => Effect.succeed(options.notARepo === true ? null : cwd),
+          currentBranch: (cwd) =>
             Effect.succeed(
               options.currentBranch !== undefined
                 ? options.currentBranch
-                : (options.thread?.branch ?? "dev"),
+                : cwd === workspaceRoot
+                  ? "dev"
+                  : (options.thread?.branch ?? "dev"),
             ),
+          prepareWorktreeCheckout: () => Effect.succeed(Effect.succeed(null)),
           fetchWorktreeBaseCommit,
           createWorktree,
           removeWorktree,
@@ -403,7 +396,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
     createWorktree,
     removeWorktree,
     deleteLocalBranch,
-    localStatus,
     runForThread,
   };
 };
@@ -593,6 +585,7 @@ describe("t3_worktree_handoff", () => {
       });
       expect(harness.createWorktree).toHaveBeenCalledWith(
         expect.objectContaining({ refName: "dev", baseRefName: "dev" }),
+        expect.anything(),
       );
       expect(result.startedFromOrigin).toBe(false);
     });
@@ -737,7 +730,10 @@ describe("t3_worktree_handoff", () => {
         path: "/home/user/.ssh/checkout",
       });
       const result = yield* runHandoff(harness, input);
-      expect(harness.createWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: null }));
+      expect(harness.createWorktree).toHaveBeenCalledWith(
+        expect.objectContaining({ path: null }),
+        expect.anything(),
+      );
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
     });
   });

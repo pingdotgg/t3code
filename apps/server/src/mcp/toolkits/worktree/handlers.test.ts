@@ -124,15 +124,10 @@ const handoffFrom = <A, E>(
           Effect.gen(function* () {
             const driver = yield* GitVcsDriver.GitVcsDriver;
             return Layer.mock(GitWorkflowService.GitWorkflowService)({
-              localStatus: () =>
-                Effect.succeed({
-                  isRepo: options?.plainFolderRepositories === undefined,
-                  hasPrimaryRemote: false,
-                  isDefaultRef: options?.plainFolderRepositories === undefined,
-                  refName: options?.plainFolderRepositories === undefined ? "main" : null,
-                  hasWorkingTreeChanges: false,
-                  workingTree: { files: [], insertions: 0, deletions: 0 },
-                }),
+              repositoryRoot: (cwd) =>
+                Effect.succeed(options?.plainFolderRepositories === undefined ? cwd : null),
+              currentBranch: () =>
+                Effect.succeed(options?.plainFolderRepositories === undefined ? "main" : null),
               listLocalBranchNames: driver.listLocalBranchNames,
               createWorktree: driver.createWorktree,
             });
