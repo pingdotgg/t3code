@@ -109,7 +109,6 @@ const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
-const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
@@ -377,7 +376,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="ScheduledTasks"
-        component={StandardScheduledTasksScreen}
+        component={ScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
       />

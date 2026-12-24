@@ -154,6 +154,12 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "ScheduledTaskNew", environmentId: "env-2" },
     });
+    expect(
+      parseAppLink("t3code://settings/scheduled-tasks?environmentId=env-2&taskId=task-1"),
+    ).toEqual({
+      kind: "settings",
+      screen: { name: "ScheduledTask", environmentId: "env-2", taskId: "task-1" },
+    });
   });
 
   it("extracts prompt-prefill query params for /new and /threads/:env/:id", () => {

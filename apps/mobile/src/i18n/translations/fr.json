@@ -1637,7 +1637,6 @@
   "0e7073cce8b153c8": "Impossible d’exécuter la tâche",
   "a38658ac69f74ec8": "Impossible de mettre à jour la tâche",
   "6ae5ca29f022cd56": "Impossible de supprimer la tâche",
-  "b1da843da12c2933": ["Échec de la dernière exécution : ", ["error"]],
   "8e922e5211799412": ["Actions pour ", ["title"]],
   "201d23b39a70d0df": "Reprendre",
   "ee3624f690dee81b": "Exécuter maintenant",
@@ -6538,7 +6537,6 @@
   "377aa4ea24aa0c3b": "Enregistrez la tâche pour obtenir son URL de webhook.",
   "b10990191d5d5b76": "Vérification de signature configurée sur bureau/web.",
   "adae883fd7189da7": "Chargement des tâches…",
-  "3c2bc9e956ca3e16": ["La dernière exécution a échoué : ", { "i": 1, "v": "v" }],
   "a36c546f930bd744": "Partir d’un exemple",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Utilisez le filtre ci-dessus pour sélectionner un environnement connecté.",
@@ -8273,5 +8271,13 @@
   "c92f329cb0aeab31": "Supprimer maintenant ?",
   "1a1667a33dd15809": ["Tout ce qui correspond à vos règles de nettoyage sur ", ["environments"], " est supprimé, worktrees compris."],
   "3e148eb095a29ac1": "Supprimer",
-  "412ef0a0a8c7d228": "Activez une règle de nettoyage pour utiliser cette option."
+  "412ef0a0a8c7d228": "Activez une règle de nettoyage pour utiliser cette option.",
+  "e97451351e825eb8": "Afficher la dernière erreur",
+  "9257fda6bc6a5a95": "Pourquoi elle ne peut pas s’exécuter",
+  "9abfdf286e275f95": "La dernière exécution a échoué",
+  "c234d189cb320d47": "Jamais exécutée",
+  "7434809c62781474": "En file d’attente",
+  "fc52382a95ac165d": "En cours",
+  "5ff891d376a6312e": "Réussie",
+  "3151fa577f0a6433": "Échec"
 }

@@ -1665,7 +1665,6 @@
   "0e7073cce8b153c8": "Aufgabe konnte nicht ausgeführt werden",
   "a38658ac69f74ec8": "Aufgabe konnte nicht aktualisiert werden",
   "6ae5ca29f022cd56": "Aufgabe konnte nicht gelöscht werden",
-  "b1da843da12c2933": ["Letzte Ausführung fehlgeschlagen: ", ["error"]],
   "8e922e5211799412": ["Aktionen für ", ["title"]],
   "201d23b39a70d0df": "Fortsetzen",
   "ee3624f690dee81b": "Jetzt ausführen",
@@ -6664,7 +6663,6 @@
   "377aa4ea24aa0c3b": "Speichere die Aufgabe, um ihre Webhook-URL zu erhalten.",
   "b10990191d5d5b76": "Signaturprüfung auf Desktop/Web konfiguriert.",
   "adae883fd7189da7": "Aufgaben werden geladen…",
-  "3c2bc9e956ca3e16": ["Letzte Ausführung fehlgeschlagen: ", { "i": 1, "v": "v" }],
   "a36c546f930bd744": "Mit einem Beispiel beginnen",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
@@ -8413,5 +8411,13 @@
   "c92f329cb0aeab31": "Jetzt löschen?",
   "1a1667a33dd15809": ["Alles, was deine Bereinigungsregeln auf ", ["environments"], " erfassen, wird gelöscht, auch Worktrees."],
   "3e148eb095a29ac1": "Löschen",
-  "412ef0a0a8c7d228": "Schalte eine Bereinigungsregel ein, um das zu nutzen."
+  "412ef0a0a8c7d228": "Schalte eine Bereinigungsregel ein, um das zu nutzen.",
+  "e97451351e825eb8": "Letzten Fehler anzeigen",
+  "9257fda6bc6a5a95": "Warum sie nicht laufen kann",
+  "9abfdf286e275f95": "Letzter Lauf fehlgeschlagen",
+  "c234d189cb320d47": "Nie ausgeführt",
+  "7434809c62781474": "In Warteschlange",
+  "fc52382a95ac165d": "Läuft",
+  "5ff891d376a6312e": "Erfolgreich",
+  "3151fa577f0a6433": "Fehlgeschlagen"
 }

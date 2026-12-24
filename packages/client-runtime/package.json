@@ -297,7 +297,8 @@
     "./clock-format": "./src/clockFormat.ts",
     "./state/thread-confirmations": "./src/state/threadConfirmations.ts",
     "./background-activity": "./src/backgroundActivity.ts",
-    "./storage-cleanup": "./src/storageCleanup.ts"
+    "./storage-cleanup": "./src/storageCleanup.ts",
+    "./scheduled-task-runs": "./src/scheduledTaskRuns.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

@@ -1637,7 +1637,6 @@
   "0e7073cce8b153c8": "Não foi possível executar a tarefa",
   "a38658ac69f74ec8": "Não foi possível atualizar a tarefa",
   "6ae5ca29f022cd56": "Não foi possível excluir a tarefa",
-  "b1da843da12c2933": ["A última execução falhou: ", ["error"]],
   "8e922e5211799412": ["Ações de ", ["title"]],
   "201d23b39a70d0df": "Retomar",
   "ee3624f690dee81b": "Executar agora",
@@ -6474,7 +6473,6 @@
   "377aa4ea24aa0c3b": "Salve a tarefa para obter a URL do webhook.",
   "b10990191d5d5b76": "Verificação de assinatura configurada no desktop/web.",
   "adae883fd7189da7": "Carregando tarefas…",
-  "3c2bc9e956ca3e16": ["A última execução falhou: ", { "i": 1, "v": "v" }],
   "a36c546f930bd744": "Começar com um exemplo",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use o filtro acima para selecionar um ambiente conectado.",
@@ -8217,5 +8215,13 @@
   "c92f329cb0aeab31": "Excluir agora?",
   "1a1667a33dd15809": ["Tudo que corresponde às suas regras de limpeza em ", ["environments"], " será excluído, incluindo worktrees."],
   "3e148eb095a29ac1": "Excluir",
-  "412ef0a0a8c7d228": "Ative uma regra de limpeza para usar isto."
+  "412ef0a0a8c7d228": "Ative uma regra de limpeza para usar isto.",
+  "e97451351e825eb8": "Mostrar último erro",
+  "9257fda6bc6a5a95": "Por que não pode ser executada",
+  "9abfdf286e275f95": "A última execução falhou",
+  "c234d189cb320d47": "Nunca executada",
+  "7434809c62781474": "Na fila",
+  "fc52382a95ac165d": "Em execução",
+  "5ff891d376a6312e": "Concluída com sucesso",
+  "3151fa577f0a6433": "Falhou"
 }

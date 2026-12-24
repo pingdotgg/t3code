@@ -1637,7 +1637,6 @@
   "0e7073cce8b153c8": "No se pudo ejecutar la tarea",
   "a38658ac69f74ec8": "No se pudo actualizar la tarea",
   "6ae5ca29f022cd56": "No se pudo eliminar la tarea",
-  "b1da843da12c2933": ["Falló la última ejecución: ", ["error"]],
   "8e922e5211799412": ["Acciones de ", ["title"]],
   "201d23b39a70d0df": "Reanudar",
   "ee3624f690dee81b": "Ejecutar ahora",
@@ -6510,7 +6509,6 @@
   "377aa4ea24aa0c3b": "Guarda la tarea para obtener su URL de webhook.",
   "b10990191d5d5b76": "Comprobación de firma configurada en el escritorio o la web.",
   "adae883fd7189da7": "Cargando tareas…",
-  "3c2bc9e956ca3e16": ["La última ejecución falló: ", { "i": 1, "v": "v" }],
   "a36c546f930bd744": "Empezar desde un ejemplo",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Usa el filtro de arriba para seleccionar un entorno conectado.",
@@ -8253,5 +8251,13 @@
   "c92f329cb0aeab31": "¿Eliminar ahora?",
   "1a1667a33dd15809": ["Se elimina todo lo que cumple tus reglas de limpieza en ", ["environments"], ", incluidos los worktrees."],
   "3e148eb095a29ac1": "Eliminar",
-  "412ef0a0a8c7d228": "Activa una regla de limpieza para usar esto."
+  "412ef0a0a8c7d228": "Activa una regla de limpieza para usar esto.",
+  "e97451351e825eb8": "Mostrar el último error",
+  "9257fda6bc6a5a95": "Por qué no puede ejecutarse",
+  "9abfdf286e275f95": "La última ejecución falló",
+  "c234d189cb320d47": "Nunca ejecutada",
+  "7434809c62781474": "En cola",
+  "fc52382a95ac165d": "En ejecución",
+  "5ff891d376a6312e": "Completada",
+  "3151fa577f0a6433": "Falló"
 }
