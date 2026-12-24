@@ -1,6 +1,7 @@
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type AgentSessionImportResult,
   type AgentSessionProjectCandidate,
   AgentSessionSource,
 } from "@t3tools/contracts/agentSessions";
@@ -133,6 +134,7 @@ import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { cn } from "../../lib/utils";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { skippedThreadsMessage } from "@t3tools/client-runtime/skipped-threads";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
@@ -1669,6 +1671,7 @@ function useProjectImport({
 }) {
   const writableEnvironments = useEnvironmentsWithScope(scans, AuthOrchestrationOperateScope);
   const gt = useGT();
+  const m = useMessages();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const importThreads = useAtomCommand(agentSessionImport, { reportFailure: false });
   const importWarningRef = useRef("");
@@ -1791,7 +1794,7 @@ function useProjectImport({
       importedProjects.size > 0
         ? selection.filter((candidate) => importedProjects.has(candidate.key)).length
         : 0;
-    let skippedThreadCount = 0;
+    const threadImports: Array<AgentSessionImportResult> = [];
     const refreshEnvironments = new Set<EnvironmentId>();
     // Resolves false when the run stopped early: a newer run, an unmount, or lost access.
     const importEach = async () => {
@@ -1850,7 +1853,7 @@ function useProjectImport({
             candidate.key,
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
-          skippedThreadCount += threadImportResult.value.skippedCount;
+          threadImports.push(threadImportResult.value);
           if (threadImportResult.value.importedCount > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
@@ -1879,28 +1882,17 @@ function useProjectImport({
     setIsImporting(false);
     const importedThreadCount = importedThreadTotal();
     if (importedProjectsCount < selection.length) {
-      if (importedThreadCount > 0 && skippedThreadCount > 0) {
+      const skippedThreads = skippedThreadsMessage(threadImports, m);
+      if (importedThreadCount > 0 && skippedThreads) {
         importWarningRef.current = `${gt`${plural(
           { count: importedThreadCount },
           {
             one: part`Imported ${{ count: importedThreadCount }} thread.`,
             other: part`Imported ${{ count: importedThreadCount }} threads.`,
           },
-        )}`} ${gt`${plural(
-          { count: skippedThreadCount },
-          {
-            one: part`${{ count: skippedThreadCount }} thread could not be imported.`,
-            other: part`${{ count: skippedThreadCount }} threads could not be imported.`,
-          },
-        )}`}`;
-      } else if (skippedThreadCount > 0) {
-        importWarningRef.current = gt`${plural(
-          { count: skippedThreadCount },
-          {
-            one: part`${{ count: skippedThreadCount }} thread could not be imported.`,
-            other: part`${{ count: skippedThreadCount }} threads could not be imported.`,
-          },
-        )}`;
+        )}`} ${skippedThreads}`;
+      } else if (skippedThreads) {
+        importWarningRef.current = skippedThreads;
       } else if (importedThreadCount > 0) {
         importWarningRef.current = gt`${plural(
           { count: importedThreadCount },
