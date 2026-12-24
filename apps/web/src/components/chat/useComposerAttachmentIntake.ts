@@ -540,8 +540,14 @@ export function useComposerAttachmentIntake(input: {
     }
     // Inserting into an open composition duplicates its text. The limit is for Android, which can keep
     // a word composing while idle and would block a held send.
-    if (pendingInsertion)
-      await composerEditorRef.current?.waitForComposition(AbortSignal.timeout(10_000));
+    if (
+      imageAttachmentsGetChips &&
+      compressed.some(({ id }) => isPreparingComposerImage(attachmentTargetKey, id))
+    )
+      await composerEditorRef.current?.waitForComposition(
+        AbortSignal.timeout(10_000),
+        attachmentTargetKey,
+      );
     pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
