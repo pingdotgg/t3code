@@ -131,6 +131,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddProviderSecret":
     case "AddProviderSignIn":
       return "providers";
+    case "TextSetting":
+      return "threads";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
