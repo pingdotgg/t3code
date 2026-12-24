@@ -2,6 +2,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-i18n";
@@ -184,6 +185,13 @@ export function projectMachines({
   }
   return machines;
 }
+
+/**
+ * How long a send may look for a less busy machine and wait for its project. Resolves to null, so
+ * the send races it and starts where the draft is.
+ */
+export const balancedSendDeadline = (): Promise<null> =>
+  Effect.runPromise(Effect.as(Effect.sleep("2 seconds"), null));
 
 /**
  * The checkout of `project` on the machine with the most room, for a draft whose machine the app

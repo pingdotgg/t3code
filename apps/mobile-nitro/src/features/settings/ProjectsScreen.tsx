@@ -522,12 +522,14 @@ function CheckoutRow(props: {
       derivePhysicalProjectKey(member),
       rule,
     );
-    const movedTo = projectGroupKeyAfterChange(
-      props.groupKey,
-      member,
-      appAtomRegistry.get(environmentProjects.projectsAtom),
-      { ...settings, sidebarProjectGroupingOverrides: overrides },
-    );
+    const groupAfter = (sidebarProjectGroupingOverrides: typeof overrides) =>
+      projectGroupKeyAfterChange(
+        props.groupKey,
+        member,
+        appAtomRegistry.get(environmentProjects.projectsAtom),
+        { ...settings, sidebarProjectGroupingOverrides },
+      );
+    const movedTo = groupAfter(overrides);
     const follow = (from: string, to: string) => {
       if (from === to) return;
       props.onMoved(to);
@@ -538,11 +540,12 @@ function CheckoutRow(props: {
     savePreferences({ projectGroupingOverrides: overrides }).catch(() => {
       // The write failed, so the rule would be gone after a restart; go back to what is saved.
       if (readPreferences().projectGroupingOverrides !== overrides) return;
+      const written = readWrittenPreferences().projectGroupingOverrides;
       appAtomRegistry.set(preferencesAtom, {
         ...readPreferences(),
-        projectGroupingOverrides: readWrittenPreferences().projectGroupingOverrides,
+        projectGroupingOverrides: written,
       });
-      follow(movedTo, props.groupKey);
+      follow(movedTo, groupAfter(written));
       void showAlert(mNow(msg("Could not save grouping rule")), mNow(msg("An error occurred.")));
     });
   };

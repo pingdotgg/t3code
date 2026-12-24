@@ -106,7 +106,7 @@ export function SettingsProjectActionRouteScreen({
     if (
       row !== null &&
       draft?.base != null &&
-      projectActionChangedSince(draft.base, row.script, complete.input)
+      projectActionChangedSince(draft.base, row, complete.input)
     ) {
       Dialog.alert(
         gt`Replace the newer version?`,

@@ -671,6 +671,10 @@ export const Composer = memo(function Composer(props: {
    * keeps the draft, and a string also says why.
    */
   readonly beforeSend?: () => Promise<string | false | null>;
+  /** The message already shows as sending, so its text leaves the editor's place while it is saved. */
+  readonly hidesDraft?: boolean;
+  /** A send that started did not go out; its draft is back in the editor. */
+  readonly onSendStopped?: () => void;
   readonly placeholder?: string;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
@@ -1405,7 +1409,11 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       // Something shared to this draft while it asked is not part of what was sent.
-      if (readComposerDraft(draftKey).text !== typed || attachmentIds() !== idsBefore) {
+      if (
+        readComposerDraft(draftKey).text !== typed ||
+        attachmentIds() !== idsBefore ||
+        draftImportsPending(draftKey)
+      ) {
         setError(m(msg("Draft changed while preparing this message. Review it and send again.")));
         return;
       }
@@ -1588,6 +1596,7 @@ export const Composer = memo(function Composer(props: {
       if (!handOffSucceeded) {
         sendInFlightRef.current = false;
         setSendInFlight(false);
+        props.onSendStopped?.();
       }
     }
   };
@@ -2156,7 +2165,7 @@ export const Composer = memo(function Composer(props: {
         <View ref={pillRow} layout={pillContainerLayout}>
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
             {expanded ? null : attachButton}
-            <View layout={textLayout}>
+            <View layout={textLayout} style={{ opacity: props.hidesDraft === true ? 0 : 1 }}>
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
                 placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}

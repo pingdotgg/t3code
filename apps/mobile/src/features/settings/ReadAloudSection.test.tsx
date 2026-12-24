@@ -33,6 +33,7 @@ vi.mock("./OpenRouterSignIn", () => ({
 }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
+  useEnvironmentSymbol: () => () => "server.rack",
 }));
 vi.mock("./components/SettingsSelectRow", () => ({ SettingsSelectRow: () => null }));
 vi.mock("../../state/preferences", () => ({

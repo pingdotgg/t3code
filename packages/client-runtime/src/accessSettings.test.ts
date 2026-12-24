@@ -1,4 +1,3 @@
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   type AuthEnvironmentScope,
   AuthRelayConfigureScope,
@@ -11,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";

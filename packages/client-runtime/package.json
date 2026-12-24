@@ -4,8 +4,6 @@
   "type": "module",
   "exports": {
     "./access-matrix": "./src/accessMatrix.ts",
-    "./machine-symbols": "./src/machineSymbols.ts",
-    "./created-pairing-links": "./src/createdPairingLinks.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",
@@ -25,8 +23,6 @@
     "./project-entry-path": "./src/projectEntryPath.ts",
     "./workspace-basename-lookup": "./src/workspaceBasenameLookup.ts",
     "./relative-time": "./src/relativeTime.ts",
-    "./picked-values": "./src/pickedValues.ts",
-    "./speech-key-form": "./src/speechKeyForm.ts",
     "./weekday-label": "./src/weekdayLabel.ts",
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
@@ -183,8 +179,6 @@
     "./state/thread-activity-announcement": "./src/state/threadActivityAnnouncement.ts",
     "./state/subagent-display": "./src/state/subagentDisplay.ts",
     "./state/subagentRuntime": "./src/state/subagentRuntime.ts",
-    "./state/thread-notices": "./src/state/threadNotices.ts",
-    "./state/thread-title": "./src/state/threadTitle.ts",
     "./state/thread-sort": "./src/state/threadSort.ts",
     "./state/thread-inbox": "./src/state/threadInbox.ts",
     "./state/workspace": "./src/state/workspace.ts",
@@ -353,7 +347,13 @@
     "./worktree-layout-approval": "./src/worktreeLayoutApproval.ts",
     "./openrouter-sign-in": "./src/openRouterSignIn.ts",
     "./state/scoped-settings-writer": "./src/state/scopedSettingsWriter.ts",
-    "./issue-tracker-hosts": "./src/issueTrackerHosts.ts"
+    "./issue-tracker-hosts": "./src/issueTrackerHosts.ts",
+    "./state/thread-notices": "./src/state/threadNotices.ts",
+    "./state/thread-title": "./src/state/threadTitle.ts",
+    "./created-pairing-links": "./src/createdPairingLinks.ts",
+    "./machine-symbols": "./src/machineSymbols.ts",
+    "./picked-values": "./src/pickedValues.ts",
+    "./speech-key-form": "./src/speechKeyForm.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

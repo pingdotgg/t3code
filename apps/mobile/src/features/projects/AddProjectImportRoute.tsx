@@ -1,13 +1,13 @@
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   filterProjectImport,
   IMPORT_PERMISSION_MESSAGE,
   IMPORT_SCAN_LIMIT_MESSAGE,
   importSourceNames,
   type ProjectImportRow,
+  projectImportReasons,
   projectImportRunAtom,
   projectImportSections,
   projectImportTitle,
@@ -125,10 +125,6 @@ export function AddProjectImportRoute({
       newProjectId: () => ProjectId.make(uuidv4()),
       commands: { createProject, importThreads },
       hasAccess: () => readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-      errorText: (error) =>
-        error === null
-          ? gt`The connection dropped before this finished.`
-          : (errorDisplayMessage(error, m) ?? gt`An error occurred.`),
       refreshScan: scan.refresh,
     });
   const { result } = run;
@@ -196,7 +192,7 @@ export function AddProjectImportRoute({
                   other: part`${{ count: result.failures.size }} projects not imported`,
                 },
               )}`}
-              reason={[...new Set(result.failures.values())].join("\n\n")}
+              reason={projectImportReasons(result.failures, m)}
             />
           )}
         </SettingsSection>

@@ -104,7 +104,9 @@ export function moveNewChatContent(
   const toKey = `${to}:${threadId}`;
   if (!isEmptyComposerDraft(readComposerDraft(fromKey))) moveComposerDraft(fromKey, toKey);
   moveDraftAttachments(fromKey, toKey, to);
+  // The text took the old target along; the new-chat screen saves the new one once it has a project.
   forgetNewChatTarget(fromKey);
+  forgetNewChatTarget(toKey);
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to));
   const { modelSelection, ...picks } = appAtomRegistry.get(
     composerSettingsAtom({ environmentId: from, threadId }),
@@ -112,10 +114,10 @@ export function moveNewChatContent(
   const modelMoves =
     modelSelection !== undefined &&
     findModelOption(config, buildModelOptions(config, null, projectId), modelSelection) !== null;
-  appAtomRegistry.set(
-    composerSettingsAtom({ environmentId: to, threadId }),
-    modelMoves ? { ...picks, modelSelection } : picks,
-  );
+  const target = composerSettingsAtom({ environmentId: to, threadId });
+  // A model picked there before stays, so moving on and back doesn't lose it.
+  const kept = modelMoves ? modelSelection : appAtomRegistry.get(target).modelSelection;
+  appAtomRegistry.set(target, kept === undefined ? picks : { ...picks, modelSelection: kept });
 }
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
@@ -310,7 +312,7 @@ export const offersAutoBalance = (project: EnvironmentProject): boolean =>
   readPreferences().loadBalancingEnabled && projectMachines(projectScope(project)).size > 1;
 
 /** Files, mentions and a picked branch belong to the machine they were picked on. */
-function draftStaysOnMachine(threadId: ThreadId, project: EnvironmentProject): boolean {
+export function draftStaysOnMachine(threadId: ThreadId, project: EnvironmentProject): boolean {
   const draft = appAtomRegistry.get(newChatDraftAtom);
   const key = `${project.environmentId}:${threadId}`;
   return (
