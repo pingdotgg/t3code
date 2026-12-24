@@ -92,10 +92,12 @@ A server stops soon after the agent that used it disconnects, or after about ten
 can't tell, and starts again on the next call. Changing or switching off a server stops it in open sessions too;
 restart the agent session to use a changed one.
 An OpenCode 2 server set by URL starts command servers itself, with every session, and Codex starts
-them itself when an administrator manages its settings.
+them itself when an administrator manages its settings or its own config already defines a command
+server with that name. If Codex's config defines the same name with a different transport (command
+vs URL), Codex keeps its own entry; rename one to use T3 Code's.
 
-Servers an agent loads from its own config start as that agent starts them; add one to T3 Code to
-start it on demand. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
+Servers an agent loads from its own config start as that agent starts them; add one to T3 Code
+(under a different name for Codex, or remove it from Codex's config) to start it on demand. Claude also handles startup for T3 Code's servers if an administrator manages MCP servers,
 your settings allow or deny specific servers, your project sets `env` in Claude settings, or launch
 flags change which servers or settings Claude loads.
 

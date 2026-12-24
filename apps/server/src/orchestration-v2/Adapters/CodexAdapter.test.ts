@@ -1992,25 +1992,27 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         });
       assert.equal(new Set(limits).size, 3);
       assert.deepEqual(config["mcp_servers.shared"], {
+        enabled: true,
         command: "node",
         args: ["shared.js"],
         env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.managed"], {
+        enabled: true,
         command: "node",
         args: [],
         env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
-      assert.deepEqual(config["mcp_servers.switched"], {
-        url: "https://example.com/mcp",
-        http_headers: {},
-      });
+      assert.isUndefined(config["mcp_servers.switched"]);
+      assert.equal(config["mcp_servers.switched.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
       assert.equal(config["mcp_servers.remote.enabled"], false);
       assert.deepEqual(config["mcp_servers.linear"], {
+        enabled: true,
         url: "https://mcp.linear.app/mcp",
         http_headers: { Authorization: "Bearer lin" },
       });
       assert.deepEqual(config["mcp_servers.gmail"], {
+        enabled: true,
         url: "https://gmailmcp.googleapis.com/mcp/v1",
         http_headers: {},
         oauth: { client_id: "client-id", client_secret: "client-secret" },
@@ -2034,6 +2036,139 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "keeps clashing Codex MCP servers on one transport and relays only non-clashing commands",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "mcp-codex-relay-clash";
+        const relayCommands: NonNullable<
+          Parameters<McpProviderSessions.McpProviderSessions["Service"]["set"]>[0]["relayCommands"]
+        > = (session) =>
+          Effect.sync(() => ({
+            ...session,
+            tools: {
+              ...session.tools!,
+              servers: (session.tools?.servers ?? []).map((server) =>
+                server.transport.type !== "stdio" || server.eager
+                  ? server
+                  : {
+                      name: server.name,
+                      transport: {
+                        type: "http" as const,
+                        url: `${session.endpoint}/up/~${server.name}`,
+                        headers: [
+                          {
+                            name: "Authorization",
+                            value: session.authorizationHeader,
+                            sensitive: true,
+                          },
+                        ],
+                      },
+                    },
+              ),
+            },
+          }));
+        const mainThreadId = ThreadId.make(`thread-${scenario}`);
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp"),
+          threadId: mainThreadId,
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          relayCommands,
+          tools: {
+            servers: [
+              {
+                name: "same-stdio",
+                transport: { type: "stdio", command: "/t3/same", args: ["mcp"], env: [] },
+              },
+              {
+                name: "paper",
+                transport: { type: "stdio", command: "/t3/paper", args: ["mcp"], env: [] },
+              },
+              {
+                name: "docs",
+                transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+              },
+              {
+                name: "fresh",
+                transport: { type: "stdio", command: "/t3/fresh", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "a",
+          },
+        });
+
+        let failConfigRead = false;
+        const codexServers = {
+          "same-stdio": { command: "/codex/same", args: [], enabled: false },
+          paper: { url: "http://127.0.0.1:29979/mcp" },
+          docs: { command: "/codex/docs", args: [] },
+        };
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "configRequirements/read") {
+                return Effect.succeed({ requirements: null });
+              }
+              if (method === "config/read") {
+                return failConfigRead
+                  ? Effect.fail(codexRpcError("config/read", -32600, "unavailable"))
+                  : Effect.succeed({ config: { mcp_servers: codexServers }, origins: {} });
+              }
+              return fallback();
+            },
+          },
+        });
+
+        const startConfig =
+          (
+            controller.requests().find((request) => request.method === "thread/start")?.params as {
+              readonly config?: Record<string, unknown>;
+            }
+          )?.config ?? {};
+        assert.deepEqual(startConfig["mcp_servers.same-stdio"], {
+          enabled: true,
+          command: "/t3/same",
+          args: ["mcp"],
+          env: { T3CODE_THREAD_ID: mainThreadId, T3CODE_MCP_SERVER: "1" },
+        });
+        assert.isUndefined(startConfig["mcp_servers.paper"]);
+        assert.isUndefined(startConfig["mcp_servers.docs"]);
+        assert.deepEqual(startConfig["mcp_servers.fresh"], {
+          enabled: true,
+          url: "http://127.0.0.1:43123/mcp/up/~fresh",
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+        });
+
+        // When config/read fails, Codex's server names are unknown, so stdio servers stay stdio.
+        failConfigRead = true;
+        yield* harness.session.resumeThread({
+          threadId: mainThreadId,
+          providerThread: thread.currentProviderThread(),
+        });
+        const degradedConfig =
+          (
+            controller.requests().findLast((request) => request.method === "thread/resume")
+              ?.params as {
+              readonly config?: Record<string, unknown>;
+            }
+          )?.config ?? {};
+        assert.equal(
+          (degradedConfig["mcp_servers.fresh"] as { command?: string }).command,
+          "/t3/fresh",
+        );
+        assert.equal(
+          (degradedConfig["mcp_servers.same-stdio"] as { command?: string }).command,
+          "/t3/same",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
