@@ -92,6 +92,7 @@ import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import {
+  limitResumePending,
   latestRootProviderFailure,
   latestUnheldRun,
   refusedContinuationRetryAt,
@@ -346,14 +347,9 @@ export function isSnoozed(
     return false;
   }
   const completedAtMs = epochMillis(thread.latestRunCompletedAt);
-  const resumesAtReset =
-    thread.lastErrorClass === "usage_limit" &&
-    thread.limitRecovery?.autoResume === true &&
-    thread.latestRunId !== null &&
-    thread.limitRecovery.runId === thread.latestRunId;
   const wokeOnError =
     thread.status === "failed" &&
-    !resumesAtReset &&
+    !limitResumePending(thread, nowMs) &&
     (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
   return !wokeOnError;
 }
