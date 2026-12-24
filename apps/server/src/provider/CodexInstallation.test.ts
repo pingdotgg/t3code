@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
@@ -330,6 +331,7 @@ it.effect.each(["codex.cmd", "codex.BAT"])(
   (shim) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" });
       const managedVersion = `${baseDir}/tools/codex/${asset.version}`;
       const target = "aarch64-pc-windows-msvc";
@@ -383,7 +385,7 @@ it.effect.each(["codex.cmd", "codex.BAT"])(
       });
       expect(yield* h.installation.resolve()).toMatchObject({
         source: "managed",
-        executablePath: `${managedVersion}/bin/codex.exe`,
+        executablePath: path.join(managedVersion, "bin", "codex.exe"),
       });
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
