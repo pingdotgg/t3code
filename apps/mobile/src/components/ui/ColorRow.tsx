@@ -23,9 +23,9 @@ export function ColorRow(props: ColorRowProps) {
   const gt = useGT();
   const { label, value, disabled = false } = props;
   const [picked, setPicked] = useState<string | null>(null);
-  // The well keeps its own color while the picker is open: setting it would fight the drag.
-  const [well, setWell] = useState({ color: value, version: 0 });
-  if (picked === null && well.color !== value) setWell({ ...well, color: value });
+  // The well keeps its own color while one is being picked: setting it would fight the drag.
+  const [wellColor, setWellColor] = useState(value);
+  if (picked === null && wellColor !== value) setWellColor(value);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const last = useRef<string | null>(null);
 
@@ -34,11 +34,10 @@ export function ColorRow(props: ColorRowProps) {
     const color = last.current;
     if (color === null) return;
     last.current = null;
-    const saved = color === value || (await props.onPick(color)) !== false;
-    if (last.current !== null) return;
-    setPicked(null);
-    // A new well, as the old one still shows the color that was refused.
-    if (!saved) setWell((current) => ({ ...current, version: current.version + 1 }));
+    // The well only follows a color that changes, so it needs this one to go back from if refused.
+    setWellColor(color);
+    if (color !== value) await props.onPick(color);
+    if (last.current === null) setPicked(null);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves a color that has not rested yet when the page closes
   useEffect(
@@ -95,9 +94,9 @@ export function ColorRow(props: ColorRowProps) {
           />
         </Pressable>
       ) : null}
-      <NativeThemeHost key={well.version} alignment="trailing" style={{ width: 44, height: 44 }}>
+      <NativeThemeHost alignment="trailing" style={{ width: 44, height: 44 }}>
         <ColorPicker
-          selection={well.color ?? null}
+          selection={wellColor ?? null}
           supportsOpacity={false}
           onSelectionChange={pick}
           modifiers={[
