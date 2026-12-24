@@ -76,8 +76,10 @@ export function revealServerTabs(
   }
 }
 
-const isHiddenFromPanel = (session: PreviewSessionSnapshot, closingTabIds: ReadonlySet<string>) =>
-  (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
+export const isHiddenFromPanel = (
+  session: PreviewSessionSnapshot,
+  closingTabIds: ReadonlySet<string>,
+) => (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
 
 /** The tab the browser shortcut opens: never one an agent keeps in the background or one closing. */
 export function panelBrowserTabId(

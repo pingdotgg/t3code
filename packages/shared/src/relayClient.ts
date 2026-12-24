@@ -313,7 +313,14 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   ) {
     return yield* Effect.gen(function* () {
       const handle = yield* spawner.spawn(
-        ChildProcess.make(executablePath, ["version"], { stdin: "ignore", stderr: "ignore" }),
+        ChildProcess.make(executablePath, ["version"], {
+          stdin: "ignore",
+          stderr: "ignore",
+          // cloudflared exits at startup when GODEBUG names a setting its Go version has removed.
+          // Empty rather than absent: on Windows it also replaces any other spelling of the name.
+          env: { GODEBUG: "" },
+          extendEnv: true,
+        }),
       );
       // Windows can close stdout before it reports the exit. Releasing the child in that gap runs
       // `taskkill /T`, which can take longer than the timeout when WMI is slow.

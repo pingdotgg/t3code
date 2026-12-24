@@ -598,6 +598,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ) : null}
           <Pressable
             onPress={clearSelection}
+            accessibilityTitle={m(msg("Clear line selection"))}
             layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
           >
             <Icon name="xmark" size={15} color={theme.secondary} />
