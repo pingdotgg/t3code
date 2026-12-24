@@ -97,7 +97,7 @@ export function checkoutGroupingChoices(
 
 /**
  * The group a page about `groupKey` shows once `project` has a new rule: still that group while it
- * has a checkout, else the one `project` moved to.
+ * has a checkout among `projects`, the ones the page can show, else the one `project` moved to.
  */
 export function projectGroupKeyAfterChange(
   groupKey: string,
@@ -384,6 +384,28 @@ export function isSubfolderOfRepositoryGroup(
     member.repositoryIdentity != null &&
     groupKey === repositoryGroupingKeyOf(member.repositoryIdentity) &&
     Boolean(deriveRepositoryRelativeProjectPath(member))
+  );
+}
+
+/** Each checkout's name in a thread row: its group's, except a subfolder, which keeps its own title. */
+export function projectDisplayNamesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  groups: ReadonlyArray<Pick<ProjectGroup, "key" | "label" | "memberProjectRefs">>,
+): ReadonlyMap<string, string> {
+  const projectByKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
+  );
+  return new Map(
+    groups.flatMap((group) =>
+      group.memberProjectRefs.map((ref) => {
+        const key = `${ref.environmentId}:${ref.projectId}` as const;
+        const project = projectByKey.get(key);
+        return [
+          key,
+          project && isSubfolderOfRepositoryGroup(group.key, project) ? project.title : group.label,
+        ] as const;
+      }),
+    ),
   );
 }
 

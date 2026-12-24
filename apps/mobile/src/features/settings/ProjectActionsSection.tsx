@@ -1,8 +1,5 @@
 import { useNavigation } from "@react-navigation/native";
-import {
-  projectActionFromFile,
-  projectActionTiming,
-} from "@t3tools/client-runtime/project-actions";
+import { projectActionTiming } from "@t3tools/client-runtime/project-actions";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
 import { useGT, useMessages } from "gt-react-native";
@@ -31,6 +28,7 @@ export function ProjectActionsSection({
   const navigation = useNavigation();
   const actions = useProjectActions(project);
   const locked = actions.lock !== null;
+  const blocked = locked || actions.saving;
   const labelOf = (environmentId: string) =>
     project.targets.find((target) => target.environmentId === environmentId)?.label ?? "";
   const timingOf = (script: ProjectScript) => {
@@ -54,21 +52,21 @@ export function ProjectActionsSection({
           {...(row.everywhere
             ? {}
             : { detail: row.targets.map((target) => labelOf(target.environmentId)).join(", ") })}
-          disabled={locked}
+          disabled={blocked}
           onPress={() => navigation.navigate("SettingsProjectAction", { rowKey: row.key })}
         />
       ))}
       <ListRow
         icon="plus"
         label={gt`Add action`}
-        disabled={locked}
+        disabled={blocked}
         onPress={() => navigation.navigate("SettingsProjectAction", { rowKey: null })}
       />
       {actions.importable.length > 0 && !locked ? (
         <ImportRow
           scripts={actions.importable}
           busy={actions.saving}
-          onImport={(script) => actions.importAction(projectActionFromFile(script))}
+          onImport={(script) => actions.importAction(script)}
         />
       ) : null}
       {actions.overridden && !locked ? (
@@ -89,6 +87,7 @@ export function ProjectActionsSection({
       ) : null}
       {actions.invalidFile ? (
         <ProblemRow
+          icon="exclamationmark.triangle"
           title={gt`t3.json is invalid`}
           reason={gt`Its actions and icons are ignored. Check the JSON syntax and icon values.`}
         />

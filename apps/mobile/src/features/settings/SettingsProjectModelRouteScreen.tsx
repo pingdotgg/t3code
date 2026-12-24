@@ -9,7 +9,7 @@ import { T, useGT, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { AppText as Text } from "../../components/ui/AppText";
-import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
+import { buildModelOptions, findSelectedModel, groupByProvider } from "../../lib/modelOptions";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
@@ -31,23 +31,36 @@ export function useProjectModel(project: ReturnType<typeof useSelectedProject>) 
   const serverConfigs = useServerConfigs();
   const targets = resolveMobileSettingsTargets(project?.targets ?? [], project?.members ?? []);
   const writable = useEnvironmentsWithScope(project?.targets ?? [], AuthSettingsWriteScope);
-  const models = targets.map(
-    (target) =>
-      ({
-        label: target.environment.label,
-        settings: target.settings,
-        source: target.sources.defaultModelSelection === "project" ? "project" : "environment",
-        models: buildModelOptions(
-          serverConfigs.get(target.environment.environmentId),
-          target.settings.defaultModelSelection,
-          undefined,
-          target.projectId,
-        ),
-      }) as const,
-  );
+  const models = targets.map((target) => {
+    const config = serverConfigs.get(target.environment.environmentId);
+    const { projectId } = target;
+    const options = buildModelOptions(
+      config,
+      target.settings.defaultModelSelection,
+      undefined,
+      projectId,
+    );
+    const find = (from: typeof options, { instanceId, model }: ModelSelection) => {
+      const provider = config?.providers.find((entry) => entry.instanceId === instanceId);
+      const slug = findSelectedModel(provider, model)?.slug ?? model;
+      return from.find(
+        ({ selection }) => selection.instanceId === instanceId && selection.model === slug,
+      );
+    };
+    return {
+      label: target.environment.label,
+      settings: target.settings,
+      source: target.sources.defaultModelSelection === "project" ? "project" : "environment",
+      options,
+      modelLabel: (selection: ModelSelection) => find(options, selection)?.label ?? null,
+      // The saved default is listed even where it can't run, so ask a list without it.
+      canRun: (selection: ModelSelection) =>
+        find(buildModelOptions(config, null, undefined, projectId), selection) !== undefined,
+    } as const;
+  });
   return {
     ...projectModelState(models, m),
-    options: models[0]?.models ?? [],
+    options: models[0]?.options ?? [],
     /** Why the model can't be changed here, or null. */
     lock:
       managedSettingReason(targets, ["defaultModelSelection"], m) ??
