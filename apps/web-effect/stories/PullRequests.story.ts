@@ -561,3 +561,52 @@ it.effect("a machine that connects after the list opened is listed without Refre
     yield* play.expect(row(142)).toExist();
   }).pipe(Effect.provide(boxApp((host) => host.setDeferInitialConfig(connected))));
 });
+
+it.effect(
+  "a search a host refused says it could not finish rather than that nothing matches, as apps/web (#64080)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Could not finish searching for “zzz-none”", { exact: true }))
+        .toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "codething-mvp: o/r could not be read due to a rate limit. Try again later. 1 more project could not be searched.",
+            { exact: true },
+          ),
+        )
+        .toExist();
+      yield* play.expect(Locator.text("Nothing matches “zzz-none”")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests?q=zzz-none",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              pullRequests: {
+                hosted: hosted(),
+                searchErrors: [
+                  {
+                    projectId: ProjectId.make("proj-1"),
+                    projectTitle: "codething-mvp",
+                    message: "o/r could not be read due to a rate limit. Try again later.",
+                  },
+                  {
+                    projectId: ProjectId.make("proj-2"),
+                    projectTitle: "docs",
+                    message: "o/docs could not be read.",
+                  },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

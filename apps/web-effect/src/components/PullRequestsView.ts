@@ -2330,6 +2330,9 @@ export const PullRequestsView = Html.component({
         loading ? m(msg("Checking...")) : m(msg("Check again")),
       );
 
+      // A host that refused the search is not a search that found nothing.
+      const searchError = data.errors[0];
+      const otherErrorCount = data.errors.length - 1;
       const emptyState = () =>
         searching
           ? ListGhost(h, {
@@ -2339,12 +2342,28 @@ export const PullRequestsView = Html.component({
             })
           : typedQuery.length > 0
             ? Empty(h, {
-                title: m(msg`Nothing matches “${{ query: shownQuery }}”`),
-                description: m(
-                  msg(
-                    "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
-                  ),
-                ),
+                title:
+                  searchError === undefined
+                    ? m(msg`Nothing matches “${{ query: shownQuery }}”`)
+                    : m(msg`Could not finish searching for “${{ query: shownQuery }}”`),
+                description:
+                  searchError === undefined
+                    ? m(
+                        msg(
+                          "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
+                        ),
+                      )
+                    : otherErrorCount === 0
+                      ? searchError
+                      : m(
+                          msg`${{ error: searchError }} ${plural(
+                            { count: otherErrorCount },
+                            {
+                              one: part`${{ count: otherErrorCount }} more project could not be searched.`,
+                              other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
+                            },
+                          )}`,
+                        ),
                 children: [
                   h.div.class("flex flex-wrap justify-center gap-2").children(
                     Button(h, {
