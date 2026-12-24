@@ -8134,5 +8134,10 @@
   "dff78f32b7dd048b": "Sort",
   "2d2eb29b7d93e864": "Downloaded only",
   "c0669001abafbec7": "Custom cleanup instructions",
-  "4046462dc0726fa7": "This connection can’t change these settings."
+  "4046462dc0726fa7": "This connection can’t change these settings.",
+  "07996aa890d25854": "Send single-line messages",
+  "de8cde7735664526": ["After a line break, ", ["sendKeys"], " sends."],
+  "78d2b49c40c98a7b": "Slash menu",
+  "a3c6527c90cd5b43": ["Skills always appear when you type ", ["trigger"], "."],
+  "7fe7592667be6494": "Show skills"
 }

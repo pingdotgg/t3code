@@ -8386,5 +8386,10 @@
   "dff78f32b7dd048b": "Sortering",
   "2d2eb29b7d93e864": "Endast hämtade",
   "c0669001abafbec7": "Anpassade instruktioner för rensning",
-  "4046462dc0726fa7": "Den här anslutningen kan inte ändra de här inställningarna."
+  "4046462dc0726fa7": "Den här anslutningen kan inte ändra de här inställningarna.",
+  "07996aa890d25854": "Skicka meddelanden på en rad",
+  "de8cde7735664526": ["Efter en radbrytning skickar ", ["sendKeys"], "."],
+  "78d2b49c40c98a7b": "Snedstrecksmeny",
+  "a3c6527c90cd5b43": ["Färdigheter visas alltid när du skriver ", ["trigger"], "."],
+  "7fe7592667be6494": "Visa färdigheter"
 }

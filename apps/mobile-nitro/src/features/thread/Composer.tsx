@@ -3,6 +3,7 @@ import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { composerReturnAction } from "@t3tools/client-runtime/composer-shortcut-context";
 import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
@@ -2080,7 +2081,7 @@ export const Composer = memo(function Composer(props: {
                 contentInsetVertical={TEXT_INSET}
                 editable={editable}
                 scrollEnabled={editorScrolls}
-                enterBehavior={composerEnterBehavior}
+                enterBehavior={composerReturnAction(composerEnterBehavior, draft)}
                 submitTitle={presentation.label}
                 alternateSubmitTitle={
                   presentation.alternate === null

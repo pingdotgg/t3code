@@ -9258,5 +9258,10 @@
   "dff78f32b7dd048b": "Sortowanie",
   "2d2eb29b7d93e864": "Tylko pobrane",
   "c0669001abafbec7": "Niestandardowe instrukcje czyszczenia",
-  "4046462dc0726fa7": "To połączenie nie może zmieniać tych ustawień."
+  "4046462dc0726fa7": "To połączenie nie może zmieniać tych ustawień.",
+  "07996aa890d25854": "Wysyłaj wiadomości jednowierszowe",
+  "de8cde7735664526": ["Po złamaniu wiersza wysyła ", ["sendKeys"], "."],
+  "78d2b49c40c98a7b": "Menu slash",
+  "a3c6527c90cd5b43": ["Umiejętności zawsze pojawiają się po wpisaniu ", ["trigger"], "."],
+  "7fe7592667be6494": "Pokaż umiejętności"
 }

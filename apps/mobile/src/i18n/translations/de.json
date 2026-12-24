@@ -8786,5 +8786,10 @@
   "dff78f32b7dd048b": "Sortierung",
   "2d2eb29b7d93e864": "Nur heruntergeladene",
   "c0669001abafbec7": "Eigene Bereinigungsanweisungen",
-  "4046462dc0726fa7": "Diese Verbindung kann diese Einstellungen nicht ändern."
+  "4046462dc0726fa7": "Diese Verbindung kann diese Einstellungen nicht ändern.",
+  "07996aa890d25854": "Einzeilige Nachrichten senden",
+  "de8cde7735664526": ["Nach einem Zeilenumbruch sendet ", ["sendKeys"], "."],
+  "78d2b49c40c98a7b": "Slash-Menü",
+  "a3c6527c90cd5b43": ["Skills erscheinen immer, wenn du ", ["trigger"], " eingibst."],
+  "7fe7592667be6494": "Skills anzeigen"
 }

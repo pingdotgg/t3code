@@ -82,6 +82,7 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
 import {
   addComposerDraftRecord,
@@ -283,6 +284,7 @@ function slashItems(input: {
   readonly hasThread: boolean;
   readonly local: LocalCommands;
   readonly offersSecret: boolean;
+  readonly showSkills: boolean;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
@@ -298,7 +300,7 @@ function slashItems(input: {
       ]
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
-  const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
+  const visibleSkills = getProviderSkillsForSlashMenu(skills, input.showSkills);
   const local = (
     command: "side" | "btw" | "clear" | "fork" | "usage" | "secret",
     description: string,
@@ -329,8 +331,9 @@ function slashItems(input: {
   if (input.atPromptStart && input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
-      visibleSkills,
+      skills,
       input.provider.driver,
+      input.showSkills,
     );
     for (const command of commands) {
       if (!foldSearchText(command.name).includes(query)) continue;
@@ -817,6 +820,10 @@ function MenuPopover(props: {
       machine: resolveEnvironmentMachineKind(presentation.serverConfig),
     }),
   );
+  const showSkills = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.showSkillsInSlashMenu,
+  );
   const peerLinkNamesResult = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
       ? peerLinkEnvironment.names({ environmentId, input: {} })
@@ -838,6 +845,7 @@ function MenuPopover(props: {
           hasThread: props.hasThread,
           local: props.local,
           offersSecret: props.onAddSecret !== null,
+          showSkills,
           resolve: m,
         })
       : trigger.kind === "skill"

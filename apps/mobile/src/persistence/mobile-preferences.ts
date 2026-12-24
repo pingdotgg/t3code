@@ -220,6 +220,8 @@ export interface Preferences {
   /** Hardware-keyboard Return behavior in the composer. */
   readonly composerEnterBehavior?: ComposerEnterBehavior;
   readonly followUpBehavior?: FollowUpBehavior;
+  /** Unset means on: the `/` menu also lists skills. */
+  readonly showSkillsInSlashMenu?: boolean;
   readonly reviewDefaultSection?: ReviewDefaultSection;
   /** Unset means off: haptic ticks stay silent until opted in. */
   readonly streamingHapticsEnabled?: boolean;
@@ -371,6 +373,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     reviewPrompt?: ReviewPromptHistory;
     composerEnterBehavior?: ComposerEnterBehavior;
     followUpBehavior?: FollowUpBehavior;
+    showSkillsInSlashMenu?: boolean;
     reviewDefaultSection?: ReviewDefaultSection;
     streamingHapticsEnabled?: boolean;
     resizeImageAttachments?: boolean;
@@ -565,8 +568,15 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isReviewPromptHistory(parsed.reviewPrompt)) {
     preferences.reviewPrompt = parsed.reviewPrompt;
   }
-  if (parsed.composerEnterBehavior === "send" || parsed.composerEnterBehavior === "newline") {
+  if (
+    parsed.composerEnterBehavior === "send" ||
+    parsed.composerEnterBehavior === "send-single-line" ||
+    parsed.composerEnterBehavior === "newline"
+  ) {
     preferences.composerEnterBehavior = parsed.composerEnterBehavior;
+  }
+  if (typeof parsed.showSkillsInSlashMenu === "boolean") {
+    preferences.showSkillsInSlashMenu = parsed.showSkillsInSlashMenu;
   }
   if (parsed.followUpBehavior === "queue" || parsed.followUpBehavior === "steer") {
     preferences.followUpBehavior = parsed.followUpBehavior;

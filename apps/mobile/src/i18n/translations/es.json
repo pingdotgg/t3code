@@ -8626,5 +8626,10 @@
   "dff78f32b7dd048b": "Orden",
   "2d2eb29b7d93e864": "Solo descargados",
   "c0669001abafbec7": "Instrucciones de limpieza personalizadas",
-  "4046462dc0726fa7": "Esta conexión no puede cambiar estos ajustes."
+  "4046462dc0726fa7": "Esta conexión no puede cambiar estos ajustes.",
+  "07996aa890d25854": "Enviar mensajes de una línea",
+  "de8cde7735664526": ["Tras un salto de línea, envía ", ["sendKeys"], "."],
+  "78d2b49c40c98a7b": "Menú de barra",
+  "a3c6527c90cd5b43": ["Las skills siempre aparecen al escribir ", ["trigger"], "."],
+  "7fe7592667be6494": "Mostrar skills"
 }

@@ -8646,5 +8646,10 @@
   "dff78f32b7dd048b": "Tri",
   "2d2eb29b7d93e864": "Téléchargés uniquement",
   "c0669001abafbec7": "Instructions de nettoyage personnalisées",
-  "4046462dc0726fa7": "Cette connexion ne peut pas modifier ces réglages."
+  "4046462dc0726fa7": "Cette connexion ne peut pas modifier ces réglages.",
+  "07996aa890d25854": "Envoyer les messages d’une ligne",
+  "de8cde7735664526": ["Après un saut de ligne, ", ["sendKeys"], " envoie."],
+  "78d2b49c40c98a7b": "Menu slash",
+  "a3c6527c90cd5b43": ["Les skills apparaissent toujours quand vous saisissez ", ["trigger"], "."],
+  "7fe7592667be6494": "Afficher les skills"
 }

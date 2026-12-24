@@ -219,6 +219,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`thread behavior`,
   ],
   SettingsFollowUp: [
+    msg("Slash menu"),
+    msg("Show skills"),
     msg({ context: "settings search keyword" })`follow-ups`,
     msg({ context: "settings search keyword" })`queue`,
     msg({ context: "settings search keyword" })`steer`,

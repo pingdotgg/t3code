@@ -153,6 +153,11 @@ export const persistComposerContextAtom = Atom.make((get): boolean => {
   return AsyncResult.isSuccess(preferences) && preferences.value.persistComposerContext === true;
 });
 
+export const showSkillsInSlashMenuAtom = Atom.make((get): boolean => {
+  const preferences = get(mobilePreferencesAtom);
+  return !AsyncResult.isSuccess(preferences) || preferences.value.showSkillsInSlashMenu !== false;
+});
+
 export function resizeImageAttachmentsFromPreferences(
   preferences: MobilePreferences.Preferences | undefined,
 ): boolean {
