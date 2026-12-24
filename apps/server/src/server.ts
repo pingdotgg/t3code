@@ -29,14 +29,18 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
@@ -1163,6 +1167,12 @@ export const layerApplication = Layer.unwrap(
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
+    const platformContext = yield* Effect.context<
+      | ChildProcessSpawner.ChildProcessSpawner
+      | FileSystem.FileSystem
+      | HttpClient.HttpClient
+      | Path.Path
+    >();
 
     const layerHttpListening = Layer.effectDiscard(
       Effect.gen(function* () {
@@ -1482,24 +1492,20 @@ export const layerApplication = Layer.unwrap(
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
-    }).pipe(
-      Layer.provideMerge(layerRuntimeDependencies),
-      Layer.provide(layerLauncher),
-      Layer.provide(
-        Layer.unwrap(
-          ServiceLauncherClient.ServiceLauncherClient.pipe(
-            Effect.map((launcher) =>
-              BootService.layer({
-                baseDir: config.baseDir,
-                logsDir: config.logsDir,
-                cliVersion: packageJson.version,
-                deferTargetResolution: launcher.relaunchAfterTrialCommit !== true,
-              }),
-            ),
+      // Built on demand: only a trial under an outdated launcher needs it, not every start.
+      relaunch: (input) =>
+        BootService.BootService.pipe(
+          Effect.flatMap((bootService) => bootService.relaunch(input)),
+          Effect.provide(
+            BootService.layer({
+              baseDir: config.baseDir,
+              logsDir: config.logsDir,
+              cliVersion: packageJson.version,
+            }).pipe(Layer.provide(ProcessRunner.layer)),
           ),
-        ).pipe(Layer.provide(layerLauncher), Layer.provide(ProcessRunner.layer)),
-      ),
-    );
+          Effect.provideContext(platformContext),
+        ),
+    }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
 
     const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
       disableLogger: !config.logWebSocketEvents,

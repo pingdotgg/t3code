@@ -5,9 +5,8 @@ import type { ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
 // service install restarts the service.
 export const SERVICE_LAUNCHER_PROTOCOL = 4 as const;
 /**
- * Bumped whenever launcher behavior changes so a remote update replaces the
- * running launcher after the trial commits. Protocol stays 4 for compatibility
- * with already-installed launchers.
+ * Bump for a launcher fix that installed services need: the next remote update then restarts the
+ * service once after its trial commits. Unlike the protocol, it never affects compatibility.
  */
 export const SERVICE_LAUNCHER_REVISION = 1 as const;
 /** Launchers this runtime runs under. Protocol 3 has the same IPC and durable format, and

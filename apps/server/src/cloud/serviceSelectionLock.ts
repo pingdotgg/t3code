@@ -1,10 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Shared with the standalone launcher, which has no Effect runtime.
-// oxlint-disable effecttsgo/global-timers -- Bounded cross-process lease acquisition in the standalone launcher.
 // oxlint-disable effecttsgo/global-date -- The standalone launcher has no Effect clock for its acquisition deadline.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 // Coarse boot time: a lease from an earlier boot is dead even when its PID is live again.
 const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
@@ -18,24 +18,11 @@ export async function acquireServiceSelectionLock(
     readonly retryMs?: number;
   },
 ): Promise<() => void> {
-  const retryMs = options?.retryMs ?? 50;
   const waitForRetry =
     options?.waitForRetry ??
     (() =>
-      new Promise<void>((resolve, reject) => {
-        if (options?.signal?.aborted) {
-          reject(options.signal.reason);
-          return;
-        }
-        const onAbort = () => {
-          clearTimeout(timer);
-          reject(options?.signal?.reason);
-        };
-        const timer = setTimeout(() => {
-          options?.signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, retryMs);
-        options?.signal?.addEventListener("abort", onAbort, { once: true });
+      NodeTimersPromises.setTimeout(options?.retryMs ?? 50, undefined, {
+        signal: options?.signal,
       }));
   const directory = NodePath.dirname(selectionPath);
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -59,7 +46,6 @@ export async function acquireServiceSelectionLock(
   };
   NodeFS.mkdirSync(candidate, { mode: 0o700 });
   try {
-    options?.signal?.throwIfAborted();
     NodeFS.writeFileSync(NodePath.join(candidate, owner), "", { mode: 0o600 });
     while (true) {
       options?.signal?.throwIfAborted();

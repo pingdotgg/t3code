@@ -242,11 +242,11 @@ const LAUNCHD_HANDOFF_SCRIPT =
   'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
 
 // Shell, not `t3 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
-// Retry bootstrap on transient post-bootout EIO so a race never leaves KeepAlive unloaded.
 const LAUNCHD_RELOAD_SCRIPT =
-  'launchctl bootout --wait "$1"; launchctl enable "$1"; i=0; while [ "$i" -lt 10 ]; do launchctl bootstrap "$2" "$3" && exit 0; i=$((i + 1)); sleep 1; done; exit 1';
+  'launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3"';
 
-// Relaunch never re-enables a disabled launch agent.
+// Never re-enables a disabled launch agent. Retries bootstrap because it can fail briefly after
+// bootout, which would leave the service unloaded.
 const LAUNCHD_RELAUNCH_SCRIPT =
   'launchctl bootout --wait "$1"; i=0; while [ "$i" -lt 10 ]; do launchctl bootstrap "$2" "$3" && exit 0; i=$((i + 1)); sleep 1; done; exit 1';
 
@@ -893,7 +893,6 @@ export class BootService extends Context.Service<
      */
     readonly relaunch: (input: {
       readonly targetVersion: string;
-      readonly waitForRepointTimeout?: Duration.Input;
       readonly launcherPid?: number;
     }) => Effect.Effect<"queued" | "skipped", BootServiceError>;
     /**
@@ -918,8 +917,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   readonly logsDir: string;
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
-  /** Defer busctl and PATH canonicalization until a service method runs (for server startup). */
-  readonly deferTargetResolution?: boolean;
 }) {
   const hostExecPath = yield* HostProcess.ExecutablePath;
   const platform = yield* HostProcess.Platform;
@@ -967,7 +964,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
-  const pwd = yield* Config.String("PWD").pipe(Config.withDefault(""));
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
     return (
@@ -988,58 +984,53 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       if (parent === candidate || isHomeOrAbove(parent)) return directory;
     }
   });
-  const resolveEnvironmentPath = Effect.fn("cloud.boot_service.resolve_environment_path")(
-    function* () {
-      // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
-      // executables on PATH; the always-on service must not keep resolving names there. The shell's
-      // PWD keeps the project's path as reached through a symlink.
-      const projectDirectories = [
-        yield* projectRoot(workingDirectory),
-        yield* projectRoot(pwd),
-      ].filter((directory) => directory !== undefined);
-      const xmlSafeInstallerDirectories = installerPath.split(":").filter(
-        (directory) =>
-          path.isAbsolute(directory) &&
-          !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
-          !projectDirectories.some((project) => isInside(project, directory)) &&
-          Array.from(directory).every((character) => {
-            const code = character.charCodeAt(0);
-            return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
-          }),
-      );
-      // During an update, the running CLI and a PATH inherited from the service name the runtime
-      // being replaced, possibly through another spelling of a symlinked T3 home. The service and
-      // its agent shells should find the runtime it starts.
-      const realVersionsDir = yield* canonicalPath(versionsDir);
-      // The npm launcher runs its default home's runtime even when installing for another home.
-      const hostDirectory = path.dirname(host.execPath);
-      const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
-      const hostIsPinnedRuntime =
-        pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
-        path.resolve(host.execPath);
-      const pathDirectories = yield* Effect.forEach(
-        [
-          ...xmlSafeInstallerDirectories,
-          hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
-          "/opt/homebrew/bin",
-          "/usr/local/bin",
-          "/usr/bin",
-          "/bin",
-          "/usr/sbin",
-          "/sbin",
-        ],
-        (directory) =>
-          Effect.map(canonicalPath(directory), (realDirectory) =>
-            launcherOwnsVersionsDir(path, versionsDir, directory) ||
-            launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
-              ? runtimePaths.versionDir
-              : directory,
-          ),
-      );
-      return Array.from(new Set(pathDirectories)).join(":");
-    },
+  // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
+  // executables on PATH; the always-on service must not keep resolving names there. The shell's
+  // PWD keeps the project's path as reached through a symlink.
+  const projectDirectories = [
+    yield* projectRoot(workingDirectory),
+    yield* projectRoot(yield* Config.String("PWD").pipe(Config.withDefault(""))),
+  ].filter((directory) => directory !== undefined);
+  const xmlSafeInstallerDirectories = installerPath.split(":").filter(
+    (directory) =>
+      path.isAbsolute(directory) &&
+      !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
+      !projectDirectories.some((project) => isInside(project, directory)) &&
+      Array.from(directory).every((character) => {
+        const code = character.charCodeAt(0);
+        return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+      }),
   );
-  let environmentPath = installerPath;
+  // During an update, the running CLI and a PATH inherited from the service name the runtime
+  // being replaced, possibly through another spelling of a symlinked T3 home. The service and
+  // its agent shells should find the runtime it starts.
+  const realVersionsDir = yield* canonicalPath(versionsDir);
+  // The npm launcher runs its default home's runtime even when installing for another home.
+  const hostDirectory = path.dirname(host.execPath);
+  const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
+  const hostIsPinnedRuntime =
+    pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
+    path.resolve(host.execPath);
+  const pathDirectories = yield* Effect.forEach(
+    [
+      ...xmlSafeInstallerDirectories,
+      hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ],
+    (directory) =>
+      Effect.map(canonicalPath(directory), (realDirectory) =>
+        launcherOwnsVersionsDir(path, versionsDir, directory) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
+          ? runtimePaths.versionDir
+          : directory,
+      ),
+  );
+  const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 
   const windowsVariable = (name: string) =>
     platform === "win32" ? Config.String(name).pipe(Config.withDefault("")) : Config.succeed("");
@@ -1225,23 +1216,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     };
     return { manager, unitPath, plan, launcherPaths };
   };
-  let targetResolved = false;
-  let systemdUnitDir: string | undefined;
-  let { manager: detectedManager, unitPath, plan, launcherPaths } = resolveTarget(undefined);
-  // Defer busctl and PATH canonicalization until a service method runs so server startup pays nothing.
-  const ensureTarget = Effect.gen(function* () {
-    if (targetResolved) return;
-    const resolvedEnvPath = yield* resolveEnvironmentPath();
-    const resolvedSystemdUnitDir =
-      platform === "linux" ? yield* readSystemdUnitDirectory(runner) : undefined;
-    environmentPath = resolvedEnvPath;
-    systemdUnitDir = resolvedSystemdUnitDir;
-    ({ manager: detectedManager, unitPath, plan, launcherPaths } = resolveTarget(systemdUnitDir));
-    targetResolved = true;
-  });
-  if (input.deferTargetResolution !== true) {
-    yield* ensureTarget;
-  }
+  let systemdUnitDir = platform === "linux" ? yield* readSystemdUnitDirectory(runner) : undefined;
+  let { manager: detectedManager, unitPath, plan, launcherPaths } = resolveTarget(systemdUnitDir);
   const statePath = path.join(input.baseDir, "runtime", SERVICE_STATE_FILE);
   const restartPendingPath = path.join(input.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE);
   const isThisHome = (dir: string) =>
@@ -1285,14 +1261,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     catch: (cause) => new BootServiceInstallError({ cause }),
   });
 
-  const requireManager = ensureTarget.pipe(
-    Effect.andThen(
-      Effect.suspend(() =>
-        detectedManager === undefined
-          ? new BootServiceUnsupportedError({ platform })
-          : Effect.succeed(detectedManager),
-      ),
-    ),
+  const requireManager = Effect.suspend(() =>
+    detectedManager === undefined
+      ? new BootServiceUnsupportedError({ platform })
+      : Effect.succeed(detectedManager),
   );
 
   const logFailure = (error: { readonly message: string }) =>
@@ -1873,7 +1845,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ...details,
         }).pipe(Effect.as("skipped" as const));
       if (!runningInsideService) return yield* skip("not-inside-service");
-      yield* ensureTarget;
       const manager = detectedManager;
       if (manager === undefined) return yield* skip("unsupported-manager");
       const readRepointed = Effect.gen(function* () {
@@ -1915,10 +1886,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         repointed !== undefined &&
         compareExactServiceVersions(repointed.version, options.targetVersion) >= 0;
 
-      const waitBudgetMs = Duration.toMillis(
-        Duration.fromInputUnsafe(options.waitForRepointTimeout ?? Duration.seconds(30)),
-      );
-      const deadlineMs = (yield* Clock.currentTimeMillis) + waitBudgetMs;
+      const deadlineMs = (yield* Clock.currentTimeMillis) + 30_000;
       let repointed = yield* readRepointed;
       while (!meetsTarget(repointed)) {
         const remainingMs = deadlineMs - (yield* Clock.currentTimeMillis);
@@ -2154,7 +2122,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const withStopped = Effect.fn("cloud.boot_service.with_stopped")(function* <A, E, R>(
     operation: Effect.Effect<A, E, R>,
   ): Effect.fn.Return<A, E | BootServiceError, R> {
-    yield* ensureTarget;
     if (detectedManager === undefined) return yield* operation;
     const manager = detectedManager;
     const unit = yield* readUnit().pipe(Effect.option);
@@ -2225,7 +2192,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   }).pipe(Effect.withSpan("cloud.boot_service.uninstall"));
 
   const status: BootService["Service"]["status"] = Effect.gen(function* () {
-    yield* ensureTarget;
     const manager = detectedManager;
     if (manager === undefined) {
       return { supported: false, installed: false, current: false, unitPath, logPath };
@@ -2302,5 +2268,4 @@ export const layer = (input: {
   readonly logsDir: string;
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
-  readonly deferTargetResolution?: boolean;
 }) => Layer.effect(BootService, make(input));

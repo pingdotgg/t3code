@@ -25,7 +25,6 @@ import {
 import * as BootService from "./bootService.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { runServicePreflight } from "./servicePreflight.ts";
-import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
@@ -1680,37 +1679,3 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 });
-
-it.live("skips relaunch within waitForRepointTimeout when the unit lease stays held", () =>
-  Effect.gen(function* () {
-    const { service, fs, baseDir, commands, makeService, control } = yield* makeHarness("linux");
-    const plan = yield* service.install();
-    const inside = yield* makeService(undefined, "1.2.4", undefined, true);
-    const nextRuntime = pinnedRuntimePaths(yield* Path.Path, baseDir, "1.2.4", "linux").entryPath;
-    yield* fs.writeFileString(
-      plan.unitPath,
-      BootService.renderBootServiceUnit({
-        ...plan,
-        program: [nextRuntime, "__service-launcher"],
-      }),
-    );
-    control.systemdMainPid = 12345;
-    control.systemdExecStart = nextRuntime;
-    const releaseLock = yield* Effect.promise(() => acquireServiceSelectionLock(plan.unitPath));
-    try {
-      commands.length = 0;
-      const startedAt = yield* Clock.currentTimeMillis;
-      expect(
-        yield* inside.relaunch({
-          targetVersion: "1.2.4",
-          launcherPid: 12345,
-          waitForRepointTimeout: Duration.millis(150),
-        }),
-      ).toBe("skipped");
-      expect((yield* Clock.currentTimeMillis) - startedAt).toBeLessThan(2_000);
-      expect(commands).not.toContain("systemctl --user restart --no-block t3code.service");
-    } finally {
-      releaseLock();
-    }
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
