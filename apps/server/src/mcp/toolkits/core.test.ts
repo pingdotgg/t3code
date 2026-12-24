@@ -394,6 +394,79 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
   ),
 );
 
+it.effect("html preview and render reject both and neither of html and path at the schema", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    // html_preview's image wrapper turns the schema rejection into an error result;
+    // html_render surfaces it as InvalidParams (the HTTP layer renders it with the input schema).
+    const previewInvalid = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "html_preview", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const renderInvalid = (args: Record<string, unknown>) =>
+      server
+        .callTool({
+          name: "html_render",
+          arguments: { ...args, title: "Revenue", height: 240 },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.flip,
+        );
+
+    const previewBoth = yield* previewInvalid({ path: "/tmp/chart.html", html: " " });
+    expect(previewBoth.isError).toBe(true);
+    expect(
+      JSON.stringify(previewBoth.content) + JSON.stringify(previewBoth.structuredContent),
+    ).toContain("Pass exactly one of html or path.");
+    const previewNeither = yield* previewInvalid({});
+    expect(previewNeither.isError).toBe(true);
+    expect(
+      JSON.stringify(previewNeither.content) + JSON.stringify(previewNeither.structuredContent),
+    ).toContain("Pass exactly one of html or path.");
+
+    const renderBoth = yield* renderInvalid({ path: "/tmp/chart.html", html: " " });
+    expect(renderBoth).toMatchObject({ _tag: "InvalidParams" });
+    expect(renderBoth.message).toContain("Pass exactly one of html or path.");
+    const renderNeither = yield* renderInvalid({});
+    expect(renderNeither).toMatchObject({ _tag: "InvalidParams" });
+    expect(renderNeither.message).toContain("Pass exactly one of html or path.");
+
+    // A single source still previews.
+    const preview = yield* server
+      .callTool({ name: "html_preview", arguments: { html: "<p>Revenue</p>", width: 480 } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(preview.isError).not.toBe(true);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerHtmlToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(McpProviderSessions.layer),
+        Layer.provide(ThreadViewers.layer),
+        Layer.provide(PreviewBrowser.layer),
+        Layer.provide(
+          layerCoreSupport({
+            prefix: "t3-mcp-html-xor-",
+            seedThreads: [
+              McpToolAccessTestkit.liveThreadShell(threadId, {
+                runtimeMode: "approval-required",
+                activeRunId: RunId.make("mcp-core-run"),
+              }),
+            ],
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
 it.effect("captures send_to_user results for providers that drop MCP outputs", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
