@@ -220,12 +220,19 @@ export function BranchToolbarBranchSelector({
     );
   };
 
-  const moveServerThread = async (branch: string | null, worktreePath: string | null) => {
+  const moveServerThread = async (
+    branch: string | null,
+    worktreePath: string | null,
+    expectedBranch?: string,
+  ) => {
     const result = await updateThreadMetadata({
       environmentId,
-      input: { threadId, branch, worktreePath },
+      input: { threadId, branch, worktreePath, expectedBranch },
     });
-    reportSwitchFailure(result);
+    // Once a later pick moved the thread on, the server rightly refuses to move it back.
+    const movedOn =
+      expectedBranch !== undefined && readThreadShell(threadRef)?.branch !== expectedBranch;
+    if (!movedOn) reportSwitchFailure(result);
     return result._tag === "Success";
   };
 
@@ -651,7 +658,9 @@ export function BranchToolbarBranchSelector({
       pickerCheckouts.delete(checkoutKey);
       setOptimisticBranch(previousBranch);
       reportSwitchFailure(checkoutResult);
-      if (movesThread) await moveServerThread(latest.branch, latest.worktreePath);
+      if (movesThread) {
+        await moveServerThread(latest.branch, latest.worktreePath, selectedBranchName);
+      }
     });
   };
 
