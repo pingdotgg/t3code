@@ -380,6 +380,10 @@ describe("AgentAwarenessRelay", () => {
       yield* setShell(sibling);
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[3]?.state?.updatedAt, DateTime.formatIso(later));
+      // An update of the first child that asks nothing new does not bring its request back.
+      yield* setShell(waitingChild({ updatedAt: DateTime.makeUnsafe("2026-09-04T12:03:00.000Z") }));
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.equal(publications.length, 4);
       yield* setShell({ ...sibling, activityRunStatus: null, pendingRuntimeRequest: null });
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
@@ -391,6 +395,45 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.equal(publications.length, 6);
       assert.equal(publications[5]?.state?.phase, "completed");
+    }),
+  );
+
+  it.effect("announces a child's approval that arrives while its parent waits for one", () =>
+    Effect.gen(function* () {
+      const at = (time: string) => DateTime.makeUnsafe(`2026-09-04T${time}.000Z`);
+      const approval = (id: string, time: string) => ({
+        id: RuntimeRequestId.make(id),
+        kind: "command" as const,
+        createdAt: at(time),
+      });
+      const parent = shell({
+        updatedAt: at("12:01:00"),
+        pendingRuntimeRequest: approval("own", "12:01:00"),
+      });
+      const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([[THREAD_ID, parent]]);
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) => Effect.sync(() => shells.get(threadId) ?? null),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      shells.set(
+        CHILD_THREAD_ID,
+        waitingChild({
+          updatedAt: at("12:02:00"),
+          pendingRuntimeRequest: approval("child", "12:02:00"),
+        }),
+      );
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      // The parent's own request returns with its first time, so it does not alert again.
+      shells.set(THREAD_ID, { ...parent, updatedAt: at("12:03:00") });
+      shells.set(CHILD_THREAD_ID, waitingChild({ pendingRuntimeRequest: null }));
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.deepEqual(
+        publications.map(({ state }) => [state?.phase, state?.updatedAt]),
+        ["12:01:00", "12:02:00", "12:01:00"].map((time) => [
+          "waiting_for_approval",
+          DateTime.formatIso(at(time)),
+        ]),
+      );
     }),
   );
 

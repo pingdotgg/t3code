@@ -352,7 +352,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
-  /** The child request behind the state's wait, when the parent isn't waiting itself. */
+  /** The child request behind the state's wait, unless the parent's own wait is. */
   readonly subagentWait: SubagentWait | null;
   /** The request the state waits on, the thread's own or its child's. */
   readonly waitRequestId: string | null;
@@ -376,10 +376,19 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       reason: "project-not-found",
     };
   }
+  const ownRequest = input.thread.value.pendingRuntimeRequest;
+  // The latest request is the one to announce, so a child that asks after its parent goes first.
+  const childAskedLater =
+    input.pendingSubagentRequest !== null &&
+    ownRequest !== null &&
+    ownRequest.kind !== "auth_refresh" &&
+    DateTime.isGreaterThan(input.pendingSubagentRequest.updatedAt, ownRequest.createdAt);
   const awarenessInput = {
     environmentId: input.environmentId,
     project: input.project.value,
-    thread: input.thread.value,
+    thread: childAskedLater
+      ? { ...input.thread.value, pendingRuntimeRequest: null }
+      : input.thread.value,
   };
   const state = projectThreadAwarenessV2({
     ...awarenessInput,
@@ -387,8 +396,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   });
   const childDrivesWait =
     input.pendingSubagentRequest !== null &&
-    state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
-  const ownRequest = input.thread.value.pendingRuntimeRequest;
+    (childAskedLater || state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase);
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
@@ -480,10 +488,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
   // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
   // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
-  const publishedWaitByThread = new Map<
-    ThreadId,
-    { readonly identity: string; readonly updatedAt: string }
-  >();
+  // Holds the time of each wait published since the thread last stopped waiting, by identity:
+  // an earlier wait comes back once a later one is answered.
+  const publishedWaitByThread = new Map<ThreadId, ReadonlyMap<string, string>>();
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
   const subagentRequests = new Map<ThreadId, WaitingChild>();
@@ -885,16 +892,18 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
     const childWait = snapshot.subagentWait;
     const childAlert = childWait?.child.alert;
-    const publishedWait = publishedWaitByThread.get(threadId);
+    const publishedWaits = publishedWaitByThread.get(threadId);
+    const publishedWaitAt =
+      snapshot.state === null
+        ? undefined
+        : publishedWaits?.get(waitIdentity(snapshot.state, snapshot.waitRequestId));
     const projectedState =
       snapshot.state !== null &&
       childAlert !== undefined &&
       childAlert.requestId === childWait?.requestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
-        : snapshot.state !== null &&
-            publishedWait !== undefined &&
-            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
-          ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
+        : snapshot.state !== null && publishedWaitAt !== undefined
+          ? { ...snapshot.state, updatedAt: publishedWaitAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
     const state =
@@ -919,10 +928,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       heartbeatDueByWorkingThread.delete(threadId);
     }
     if (state !== null && isWaitingPhase(state.phase)) {
-      publishedWaitByThread.set(threadId, {
-        identity: waitIdentity(state, snapshot.waitRequestId),
-        updatedAt: state.updatedAt,
-      });
+      publishedWaitByThread.set(
+        threadId,
+        new Map(publishedWaits).set(waitIdentity(state, snapshot.waitRequestId), state.updatedAt),
+      );
     } else {
       publishedWaitByThread.delete(threadId);
     }
@@ -986,12 +995,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         subagentRequests.delete(childId);
         continue;
       }
-      // The newest wait is the one to announce.
-      if (pending === null || DateTime.isGreaterThan(child.updatedAt, pending.updatedAt)) {
+      // The newest wait is the one to announce. Other updates move the child's own time, so an
+      // announced wait keeps the time it was announced with.
+      const updatedAt =
+        entry.alert?.requestId === wait.id
+          ? DateTime.makeUnsafe(entry.alert.updatedAt)
+          : child.updatedAt;
+      if (pending === null || DateTime.isGreaterThan(updatedAt, pending.updatedAt)) {
         pending = {
           child: entry,
           requestId: wait.id,
-          updatedAt: child.updatedAt,
+          updatedAt,
           waitsForInput: wait.waitsForInput,
         };
       }
