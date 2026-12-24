@@ -179,7 +179,24 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
         ),
       ),
     }).message,
-    "The agent could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.",
+    "The provider session could not be opened. It could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.",
+  );
+  assert.equal(
+    makeProviderFailure({
+      cause: Cause.fail(
+        new ProviderAdapter.ProviderAdapterOpenSessionError({
+          driver: ProviderDriverKind.make("acpRegistry"),
+          providerSessionId,
+          cause: {
+            _tag: "AcpProcessExitedError",
+            code: 1,
+            stderr:
+              "Error: Could not locate the bindings file. Tried:\n → /home/private/build/better_sqlite3.node",
+          },
+        }),
+      ),
+    }).message,
+    "The provider session could not be opened: the provider process exited with code 1. It could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.",
   );
 });
 

@@ -179,6 +179,8 @@ const AcpRegistryPackageInstallReceipt = Schema.Struct({
   executablePath: Schema.String,
   packageRoot: Schema.optional(Schema.String),
   packageVersion: Schema.optional(Schema.String),
+  // Absent on npm installs from before dependency install scripts were allowed.
+  installScriptsAllowed: Schema.optional(Schema.Literal(true)),
 });
 type AcpRegistryPackageInstallReceipt = typeof AcpRegistryPackageInstallReceipt.Type;
 
@@ -1641,7 +1643,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       });
     }
     const receipt = yield* readPackageReceipt(agent, distribution, packageSpec, managerPath);
-    if (Option.isSome(receipt) && distribution === "npx") return receipt.value;
+    if (
+      Option.isSome(receipt) &&
+      distribution === "npx" &&
+      receipt.value.installScriptsAllowed === true
+    ) {
+      return receipt.value;
+    }
 
     const packageRoot = packageInstallRoot(agent, distribution);
     yield* fileSystem.makeDirectory(packageRoot, { recursive: true }).pipe(
@@ -1662,7 +1670,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             UV_TOOL_DIR: packageRoot,
             UV_TOOL_BIN_DIR: packageBinDirectory(agent, distribution),
           };
-    if (Option.isSome(receipt)) {
+    if (Option.isSome(receipt) && distribution === "uvx") {
       const installed = yield* discoverUvGlobalPackage(
         agent,
         packageSpec,
@@ -1684,7 +1692,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             )
         : () => discoverUvGlobalPackage(agent, packageSpec, managerPath, packageEnvironment);
     const existing = yield* discover();
-    if (Option.isSome(existing)) {
+    // An npm copy without a marked receipt may lack the native modules npm 12 skipped, and looks
+    // complete; installing over it builds them.
+    if (Option.isSome(existing) && distribution === "uvx") {
       yield* writePackageReceipt(existing.value);
       return existing.value;
     }
@@ -1732,9 +1742,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           detail: `ACP Registry installed ${packageSpec}, but could not resolve its global command.`,
         });
       }
-      yield* writePackageReceipt(installed.value);
+      const marked = { ...installed.value, installScriptsAllowed: true as const };
+      yield* writePackageReceipt(marked);
       yield* pruneNpmInstalls(agent.id);
-      return installed.value;
+      return marked;
     }
 
     const installed = yield* discoverUvGlobalPackage(

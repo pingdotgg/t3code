@@ -520,6 +520,56 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("reinstalls once an npm agent installed before install scripts were allowed", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-install-repair-",
+      });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const makeResolver = AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: `${cacheDir}/tools`,
+        registryUrl,
+      }).pipe(Effect.provideService(HostProcess.Environment, toolchain.environment));
+      const first = yield* (yield* makeResolver).resolve(
+        settings(),
+        "/workspace",
+        toolchain.environment,
+      );
+      const packageRoot = `${first.spawn.command.replace(/\/bin\/[^/]+$/u, "")}/lib/node_modules/@example/acp`;
+
+      // What an earlier T3 left on npm 12: the command, the manifest and a receipt, no native module.
+      yield* fileSystem.remove(`${packageRoot}/native.node`);
+      const receiptsDirectory = `${cacheDir}/acp-registry/package-installs`;
+      for (const file of yield* fileSystem.readDirectory(receiptsDirectory)) {
+        const receiptPath = `${receiptsDirectory}/${file}`;
+        const receipt = yield* fileSystem.readFileString(receiptPath);
+        expect(receipt).toContain('"installScriptsAllowed":true');
+        yield* fileSystem.writeFileString(
+          receiptPath,
+          receipt.replace(',"installScriptsAllowed":true', ""),
+        );
+      }
+
+      const resolver = yield* makeResolver;
+      yield* resolver.resolve(settings(), "/workspace", toolchain.environment);
+      expect(yield* fileSystem.exists(`${packageRoot}/native.node`)).toBe(true);
+      yield* resolver.resolve(settings(), "/workspace", toolchain.environment);
+      yield* (yield* makeResolver).resolve(settings(), "/workspace", toolchain.environment);
+      const npmCommands = yield* fileSystem.readFileString(toolchain.logPath);
+      expect(npmCommands.match(/^install --global /gmu)).toHaveLength(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
   it.effect("prunes superseded npm installs that no session, terminal or other server uses", () => {
     let current = makeAgent({ npx: { package: "@example/acp@1.0.0" } });
     return Effect.gen(function* () {

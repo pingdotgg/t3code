@@ -510,17 +510,32 @@ describe("ACP Registry probe", () => {
     expect(genericFailure.reason).toBe("probe_failed");
     expect(genericFailure.message).toBe("The ACP agent could not create a test session.");
     expect(genericFailure.cause).toBe(genericCause);
-    expect(
+    const nativeModuleMessage =
+      "The ACP agent could not load a native module it depends on. Its own installation is incomplete.";
+    const sessionFailure = (details: string) =>
       acpRegistryProbeFailure(
         new EffectAcpErrors.AcpRequestError({
           method: "session/new",
           code: -32603,
           errorMessage: "Internal error",
-          data: { details: "sqlite:open:Could not locate the bindings file" },
+          data: { details },
+        }),
+      ).message;
+    expect(
+      sessionFailure(
+        "sqlite:open:Could not locate the bindings file. Tried:\n → /home/private/better_sqlite3.node",
+      ),
+    ).toBe(nativeModuleMessage);
+    expect(
+      acpRegistryProbeFailure(
+        new EffectAcpErrors.AcpProcessExitedError({
+          code: 1,
+          stderr: "Error: Could not locate the bindings file. Tried: /home/private/x.node",
         }),
       ).message,
-    ).toBe(
-      "The ACP agent could not create a test session. sqlite:open:Could not locate the bindings file",
+    ).toBe(nativeModuleMessage);
+    expect(sessionFailure("MCP private-name initialize failed: https://example.test/?sig=1")).toBe(
+      "The ACP agent could not create a test session.",
     );
     expect(
       acpRegistryProbeFailure(

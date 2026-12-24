@@ -74,6 +74,17 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
   },
 };
 
+const NATIVE_MODULE_GUIDANCE =
+  "It could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.";
+
+/**
+ * Recognises the `bindings` loader's text for a native module that was never built or
+ * downloaded, in an agent's error details or stderr. The text itself is never shown.
+ */
+export function isNativeModuleLoadFailure(output: unknown): boolean {
+  return typeof output === "string" && output.includes("Could not locate the bindings file");
+}
+
 // macOS privacy protection (TCC) refuses a CLI the project folder with EPERM.
 const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
 
@@ -82,6 +93,7 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
  * output; the output itself stays out of the message.
  */
 export function providerProcessExitGuidance(output: unknown): string {
+  if (isNativeModuleLoadFailure(output)) return NATIVE_MODULE_GUIDANCE;
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow T3 Code under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : "Check the server logs for the provider's output, then retry the turn.";
@@ -249,11 +261,9 @@ function curatedCauseMessages(cause: unknown): {
                 category: categoryMessage(),
               };
             }
-            // The `bindings` loader's text for a native module that was never built or downloaded.
-            if (details?.includes("Could not locate the bindings file")) {
+            if (isNativeModuleLoadFailure(details)) {
               return {
-                known:
-                  "The agent could not load a native module it depends on, which usually means the agent's own installation is incomplete. Check the agent's installation, then retry the turn.",
+                known: `The provider session could not be opened. ${NATIVE_MODULE_GUIDANCE}`,
                 category: categoryMessage(),
               };
             }

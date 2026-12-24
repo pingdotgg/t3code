@@ -1,3 +1,4 @@
+import { isNativeModuleLoadFailure } from "@t3tools/provider-core/server/failure";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
@@ -20,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -29,7 +31,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { appendRequestErrorDetails } from "./auth.ts";
 import {
   findModelConfigOption,
   parseSessionModeState,
@@ -375,7 +376,15 @@ export function acpRegistryProbeFailure(
     reason: authenticationFailed ? "authentication_failed" : "probe_failed",
     message: authenticationFailed
       ? "The ACP agent could not complete authentication."
-      : appendRequestErrorDetails("The ACP agent could not create a test session.", error),
+      : isNativeModuleLoadFailure(
+            error._tag === "AcpProcessExitedError"
+              ? error.stderr
+              : error._tag === "AcpRequestError" && Predicate.hasProperty(error.data, "details")
+                ? error.data.details
+                : undefined,
+          )
+        ? "The ACP agent could not load a native module it depends on. Its own installation is incomplete."
+        : "The ACP agent could not create a test session.",
     cause: error,
     ...(authMethods.length > 0 ? { authMethods } : {}),
     ...(authAction === undefined ? {} : { authAction }),
