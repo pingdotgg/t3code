@@ -158,15 +158,17 @@ const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_4_6_EFFORT_LEVELS = ["low", "medium", "high", "max"];
 const GPT_5_6_EFFORT_LEVELS = ["none", ...CLAUDE_EFFORT_LEVELS];
 const KIMI_K3_EFFORT_LEVELS = ["low", "high", "max"];
+const GROK_4_7_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"];
 
 /**
  * Reasoning levels per Kiro model id and its default level, copied from what
- * Kiro 2.32.0 advertises, since `--list-models` names none. Unlisted models take
+ * Kiro 3.7.1 advertises, since `--list-models` names none. Unlisted models take
  * no effort; the adapter sends only a level the live session offers.
  */
 const KIRO_MODEL_EFFORT: Readonly<
   Record<string, { readonly levels: ReadonlyArray<string>; readonly defaultLevel: string }>
 > = {
+  "claude-fable-5.2": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
   "claude-fable-5.1": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
   "claude-opus-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "medium" },
   "claude-opus-5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
@@ -176,10 +178,12 @@ const KIRO_MODEL_EFFORT: Readonly<
   "claude-sonnet-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
   "claude-sonnet-5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "high" },
   "claude-sonnet-4.6": { levels: CLAUDE_4_6_EFFORT_LEVELS, defaultLevel: "high" },
+  "claude-haiku-5.5": { levels: CLAUDE_EFFORT_LEVELS, defaultLevel: "medium" },
   "gpt-5.6-sol": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
   "gpt-5.6-terra": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
   "gpt-5.6-luna": { levels: GPT_5_6_EFFORT_LEVELS, defaultLevel: "high" },
   "kimi-k3": { levels: KIMI_K3_EFFORT_LEVELS, defaultLevel: "max" },
+  "grok-4.7": { levels: GROK_4_7_EFFORT_LEVELS, defaultLevel: "high" },
 };
 const KIRO_EFFORT_LABELS: Readonly<Record<string, string>> = {
   none: "None",
