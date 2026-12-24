@@ -314,30 +314,34 @@ const chatRenderers: ListRenderers<Rows> = {
 // Android's list holds its first visible row in place, also at rest at its top, where a new thread
 // would then go in out of sight. A row that never moves, first in the list, is held there instead.
 const ANDROID_TOP_ROW_HEIGHT = 1;
+const UNMOUNTED_ROW_HEIGHT = 44;
 
 // Keep every thread in its own native cell so inserts above the viewport preserve the
 // visible thread. Only lists that could fit need to measure their remaining space.
+// Rows of a shelf that just opened are below the screen and have no cell yet, so they count at
+// the height of a mounted row of their type until the shrinking gap brings them in.
 function measureChatRows(
   rows: ListDataSource<Rows>,
   viewport: number,
-  setGap: (height: number) => void,
+  setGap: (update: (current: number) => number) => void,
 ) {
   const views = new Map<string, ViewRef>();
+  const heightByType = new Map<string, number>();
   let frame: number | undefined;
   function measure() {
     frame = undefined;
     let remaining = viewport;
+    let allMounted = true;
     for (let i = 0; i < rows.itemCount; i++) {
       const item = rows.getItem(i);
       if (item.type === "shelfGap") continue;
       const height = views.get(item.key)?.getFrame().height;
-      if (!height) {
-        remaining = 0;
-        break;
-      }
-      remaining -= height;
+      if (height) heightByType.set(item.type, height);
+      else allMounted = false;
+      remaining -= height || (heightByType.get(item.type) ?? UNMOUNTED_ROW_HEIGHT);
     }
-    setGap(Math.max(0, Math.floor(remaining)));
+    // Without a gap, a row that is not mounted means the list does not fit.
+    setGap((current) => (allMounted || current > 0 ? Math.max(0, Math.floor(remaining)) : 0));
   }
   function schedule() {
     frame ??= requestAnimationFrame(measure);
@@ -1307,7 +1311,10 @@ function ChatsContent() {
       syncingEnvironmentIds,
     ],
   );
+  // Set by a shelf toggle, so the gap change it causes slides the headers instead of jumping.
+  const slideShelves = useRef(false);
   const toggleShelf = useCallback((kind: ShelfKind) => {
+    slideShelves.current = true;
     const key = SHELF_PREFERENCE[kind];
     void savePreferences({ [key]: !readPreferences()[key] });
   }, []);
@@ -1407,6 +1414,7 @@ function ChatsContent() {
     listBottomPadding -
     (Platform.OS === "ios" ? topInset + bottomInset : ANDROID_TOP_ROW_HEIGHT);
   const [shelfGap, setShelfGap] = useState(0);
+  const submittedGap = useRef(0);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
@@ -1613,7 +1621,12 @@ function ChatsContent() {
       rows.itemCount !== next.length ||
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
     const submit = () => {
-      if (changed) rows.replaceData(next);
+      if (changed) {
+        const slides = slideShelves.current && gap !== submittedGap.current;
+        if (slides) slideShelves.current = false;
+        submittedGap.current = gap;
+        rows.replaceData(next, slides);
+      }
       submittedJumpOrder.current = jumpHintByKey ? [...jumpHintByKey.keys()] : null;
       if (includesThread) markFirstThreadRowsSubmitted();
     };
