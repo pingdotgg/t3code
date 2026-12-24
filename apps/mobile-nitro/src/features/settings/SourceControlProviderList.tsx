@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   environmentWriteFailure,
@@ -31,7 +32,6 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ScopedToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { Mark } from "./SourceControlScreens.tsx";
 import { saveEnvironmentSettings } from "./settingsWriter.ts";
 

@@ -1,3 +1,4 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   type AuthEnvironmentScope,
   AuthRelayConfigureScope,
