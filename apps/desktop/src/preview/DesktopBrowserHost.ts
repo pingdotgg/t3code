@@ -4,8 +4,8 @@ import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
-  type PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -224,6 +224,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
+    readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
@@ -273,12 +274,23 @@ export const make = Effect.gen(function* () {
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
-  // and the server forgets `shown` on detach, for example while DevTools holds the debugger.
+  // and the server forgets these on detach, for example while DevTools holds the debugger.
   const shownTabs = new Map<string, boolean>();
+  const recordingTabs = new Set<string>();
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
+  const announcement = (key: DesktopBrowserTabKey): ReadonlyArray<DesktopBrowserEventType> => {
+    const shown = shownTabs.get(keyOf(key));
+    return [
+      { type: "attached", ...key },
+      ...(shown === undefined ? [] : [{ type: "shown" as const, ...key, shown }]),
+      ...(recordingTabs.has(keyOf(key))
+        ? [{ type: "recording" as const, ...key, recording: true }]
+        : []),
+    ];
+  };
 
   const nextScreenshot = (tab: AttachedTab) => {
     tab.screenshotTurn = null;
@@ -972,9 +984,7 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
-      emit({ type: "attached", ...key });
-      const shown = shownTabs.get(id);
-      if (shown !== undefined) emit({ type: "shown", ...key, shown });
+      for (const event of announcement(key)) emit(event);
     };
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
@@ -1024,6 +1034,14 @@ export const make = Effect.gen(function* () {
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
     if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+  };
+
+  const setRecording = (key: DesktopBrowserTabKey, recording: boolean) => {
+    const id = keyOf(key);
+    if (recordingTabs.has(id) === recording) return;
+    if (recording) recordingTabs.add(id);
+    else recordingTabs.delete(id);
+    if (tabs.get(id)?.stopWaiting === null) emit({ type: "recording", ...key, recording });
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -1088,14 +1106,7 @@ export const make = Effect.gen(function* () {
         dropRelay(tab);
         // Announced once its first page is up.
         if (tab.stopWaiting !== null) return Effect.void;
-        const shown = shownTabs.get(keyOf(tab.key));
-        return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
-          Effect.andThen(
-            shown !== undefined
-              ? PubSub.publish(outbox, { type: "shown", ...tab.key, shown })
-              : Effect.void,
-          ),
-        );
+        return PubSub.publishAll(outbox, announcement(tab.key));
       },
       { discard: true },
     );
@@ -1127,6 +1138,7 @@ export const make = Effect.gen(function* () {
     loadFailed,
     isShown,
     setShown,
+    setRecording,
     setCaptureDrawn,
     placeDownload,
     humanStartedDownload,

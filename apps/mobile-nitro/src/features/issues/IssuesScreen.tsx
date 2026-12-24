@@ -11,16 +11,17 @@ import {
   issueProjectChoices,
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
+import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueInvolvement,
   IssueListInput,
   IssueListSort,
   IssueListState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { msg, type Msg } from "gt-i18n";
 import {
   createContext,
@@ -111,8 +112,7 @@ function IssueRow(props: Rows["issue"]) {
   const splitRole = useSplitRole();
   const { entry } = props;
   const status = issueStatus(entry.state);
-  // A Linear key already names its team; a git host's number needs the repository.
-  const keyNamesScope = entry.displayKey.startsWith(`${entry.scope}-`);
+  const keyNamesScope = issueKeyIncludesScope(entry);
   return (
     <ForgeListRow
       icon={status.icon}
@@ -269,7 +269,7 @@ function issueListModel(input: {
     entries,
     notices,
     emptyMessage,
-    loadingFirst: list.isPending && list.answers.length === 0,
+    loadingFirst: list.awaitingFirstAnswer && list.answers.length === 0,
     moreFailure,
     continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
   };
