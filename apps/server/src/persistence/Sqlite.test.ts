@@ -13,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import { replaceDatabaseFile } from "./noCopyOnWriteDatabase.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const makeRecordingSqliteClientLayer = () => {
@@ -77,6 +78,42 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
       ),
     ).toBe(true);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("replaces the database file whole, and never while another connection uses it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-replace-" });
+    const dbPath = path.join(directory, "statev2.sqlite");
+    const copyPath = path.join(directory, "copy");
+    yield* fs.writeFileString(copyPath, "");
+    const { ino } = yield* fs
+      .stat(dbPath)
+      .pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+    const crashed = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* sql`CREATE TABLE rows (body TEXT)`;
+      yield* sql`INSERT INTO rows VALUES ('only in the WAL')`;
+      const refused = yield* replaceDatabaseFile(dbPath, copyPath).pipe(Effect.flip);
+      assert.include(refused.message, "(lock)");
+      assert.deepEqual((yield* fs.stat(dbPath)).ino, ino);
+      return { main: yield* fs.readFile(dbPath), wal: yield* fs.readFile(`${dbPath}-wal`) };
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+    yield* fs.writeFile(dbPath, crashed.main);
+    yield* fs.writeFile(`${dbPath}-wal`, crashed.wal);
+
+    yield* replaceDatabaseFile(dbPath, copyPath);
+
+    assert.notDeepEqual((yield* fs.stat(dbPath)).ino, ino);
+    assert.deepEqual(yield* fs.readDirectory(directory), ["statev2.sqlite"]);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepEqual(yield* sql`SELECT body FROM rows`, [{ body: "only in the WAL" }]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const ownT3Home = Effect.fn(function* () {

@@ -39,3 +39,12 @@ export async function isNoCopyOnWrite(file: string): Promise<boolean> {
   const output = await run("lsattr", ["-d", await NodeFSP.realpath(file).catch(() => file)]);
   return output?.trimStart().split(/\s/, 1)[0]?.includes("C") ?? false;
 }
+
+/** Writes into the existing file, which keeps its flag. A child process copies: closing a descriptor
+ * this process opened on a SQLite database would drop its locks. */
+export const copyIntoFile = (source: string, destination: string, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    NodeChildProcess.execFile("cp", [source, destination], { signal }, (error) =>
+      error === null ? resolve() : reject(error),
+    );
+  });

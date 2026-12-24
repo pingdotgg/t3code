@@ -19,6 +19,7 @@ import {
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { useNoCopyOnWriteDatabase } from "./noCopyOnWriteDatabase.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -220,6 +221,7 @@ const makeLayerConfig = <E, R>(
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
       yield* initializeV2Database(dbPath);
+      yield* useNoCopyOnWriteDatabase(dbPath);
       return fromPath(dbPath);
     }),
   );
