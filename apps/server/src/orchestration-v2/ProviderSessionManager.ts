@@ -26,6 +26,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -387,6 +388,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
+  readonly openedRuntimeMode: RuntimeMode;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly lastDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
@@ -3986,9 +3988,19 @@ export const layerWithOptions = (
                 !existing.supportsMultipleProviderThreads &&
                 existing.attachedThreadIds.has(input.threadId) &&
                 existing.openedCwd !== cwd;
+              // Queued messages keep the mode they were sent with, so consecutive turns can differ
+              // without the mode change that would have detached this session.
+              const runtimeModeChanged =
+                existing !== undefined &&
+                !existing.supportsMultipleProviderThreads &&
+                !existing.runtime.providerSession.capabilities.sessions
+                  .supportsRuntimeModeSwitchInSession &&
+                existing.attachedThreadIds.has(input.threadId) &&
+                existing.openedRuntimeMode !== input.runtimePolicy.runtimeMode;
               if (
                 existing &&
                 (workspaceChanged ||
+                  runtimeModeChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
@@ -3997,10 +4009,30 @@ export const layerWithOptions = (
                   reason: "manual_shutdown",
                   detail: workspaceChanged
                     ? "The thread's working directory changed."
-                    : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                    : runtimeModeChanged
+                      ? "Runtime mode changed."
+                      : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  // As when the user changes the mode: that must not end background work.
+                  ...(runtimeModeChanged &&
+                  !workspaceChanged &&
+                  existing.runtime.hasPendingBackgroundWork !== undefined
+                    ? {
+                        keepIf: existing.runtime.hasPendingBackgroundWork.pipe(
+                          Effect.catchCause(() => Effect.succeed(true)),
+                        ),
+                      }
+                    : {}),
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
+                if (runtimeModeChanged && !workspaceChanged && existing !== undefined) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: target.instanceId,
+                    providerSessionId: target.providerSessionId,
+                    cause:
+                      "The session is still working in another permission mode. Send the message again when that work finishes.",
+                  });
+                }
                 if (workspaceChanged && existing !== undefined) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: target.instanceId,
@@ -4149,6 +4181,7 @@ export const layerWithOptions = (
                   .supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
                 openedCwd: cwd,
+                openedRuntimeMode: input.runtimePolicy.runtimeMode,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:

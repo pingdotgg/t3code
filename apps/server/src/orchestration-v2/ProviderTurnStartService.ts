@@ -71,7 +71,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { isAutomaticWake, withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -1017,8 +1017,47 @@ export const layer: Layer.Layer<
       if (projection.thread.deletedAt != null || run.status !== "starting") {
         return;
       }
+      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      const providerThread = projection.providerThreads.find(
+        (candidate) => candidate.id === run.providerThreadId,
+      );
+      const boundSession = projection.providerSessions.find(
+        (candidate) => candidate.id === providerThread?.providerSessionId,
+      );
+      // A wake belongs to work in the live process, which can still be in a queued message's mode.
+      const staysInSessionMode =
+        message !== undefined &&
+        isAutomaticWake(message) &&
+        boundSession !== undefined &&
+        !boundSession.capabilities.sessions.supportsRuntimeModeSwitchInSession &&
+        (yield* providerSessions.isLive(boundSession.id));
+      const lastStarted = staysInSessionMode
+        ? projection.attempts
+            .filter(
+              (candidate) =>
+                candidate.providerThreadId === providerThread?.id &&
+                candidate.startedAt !== null &&
+                candidate.startedModes !== undefined,
+            )
+            .toSorted(
+              (left, right) =>
+                DateTime.toEpochMillis(left.startedAt!) - DateTime.toEpochMillis(right.startedAt!),
+            )
+            .at(-1)
+        : undefined;
+      const startedModes = RuntimePolicy.attemptModes(
+        projection.thread,
+        lastStarted?.startedModes === undefined
+          ? attempt
+          : { requestedModes: lastStarted.startedModes },
+        serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+      );
       const resolvePolicy = runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
+        .resolve({
+          thread: { ...projection.thread, ...startedModes },
+          modelSelection: run.modelSelection,
+        })
         .pipe(Effect.result);
       // A project can gain folders while queued. Check the actual grants before any startup
       // writes and use that same policy so a removed folder stays revoked.
@@ -1033,11 +1072,6 @@ export const layer: Layer.Layer<
       }
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-      const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
-      const providerThread = projection.providerThreads.find(
-        (candidate) => candidate.id === run.providerThreadId,
-      );
-      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -3159,10 +3193,7 @@ export const layer: Layer.Layer<
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),
         status: "running",
         startedAt: now,
-        startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
-          interactionMode: projection.thread.interactionMode,
-        },
+        startedModes,
       };
       const runningRootNode: OrchestrationV2ExecutionNode = {
         ...rootNode,
