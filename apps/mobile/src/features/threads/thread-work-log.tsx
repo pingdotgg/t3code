@@ -131,10 +131,9 @@ import Animated, {
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
-import { environmentThreadShells } from "../../state/threads";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useEnvironmentQuery } from "../../state/query";
+import { useThreadTitle } from "../../state/thread-titles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
@@ -995,9 +994,6 @@ const NOT_SIGNED_IN = Atom.make(false);
 const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
 const NO_STREAMING_TEXT = Atom.make<string | null>(null);
 const NO_TARGET = Atom.make(null);
-const selectShellTitle = (shell: { readonly title: string } | null) =>
-  shell === null ? null : shell.title.trim();
-
 function ThreadReadWorkLogLink(props: {
   readonly target: ScopedThreadRef;
   readonly sourceEnvironmentId: EnvironmentId;
@@ -1071,23 +1067,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (environment) => environment?.connection.phase ?? null,
   );
   const targetConnected = targetConnectionPhase === "connected";
-  const readShellTitle = useAtomValue(
-    readRef === null ? NO_TARGET : environmentThreadShells.quietThreadShellAtom(readRef),
-    selectShellTitle,
-  );
-  const readTitleLookup = useEnvironmentQuery(
-    readRef && readShellTitle === null && (!remoteRead || targetConnected)
-      ? orchestrationEnvironment.threadTitles({
-          environmentId: readRef.environmentId,
-          input: { threadIds: [readRef.threadId] },
-        })
-      : null,
-  );
-  const lookedUpTitle = readRef ? readTitleLookup.data?.[readRef.threadId] : undefined;
-  const readTitle =
-    readShellTitle ||
-    (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
-    readTarget?.title;
+  const readTitle = useThreadTitle(readRef) ?? readTarget?.title;
 
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),

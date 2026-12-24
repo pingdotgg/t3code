@@ -184,6 +184,7 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
+  readonly loadSkipped: (gapSeamItemId: string) => void;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -2551,6 +2552,25 @@ export function LoadEarlier(props: {
           {props.error}
         </Text>
       )}
+    </View>
+  );
+}
+
+/** apps/mobile's ThreadFeedGapControl. */
+export function SkippedActivity(props: { readonly seamItemId: string; readonly loading: boolean }) {
+  const m = useMessages();
+  const { loadSkipped } = useActions();
+  return (
+    <View layout={{ alignItems: "center", paddingTop: 4, paddingBottom: 12 }}>
+      <Button
+        label={
+          props.loading ? m(msg("Loading skipped activity…")) : m(msg("Load skipped activity"))
+        }
+        tone="secondary"
+        icon="ellipsis"
+        disabled={props.loading}
+        onPress={() => loadSkipped(props.seamItemId)}
+      />
     </View>
   );
 }

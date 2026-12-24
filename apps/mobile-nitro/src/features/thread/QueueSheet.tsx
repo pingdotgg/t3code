@@ -39,7 +39,7 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, plural, part } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
@@ -58,7 +58,6 @@ import {
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -468,37 +467,5 @@ export function openQueueSheet(target: QueueTarget): void {
     "",
     () => {},
     () => appAtomRegistry.set(targetAtom, null),
-  );
-}
-
-/** apps/mobile's queue pill above the composer: "N queued", opening the queue sheet. */
-export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
-  const theme = useTheme();
-  const m = useMessages();
-  if (props.count === 0) return null;
-  return (
-    <View layout={{ alignItems: "center" }}>
-      <Pressable onPress={() => openQueueSheet(props.target)}>
-        <GlassSurface
-          cornerRadius={22}
-          interactive
-          layout={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 12,
-            paddingRight: 12,
-          }}
-        >
-          <Icon name="list.number" size={13} color={theme.foreground} />
-          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {m(
-              msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
-            )}
-          </Text>
-        </GlassSurface>
-      </Pressable>
-    </View>
   );
 }

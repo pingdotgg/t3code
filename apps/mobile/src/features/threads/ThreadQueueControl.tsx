@@ -55,6 +55,7 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { useThreadTitle } from "../../state/thread-titles";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
@@ -141,13 +142,13 @@ function QueuedAgentSender(props: {
 }) {
   const gt = useGT();
   const sender = messageSenderReference(props.message);
-  const shell = useQuietThreadShell(
+  const title = useThreadTitle(
     sender === null ? null : threadReferenceRef(sender, props.environmentId),
   );
   return (
     <QueuedSenderLabel
       icon="bubble.left.and.bubble.right"
-      label={messageSenderTitle(shell?.title, sender) ?? gt`Agent`}
+      label={messageSenderTitle(title, sender) ?? gt`Agent`}
     />
   );
 }

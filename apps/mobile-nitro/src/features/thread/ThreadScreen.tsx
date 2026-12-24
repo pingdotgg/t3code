@@ -36,6 +36,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  historyGapSeamsByRow,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -47,6 +48,7 @@ import {
   deriveThreadFeedPresentation,
   feedReplyIsInProgress,
   isContextCompactionActivityGroup,
+  feedEntryHistoryEndOrdinal,
   terminalAnswerIds,
   threadFeedCompactionLabels,
   type ThreadFeedEntry,
@@ -161,7 +163,6 @@ import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
-  ThreadStatusPills,
   useThreadHasSubagents,
 } from "./ThreadAgentsScreen.tsx";
 import {
@@ -169,6 +170,7 @@ import {
   type ThreadInspectorPreviewTarget,
 } from "./threadInspectorContext.ts";
 import { BackgroundWorkLines } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadStatusPill } from "./ThreadStatusPill.tsx";
 import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
@@ -191,6 +193,7 @@ import {
   type UserMessageKind,
   userMessageKind,
   LoadEarlier,
+  SkippedActivity,
   PendingGuestMessageRow,
   type TimelineActions,
   TimelineContext,
@@ -262,6 +265,8 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
   mergeBack: null;
+  /** Activity that is not loaded between the rows around it. */
+  gap: { readonly seamItemId: string; readonly loading: boolean };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -305,6 +310,9 @@ const samePendingGuestRow = (
   right: { readonly data: Rows["pendingGuest"] },
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
 
+const sameGapRow = (left: { readonly data: Rows["gap"] }, right: { readonly data: Rows["gap"] }) =>
+  left.data.seamItemId === right.data.seamItemId && left.data.loading === right.data.loading;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -323,6 +331,9 @@ const renderers = {
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
   mergeBack: () => <PendingMergeBackRow />,
+  gap: ({ item }: { readonly item: { readonly data: Rows["gap"] } }) => (
+    <SkippedActivity {...item.data} />
+  ),
 } satisfies ListRenderers<Rows>;
 
 const MAX_RETAINED_FEED_CACHES = 8;
@@ -1299,7 +1310,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           />
         ) : null}
         <ThreadInlineWorkflowCards threadRef={threadRef} />
-        <ThreadStatusPills
+        <ThreadStatusPill
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
           hasSubagents={hasSubagents}
@@ -1562,6 +1573,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     hasMoreHistory,
     loading: historyLoading,
     error: historyError,
+    gaps: historyGaps,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const openAtLastUserMessage = useAtomValue(
@@ -1616,6 +1628,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
           mergeBack: () => true,
+          gap: sameGapRow,
         },
       }),
   );
@@ -1788,7 +1801,23 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
 
     const listed: Array<ListItem<Rows>> = [];
+    const gapSeams = historyGapSeamsByRow(
+      historyGaps,
+      presented,
+      feedEntryHistoryEndOrdinal,
+      (entry) => (entry.type === "run-fold" && !entry.expanded ? entry.runId : undefined),
+    );
+    const listGapsBefore = (rowId: string | null) => {
+      for (const seamItemId of gapSeams.get(rowId) ?? []) {
+        listed.push({
+          type: "gap",
+          key: `history-gap:${seamItemId}`,
+          data: { seamItemId, loading: historyLoading },
+        });
+      }
+    };
     for (let index = 0; index < presented.length; index += 1) {
+      listGapsBefore(presented[index]!.id);
       // The worktree setup card sits between two messages, so the second starts a group of its own.
       listed.push(
         toRow(presented[index]!, index - 1 === setupAnchorIndex ? undefined : presented[index - 1]),
@@ -1831,6 +1860,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         },
       });
     }
+    listGapsBefore(null);
     if (mergeBackPending) {
       listed.push({ type: "mergeBack", key: `merge-back:${threadId}`, data: null });
     }
@@ -1950,6 +1980,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             !samePendingGuestRow(previous, item)
           );
         }
+        if (previous.type === "gap" || item.type === "gap") {
+          return previous.type !== "gap" || item.type !== "gap" || !sameGapRow(previous, item);
+        }
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
         return !sameEntryRow(previous, item);
       })
@@ -1988,6 +2021,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     childThreadInputs,
     hasSubagents,
     historyError,
+    historyGaps,
     historyLoading,
     items,
     openAnchor,
@@ -2065,6 +2099,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
           environmentId,
           input: { threadId },
+        }),
+      loadSkipped: (gapSeamItemId) =>
+        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+          environmentId,
+          input: { threadId, gapSeamItemId },
         }),
     }),
     [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
