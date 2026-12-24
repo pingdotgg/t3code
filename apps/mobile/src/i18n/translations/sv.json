@@ -1559,9 +1559,7 @@
   "5e8486b4fd70d886": "Organisera",
   "deb41defe99b5896": "Anslut alla datorer med det här projektet för att ändra detta.",
   "afe1ac560807e2bf": "Fäst",
-  "d2c450be66287f70": "Fästa projekt visas först i projektväljare.",
   "d0d71d3cd006e0d1": "Arkivera projekt",
-  "cae1a7e34f4bb4f7": "Dold i projektväljare. Trådar och filer behålls.",
   "8ae0bbf23e82945a": "Utcheckningar",
   "a7e28cc09bb85621": "Ta bort utcheckning",
   "538d8a4caf440163": "Välj en ansluten miljö.",
@@ -6113,12 +6111,8 @@
   "df6cb24194da05fb": "Den här anslutningen kan inte ändra projekt i den här miljön.",
   "ece74a6a5db59887": ["Kunde inte ta bort ”", ["project"], "”"],
   "631cdfb02e12bd33": "Avarkivera projekt",
-  "ae211d5b43d0bd29": "Döljer projektet i projektväljare. Trådar och filer behålls.",
   "fbc4eeaff3065c7c": "Fara",
   "728196a992e71c49": "Ta bort projektet överallt",
-  "d58cd2a76b084587": "Tar bort den valda datorns utcheckningsposter och deras trådar. Andra datorer och filer på disken berörs inte.",
-  "d99a4e78be52f928": [["count", "plural", { "one": ["Tar bort ", ["count"], " utcheckningspost och dess trådar på alla datorer. Filer på disken berörs inte."], "other": ["Tar bort alla ", ["count"], " utcheckningsposter och deras trådar på alla datorer. Filer på disken berörs inte."] }]],
-  "d179fae673996bf1": "Tar bort projektposten och dess trådar. Filer på disken berörs inte.",
   "fa38c677c3af4f00": "Projektet har ingen utcheckning i de valda anslutna miljöerna. Ändra filtret ovan.",
   "e127a4080352792f": "Anslut för att läsa in modeller",
   "4a5edce8eacf5f5a": "Ta bort ofullständig anslutning",
@@ -8862,5 +8856,8 @@
   "f2b74e51fa214c33": ["Agenter på ", ["environment"], " kan arbeta med trådar där."],
   "c2b314b4088fd929": ["Andra datorer når inte ", ["label"], " på den sparade adressen. Ange en annan."],
   "32d1930040b35523": ["Koden skickas till ", ["destination"], ". Kontrollera att det är din dator."],
-  "a25679ec22b49778": ["Agenter på ", ["environment"], " kan då arbeta med trådar där."]
+  "a25679ec22b49778": ["Agenter på ", ["environment"], " kan då arbeta med trådar där."],
+  "05f20f73a7787414": "Först i projektväljare.",
+  "4fe134b7f6a99d88": "Dolt i väljare. Inget tas bort.",
+  "5cb248fcd866a3ad": "Döljer det i väljare. Inget tas bort."
 }

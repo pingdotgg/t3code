@@ -1559,9 +1559,7 @@
   "5e8486b4fd70d886": "Organizuj",
   "deb41defe99b5896": "Połącz każdą maszynę z tym projektem, aby to zmienić.",
   "afe1ac560807e2bf": "Przypnij",
-  "d2c450be66287f70": "Przypięte projekty pojawiają się pierwsze w listach wyboru projektów.",
   "d0d71d3cd006e0d1": "Zarchiwizuj projekt",
-  "cae1a7e34f4bb4f7": "Ukryte w listach wyboru projektów. Wątki i pliki są zachowywane.",
   "8ae0bbf23e82945a": "Checkouty",
   "a7e28cc09bb85621": "Usuń checkout",
   "538d8a4caf440163": "Wybierz połączone środowisko.",
@@ -6792,22 +6790,8 @@
   "df6cb24194da05fb": "To połączenie nie może zmieniać projektów w tym środowisku.",
   "ece74a6a5db59887": ["Nie udało się usunąć „", ["project"], "”"],
   "631cdfb02e12bd33": "Odarchiwizuj projekt",
-  "ae211d5b43d0bd29": "Ukrywa projekt w listach wyboru projektów. Wątki i pliki są zachowywane.",
   "fbc4eeaff3065c7c": "Niebezpieczeństwo",
   "728196a992e71c49": "Usuń ten projekt wszędzie",
-  "d58cd2a76b084587": "Usuwa wpisy checkoutu wybranej maszyny i ich wątki. Inne maszyny i pliki na dysku pozostają nietknięte.",
-  "d99a4e78be52f928": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Usuwa wszystkie ", ["count"], " wpisy checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."],
-        "many": ["Usuwa wszystkie ", ["count"], " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."],
-        "other": ["Usuwa wszystkie ", ["count"], " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."]
-      }
-    ]
-  ],
-  "d179fae673996bf1": "Usuwa wpis projektu i jego wątki. Pliki na dysku pozostają nietknięte.",
   "fa38c677c3af4f00": "Ten projekt nie ma checkoutu na wybranych połączonych środowiskach. Zmień filtr powyżej.",
   "e127a4080352792f": "Połącz, aby wczytać modele",
   "4a5edce8eacf5f5a": "Usuń niekompletne połączenie",
@@ -9755,5 +9739,8 @@
   "f2b74e51fa214c33": ["Agenci na ", ["environment"], " mogą tam pracować z wątkami."],
   "c2b314b4088fd929": ["Inne komputery nie łączą się z ", ["label"], " pod tym adresem. Podaj inny."],
   "32d1930040b35523": ["Kod trafi do ", ["destination"], ". Sprawdź, czy to twój komputer."],
-  "a25679ec22b49778": ["Agenci na ", ["environment"], " będą mogli tam pracować z wątkami."]
+  "a25679ec22b49778": ["Agenci na ", ["environment"], " będą mogli tam pracować z wątkami."],
+  "05f20f73a7787414": "Na początku listy wyboru projektów.",
+  "4fe134b7f6a99d88": "Ukryty na listach wyboru. Nic nie jest usuwane.",
+  "5cb248fcd866a3ad": "Ukrywa na listach wyboru. Nic nie jest usuwane."
 }

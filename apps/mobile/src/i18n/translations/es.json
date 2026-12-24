@@ -1559,9 +1559,7 @@
   "5e8486b4fd70d886": "Organizar",
   "deb41defe99b5896": "Conecta todas las máquinas con este proyecto para cambiar esto.",
   "afe1ac560807e2bf": "Fijar",
-  "d2c450be66287f70": "Los proyectos fijados aparecen primero en los selectores de proyectos.",
   "d0d71d3cd006e0d1": "Archivar proyecto",
-  "cae1a7e34f4bb4f7": "Oculto en los selectores de proyectos. Se conservan los hilos y archivos.",
   "8ae0bbf23e82945a": "Checkouts",
   "a7e28cc09bb85621": "Quitar checkout",
   "538d8a4caf440163": "Selecciona un entorno conectado.",
@@ -6343,12 +6341,8 @@
   "df6cb24194da05fb": "Esta conexión no puede cambiar proyectos en este entorno.",
   "ece74a6a5db59887": ["No se pudo quitar \"", ["project"], "\""],
   "631cdfb02e12bd33": "Desarchivar proyecto",
-  "ae211d5b43d0bd29": "Oculta el proyecto en los selectores de proyectos. Se conservan los hilos y archivos.",
   "fbc4eeaff3065c7c": "Peligro",
   "728196a992e71c49": "Quitar este proyecto en todas partes",
-  "d58cd2a76b084587": "Elimina las entradas de checkout de la máquina seleccionada y sus hilos. No se tocan las demás máquinas ni los archivos en disco.",
-  "d99a4e78be52f928": [["count", "plural", { "one": "Elimina la entrada de checkout y sus hilos en todas las máquinas. No se tocan los archivos en disco.", "other": ["Elimina las ", ["count"], " entradas de checkout y sus hilos en todas las máquinas. No se tocan los archivos en disco."] }]],
-  "d179fae673996bf1": "Elimina la entrada del proyecto y sus hilos. No se tocan los archivos en disco.",
   "fa38c677c3af4f00": "Este proyecto no tiene checkout en los entornos conectados seleccionados. Cambia el filtro de arriba.",
   "e127a4080352792f": "Conéctate para cargar los modelos",
   "4a5edce8eacf5f5a": "Quitar conexión incompleta",
@@ -9102,5 +9096,8 @@
   "f2b74e51fa214c33": ["Los agentes de ", ["environment"], " pueden trabajar con hilos allí."],
   "c2b314b4088fd929": ["Otras máquinas no llegan a ", ["label"], " en su dirección guardada. Introduce otra."],
   "32d1930040b35523": ["El código se envía a ", ["destination"], ". Comprueba que es tu máquina."],
-  "a25679ec22b49778": ["Los agentes de ", ["environment"], " podrán trabajar con hilos allí."]
+  "a25679ec22b49778": ["Los agentes de ", ["environment"], " podrán trabajar con hilos allí."],
+  "05f20f73a7787414": "Primero en los selectores de proyecto.",
+  "4fe134b7f6a99d88": "Oculto en los selectores. No se borra nada.",
+  "5cb248fcd866a3ad": "Lo oculta en los selectores. No se borra nada."
 }
