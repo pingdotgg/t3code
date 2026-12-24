@@ -438,6 +438,9 @@ export const make = Effect.gen(function* () {
       return next;
     });
 
+  // A blocked state from before a platform bearer was replaced says nothing about the new one.
+  const blocksBeforeBearerReplaced = new Map<EnvironmentId, SupervisorConnectionState>();
+
   // The platform keeps supplying a bearer until told its host refused it.
   const reportRefusedPlatformBearer = Effect.fnUntraced(function* (
     entry: ConnectionCatalogEntry,
@@ -460,7 +463,12 @@ export const make = Effect.gen(function* () {
     const credential = yield* credentials
       .get(connectionId)
       .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
-    if (Option.isNone(credential)) return;
+    if (
+      Option.isNone(credential) ||
+      blocksBeforeBearerReplaced.get(entry.target.environmentId) === state
+    ) {
+      return;
+    }
     yield* bearerRefused({
       connectionId,
       credential: credential.value,
@@ -902,6 +910,14 @@ export const make = Effect.gen(function* () {
 
           let bearerReplaced = false;
           if (registration._tag === "BearerConnectionRegistration") {
+            const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
+            if (bearerChanged && scope !== undefined) {
+              // Recorded before the write, so a report never pairs the old refusal with the new bearer.
+              blocksBeforeBearerReplaced.set(
+                target.environmentId,
+                yield* SubscriptionRef.get(scope.supervisor.state),
+              );
+            }
             const written = yield* credentials
               .put(registration.target.connectionId, registration.credential)
               .pipe(
@@ -916,6 +932,7 @@ export const make = Effect.gen(function* () {
             // Only a bearer that was actually stored can be retried with; a
             // failed write leaves the rejected one in place.
             bearerReplaced = written && bearerChanged;
+            if (!written) blocksBeforeBearerReplaced.delete(target.environmentId);
             applied &&= written;
           }
 
@@ -988,6 +1005,7 @@ export const make = Effect.gen(function* () {
             return next;
           });
           yield* closeServiceScope(environmentId);
+          blocksBeforeBearerReplaced.delete(environmentId);
           yield* SubscriptionRef.update(entries, (current) => {
             const next = new Map(current);
             next.delete(environmentId);

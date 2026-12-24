@@ -690,6 +690,20 @@ export function refusedPlatformBearerRecovery(
   return refused.revoked || cached.recovered === true ? undefined : "automatic";
 }
 
+/** A session the host revoked is not replaced by a refresh or a rotation, only by a person. */
+export function isPlatformBearerHeldRevoked(
+  cached: CachedPlatformRegistration,
+  refused: PlatformConnectionSource.RefusedPlatformBearer | undefined,
+): boolean {
+  return (
+    refused !== undefined &&
+    refused.revoked &&
+    !refused.requested &&
+    cached.registration._tag === "BearerConnectionRegistration" &&
+    Equal.equals(cached.registration.credential, refused.credential)
+  );
+}
+
 export function canRetainCachedPlatformRegistrationAfterRefreshFailure(
   cached: CachedPlatformRegistration,
   signature: string,
@@ -844,13 +858,18 @@ const layerPlatformConnectionSource = Layer.sync(
           const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
           const cached = previous.get(bootstrap.id);
           const refusedConnectionId = desktopLocalConnectionId(bootstrap.id);
+          const refused = refusedSecondaryBearers.get(refusedConnectionId);
+          if (
+            cached !== undefined &&
+            cached.signature === endpointSignature &&
+            isPlatformBearerHeldRevoked(cached, refused)
+          ) {
+            next.set(bootstrap.id, cached);
+            registrations.push(cached.registration);
+            continue;
+          }
           const recovery =
-            cached === undefined
-              ? undefined
-              : refusedPlatformBearerRecovery(
-                  cached,
-                  refusedSecondaryBearers.get(refusedConnectionId),
-                );
+            cached === undefined ? undefined : refusedPlatformBearerRecovery(cached, refused);
           // Rotation may mean a restart; retain the old bearer if the new exchange fails.
           if (
             cached !== undefined &&

@@ -107,7 +107,8 @@ describe("connectionAtomRuntime", () => {
     const registry = AtomRegistry.make();
     using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
     await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-1"));
-    await vi.advanceTimersByTimeAsync(120_000);
+    // Past the bearer's hour: its scheduled refresh must not sign in again either.
+    await vi.advanceTimersByTimeAsync(3_700_000);
     expect(backend.exchanges()).toBe(1);
 
     await runAtomCommand(
