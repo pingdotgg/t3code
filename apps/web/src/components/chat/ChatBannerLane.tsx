@@ -14,8 +14,11 @@ import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadE
 function publishLaneHeight(lane: HTMLDivElement | null) {
   const canvas = lane?.closest<HTMLElement>("[data-chat-canvas]");
   if (!lane || !canvas) return;
-  return observeResize(lane, () => {
-    canvas.style.setProperty("--chat-banner-lane-height", `${lane.offsetHeight}px`);
+  return observeResize(lane, ([entry]) => {
+    const height = entry?.contentRect.height;
+    // Without a banner this is a no-op: writing 0px would restyle the whole canvas on every open.
+    if (height) canvas.style.setProperty("--chat-banner-lane-height", `${height}px`);
+    else canvas.style.removeProperty("--chat-banner-lane-height");
   });
 }
 

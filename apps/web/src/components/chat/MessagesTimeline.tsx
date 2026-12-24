@@ -1867,6 +1867,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         >
           {footerStatus === null ? null : (
             <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
+              {TIMELINE_BANNER_SPACE}
               {listHeaderLeadingContent}
               {footerStatus}
             </div>
