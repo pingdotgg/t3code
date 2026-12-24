@@ -58,6 +58,10 @@ export function removeWorktreeContents(worktreePath: string) {
   if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
 }
 
+// The tag marks a folder as deletable and its own ignore file hides it from Git, so both stay in
+// place until everything else is gone.
+const LAST_ENTRIES = ["CACHEDIR.TAG", ".gitignore"];
+
 /**
  * Deletes ignored folders that an install or build fills again, or leaves them all as they were.
  * Each folder's entries first move into a folder inside it. A file in use on Windows stops that
@@ -69,33 +73,39 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   const asides: string[] = [];
   const moved: Array<{ readonly from: string; readonly to: string }> = [];
   const links: string[] = [];
-  const collectLinks = (directory: string) => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+  const inspect = (directory: string) => {
+    const entries = fs.readdirSync(directory, { withFileTypes: true });
+    const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
+    if (names.has(".git") || ["head", "objects", "refs"].every((name) => names.has(name)))
+      throw new Error(`'${directory}' is a Git repository`);
+    for (const entry of entries) {
       const target = NodePath.join(directory, entry.name);
       if (entry.isSymbolicLink()) links.push(target);
-      else if (!entry.isDirectory()) continue;
-      else if (entry.name === ".git") throw new Error(`'${directory}' is a Git repository`);
-      else collectLinks(target);
+      else if (entry.isDirectory()) inspect(target);
     }
   };
   try {
     for (const folder of folders) {
+      // A folder swapped for a link since it was measured leads somewhere else.
+      if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== folder)
+        throw new Error(`'${folder}' is not a folder in this worktree`);
       const names = fs.readdirSync(folder);
       const aside = fs.mkdtempSync(NodePath.join(folder, ".removing-"));
       asides.push(aside);
       for (const name of names) {
-        // The tag is what marks the folder as deletable, so it goes last.
-        if (name === "CACHEDIR.TAG") continue;
+        if (LAST_ENTRIES.includes(name)) continue;
         const entry = { from: NodePath.join(folder, name), to: NodePath.join(aside, name) };
         fs.renameSync(entry.from, entry.to);
         moved.push(entry);
       }
     }
     // The last look before anything is deleted: a clone made since the folders were measured.
-    for (const aside of asides) collectLinks(aside);
+    for (const aside of asides) inspect(aside);
   } catch (cause) {
-    for (const { from, to } of moved.toReversed()) fs.renameSync(to, from);
-    for (const aside of asides) fs.rmdirSync(aside);
+    // Something may have written the same name again. That one is newer, so the old one stays aside.
+    for (const { from, to } of moved.toReversed())
+      if (fs.lstatSync(from, { throwIfNoEntry: false }) === undefined) fs.renameSync(to, from);
+    for (const aside of asides) if (fs.readdirSync(aside).length === 0) fs.rmdirSync(aside);
     throw cause;
   }
   // See removeWorktreeContents: moved junctions point nowhere, and rmSync can stop at them.
@@ -105,7 +115,12 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
     fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
     if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
     // Anything written since the move is not what was measured, so it stays with its folder.
-    if (fs.readdirSync(folder).every((name) => name === "CACHEDIR.TAG"))
-      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    if (!fs.readdirSync(folder).every((name) => LAST_ENTRIES.includes(name))) continue;
+    for (const name of LAST_ENTRIES) fs.rmSync(NodePath.join(folder, name), { force: true });
+    try {
+      fs.rmdirSync(folder);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw cause;
+    }
   }
 }

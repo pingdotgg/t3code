@@ -731,7 +731,7 @@ const withBigFiles = (onWalk: () => Effect.Effect<unknown> = () => Effect.void) 
       Effect.provideService(FileSystem.FileSystem, {
         ...fs,
         lstat: (target) =>
-          target.endsWith("/big.bin")
+          target.endsWith("big.bin")
             ? onWalk().pipe(
                 Effect.andThen(fs.lstat(target)),
                 Effect.map((info) => ({ ...info, blocks: Option.some(131_072n) })),
@@ -1388,7 +1388,7 @@ it.live.each([
           worktreeOnDelete: true,
           worktreeAfterDays: null,
           worktreeSettledAfterDays: null,
-        });
+        }).pipe(withBigFiles());
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1423,6 +1423,11 @@ it.live.each([
         const trackedCheckout = taskFolder.repositories[0]!.worktreePath;
         yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "unpushed\n");
         yield* command(trackedCheckout, ["commit", "-am", "unpushed"]);
+        // Its work is not merged, so cleanup is not due there and its packages stay as well.
+        yield* fs.writeFileString(`${folder}/.git/info/exclude`, "node_modules/\n");
+        yield* fs.makeDirectory(`${trackedCheckout}/node_modules`);
+        yield* fs.writeFileString(`${trackedCheckout}/node_modules/big.bin`, "package\n");
+        yield* fs.writeFileString(`${trackedCheckout}/notes.txt`, "local\n");
       }
       // The project's branch was pushed, reviewed and merged.
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
@@ -1469,6 +1474,8 @@ it.live.each([
 
       expect(report.entries.find((entry) => entry.path === root)).toMatchObject({ outcome });
       expect(yield* fs.exists(root)).toBe(outcome === "kept");
+      if (trackedCommit)
+        expect(yield* fs.exists(`${root}/dist/api/node_modules/big.bin`)).toBe(true);
     }),
   ),
 );
@@ -4034,13 +4041,16 @@ describe("worktrees kept for local changes", () => {
     ]);
     yield* fs.writeFileString(
       `${worktree}/.gitignore`,
-      ".env\ndist/\nnode_modules/\n!fixtures/node_modules/\ntarget/\ncache/\nlinked\n",
+      "dist/\n**/node_modules/*\n!fixtures/node_modules/*\n.env\ntarget/\ncache/\nlinked\n",
     );
     for (const folder of ["node_modules", "packages/a/node_modules", "target"])
       yield* fs.makeDirectory(`${worktree}/${folder}`, { recursive: true });
     yield* fs.writeFileString(`${worktree}/node_modules/big.bin`, "package\n");
     yield* fs.writeFileString(`${worktree}/packages/a/node_modules/tool.js`, "tool\n");
-    yield* fs.writeFileString(`${worktree}/target/CACHEDIR.TAG`, CACHE_TAG);
+    yield* fs.makeDirectory(`${worktree}/node_modules/.cache`);
+    for (const cache of ["target", "node_modules/.cache"])
+      yield* fs.writeFileString(`${worktree}/${cache}/CACHEDIR.TAG`, CACHE_TAG);
+    yield* fs.writeFileString(`${worktree}/target/.gitignore`, "*\n");
     yield* fs.writeFileString(`${worktree}/target/big.bin`, "build\n");
     return fixture;
   });
@@ -4067,13 +4077,19 @@ describe("worktrees kept for local changes", () => {
           "notes.txt",
           ".env",
           "dist/big.bin",
-          "fixtures/node_modules/big.bin",
+          "fixtures/node_modules/.env",
+          "vendor/node_modules/patched.js",
           "cache/CACHEDIR.TAG",
           "cache/big.bin",
           "cache/clone/.git/HEAD",
           "linked/mine.txt",
         ];
-        for (const file of [...kept.slice(1, 5), "cache/big.bin"])
+        yield* fs.makeDirectory(`${worktree}/vendor/node_modules`, { recursive: true });
+        yield* fs.writeFileString(`${worktree}/vendor/node_modules/patched.js`, "theirs\n");
+        yield* command(worktree, ["add", "-f", "vendor"]);
+        yield* command(worktree, ["commit", "-m", "vendor"]);
+        yield* command(worktree, ["rm", "-r", "--cached", "vendor"]);
+        for (const file of [...kept.slice(1, 6), "cache/big.bin"])
           yield* fs.writeFileString(`${worktree}/${file}`, "mine\n");
         yield* fs.writeFileString(`${worktree}/cache/CACHEDIR.TAG`, CACHE_TAG);
 
@@ -4141,7 +4157,7 @@ describe("worktrees kept for local changes", () => {
           onWalk = command(repo, ["worktree", "lock", worktree]).pipe(Effect.ignore);
         else if (protection === "a repository appears in it during the walk")
           onWalk = fs
-            .makeDirectory(`${worktree}/node_modules/clone/.git`, { recursive: true })
+            .writeFileString(`${worktree}/node_modules/.git`, "gitdir: elsewhere\n")
             .pipe(Effect.ignore);
         else yield* fs.chmod(readOnly, 0o555);
 

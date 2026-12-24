@@ -136,6 +136,7 @@ const WORKTREE_BYTES_ENTRY_LIMIT = 2_000_000;
 const REBUILDABLE_MIN_BYTES = 50 * 1024 * 1024;
 // https://bford.info/cachedir/: how Cargo, uv and others mark a folder they can fill again.
 const CACHE_TAG_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
+const CACHE_TAG_MAX_BYTES = 4096n;
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError.PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -445,8 +446,8 @@ const make = Effect.gen(function* () {
       inspectRepositories: boolean | "plain-folder" = false,
       /** Relative paths of checkouts inspected and measured on their own; the walk skips them. */
       nestedCheckouts: ReadonlySet<string> = new Set(),
-      /** Measure only this folder inside the worktree. */
-      folder?: string,
+      /** Measure only these folders inside the worktree. They must not hold any repository. */
+      folders?: ReadonlyArray<string>,
     ) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
@@ -554,7 +555,7 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
-      const pending = [folder ?? root];
+      const pending = [...(folders ?? [root])];
       let entries = 1;
       let directories = 1;
       let bytes = 0;
@@ -613,7 +614,7 @@ const make = Effect.gen(function* () {
           if (result === null) return yield* incomplete("symlinked_directory");
           if (inspectRepositories && isNestedRepository(result.target, result.names)) {
             const names = yield* Effect.filter(result.names, (name) =>
-              name.toLowerCase() === ".git"
+              folders === undefined && name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
@@ -1236,10 +1237,10 @@ const make = Effect.gen(function* () {
     return file === null ? null : `has ignored files (${file})`;
   });
 
-  // What cleanup deletes from a worktree it has to keep: ignored `node_modules`, and ignored
-  // folders whose own tool tagged them as a cache. Any other ignored folder may be handmade.
-  // Git names a folder here only when it tracks nothing inside, and it follows no symlinks and
-  // enters no other repository. Folders are grouped by what has to go together.
+  // Ignored `node_modules`, and ignored folders their own tool tagged as a cache. Any other may be
+  // handmade. Git lists only folders that track nothing, never a symlink or a repository. HEAD
+  // counts as tracked too: after `git rm --cached`, an edit to the file exists only on disk.
+  // Folders are grouped by what has to go together.
   const rebuildableFolders = Effect.fn("StorageCleanup.rebuildableFolders")(function* (
     root: string,
     rules: WorktreeCleanupRules,
@@ -1247,7 +1248,15 @@ const make = Effect.gen(function* () {
     const ignored = yield* git.execute({
       operation: "StorageCleanup.rebuildableFolders",
       cwd: root,
-      args: ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
+      args: [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "--with-tree=HEAD",
+      ],
       maxOutputBytes: 16 * 1024 * 1024,
       appendTruncationMarker: true,
     });
@@ -1257,24 +1266,45 @@ const make = Effect.gen(function* () {
     for (const entry of ignored.stdout.split("\0")) {
       if (!entry.endsWith("/")) continue;
       const folder = path.join(root, entry.slice(0, -1));
-      // Git also lists what is inside a folder whose own .gitignore ignores everything.
-      if (caches.some(([cache]) => inside(cache!, folder))) continue;
-      const isPackages = path.basename(folder) === "node_modules";
-      if (!isPackages) {
-        // This rule promises to keep every ignored file outside node_modules.
-        if (rules.worktreeKeepWhen === "any-local-files") continue;
-        const tag = yield* fs
-          .readFileString(path.join(folder, "CACHEDIR.TAG"))
-          .pipe(Effect.orElseSucceed(() => ""));
-        if (!tag.startsWith(CACHE_TAG_SIGNATURE)) continue;
-      }
+      // Git also lists what is inside a folder when a rule names its contents, like node_modules/*.
+      if ([...packages, ...caches.flat()].some((parent) => inside(parent, folder))) continue;
       // Windows Git lists a junction as a folder, and its target can be anywhere.
       const real = yield* canonicalDirectory(folder).pipe(Effect.orElseSucceed(() => null));
       if (real !== folder) continue;
-      if (isPackages) packages.push(folder);
-      else caches.push([folder]);
+      if (path.basename(folder) === "node_modules") {
+        packages.push(folder);
+        continue;
+      }
+      // This rule promises to keep every ignored file outside node_modules.
+      if (rules.worktreeKeepWhen === "any-local-files") continue;
+      const tagged = yield* Effect.gen(function* () {
+        const tag = path.join(folder, "CACHEDIR.TAG");
+        const { type, size } = yield* fs.lstat(tag);
+        if (type !== "File" || size > CACHE_TAG_MAX_BYTES) return false;
+        const start = (yield* fs.readFile(tag)).subarray(0, CACHE_TAG_SIGNATURE.length);
+        return Buffer.from(start).toString("latin1") === CACHE_TAG_SIGNATURE;
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (tagged) caches.push([folder]);
     }
-    return packages.length === 0 ? caches : [packages, ...caches];
+    if (packages.length === 0) return caches;
+    // Git also lists a folder its rules keep when everything inside happens to be ignored, such as
+    // a lone .env. Only one where a new package would be ignored holds nothing but an install.
+    const probes = new Map(
+      packages.map((folder) => [
+        `${path.relative(root, folder).split(path.sep).join("/")}/t3-probe`,
+        folder,
+      ]),
+    );
+    const checked = yield* git.execute({
+      operation: "StorageCleanup.ignoredPackages",
+      cwd: root,
+      args: ["check-ignore", "-z", "--stdin"],
+      stdin: Array.from(probes.keys(), (probe) => `${probe}\0`).join(""),
+      allowNonZeroExit: true,
+      maxOutputBytes: 16 * 1024 * 1024,
+    });
+    const installed = checked.stdout.split("\0").flatMap((probe) => probes.get(probe) ?? []);
+    return installed.length === 0 ? caches : [installed, ...caches];
   });
 
   // A delete that was cut short left its rest here (see `removeRebuildableFolders`).
@@ -1286,14 +1316,14 @@ const make = Effect.gen(function* () {
   // Remembers folders that had to stay, so the hourly sweep does not walk them again until the
   // thread is used. A manual run always looks.
   const keptRebuildable = new Map<string, string>();
-  /** The rebuildable folders worth deleting, with the space each frees when it could be measured. */
+  /** The rebuildable folders worth deleting, and the space they free as far as it was measured. */
   const measureRebuildable = Effect.fn("StorageCleanup.measureRebuildable")(function* (
     root: string,
     rules: WorktreeCleanupRules,
     activityAt: number,
     trigger: StorageCleanupReport["trigger"],
   ) {
-    const chosen = new Map<string, number | null>();
+    const chosen = { folders: new Array<string>(), bytes: 0 };
     for (const group of yield* rebuildableFolders(root, rules)) {
       const modified = yield* Effect.forEach(group, (folder) =>
         Effect.map(
@@ -1303,15 +1333,17 @@ const make = Effect.gen(function* () {
       );
       const fingerprint = [activityAt, ...modified].join("\0");
       if (trigger === "automatic" && keptRebuildable.get(group[0]!) === fingerprint) continue;
-      const measured = yield* Effect.forEach(group, (folder) =>
-        measureWorktree(root, "plain-folder", undefined, folder),
-      );
-      const total = measured.reduce((sum, { bytes }) => sum + (bytes ?? Infinity), 0);
+      const { bytes, reason } = yield* measureWorktree(root, "plain-folder", undefined, group);
       const worthIt =
-        total >= REBUILDABLE_MIN_BYTES || (yield* Effect.filter(group, holdsCutDelete)).length > 0;
-      if (!worthIt || measured.some(({ reason }) => reason !== null))
+        bytes === null ||
+        bytes >= REBUILDABLE_MIN_BYTES ||
+        (yield* Effect.filter(group, holdsCutDelete)).length > 0;
+      if (!worthIt || reason !== null) {
         keptRebuildable.set(group[0]!, fingerprint);
-      else group.forEach((folder, index) => chosen.set(folder, measured[index]!.bytes));
+        continue;
+      }
+      chosen.folders.push(...group);
+      chosen.bytes += bytes ?? 0;
     }
     return chosen;
   });
@@ -1762,9 +1794,10 @@ const make = Effect.gen(function* () {
             : null);
         if (moved !== null) return { keep: moved, force: false, bytes: null };
         const changes = yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks);
-        if (changes !== null)
-          return { keep: changes, force: false, bytes: null, localChanges: true };
         const unshipped = yield* unshippedReason;
+        // Unshipped commits mean the rule does not apply here, so its packages stay too.
+        if (changes !== null)
+          return { keep: changes, force: false, bytes: null, freeable: unshipped === null };
         if (unshipped !== null) return { keep: unshipped, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
           checkoutPath,
@@ -2217,14 +2250,14 @@ const make = Effect.gen(function* () {
             const head = git.resolveCommit({ cwd: root, revision: "HEAD" });
             const before = (yield* head).commitSha;
             const chosen = yield* measureRebuildable(root, settings, activityAt, trigger);
-            if (chosen.size === 0) return null;
+            const { folders } = chosen;
+            if (folders.length === 0) return null;
             return yield* withWorkspaceLease(
               worktreePath,
               Effect.gen(function* () {
                 // The walk takes time: a turn may have started, or a file may have entered Git.
                 if ((yield* blocked(true)) || (yield* head).commitSha !== before) return null;
                 const current = new Set((yield* rebuildableFolders(root, settings)).flat());
-                const folders = [...chosen.keys()];
                 if (!folders.every((folder) => current.has(folder))) return null;
                 const whole = yield* Effect.filter(folders, (folder) =>
                   Effect.map(holdsCutDelete(folder), (cut) => !cut),
@@ -2239,7 +2272,7 @@ const make = Effect.gen(function* () {
                 );
                 yield* Effect.logInfo("storage cleanup freed a kept worktree", {
                   threadId: thread.id,
-                  folders: chosen.size,
+                  folders: folders.length,
                 });
                 return chosen;
               }),
@@ -2262,15 +2295,12 @@ const make = Effect.gen(function* () {
             entries.push(keptEntry);
             return;
           }
-          const names = new Set(
-            Array.from(freed.success.keys(), (folder) => path.basename(folder)),
-          );
+          const names = new Set(freed.success.folders.map((folder) => path.basename(folder)));
           for (const name of names) freedNames.add(name);
-          const sizes = [...freed.success.values()].filter((bytes) => bytes !== null);
           entries.push({
             ...keptEntry,
             reason: `${keptEntry.reason}. Deleted ${formatNames(names)} to free disk space`,
-            bytesFreed: sizes.reduce((sum, bytes) => sum + bytes, 0),
+            ...(freed.success.bytes > 0 ? { bytesFreed: freed.success.bytes } : {}),
           });
         });
         const noteFreedInThread = Effect.suspend(() => {
@@ -2371,7 +2401,7 @@ const make = Effect.gen(function* () {
                     Effect.tap((inspected) =>
                       Effect.sync(() => {
                         checkoutBytes.set(checkout.worktreePath, inspected.bytes);
-                        if ("localChanges" in inspected)
+                        if ("freeable" in inspected && inspected.freeable)
                           changedCheckouts.add(checkout.worktreePath);
                         else changedCheckouts.delete(checkout.worktreePath);
                       }),
