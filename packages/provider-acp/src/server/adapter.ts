@@ -9990,6 +9990,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          // A live picker can omit the model the session is already running.
+          if ((option?.currentValue ?? models?.currentModelId) === model) return;
           const available =
             option?.type === "select"
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)

@@ -766,6 +766,35 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    it.effect.each(["empty", "partial", "legacy"] as const)(
+      "continues on the current model when the %s picker omits it",
+      (picker) =>
+        Effect.gen(function* () {
+          const model = "current";
+          const choices = picker === "empty" ? [] : ["other"];
+          const { controller } = yield* openPicks({
+            storedModel: model,
+            turnModels: [model, model],
+            runtime:
+              picker === "legacy"
+                ? { models: { currentModelId: model, availableModels: [] } }
+                : {
+                    configOptions: [modelOpt("model", model, false, [model])],
+                    onPrompt: (_p, _o, ctrl) =>
+                      ctrl
+                        .emitSessionUpdate({
+                          sessionUpdate: "config_option_update",
+                          configOptions: [modelOpt("model", model, false, choices)],
+                        })
+                        .pipe(Effect.as(END_TURN)),
+                  },
+          });
+          assert.lengthOf(controller.prompts(), 2);
+          assert.isEmpty(controller.configWrites());
+          assert.isEmpty(controller.modelWrites());
+        }).pipe(Effect.provide(layerTest)),
+    );
+
     it.effect.each(["config", "legacy", "updated-config"] as const)(
       "rejects an unavailable explicit model in a %s catalog before inference",
       (catalog) => {
@@ -783,6 +812,8 @@ describe("AcpRegistryAdapter", () => {
               : { configOptions: [modelOpt("model", "hermes", false, ["hermes"])] }),
             ...(duringTurn
               ? {
+                  // The live picker takes precedence over the initial session model.
+                  models: { currentModelId: model, availableModels: [] },
                   onPrompt: (_p, _o, ctrl) =>
                     ctrl
                       .emitSessionUpdate({
