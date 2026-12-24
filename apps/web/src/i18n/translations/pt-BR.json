@@ -13167,5 +13167,8 @@
   "74f67e26a8350810": "O formulário foi fechado antes de terminar.",
   "2b31a6cfb4988b01": "Segure e arraste para reordenar.",
   "c91ec63c9409a518": "Mover para o início",
-  "9d72616168a15185": "Mover para o fim"
+  "9d72616168a15185": "Mover para o fim",
+  "97b1c933652c3404": "A conexão caiu antes de as tarefas carregarem.",
+  "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
+  "71421d67ef713441": [["environment"], " · Pausada"]
 }

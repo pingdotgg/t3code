@@ -13266,5 +13266,8 @@
   "74f67e26a8350810": "Le formulaire a été fermé avant la fin.",
   "2b31a6cfb4988b01": "Maintenez et faites glisser pour réorganiser.",
   "c91ec63c9409a518": "Placer en haut",
-  "9d72616168a15185": "Placer en bas"
+  "9d72616168a15185": "Placer en bas",
+  "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
+  "fe8029ba14cfa8e4": [["environment"], " · Exécution impossible"],
+  "71421d67ef713441": [["environment"], " · En pause"]
 }

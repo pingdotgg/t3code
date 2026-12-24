@@ -339,7 +339,8 @@
     "./text-generators": "./src/textGenerators.ts",
     "./hardware-shortcuts": "./src/hardwareShortcuts.ts",
     "./server-diagnostics": "./src/server-diagnostics/index.ts",
-    "./voice-destination-menu": "./src/voiceDestinationMenu.ts"
+    "./voice-destination-menu": "./src/voiceDestinationMenu.ts",
+    "./scheduled-task-list": "./src/scheduledTaskList.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

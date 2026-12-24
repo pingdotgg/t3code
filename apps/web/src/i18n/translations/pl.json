@@ -14011,5 +14011,8 @@
   "74f67e26a8350810": "Formularz zamknięto przed ukończeniem.",
   "2b31a6cfb4988b01": "Przytrzymaj i przeciągnij, aby zmienić kolejność.",
   "c91ec63c9409a518": "Przenieś na górę",
-  "9d72616168a15185": "Przenieś na dół"
+  "9d72616168a15185": "Przenieś na dół",
+  "97b1c933652c3404": "The connection dropped before the tasks loaded.",
+  "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
+  "71421d67ef713441": [["environment"], " · Wstrzymane"]
 }

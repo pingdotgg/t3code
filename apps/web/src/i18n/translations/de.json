@@ -13461,5 +13461,8 @@
   "74f67e26a8350810": "Das Formular wurde vorher geschlossen.",
   "2b31a6cfb4988b01": "Zum Sortieren halten und ziehen.",
   "c91ec63c9409a518": "Ganz nach oben",
-  "9d72616168a15185": "Ganz nach unten"
+  "9d72616168a15185": "Ganz nach unten",
+  "97b1c933652c3404": "Die Verbindung brach ab, bevor die Aufgaben geladen waren.",
+  "fe8029ba14cfa8e4": [["environment"], " · Kann nicht laufen"],
+  "71421d67ef713441": [["environment"], " · Pausiert"]
 }

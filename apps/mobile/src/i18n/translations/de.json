@@ -6585,7 +6585,6 @@
   "831c6136a8c83755": "Die Uhrzeit verwendet die Zeitzone der Umgebung, die von der deines Smartphones abweichen kann.",
   "377aa4ea24aa0c3b": "Speichere die Aufgabe, um ihre Webhook-URL zu erhalten.",
   "adae883fd7189da7": "Aufgaben werden geladen…",
-  "a36c546f930bd744": "Mit einem Beispiel beginnen",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Verwende den Filter oben, um eine verbundene Umgebung auszuwählen.",
   "9bf3f927c52d0234": "Dieses Konto ist auf keiner verbundenen Umgebung mehr eingerichtet.",
@@ -9209,5 +9208,8 @@
   "aabe73827bb155fc": "In der Auswahl angezeigt",
   "a06e6b0eea4ff3a1": "Repository-Pfad",
   "01b7b4768d977681": "Getrennt",
-  "a1655bd80e367d44": "Klappt laufende Threads ein, bis sie dich brauchen. Aktive Threads lassen sich nicht verschieben."
+  "a1655bd80e367d44": "Klappt laufende Threads ein, bis sie dich brauchen. Aktive Threads lassen sich nicht verschieben.",
+  "bf2043fa0a26bec1": "Aufgaben nicht geladen",
+  "fe8029ba14cfa8e4": [["environment"], " · Kann nicht laufen"],
+  "71421d67ef713441": [["environment"], " · Pausiert"]
 }

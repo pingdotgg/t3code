@@ -12947,5 +12947,8 @@
   "74f67e26a8350810": "Formuläret stängdes innan det var klart.",
   "2b31a6cfb4988b01": "Håll och dra för att ändra ordning.",
   "c91ec63c9409a518": "Flytta överst",
-  "9d72616168a15185": "Flytta nederst"
+  "9d72616168a15185": "Flytta nederst",
+  "97b1c933652c3404": "Anslutningen bröts innan uppgifterna lästes in.",
+  "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
+  "71421d67ef713441": [["environment"], " · Pausad"]
 }
