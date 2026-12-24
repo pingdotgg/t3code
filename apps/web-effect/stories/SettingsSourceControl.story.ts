@@ -1,6 +1,6 @@
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -16,7 +16,7 @@ import { AppRoute } from "../src/routes.ts";
 import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
 import type { ProjectItem } from "../src/model.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { replay } from "../testkit/fixtures/ServerData.ts";
+import { codex, replay } from "../testkit/fixtures/ServerData.ts";
 
 const projectKey = scopeProjectKey({
   environmentId: PRIMARY_ENVIRONMENT_ID,
@@ -189,4 +189,83 @@ it.effect(
         ),
       ),
     ),
+);
+
+const codexModelSettings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  textGenerationModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+};
+
+it.effect(
+  "a model whose instance runs another driver elsewhere is kept off that environment, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play.click(
+        HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
+      );
+      yield* play
+        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .toExist();
+      assert.isNull(
+        servers.get(STUDIO).host.serverConfig.settings.sourceControlWriterModelSelection,
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/source-control",
+            primary: { serverConfig: { settings: codexModelSettings } },
+            saved: [
+              {
+                environmentId: STUDIO,
+                label: "Studio",
+                serverConfig: {
+                  // The same instance id and model, on another driver.
+                  providers: [{ ...codex, driver: ProviderDriverKind.make("opencode") }],
+                  settings: codexModelSettings,
+                },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect("a row an administrator's policy locks offers no Apply to all", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(
+      HtmlLocator.role("button", {
+        name: "Mixed across selected environments. Show where this value comes from",
+      }),
+    );
+    yield* play.expect(Locator.text("Studio")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Apply to all" })).toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/settings/source-control",
+          primary: {
+            serverConfig: {
+              managedPolicy: { organization: "Acme", lockedSettings: ["defaultAutoPull"] },
+            },
+          },
+          saved: [
+            {
+              environmentId: STUDIO,
+              label: "Studio",
+              serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true } },
+            },
+          ],
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );

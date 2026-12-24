@@ -1977,7 +1977,11 @@ const ModelPicker = (
   label: string,
   mixed = false,
   /** apps/web's getModelDisabledReason: listed models a target in scope can't use. */
-  unavailable: (instanceId: ProviderInstanceId, model: string) => string | null = () => null,
+  unavailable: (
+    key: ModelKey,
+    instanceId: ProviderInstanceId,
+    model: string,
+  ) => string | null = () => null,
 ) => {
   const value = field === "writer" ? settings.writerModel : settings.reviewGuideModel;
   const models = pickerModels(settings, providerModels, field);
@@ -2011,7 +2015,13 @@ const ModelPicker = (
               : {}),
             models,
             disabledModels: models.flatMap((option) => {
-              const reason = unavailable(option.provider, option.model);
+              const reason = unavailable(
+                field === "writer"
+                  ? "sourceControlWriterModelSelection"
+                  : "reviewGuideModelSelection",
+                option.provider,
+                option.model,
+              );
               return reason === null
                 ? []
                 : [{ instanceId: option.provider, model: option.model, reason }];
@@ -2077,7 +2087,7 @@ const WritingSection = (
   resetFor: ResetFor,
   guarded: Guarded,
   mixed: ReadonlySet<string>,
-  unavailable: (instanceId: ProviderInstanceId, model: string) => string | null,
+  unavailable: (key: ModelKey, instanceId: ProviderInstanceId, model: string) => string | null,
 ) => {
   const mode =
     WRITING_MODES.find((entry) => entry.value === settings.writingMode) ?? WRITING_MODES[0]!;
@@ -2505,16 +2515,47 @@ type SaveContext = {
 };
 
 /** An environment can run a model when its providers list it or a text generator serves it. */
-const runsModel = (settings: AgentsSourceControlSettings, choice: AgentsModelChoice) =>
-  settings.textGeneratorIds.includes(choice.instanceId) ||
-  settings.models.some(
-    (option) => option.instanceId === choice.instanceId && option.model === choice.model,
+type ModelKey = "sourceControlWriterModelSelection" | "reviewGuideModelSelection";
+
+/**
+ * apps/web's lacksModel, negated: `target` runs the choice as `source` (the shown environment)
+ * does. A text generator must reach the same API; a provider must share the source's driver, and
+ * for review guides be able to investigate a checkout.
+ */
+const runsModel = (
+  target: AgentsSourceControlSettings,
+  source: AgentsSourceControlSettings,
+  key: ModelKey,
+  choice: AgentsModelChoice,
+) => {
+  const shown = source.textGenerators.find(({ instanceId }) => instanceId === choice.instanceId);
+  const generator = target.textGenerators.find(
+    ({ instanceId }) => instanceId === choice.instanceId,
   );
+  if (shown !== undefined || generator !== undefined) {
+    return (
+      generator?.enabled === true &&
+      generator.kind === shown?.kind &&
+      generator.baseUrl === shown.baseUrl
+    );
+  }
+  const driver = source.models.find(({ instanceId }) => instanceId === choice.instanceId)?.driver;
+  return target.models.some(
+    (option) =>
+      option.instanceId === choice.instanceId &&
+      option.model === choice.model &&
+      (driver === undefined || option.driver === driver) &&
+      (key !== "reviewGuideModelSelection" || option.investigatesCheckout),
+  );
+};
 
 /** The model choices a patch sets; a reset (null) goes everywhere, as apps/web's does. */
 const patchModels = (patch: AgentsSourceControlPatch) =>
-  [patch.writerModel, patch.reviewGuideModel].filter(
-    (choice): choice is AgentsModelChoice => choice !== undefined && choice !== null,
+  [
+    { key: "sourceControlWriterModelSelection" as const, choice: patch.writerModel },
+    { key: "reviewGuideModelSelection" as const, choice: patch.reviewGuideModel },
+  ].flatMap(({ key, choice }) =>
+    choice === undefined || choice === null ? [] : [{ key, choice }],
   );
 
 /**
@@ -2535,7 +2576,7 @@ const planSave = (
     const own = settingsOf($.queries.settings);
     const models = patchModels(patch);
     const lacks = (settings: AgentsSourceControlSettings) =>
-      models.some((choice) => !runsModel(settings, choice));
+      own !== null && models.some(({ key, choice }) => !runsModel(settings, own, key, choice));
     const others = $.model.otherEnvironments;
     if (own === null || models.length === 0 || others.length === 0) {
       return { commands: [saveSettings(patch), saveOthers(patch)], lacking: [] };
@@ -3323,7 +3364,11 @@ export const SourceControlSettings = Html.component({
         );
       const acrossEnvironments =
         !projectScoped && h.props.environmentId === null && model.otherEnvironments.length > 0;
-      const unavailable = (instanceId: ProviderInstanceId, modelSlug: string): string | null => {
+      const unavailable = (
+        key: ModelKey,
+        instanceId: ProviderInstanceId,
+        modelSlug: string,
+      ): string | null => {
         if (settings === null) return null;
         const turnedOff = members.some(
           (member) =>
@@ -3333,8 +3378,8 @@ export const SourceControlSettings = Html.component({
         if (turnedOff) return unavailableOn(h.props.serverSummary?.environmentLabel);
         if (!acrossEnvironments) return null;
         const choice = { instanceId, model: modelSlug };
-        return runsModel(settings, choice) ||
-          model.otherEnvironments.some((other) => runsModel(other.settings, choice))
+        return runsModel(settings, settings, key, choice) ||
+          model.otherEnvironments.some((other) => runsModel(other.settings, settings, key, choice))
           ? null
           : unavailableOn(h.props.serverSummary?.environmentLabel);
       };
@@ -3371,14 +3416,17 @@ export const SourceControlSettings = Html.component({
           row === undefined ? undefined : PROJECT_OVERRIDE_FIELDS[row],
           {
             targets: inheritanceTargets,
-            onApplyToAll: model.canWrite
-              ? (source) =>
-                  SourceControlSettingsMessage.AppliedToAll({
-                    key,
-                    ...(row === undefined ? {} : { row }),
-                    source,
-                  })
-              : undefined,
+            // apps/web offers it only on a row this connection can write: a policy or a missing
+            // permission locks the row, and the copy would be refused.
+            onApplyToAll:
+              lockReason(key) === null
+                ? (source) =>
+                    SourceControlSettingsMessage.AppliedToAll({
+                      key,
+                      ...(row === undefined ? {} : { row }),
+                      source,
+                    })
+                : undefined,
           },
         );
       const offered = AsyncResult.isSuccess(h.queries.environment)

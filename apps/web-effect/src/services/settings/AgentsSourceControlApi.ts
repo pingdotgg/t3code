@@ -14,7 +14,10 @@ import {
   type IssueTrackerConnectionList,
 } from "@t3tools/contracts/issue";
 import { type ModelSelection } from "@t3tools/contracts/modelSelection";
-import { type ServerConfig as ServerConfigValue } from "@t3tools/contracts/server";
+import {
+  isProviderCheckoutInvestigationCapable,
+  type ServerConfig as ServerConfigValue,
+} from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -162,11 +165,19 @@ export function projectSourceControlSettings(
             instanceLabel: provider.displayName ?? provider.driver,
             model: model.slug,
             modelName: model.name,
+            driver: provider.driver,
+            investigatesCheckout: isProviderCheckoutInvestigationCapable(provider),
           })),
       ),
     textGeneratorIds: Object.entries(settings.textGenerators)
       .filter(([, generator]) => generator.enabled)
       .map(([id]) => ProviderInstanceId.make(id)),
+    textGenerators: Object.entries(settings.textGenerators).map(([id, generator]) => ({
+      instanceId: ProviderInstanceId.make(id),
+      kind: generator.kind,
+      baseUrl: generator.baseUrl,
+      enabled: generator.enabled,
+    })),
     unusableProjectModels: Object.fromEntries(
       Object.entries(settings.projectSettingsOverrides).flatMap(([projectId, overrides]) => {
         const { sources } = resolveProjectSettings(settings, ProjectId.make(projectId));
