@@ -349,7 +349,8 @@
     "./state/scoped-settings-writer": "./src/state/scopedSettingsWriter.ts",
     "./issue-tracker-hosts": "./src/issueTrackerHosts.ts",
     "./state/thread-notices": "./src/state/threadNotices.ts",
-    "./state/thread-title": "./src/state/threadTitle.ts"
+    "./state/thread-title": "./src/state/threadTitle.ts",
+    "./created-pairing-links": "./src/createdPairingLinks.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

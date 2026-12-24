@@ -257,10 +257,11 @@ function useServerBeta(
   capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups",
 ) {
   const m = useMessages();
-  const offering = useWithPendingSettings(environments).filter(
+  const reported = environments.filter(
     (target) =>
       capability === undefined || target.serverConfig.environment.capabilities[capability] === true,
   );
+  const offering = useWithPendingSettings(reported);
   const scope = settingsFilterScope(offering, null);
   const all = resolveScopedSettingsTargets(scope, offering);
   const availability = settingAvailability(all, settings, canWriteSettingsNow, m);
@@ -268,6 +269,7 @@ function useServerBeta(
     targets: availability.targets,
     note: availability.note,
     disabled: availability.disabled,
+    saving: offering.some((target, index) => target !== reported[index]),
     write: (patch: ServerSettingsPatch) =>
       void saveSettings(
         all.map((target) => target.environment),
@@ -292,7 +294,7 @@ function ServerBetaSection(
 ) {
   const { setting, confirmOn } = props;
   const m = useMessages();
-  const { targets, note, disabled, write } = useServerBeta(
+  const { targets, note, disabled, saving, write } = useServerBeta(
     props.environments,
     [setting],
     props.capability,
@@ -328,7 +330,7 @@ function ServerBetaSection(
       <ScopedToggleRow
         title={props.label}
         state={{ ...state, disabled: disabled || state.disabled }}
-        pending={null}
+        saving={saving}
         onChange={(next) => void change(next)}
       />
       {value === false ? null : props.children}

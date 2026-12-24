@@ -200,13 +200,13 @@ export function AccessClientsSettings(props: {
                       revocable.some(({ lists }) => revokesConnectDevices(lists)),
                       m,
                     ),
-                    confirm: gt`Revoke others`,
+                    confirm: gt`Sign out all other clients`,
                     failed: false,
                     run: otherClientsRevokeRun(revocable, m),
                   })
                 }
               >
-                {gt`Revoke others`}
+                {gt`Sign out all other clients`}
               </Button>
             )}
             {single !== null ? (
@@ -402,7 +402,15 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
   const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      {row.machine === null ? (
+        <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={row.machine}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+      )}
       <span className="min-w-0 flex-1">
         <button
           type="button"

@@ -7790,7 +7790,6 @@
   "3d9febf0b185622d": "Klientomfång",
   "c01765f188188dcf": "Det gick inte att skapa parkopplings-URL.",
   "78664316c3e044ca": "Kunde inte skapa parkopplings-URL",
-  "dd875ef79956ae6a": "Återkalla andra",
   "7a561a33e7334fdb": "t.ex. iPad i vardagsrummet",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Terminalkommandon kan läsa eller ändra filer inom serverkontots behörigheter.",
@@ -12617,7 +12616,6 @@
   "6f67d1124faee517": ["Återkalla i ", ["count"], " miljöer"],
   "923bdaf621ef007b": "enheter webbläsare sessioner åtkomst återkalla senast ansluten överallt",
   "8d4eca3355d9ff35": ["Visas inte eftersom de är offline: ", ["environments"]],
-  "24c2ed79ad9fe161": ["Återkalla alla andra klienter på ", ["environment"], "?"],
   "bac62ec12d456c64": "Starta med varje session",
   "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
   "9fe2138f65f17c92": "Anpassade",
@@ -12639,7 +12637,6 @@
   "d957c0b43a644b6a": "Parkopplingslänkar",
   "5f3dee6722e040bf": [["environment"], " är inte ansluten."],
   "b63693fdf33d30fb": ["Du kan inte hantera åtkomsten till ", ["environment"], "."],
-  "2d9d3ae9615d03f3": ["Återkalla alla andra klienter på ", ["count"], " miljöer?"],
   "436d833f066e20b7": ["Det här loggar ut alla andra klienter från ", ["environments"], " och avslutar oanvända parkopplingslänkar."],
   "242f1aecbd300a3e": ["På ", ["environments"], " kan de logga in igen via T3 Connect, eftersom godkännande är avstängt."],
   "482ac93c8b53e590": "Sessionen du använder nu finns kvar.",
@@ -12996,5 +12993,12 @@
   "26eefc67379c4b39": "Klar",
   "a3f19ba5f71bb931": "Markera som ej klar",
   "20973d6691a119af": "Försöker ansluta igen…",
-  "0670e7f30dbecd48": "Väntar på godkännande av enheten"
+  "0670e7f30dbecd48": "Väntar på godkännande av enheten",
+  "c8b9f4a676c2c21e": "Länkad dator",
+  "0e814c9db0cce5b4": "Logga ut alla andra klienter",
+  "6c4164f24180e0ec": ["På ", ["environment"]],
+  "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
+  "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
+  "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
 }

@@ -154,12 +154,19 @@ function OfferSwitch(props: {
   const [pending, setPending] = useState<{ readonly on: boolean; readonly busy: boolean } | null>(
     null,
   );
-  const state = scopedSwitch(
-    sourceControlOfferTargets(kind, environments, (id) => writable.has(id)),
-    m,
-  );
+  const targets = sourceControlOfferTargets(kind, environments, (id) => writable.has(id));
+  const reported = scopedSwitch(targets, m);
   // Keeps showing what was picked until every environment reports it back.
-  if (pending !== null && !pending.busy && state.writes(pending.on).length === 0) setPending(null);
+  if (pending !== null && !pending.busy && reported.writes(pending.on).length === 0)
+    setPending(null);
+  // The whole row shows the new value from the tap on, so nothing in it changes a second time.
+  const state =
+    pending === null
+      ? reported
+      : scopedSwitch(
+          targets.map((target) => ({ ...target, on: pending.on })),
+          m,
+        );
   const save = async (to: ReadonlyArray<SourceControlEnvironment>, on: boolean) => {
     setPending({ on, busy: true });
     const outcome = await writeToEnvironments(to, ({ environmentId }) =>
@@ -186,7 +193,7 @@ function OfferSwitch(props: {
       label={gt`Offer for projects`}
       description={gt`When you add or publish one`}
       state={state}
-      pending={pending}
+      saving={pending?.busy === true}
       onChange={(on) => void save(state.writes(on), on)}
     />
   );
