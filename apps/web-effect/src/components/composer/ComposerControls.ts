@@ -19,6 +19,7 @@ import {
 import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { PullRequestState } from "@t3tools/contracts/pullRequest";
+import { physicalShortcutLetter } from "@t3tools/shared/keybindings";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -803,8 +804,9 @@ type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
 /**
  * apps/web's moveBetweenRows: Up and Down step through the column's rows, and a typed letter
- * jumps to the next level starting with it. Capture, so the popup's own arrow keys never see a
- * move.
+ * jumps to the next level starting with it. The letter as typed goes first, so a translated level
+ * is found by its own first letter; a layout with no Latin letter on the key then uses the key's
+ * position. Capture, so the popup's own arrow keys never see a move.
  */
 const MoveBetweenEffortRows = Mount.make(
   "MoveBetweenEffortRows",
@@ -832,11 +834,16 @@ const MoveBetweenEffortRows = Mount.make(
             [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
               row.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),
             );
+          // apps/web's surfaceShortcutKey: AltGr text stays text.
+          const physical =
+            event.getModifierState("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+              ? null
+              : (physicalShortcutLetter(event.key, event.code) ?? event.key.toLowerCase());
           const next = arrow
             ? rows[
                 Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))
               ]
-            : nextLevel(event.key);
+            : (nextLevel(event.key) ?? nextLevel(physical ?? event.key));
           if (!next) return;
           event.preventDefault();
           event.stopPropagation();
