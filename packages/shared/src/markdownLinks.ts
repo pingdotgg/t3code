@@ -1077,9 +1077,13 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+function bareMarkdownLinkDestinationEnd(
+  markdown: string,
+  start: number,
+  escapes = true,
+): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
-  const delimiter = /[\x01-\x20\x7f()\\]/g;
+  const delimiter = escapes ? /[\x01-\x20\x7f()\\]/g : /[\x01-\x20\x7f()]/g;
   delimiter.lastIndex = start;
   let depth = 0;
   while (true) {
@@ -1098,12 +1102,37 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
   }
 }
 
+/** Whether prose before the link at `start` opened every `)` that follows the one at `close`. */
+function proseParenthesisFinder(markdown: string) {
+  const token = /[()]|\n[ \t\r]*\n/g;
+  let counted = 0;
+  let depth = 0;
+  return (start: number, close: number) => {
+    if (start < counted) counted = depth = 0;
+    token.lastIndex = counted;
+    for (
+      let match = token.exec(markdown);
+      match && match.index < start;
+      match = token.exec(markdown)
+    ) {
+      depth = match[0] === "(" ? depth + 1 : match[0] === ")" ? Math.max(0, depth - 1) : 0;
+    }
+    counted = start;
+    let end = close + 1;
+    while (markdown[end] === ")") end++;
+    return end - close - 1 <= depth;
+  };
+}
+
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
+  const angleClose = markdownRunEndFinder(markdown, /[<>\r\n]/g);
   // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
   const angleTail = markdownLinkTailScanner(markdown);
   const bareTail = markdownLinkTailScanner(markdown);
+  const closesProse = proseParenthesisFinder(markdown);
+  const startsDrivePath = (start: number) => isWindowsDrivePath(markdown.slice(start, start + 3));
   return (start: number) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
@@ -1111,13 +1140,27 @@ export function markdownLinkDestinationScanner(markdown: string) {
       const hrefEnd = angleEnd(hrefStart + 1);
       if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
         const end = angleTail(hrefEnd + 1);
-        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
+        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end, folder: false };
+      }
+      const close = angleClose(hrefStart + 1);
+      if (startsDrivePath(hrefStart + 1) && markdown.startsWith("\\>)", close - 1)) {
+        return { hrefStart: hrefStart + 1, hrefEnd: close, end: close + 2, folder: true };
       }
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
-    if (hrefEnd === null) return null;
-    const end = bareTail(hrefEnd);
-    return end === null ? null : { hrefStart, hrefEnd, end };
+    const end = hrefEnd === null ? null : bareTail(hrefEnd);
+    const link =
+      hrefEnd === null || end === null ? null : { hrefStart, hrefEnd, end, folder: false };
+    if (!startsDrivePath(hrefStart)) return link;
+    const close = bareMarkdownLinkDestinationEnd(markdown, hrefStart, false);
+    if (close === null || !markdown.startsWith("\\)", close - 1)) return link;
+    // `[a](C:\dir\)b.ts)` names `)b.ts`. Only in `([a](C:\dir\))` is the last `)` the prose's own.
+    if (
+      link &&
+      (link.hrefEnd !== close + 1 || link.end !== close + 2 || !closesProse(start, close))
+    )
+      return link;
+    return { hrefStart, hrefEnd: close, end: close + 1, folder: true };
   };
 }
 
@@ -1145,7 +1188,14 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    folder: boolean,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
@@ -1197,7 +1247,14 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(
+        destination.folder ? href.replaceAll("\\", "/") : href,
+        match.index + 1,
+        destination.end,
+        opener.start,
+        image,
+        destination.folder,
+      );
     }
   }
 }
@@ -1214,6 +1271,71 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+const HTML_BLOCK_OPEN =
+  /^\uFEFF?[ \t>*+\-\d.)]*<(?:(pre|script|style|textarea)(?![a-z\d-])|(!--)|(\?)|(!)|[a-z/])/gim;
+
+/**
+ * Ranges that cover the HTML blocks, by a line scan because a parse is too slow for a streaming
+ * reply. One may cover a paragraph that starts with a tag or follows a block too.
+ */
+function possibleHtmlBlocks(markdown: string): Array<readonly [start: number, end: number]> {
+  const blocks: Array<readonly [number, number]> = [];
+  const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
+  // A tag inside a code block opens nothing, but a code block does not end an HTML block.
+  const source = linkScanSource(markdown).markdown;
+  HTML_BLOCK_OPEN.lastIndex = 0;
+  for (let open = HTML_BLOCK_OPEN.exec(source); open; open = HTML_BLOCK_OPEN.exec(source)) {
+    const [, raw, comment, instruction, declaration] = open;
+    const closer = raw
+      ? /<\/(?:pre|script|style|textarea)>/gi
+      : comment
+        ? /-->/g
+        : instruction
+          ? /\?>/g
+          : declaration
+            ? />/g
+            : null;
+    let end = HTML_BLOCK_OPEN.lastIndex;
+    if (closer) {
+      // `<!-->` closes itself.
+      closer.lastIndex = comment ? end - 2 : end;
+      end = closer.exec(markdown) ? closer.lastIndex : markdown.length;
+    }
+    // A `<pre>` inside this range may run past it, so only a closer moves the scan ahead.
+    HTML_BLOCK_OPEN.lastIndex = end;
+    blocks.push([open.index, paragraphEnd(end)]);
+  }
+  return blocks;
+}
+
+/**
+ * `text` with `[a](C:\dir\)` as `[a](C:/dir/)`, which every parser closes. Offsets do not move.
+ * An HTML block shows its text as written, so a link that may be in one stays.
+ */
+export function markdownWithClosedFolderLinks(text: string): string {
+  // Every parse of a streaming reply comes here, so the check most messages fail goes first.
+  if (!text.includes("\\") || !/\]\(\s*<?[A-Za-z]:[\\/]/.test(text) || !/\\>?\)/.test(text)) {
+    return text;
+  }
+  const markdown = normalizeLoneCarriageReturns(text);
+  const links: Array<readonly [from: number, to: number]> = [];
+  visitLinkTails(markdown, (_href, from, to, _start, _image, folder) => {
+    if (folder) links.push([from, to]);
+  });
+  if (links.length === 0) return text;
+  const html = /<[a-z!?/]/i.test(text) ? possibleHtmlBlocks(markdown) : [];
+  let closed = "";
+  let cursor = 0;
+  let block = 0;
+  for (const [from, to] of links) {
+    while (block < html.length && html[block]![1] <= from) block++;
+    if (block < html.length && html[block]![0] < from) continue;
+    closed += text.slice(cursor, from) + text.slice(from, to).replaceAll("\\", "/");
+    cursor = to;
+  }
+  return closed + text.slice(cursor);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
