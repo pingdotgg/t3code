@@ -18,8 +18,9 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
-// expo-device-hub 0.30.0 spawns the emulator before its own 180 s adb wait; outlast it so its
-// failure response, which carries the serial needed to stop that emulator, arrives.
+// expo-device-hub 0.30.0 starts its 180 s boot budget before port allocation and emulator spawn,
+// so its adb wait gets only the remaining time; outlast the budget so its failure response, which
+// carries the serial needed to stop that emulator, arrives.
 const HUB_BOOT_REQUEST_TIMEOUT = Duration.minutes(4);
 // expo-device-hub 0.30.0 waits 120 s on `xcrun simctl boot`; outlast it briefly so its error
 // arrives first, while staying inside the 3-minute MCP client timeout.
