@@ -120,7 +120,19 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
         }
       }
     }
-    return super.dispatchTouchEvent(event)
+    val handled = super.dispatchTouchEvent(event)
+    // Android sends the rest of a touch only to a view that took its start. Without the release or
+    // a list's cancel, a plain tap or a scroll would open the menu.
+    return handled || event.actionMasked == MotionEvent.ACTION_DOWN
+  }
+
+  // A child that starts a drag on touch, such as a video's scrubber, owns the hold too.
+  override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+    if (disallowIntercept) {
+      awaitingLongPress = false
+      handler.removeCallbacks(triggerLongPress)
+    }
+    super.requestDisallowInterceptTouchEvent(disallowIntercept)
   }
 
   override fun onDetachedFromWindow() {
