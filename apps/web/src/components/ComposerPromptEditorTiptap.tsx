@@ -192,7 +192,6 @@ import {
 import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
-  finishComposition,
   type ComposerAttachmentInsertion,
 } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
@@ -2342,7 +2341,6 @@ function ComposerPromptEditorTiptapInner(
     };
 
     isApplyingControlledUpdateRef.current = true;
-    finishComposition(editor);
     const pendingCitation =
       !draftChanged && citationRequestRef.current?.value === value
         ? citationRequestRef.current

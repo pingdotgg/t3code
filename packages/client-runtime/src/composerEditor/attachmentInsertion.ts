@@ -18,13 +18,6 @@ import { markAsClipboardEdit } from "./undoGrouping.ts";
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
 
-/** Rewriting an open composition swallows its compositionend, leaving the editor composing for good. */
-export function finishComposition({ view }: Editor) {
-  if (!view.composing) return;
-  view.dom.blur();
-  view.dom.focus({ preventScroll: true });
-}
-
 export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
   const order = nextInsertionOrder++;
   const draftKey = readDraftKey();
@@ -74,7 +67,6 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
   };
   return {
     insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
-      if (!editor.isDestroyed) finishComposition(editor);
       dispose();
       if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
       if (lost || references.length === 0) return false;
