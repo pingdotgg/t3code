@@ -6,7 +6,11 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
+import {
+  getReviewSectionIdForCheckpoint,
+  LATEST_TURN_SECTION_ID,
+  type ReviewSectionItem,
+} from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
@@ -75,6 +79,7 @@ import type { useHideTestFilesPreference } from "../pull-requests/usePullRequest
 function ReviewHeader(
   props: Parameters<typeof useReviewHeaderPresentation>[0] & {
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
+    readonly followsLatestTurn: boolean;
     readonly showSectionToolbar: boolean;
     readonly showChangedFilesToggle: boolean;
     readonly selectedRepositoryKey: string | null;
@@ -138,7 +143,15 @@ function ReviewHeader(
                         props.sectionMenu.workingTree,
                         gt({ context: "diff section: working tree" })`Uncommitted`,
                       ),
-                      sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
+                      {
+                        // Its own id: Android runs the first menu item with the pressed id, and
+                        // the newest turn is also listed under Turn.
+                        id: `section:${LATEST_TURN_SECTION_ID}`,
+                        title: gt`Latest turn`,
+                        disabled: props.sectionMenu.latestTurn === null,
+                        selected: props.followsLatestTurn,
+                        onPress: () => props.onSelectSection(LATEST_TURN_SECTION_ID),
+                      },
                     ],
                   },
                   {
@@ -847,6 +860,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
+        followsLatestTurn={
+          selectedSection?.kind === "turn" && selectedSection.id !== reviewCache.selectedSectionId
+        }
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}

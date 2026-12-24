@@ -172,6 +172,8 @@ interface AnnotatableCodeViewProps {
   pendingFiles: ReadonlyArray<FileDiffMetadata>;
   sectionId: string;
   sectionTitle: string;
+  /** The section while a line comment is open in it, otherwise null. */
+  onDraftSectionChange?: (sectionId: string | null) => void;
   composerDraftTarget: ScopedThreadRef | DraftId;
   options: StyledDiffCodeViewOptions<DiffCommentAnnotationGroup>;
   viewerRef?: Ref<AnnotatableCodeViewHandle>;
@@ -204,6 +206,7 @@ export function AnnotatableCodeView({
   pendingFiles,
   sectionId,
   sectionTitle,
+  onDraftSectionChange,
   composerDraftTarget,
   options,
   viewerRef,
@@ -263,6 +266,12 @@ export function AnnotatableCodeView({
     setDraft(null);
     setSelectedLines(null);
   }
+  const draftSectionId = draft ? sectionId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel must also learn that a comment closed when this view unmounts
+  useEffect(() => {
+    onDraftSectionChange?.(draftSectionId);
+    return () => onDraftSectionChange?.(null);
+  }, [draftSectionId, onDraftSectionChange]);
   const draftFile = draft ? filesByKey.get(draft.fileKey) : undefined;
   if (draft && draftFile && draftFile.fileVersion !== draft.fileVersion) {
     // A refresh can move the quoted lines; keep the draft on them, not on their old line numbers.

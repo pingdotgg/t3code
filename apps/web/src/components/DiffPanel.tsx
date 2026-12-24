@@ -462,16 +462,24 @@ export default function DiffPanel({
   const rememberedBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, panelThreadRef),
   );
+  // The section with an open line comment: following a newer turn would discard the comment.
+  const [draftSectionId, setDraftSectionId] = useState<string | null>(null);
+  const followedTurn =
+    draftSectionId === "branch"
+      ? undefined
+      : (orderedTurnDiffSummaries.find((turn) => `turn:${turn.runId}` === draftSectionId) ??
+        latestTurn);
   const diffSelection: DiffPanelSelection =
-    latestTurn !== undefined &&
+    followedTurn !== undefined &&
     (storedDiffSelection.kind === "latest-turn" ||
       (turnDiffsOnly &&
         storedDiffSelection.kind !== "turn" &&
         storedDiffSelection.kind !== "tool-call"))
-      ? { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }
+      ? { kind: "turn", turnId: followedTurn.runId, filePath: null, revealRequestId: 0 }
       : storedDiffSelection.kind === "latest-turn"
         ? { kind: "branch", baseRef: rememberedBaseRef }
         : storedDiffSelection;
+  const followsLatestTurn = diffSelection.kind === "turn" && storedDiffSelection.kind !== "turn";
   const toolCallSelection = diffSelection.kind === "tool-call" ? diffSelection : null;
   // Turn and git diffs name files from the repository root; a tool call's diff names them as
   // its provider recorded them, absolute or relative to the workspace.
@@ -729,7 +737,7 @@ export default function DiffPanel({
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-      : selectedTurn?.runId === latestTurn?.runId
+      : followsLatestTurn
         ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
@@ -779,7 +787,9 @@ export default function DiffPanel({
     ? turnSections
     : NO_TURN_DIFF_SECTIONS;
   const repositoryFilter =
-    diffSelection.kind === "turn" ? (diffSelection.repository ?? null) : null;
+    storedDiffSelection.kind === "turn" || storedDiffSelection.kind === "latest-turn"
+      ? (storedDiffSelection.repository ?? null)
+      : null;
   const selectedSection =
     repositorySections.find((section) => section.key === repositoryFilter) ?? null;
   const shownSections = selectedSection ? [selectedSection] : repositorySections;
@@ -1299,14 +1309,18 @@ export default function DiffPanel({
     ? ""
     : selectedRunId === null
       ? selectedCommitValue || selectedGitScope
-      : selectedTurn?.runId === latestTurn?.runId
+      : followsLatestTurn
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
     if (!threadRef || !selectedTurn) return;
     useDiffPanelStore
       .getState()
-      .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
+      .selectTurnRepository(
+        threadRef,
+        followsLatestTurn ? null : selectedTurn.runId,
+        key === ALL_REPOSITORIES ? null : key,
+      );
   };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
@@ -1325,7 +1339,10 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
+      if (selectedTurn !== latestTurn) setDraftSectionId(null);
+      if (threadRef) {
+        useDiffPanelStore.getState().selectTurnRepository(threadRef, null, repositoryFilter);
+      }
       useDiffPanelStore.getState().setDefaultScope("latest-turn");
     } else {
       const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
@@ -2098,6 +2115,7 @@ export default function DiffPanel({
                     renderCodeViewFooter={renderLoadingBoundary}
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
+                    onDraftSectionChange={setDraftSectionId}
                     composerDraftTarget={composerDraftTarget}
                     renderHeaderFilenameSuffix={(fileDiff) => {
                       const path = resolveFileDiffPath(fileDiff);
