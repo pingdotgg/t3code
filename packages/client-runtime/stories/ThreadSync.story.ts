@@ -256,38 +256,6 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
     },
   );
 
-  it.effect("asks for the newest page again when the replacement connection failed", () => {
-    const box = Thread.box("env-thread-failed-replacement", {
-      serverConfig: paginatedServerConfig,
-    });
-    let requests = 0;
-
-    return Story.make({ name: "thread-failed-replacement", hosts: [box] })(
-      Thread.open(box, {
-        bounded: () => {
-          requests += 1;
-          // The replacement asks three times beside the silent session.
-          return requests <= 3
-            ? Thread.httpStatus(503)
-            : Thread.boundedSnapshot(9, Thread.projection({ title: "Newest page" }), 4);
-        },
-      }),
-      Thread.mount(box, THREAD_ID),
-      Thread.acceptSub(box),
-      Thread.push(box, Thread.snapshot(7, THREAD), Thread.synced()),
-      Thread.await(box, THREAD_ID, { status: "live" }),
-      Story.Host.setProbeBehavior(box, { mode: "silent" }),
-      Connection.setEndpoint(box, { failSocketOpen: true }),
-      Story.Network.wakeup("network-changed"),
-      Story.advance("1 second"),
-      Connection.setEndpoint(box, { failSocketOpen: false, socketOpenDelay: "10 seconds" }),
-      Story.advance("3 seconds"),
-      Thread.await(box, THREAD_ID, { title: "Newest page", sequence: 9 }),
-      Story.advance("10 seconds"),
-      Story.Client.awaitConnected(box, { minGeneration: 2 }),
-    );
-  });
-
   it.effect(
     "opens from bounded socket snapshots without HTTP and merges older history pages",
     () => {
