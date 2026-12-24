@@ -167,6 +167,31 @@ export function selectSidebarScopeKeys(input: {
     : next;
 }
 
+export function widenSidebarProjectScopeKeys(input: {
+  groups: readonly SidebarScopeGroup[];
+  keys: readonly string[];
+  projectRef: ScopedProjectRef;
+}): readonly string[] {
+  const { groups, keys, projectRef } = input;
+  const environmentKey = sidebarEnvironmentScopeKey(projectRef.environmentId);
+  const group = groups.find((candidate) =>
+    candidate.memberProjectRefs.some(
+      (ref) =>
+        ref.environmentId === projectRef.environmentId && ref.projectId === projectRef.projectId,
+    ),
+  );
+  const next = [...keys];
+  if (keys.some(isEnvironmentScopeKey) && !keys.includes(environmentKey)) {
+    next.push(environmentKey);
+  }
+  if (keys.some((key) => !isEnvironmentScopeKey(key))) {
+    // Archived or missing projects have no selectable scope; retain the environment filter.
+    if (group === undefined || group.archived) return next.filter(isEnvironmentScopeKey);
+    if (!keys.includes(group.projectKey)) next.push(group.projectKey);
+  }
+  return next;
+}
+
 export function resolveSidebarScopeProjectKeys(input: {
   groups: ReadonlyArray<
     Pick<SidebarProjectSnapshot, "projectKey" | "memberProjectRefs" | "archived">

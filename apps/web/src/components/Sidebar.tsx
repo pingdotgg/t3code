@@ -37,7 +37,6 @@ import {
   createInboxReturnTracker,
   inboxActiveOrder,
   isThreadWorking,
-  isThreadWatching,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
@@ -125,9 +124,7 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
-  resolveSidebarScopeProjectKeys,
-  sidebarEnvironmentScopeKey,
-  sidebarProjectMatchesEnvironments,
+  widenSidebarProjectScopeKeys,
   selectSidebarScopeKeys,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
@@ -201,7 +198,6 @@ import {
   joinMenuGroups,
   isThreadTriageAction,
   threadActionRequiresOperate,
-  isThreadOrganizationAction,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
@@ -1227,11 +1223,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  const {
-    projectScopeKeys: chosenProjectScopeKeys,
-    projectGroups: chosenProjectGroups,
-    scopedProjectKeys: chosenScopeProjectKeys,
-  } = resolveSidebarProjectScope({
+  const chosenProjectScope = resolveSidebarProjectScope({
     environmentIds: [...environmentLabelById.keys()],
     groups: projectGroups,
     keys: persistedProjectScopeKeys,
@@ -1271,12 +1263,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
   // thread once. Render decides the widening, so the first frame of the new route
   // already lists the row; the active row's ref callback scrolls to it.
-  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
+  const { widenForProject } = resolveSidebarRouteReveal({
     reveal: routeReveal,
     routeKey: routeRevealKey,
     routeKeyInPlace,
     isSearching: isSearchingThreads,
-    scopedProjectKeys: chosenScopeProjectKeys,
+    scopedProjectKeys: chosenProjectScope.scopedProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
@@ -1284,7 +1276,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
+  const {
+    projectScopeKeys,
+    projectGroups: scopedProjectGroups,
+    scopedProjectKeys,
+  } = widenForProject === null
+    ? chosenProjectScope
+    : resolveSidebarProjectScope({
+        groups: projectGroups,
+        keys: widenSidebarProjectScopeKeys({
+          groups: projectGroups,
+          keys: chosenProjectScope.projectScopeKeys,
+          projectRef: widenForProject,
+        }),
+      });
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
   const selectProjectScopeKey = useStableCallback((key: string, multiple: boolean = false) => {
     setProjectScopeKeys(
@@ -1300,10 +1305,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // navigation handler can make the write.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes a route reveal's widened project scope back to the persisted sidebar scope and clears selection
   useEffect(() => {
-    if (!revealWidensScope) return;
+    if (widenForProject === null) return;
     clearSelection();
-    setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+    setPersistedProjectScopeKeys(projectScopeKeys);
+  }, [clearSelection, widenForProject, projectScopeKeys, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1314,9 +1319,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
-  const scopedProjectRefs = projectGroups.flatMap((group) => group.memberProjectRefs).filter((ref) => scopedProjectKeys === null || scopedProjectKeys.has(`${ref.environmentId}:${ref.projectId}`));
+  const scopedProjectRefs = projectGroups
+    .flatMap((group) => group.memberProjectRefs)
+    .filter(
+      (ref) =>
+        scopedProjectKeys === null ||
+        scopedProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+    );
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -3732,7 +3741,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               hasProjects={projectGroups.length > 0}
               projectScope={
                 <SidebarProjectScopeMenu
-                  environments={[...environmentLabelById].map(([environmentId, label]) => ({ environmentId, label }))}
+                  environments={[...environmentLabelById].map(([environmentId, label]) => ({
+                    environmentId,
+                    label,
+                  }))}
                   scopeGroups={scopeGroups}
                   scopedProjectGroups={scopedProjectGroups}
                   projectScopeKeys={projectScopeKeys}
@@ -4081,12 +4093,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
-                    const firstActiveGroupKey = sidebarListItems.find(
+                    const firstActiveGroup = sidebarListItems.find(
                       (item) =>
                         item.kind === "group" &&
                         item.section === "active" &&
                         groupOutlines.has(item.key),
-                    )?.key;
+                    );
+                    const firstActiveGroupKey =
+                      firstActiveGroup?.kind === "group" ? firstActiveGroup.key : undefined;
                     const items: ReactNode[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
@@ -4319,7 +4333,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   workingThreads.length === 0 &&
                                   "mt-auto",
                               )}
-                              label="Watching"
+                              label={gt`Watching`}
                               count={watchingThreads.length}
                               toggle={{
                                 expanded: watchingShelfExpanded,
