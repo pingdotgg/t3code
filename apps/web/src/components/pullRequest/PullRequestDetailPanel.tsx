@@ -509,7 +509,7 @@ export function PullRequestDetailPanel({
   const view = useOwnerWindow();
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
-    () => linkedTab(revealAnchor) ?? initialTab,
+    () => linkedTab(parsePullRequestAnchor(revealUrl, false)) ?? initialTab,
   );
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
@@ -561,6 +561,8 @@ export function PullRequestDetailPanel({
     detail === null || isTabAvailable(effectiveTabBeforeDetail)
       ? effectiveTabBeforeDetail
       : "summary";
+  // Only the loaded details say whether there is an Artifacts tab to open.
+  const artifactsLinkPending = revealAnchor?.kind === "artifacts" && detail === null;
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
@@ -604,16 +606,13 @@ export function PullRequestDetailPanel({
     onRevealSettled?.(url);
   };
   const followLink = useEffectEvent(() => {
-    if (revealUrl === undefined) return;
-    const next = linkedTab(revealAnchor);
+    if (revealUrl === undefined || artifactsLinkPending) return;
+    const next = linkedTab(parsePullRequestAnchor(revealUrl, !!artifactsUrl));
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
       void loadCodeTab();
     }
-    // Without that tab the link only opens the pull request.
-    if (next === "artifacts" && detail !== null && !isTabAvailable(next))
-      return settleReveal(revealUrl);
     selectTab(next);
     // These name a tab, not a place in it.
     if (
@@ -628,7 +627,7 @@ export function PullRequestDetailPanel({
     // oxlint-disable-next-line react/set-state-in-effect -- link navigation selects the PR tab and commit scope
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
-  }, [revealUrl]);
+  }, [revealUrl, artifactsLinkPending]);
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);

@@ -682,7 +682,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     setSection(next);
   };
   const followLink = useEffectEvent(() => {
-    const target = parsePullRequestAnchor(params.navigationUrl);
+    // While the pull request loads, Overview stands in for the Artifacts tab.
+    const target = parsePullRequestAnchor(params.navigationUrl, !pr || !!artifacts);
     if (target?.kind === "diff" || target?.kind === "code") {
       const commit = pullRequestLinkCommit(params.navigationUrl);
       navigation.navigate("PullRequestFile", {
@@ -697,7 +698,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       selectSection("activity");
       activity.showCommits();
     } else if (target?.kind === "artifacts") {
-      if (chosenSection !== "artifacts" && (artifacts || !pr)) selectSection("artifacts");
+      if (chosenSection !== "artifacts") selectSection("artifacts");
     } else if (target?.kind === "checks" || target?.kind === "summary") {
       selectSection("overview");
       // Checks and the description head Overview, which a reused screen may have scrolled past.
