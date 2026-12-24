@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { collapseBinaryFormatPatches } from "./binaryFormatDiff.ts";
+import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 
 describe("collapseBinaryFormatPatches", () => {
   it("replaces text hunks of a binary format with Git's binary line", () => {
@@ -87,5 +87,13 @@ describe("collapseBinaryFormatPatches", () => {
         "[truncated]",
       ].join("\n"),
     );
+  });
+});
+
+describe("isBinaryFormat", () => {
+  it("exempts .db while keeping .sqlite and .sqlite3 binary", () => {
+    expect(isBinaryFormat("zones/example.com.db")).toBe(false);
+    expect(isBinaryFormat("data/app.sqlite")).toBe(true);
+    expect(isBinaryFormat("data/app.sqlite3")).toBe(true);
   });
 });

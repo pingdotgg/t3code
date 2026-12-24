@@ -1,6 +1,9 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import type { ChatAttachment, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -14,12 +17,13 @@ import { useAssetUrlState } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { shareUrl } from "../../ui/uikit.ts";
 import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
 import { openAttachment } from "../files/openAttachment.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
+import { VoiceMessage } from "./AttachmentStrip.tsx";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 // apps/mobile's UserMessageMedia: a 320 pt collage, 20 pt corners and hairline gaps.
@@ -27,7 +31,7 @@ const MEDIA_WIDTH = 320;
 const MEDIA_RADIUS = 20;
 const COLLAGE_HEIGHT = 192;
 const HAIRLINE = 1 / 3;
-const FILE_CARD_WIDTH = 280;
+export const FILE_CARD_WIDTH = 280;
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 export function isImageAttachment(attachment: ChatAttachment): boolean {
@@ -83,8 +87,11 @@ export function AttachmentImage(props: {
 }) {
   const { attachment, views } = props;
   const open = useOpenAttachment(props.threadRef);
-  const state = useAssetUrlState(props.threadRef.environmentId, attachmentResource(attachment));
+  const { environmentId } = props.threadRef;
+  const resource = attachmentResource(attachment);
+  const state = useAssetUrlState(environmentId, resource);
   const url = state._tag === "Success" ? state.url : null;
+  const loader = useAssetImageLoader(environmentId, resource, state);
   const cacheKey = `${props.threadRef.environmentId}:attachment:${attachment.id}`;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   rememberImageDimensions(cacheKey, serverDimensions);
@@ -94,22 +101,20 @@ export function AttachmentImage(props: {
 
   // Older servers send no dimensions; the decoded image gives them.
   useEffect(() => {
-    if (fit === undefined || url === null || dimensions !== undefined) return;
+    if (fit === undefined || loader === null || dimensions !== undefined) return;
     let live = true;
-    imageLoaderFor(url)
-      .loadImage()
-      .then(
-        (loaded) => {
-          const next = { width: loaded.width, height: loaded.height };
-          rememberImageDimensions(cacheKey, next);
-          if (live) setMeasured(next);
-        },
-        () => undefined,
-      );
+    loader.loadImage().then(
+      (loaded) => {
+        const next = { width: loaded.width, height: loaded.height };
+        rememberImageDimensions(cacheKey, next);
+        if (live) setMeasured(next);
+      },
+      () => undefined,
+    );
     return () => {
       live = false;
     };
-  }, [cacheKey, dimensions, fit, url]);
+  }, [cacheKey, dimensions, fit, loader]);
 
   const layout =
     fit === undefined
@@ -118,7 +123,7 @@ export function AttachmentImage(props: {
         ? { width: Math.min(fit, 480), height: Math.round(Math.min(fit, 480) / 1.3) }
         : displaySize(fit, dimensions);
   const style = { background: props.background, cornerRadius: props.cornerRadius };
-  if (url === null) {
+  if (url === null || loader === null) {
     return (
       <View layout={{ ...layout, alignItems: "center", justifyContent: "center" }} style={style}>
         {state._tag === "Failure" ? null : <ActivityIndicator />}
@@ -136,7 +141,7 @@ export function AttachmentImage(props: {
               if (views.get(attachment.id) === view) views.delete(attachment.id);
             };
           }}
-          image={imageLoaderFor(url)}
+          image={loader}
           resizeMode="cover"
           layout={{ ...layout, overflow: "hidden" }}
           style={style}
@@ -190,7 +195,7 @@ export function UserMessageMedia(props: {
   const { attachments } = props;
   const images = attachments.filter(isImageAttachment);
   const width = Math.min(MEDIA_WIDTH, props.maxWidth);
-  const imageBackground = `${theme.userBubbleForeground}26`;
+  const imageBackground = colorWithAlpha(theme.userBubbleForeground, 0x26 / 255);
 
   if (attachments.length > 1 && images.length === attachments.length) {
     // A cell grows only along a row; in an auto-height column `flex: 1` would collapse it.
@@ -291,6 +296,14 @@ export function AttachmentFileCard(props: {
     props.download ? props.threadRef.environmentId : null,
     attachmentResource(attachment),
   );
+  const duration = voiceMessageDuration(attachment);
+  if (duration !== null) {
+    return (
+      <Pressable onPress={() => open(attachment)} layout={{ alignSelf: "flex-start" }}>
+        <VoiceMessage duration={duration} />
+      </Pressable>
+    );
+  }
   const extension = attachment.name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase();
   const typeLabel = extension ?? m(msg({ context: "generic file type label" })`File`);
   const detail =
@@ -343,6 +356,7 @@ export function AttachmentFileCard(props: {
       {props.download ? (
         <Pressable
           onPress={share}
+          accessibilityTitle={m(msg`Download ${{ name: attachment.name }}`)}
           layout={{
             width: 44,
             minHeight: 44,

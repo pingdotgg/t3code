@@ -12,6 +12,8 @@ import {
 } from "./MacSettingsWindow.ts";
 
 import { MAC_PERMISSION_SETUP_TITLES, type MacPermission } from "./MacPermission.ts";
+import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
+import helperTemplate from "./macPermissionHelper.html?raw";
 
 const permissionGranted = (permission: MacPermission) => {
   if (permission === "screen-recording")
@@ -25,46 +27,15 @@ function macAppBundlePath(executable: string): string | undefined {
   return /^(.+\.app)\/Contents\/MacOS\/[^/]+$/.exec(executable)?.[1];
 }
 
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (character) => {
-    switch (character) {
-      case "&":
-        return "&amp;";
-      case "<":
-        return "&lt;";
-      case ">":
-        return "&gt;";
-      case '"':
-        return "&quot;";
-      default:
-        return "&#39;";
-    }
-  });
-
 function helperHtml(permission: MacPermission, icon: string) {
   const title = escapeHtml(m(MAC_PERMISSION_SETUP_TITLES[permission]));
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
-<title>${title}</title><style>
-:root { color-scheme: light dark; --base: #fff; --row: #e7e7e7; --text: #292929; --line: #e3e3e3; }
-@media (prefers-color-scheme: dark) { :root { --base: #242424; --row: #383838; --text: #f5f5f5; --line: #484848; } }
-* { box-sizing: border-box; }
-html { background: transparent; }
-body { margin: 0; background: transparent; color: var(--text); font: 15px/22px -apple-system, BlinkMacSystemFont, sans-serif; user-select: none; }
-#panel { position: relative; margin: 2px; padding: 20px; height: 136px; border: 1px solid var(--line); border-radius: 24px; background: var(--base); }
-header { font-weight: 600; white-space: nowrap; }
-button { font: inherit; color: inherit; }
-button:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
-#close { position: absolute; right: 8px; top: 6px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: var(--base); font-size: 18px; cursor: pointer; opacity: 0; }
-#panel:hover #close, #close:focus-visible { opacity: 1; }
-#app { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; margin-top: 20px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--row); cursor: grab; text-align: left; font-size: 16px; font-weight: 600; }
-#app:active { cursor: grabbing; }
-img { width: 32px; height: 32px; pointer-events: none; }
-</style></head><body><main id="panel">
-<button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}">×</button>
-<header>${escapeHtml(m(msg("↑ Drag T3 Code into the list above")))}</header>
-<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">T3 Code</button>
-</main></body></html>`;
+  return renderHtml(helperTemplate, {
+    title,
+    icon: escapeHtml(icon),
+    close: escapeHtml(m(msg("Close permission helper"))),
+    heading: escapeHtml(m(msg("↑ Drag T3 Code into the list above"))),
+    drag: escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder"))),
+  });
 }
 
 export class MacPermissionHelper {

@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <style>
+      html, body { margin: 0; font: 14px system-ui; }
+      [data-dialog-backdrop] { position: fixed; inset: 0; background: #0004; }
+      [id$="-popup"] { position: relative; }
+      /* Over the popup, clear of the inspector's launchers and panel. */
+      #other { inset: 4px auto auto 50%; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="menu" popover="manual">Menu</div>
+    <div id="other" popover="manual">
+      <button onclick="this.dataset.clicked = ''">Background action</button>
+    </div>
+    <script type="module" src="./modal.ts"></script>
+  </body>
+</html>

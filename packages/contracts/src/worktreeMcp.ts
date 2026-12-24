@@ -23,7 +23,8 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
   ),
   continuationPrompt: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
-      description: "Work to resume in the worktree next turn. Omitted: thread waits.",
+      description:
+        "Instructions for the next turn. Omit to continue the current task in the worktree.",
     }),
   ),
 });

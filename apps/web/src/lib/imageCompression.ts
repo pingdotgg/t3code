@@ -3,9 +3,11 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
+import { isHeicImage } from "@t3tools/shared/image";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
+import { base64Bytes } from "./base64";
 import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
@@ -35,8 +37,6 @@ const MAX_HEIC_DECODE_PIXELS = 64_000_000;
 const MAX_HEIC_TOP_LEVEL_BOXES = 64;
 const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
 const FALLBACK_SCALE_STEPS = [0.75, 0.55] as const;
-const HEIC_IMAGE_MIME_TYPE = /^image\/hei(?:c|f)$/i;
-const HEIC_IMAGE_EXTENSION = /\.(?:heic|heif)$/i;
 
 export interface CompressedStashImage {
   imageSize?: ImageSize;
@@ -56,15 +56,8 @@ export type CompressImageFileResult =
   | { ok: true; file: File; recompressed: boolean; imageSize?: ImageSize }
   | { ok: false; reason: ImageCompressionFailureReason };
 
-/** Finder and some browsers omit the MIME type when dragging HEIC photos. */
 export function isHeicImageFile(file: Pick<File, "name" | "type">): boolean {
-  if (HEIC_IMAGE_MIME_TYPE.test(file.type)) {
-    return true;
-  }
-  return (
-    (file.type === "" || file.type.toLowerCase() === "application/octet-stream") &&
-    HEIC_IMAGE_EXTENSION.test(file.name)
-  );
+  return isHeicImage({ name: file.name, mimeType: file.type });
 }
 
 interface HeicMetadataBox {
@@ -180,10 +173,10 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
         resolve(reader.result);
         return;
       }
-      reject(new Error(m(msg("Could not read image data."))));
+      reject(translatableError(msg("Could not read image data.")));
     });
     reader.addEventListener("error", () => {
-      reject(reader.error ?? new Error(m(msg("Failed to read image."))));
+      reject(reader.error ?? translatableError(msg("Failed to read image.")));
     });
     reader.readAsDataURL(file);
   });
@@ -197,12 +190,7 @@ function dataUrlLength(blob: Blob): number {
 
 export function dataUrlToFile(dataUrl: string, name: string, mimeType: string): File {
   const payload = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const binary = atob(payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new File([bytes], name, { type: mimeType });
+  return new File([base64Bytes(payload)], name, { type: mimeType });
 }
 
 function fileNameForMimeType(name: string, mimeType: string): string {

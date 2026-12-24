@@ -45,6 +45,8 @@ export declare class T3Voice extends HybridObject {
   /** Deactivates the record session so other audio resumes. */
   releaseRecording(): Promise<void>;
   deleteRecording(path: string): void;
+  /** Original recording bytes for hosts accepting the native format. */
+  readRecording(path: string): Promise<ArrayBuffer>;
   /** Decodes a finished recording file into 16 kHz mono signed 16-bit little-endian PCM bytes. */
   decodeRecording(path: string): Promise<ArrayBuffer>;
 
