@@ -331,14 +331,16 @@ function ServerBetaSection(
   );
   if (targets.length === 0) return null;
   const value = uniformMobileSetting(targets, setting);
-  const denied = value === false ? props.deniedOn : undefined;
+  const denied = value === true ? undefined : props.deniedOn;
+  // Mixed and denied: the row reads on, so the only change it offers is off everywhere.
+  const shown = value === null && denied !== undefined ? true : value;
   const off = targets.filter((target) => target.settings[setting] !== true);
   return (
     <GroupedSection footer={managed ?? denied ?? props.description}>
       <ToggleRow
         title={props.label}
         // Switching a mixed row turns the rest on.
-        value={value ?? false}
+        value={shown ?? false}
         {...(value === null
           ? {
               description: m(
@@ -346,7 +348,7 @@ function ServerBetaSection(
               ),
             }
           : {})}
-        disabled={disabled || denied !== undefined}
+        disabled={disabled || (denied !== undefined && value === false)}
         onChange={(next) => void write({ [setting]: next })}
       />
       {value === false ? null : props.children}
