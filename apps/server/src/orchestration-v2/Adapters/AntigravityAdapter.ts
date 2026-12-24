@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -56,6 +57,7 @@ import {
   antigravityToolOutlivesPrompt,
   antigravityCommandOutlivesPrompt,
   antigravitySubagentOutput,
+  antigravityWorkflowOutput,
   classifyAntigravitySubagentToolCall,
   createAntigravityPromptSteerBoundary,
   extractAntigravityElicitationForm,
@@ -173,7 +175,10 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
             ? "pending"
             : "running",
       childSessionId: null,
-      result: toolCall.status === "failed" ? (antigravitySubagentOutput(toolCall) ?? null) : null,
+      result:
+        toolCall.status === "completed" || toolCall.status === "failed"
+          ? (antigravityWorkflowOutput(toolCall) ?? null)
+          : null,
     };
   }
   const status =
@@ -207,6 +212,11 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  // Workflow calls of each session's live process, and whether agy still runs them. Their records
+  // are only looked up on disk for these, so turns without a workflow read nothing for it.
+  const sessionWorkflows = new Map<string, Map<string, boolean>>();
+  const runningWorkflowIds = (sessionId: string) =>
+    [...(sessionWorkflows.get(sessionId) ?? [])].flatMap(([id, running]) => (running ? [id] : []));
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -250,6 +260,33 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
+      const workflows = new Map<string, boolean>();
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          for (const [sessionId, calls] of sessionWorkflows) {
+            if (calls === workflows) sessionWorkflows.delete(sessionId);
+          }
+        }),
+      );
+      const trackWorkflow = ({ sessionId, update }: EffectAcpSchema.SessionNotification) => {
+        if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+          return;
+        }
+        const { toolCallId } = update;
+        if (!workflows.has(toolCallId)) {
+          const launch = {
+            toolCallId,
+            ...(update.title ? { title: update.title } : {}),
+            ...(update.kind ? { kind: update.kind } : {}),
+            data: { _meta: update._meta },
+          };
+          if (!isAntigravityWorkflowToolCall(launch)) return;
+          sessionWorkflows.set(sessionId, workflows);
+        }
+        const ended = update.status === "completed" || update.status === "failed";
+        workflows.set(toolCallId, !ended && workflows.get(toolCallId) !== false);
+      };
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
@@ -363,6 +400,7 @@ export function makeAntigravityAcpAdapterFlavor(
             // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
             const repaired = reads.repair(notification);
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
+            trackWorkflow(repaired);
             const update = plans(repaired);
             return started.pipe(
               Effect.andThen(
@@ -533,16 +571,34 @@ export function makeAntigravityAcpAdapterFlavor(
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
               ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
               ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
-            }),
+            }).pipe(
+              Effect.map((reported) => {
+                const running = parkedChildrenOnly === true ? [] : runningWorkflowIds(sessionId);
+                return running.length === 0
+                  ? reported
+                  : {
+                      ...reported,
+                      atWork: [
+                        ...reported.atWork,
+                        ...nativeTaskIds.filter((id) => running.includes(id)),
+                      ],
+                    };
+              }),
+            ),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+            readAntigravityDetachedChildrenAtWork({
+              profileDirectory,
+              rootSessionId: sessionId,
+              runningWorkflowIds: runningWorkflowIds(sessionId),
+            }),
           readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
             function* ({ sessionId, ...input }) {
               const transcript = yield* readAntigravitySubagentTranscript({
                 ...input,
                 profileDirectory,
                 rootSessionId: sessionId,
+                isWorkflow: sessionWorkflows.get(sessionId)?.has(input.nativeTaskId) === true,
               });
               if (!transcript.model || !options.models) return transcript;
               return {

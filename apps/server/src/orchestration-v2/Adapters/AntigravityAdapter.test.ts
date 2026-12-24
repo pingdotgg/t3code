@@ -64,6 +64,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import { workflowStep } from "../../provider/acp/AntigravityChildWork.testkit.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -344,10 +345,23 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
+  const writeWorkflow = (callId: string, log: string) =>
+    Effect.sync(() => {
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+        );
+        db.prepare("INSERT INTO steps VALUES (2, 132, 6, 0, ?)").run(workflowStep(callId, "{}"));
+      } finally {
+        db.close();
+      }
+    }).pipe(Effect.andThen(writeFile(SESSION_ID, "tasks", "task-2.log", log)));
   return {
     dir,
     dbPath,
     brainDir,
+    writeWorkflow,
     writeFile,
     writeJson,
     writeTranscript,
@@ -2066,6 +2080,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         title: "Run run_workflow",
         rawInput: { Description: "Audit the modules", Script: "await agent('Audit')" },
       } as const;
+      const agentId = "22222222-2222-4222-8222-222222222222";
+      yield* profile.writeTranscript(agentId, [tStep(0, "PLANNER_RESPONSE", "Module is fine")]);
+      yield* profile.writeWorkflow(
+        workflow.toolCallId,
+        `- [agent:self] Auditor: running (${agentId})\n`,
+      );
       const agy = yield* openRunningCommand(
         {},
         {
@@ -2079,14 +2099,26 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       const subagents = () => agy.harness.eventsOf("subagent.updated").map((e) => e.subagent);
       assert.equal(subagents().at(-1)?.title, "Audit the modules");
       assert.deepEqual([...new Set(subagents().map((s) => s.status))], ["running"]);
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "assistant_message" &&
+          e.turnItem.text === "**Auditor**\n\nModule is fine",
+      );
 
-      yield* agy.send({ sessionUpdate: "tool_call_update", ...workflow, status: "completed" });
+      yield* agy.send({
+        sessionUpdate: "tool_call_update",
+        ...workflow,
+        status: "completed",
+        rawOutput: "Audit total: 17",
+      });
       yield* agy.send(u.msg("DONE"));
       yield* agy.send(AGY_USAGE);
       yield* TestClock.adjust("10 seconds");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.include(agy.harness.assistantText(turn), "DONE");
       assert.equal(subagents().at(-1)?.status, "completed");
+      assert.equal(subagents().at(-1)?.result, "Audit total: 17");
     }).pipe(Effect.provide(layerSession)),
   );
 

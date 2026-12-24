@@ -1480,7 +1480,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     }),
   );
 
-  it.effect("follows a workflow's agents by its tool call until the workflow ends", () =>
+  it.effect("finds a workflow's agents by its tool call", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1531,46 +1531,24 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         { kind: "assistant_message", text: "**Solo (x): running (y)**\n\nOK" },
       ]);
 
-      const atWork = Effect.gen(function* () {
-        const known = yield* readAntigravityChildrenAtWork({
+      const adopted = (runningWorkflowIds: ReadonlyArray<string>) =>
+        readAntigravityDetachedChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
-          toolCallIds: ["call-w", "call-other"],
+          runningWorkflowIds,
         });
-        const adopted = yield* readAntigravityDetachedChildrenAtWork({
-          profileDirectory: profile,
-          rootSessionId: ROOT,
-        });
-        return { known: known.atWork, adopted };
-      });
-      const running = {
-        known: ["call-w"],
-        adopted: [
-          {
-            nativeTaskId: "call-w",
-            childSessionId: solo,
-            title: "Edge",
-            prompt: `Edge\n\n${script}`,
-            parked: false,
-          },
-        ],
-      };
-      const inbox = (name: string, body: unknown) =>
-        write([ROOT, ".system_generated", "messages", name], JSON.stringify(body));
-      const notice = stopNotice("stopped due to server restart");
-      yield* inbox("notice.json", notice);
-      expect(yield* atWork).toEqual(running);
-
-      // A killed agy never rewrites the log, so its agents read as running forever.
-      yield* inbox("notice.json", { ...notice, timestamp: "2999-01-01T00:00:00Z" });
-      expect(yield* atWork).toEqual({ known: [], adopted: [] });
-
-      yield* inbox("notice.json", notice);
-      yield* inbox("end.json", {
-        sender: `${ROOT}/task-2`,
-        content: `Task id "${ROOT}/task-2" failed with result:\nboom`,
-      });
-      expect(yield* atWork).toEqual({ known: [], adopted: [] });
+      expect(yield* adopted(["call-w"])).toEqual([
+        {
+          nativeTaskId: "call-w",
+          childSessionId: solo,
+          title: "Edge",
+          prompt: `Edge\n\n${script}`,
+          parked: false,
+        },
+      ]);
+      // A killed agy never rewrites the log, so a call it no longer runs is not adopted.
+      expect(yield* adopted(["call-other"])).toEqual([]);
+      expect(yield* adopted([])).toEqual([]);
     }),
   );
 

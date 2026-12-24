@@ -1547,6 +1547,25 @@ export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCall
   return !(Predicate.isObject(meta) && meta.is_mcp_tool_call === true);
 }
 
+/** What a workflow's script returned or printed, when its final update carries it. */
+export function antigravityWorkflowOutput(toolCall: AcpToolCallState): string | undefined {
+  const { rawOutput, content } = toolCall.data;
+  if (typeof rawOutput === "string" && rawOutput.trim()) return boundText(rawOutput.trim());
+  if (rawOutput !== undefined && rawOutput !== null && typeof rawOutput !== "string") {
+    return boundText(JSON.stringify(rawOutput, null, 2));
+  }
+  const text = (Array.isArray(content) ? content : [])
+    .flatMap((entry) => {
+      const decoded = Option.getOrUndefined(decodeToolCallContent(entry));
+      return decoded?.type === "content" && decoded.content.type === "text"
+        ? [decoded.content.text]
+        : [];
+    })
+    .join("\n")
+    .trim();
+  return text ? boundText(text) : undefined;
+}
+
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
   const output = toolCall.data.rawOutput;
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
