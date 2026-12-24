@@ -127,7 +127,7 @@ export function SettingsFollowUpRouteScreen() {
         footer={gt`Status says when a turn starts, needs you, or ends. Everything also reads each step.`}
       >
         <SettingsSelectRow
-          label={gt`Announcements`}
+          label={gt`Announce`}
           value={m(
             SCREEN_READER_OPTIONS.find(({ level }) => level === screenReaderAnnouncements)?.label ??
               "",

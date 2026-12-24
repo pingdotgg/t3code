@@ -272,7 +272,7 @@ export function ChatScreen() {
         )}
       >
         <ValueRow
-          label={m(msg("Announcements"))}
+          label={m(msg("Announce"))}
           value={m(
             SCREEN_READER_OPTIONS.find(
               ({ level }) => level === preferences.screenReaderAnnouncements,
@@ -282,7 +282,7 @@ export function ChatScreen() {
           disabled={!preferencesLoaded}
           menu={
             <MenuOverlay
-              accessibilityTitle={m(msg("Announcements"))}
+              accessibilityTitle={m(msg("Announce"))}
               items={SCREEN_READER_OPTIONS.map(({ level, title }) => ({
                 id: level,
                 title: m(title),
