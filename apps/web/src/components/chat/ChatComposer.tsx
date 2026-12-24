@@ -3044,7 +3044,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         hasMessageToSend &&
         voiceModeThreadRef !== null &&
         voiceModeSendsTyped(voiceModeThreadRef, () =>
-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true }),
+          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true }),
         )
       )
         return false;
