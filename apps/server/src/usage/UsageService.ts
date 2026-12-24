@@ -302,85 +302,76 @@ function getFileMeta(entry: CachedFile): FileMeta {
   return meta;
 }
 
-interface SessionKeySummary {
-  readonly sessionIds: readonly string[];
-  readonly hasDedupeKey: boolean;
-  readonly allHaveDedupeKey: boolean;
-  readonly recordCount: number;
-  readonly minTimestampMs: number;
-  readonly maxTimestampMs: number;
+// token_usage_record timestamps precede paired token_count snapshots (up to a few minutes on long turns);
+// allow a small negative skew so future keyed turns cannot suppress earlier distinct keyless turns.
+const KEYED_COVERAGE_MAX_LAG_MS = 10 * 60_000;
+const KEYED_COVERAGE_MAX_LEAD_MS = 5_000;
+
+function usageRequestSignature(record: UsageRecord): string {
+  return encodeUsageRecordKey([record.provider, record.sessionId, record.model, record.totals]);
 }
 
-function summarizeSessionKeys(
-  records: readonly UsageRecord[],
-  cached?: CachedFile,
-): SessionKeySummary {
-  if (cached !== undefined) return getFileMeta(cached);
-  let minTimestampMs = Number.POSITIVE_INFINITY;
-  let maxTimestampMs = Number.NEGATIVE_INFINITY;
-  let hasDedupeKey = false;
-  let allHaveDedupeKey = records.length > 0;
-  const sessionIds = new Set<string>();
-  for (const record of records) {
-    if (record.timestampMs < minTimestampMs) minTimestampMs = record.timestampMs;
-    if (record.timestampMs > maxTimestampMs) maxTimestampMs = record.timestampMs;
-    if (record.dedupeKey !== null) hasDedupeKey = true;
-    else allHaveDedupeKey = false;
-    if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
-  }
-  return {
-    sessionIds: [...sessionIds],
-    hasDedupeKey,
-    allHaveDedupeKey,
-    recordCount: records.length,
-    minTimestampMs,
-    maxTimestampMs,
-  };
+function usageExactKey(record: UsageRecord): string {
+  return encodeUsageRecordKey([
+    record.provider,
+    record.sessionId,
+    record.timestampMs,
+    record.model,
+    record.totals,
+  ]);
 }
 
-// token_usage_record timestamps precede paired token_count snapshots by a few seconds.
-const KEYED_COVERAGE_TIME_SLACK_MS = 60_000;
-
-interface RolloutCoverageSpan {
-  readonly recordCount: number;
-  readonly minTimestampMs: number;
-  readonly maxTimestampMs: number;
+function cachedEntryRecords(entry: CachedFile): readonly UsageRecord[] {
+  return entry.tailRecords.length === 0 ? entry.records : [...entry.records, ...entry.tailRecords];
 }
 
-function recordKeyedRolloutCoverage(
-  coverage: Map<string, RolloutCoverageSpan[]>,
-  summary: SessionKeySummary,
+interface KeyedRecordRef<Owner = never> {
+  readonly timestampMs: number;
+  readonly owners?: Set<Owner>;
+}
+
+function appendKeyedRecordRef<Owner>(
+  bySignature: Map<string, KeyedRecordRef<Owner>[]>,
+  record: UsageRecord,
+  ref: KeyedRecordRef<Owner>,
 ) {
-  if (!summary.allHaveDedupeKey || summary.recordCount === 0) return;
-  const span: RolloutCoverageSpan = {
-    recordCount: summary.recordCount,
-    minTimestampMs: summary.minTimestampMs,
-    maxTimestampMs: summary.maxTimestampMs,
-  };
-  for (const sessionId of summary.sessionIds) {
-    const existing = coverage.get(sessionId);
-    if (existing === undefined) coverage.set(sessionId, [span]);
-    else existing.push(span);
+  const signature = usageRequestSignature(record);
+  let bucket = bySignature.get(signature);
+  if (bucket === undefined) {
+    bucket = [];
+    bySignature.set(signature, bucket);
   }
+  bucket.push(ref);
 }
 
-function isSupersededByKeyedCoverage(
-  coverage: ReadonlyMap<string, readonly RolloutCoverageSpan[]>,
-  summary: SessionKeySummary,
-): boolean {
-  if (summary.hasDedupeKey || summary.sessionIds.length === 0) return false;
-  return summary.sessionIds.every((sessionId) => {
-    const spans = coverage.get(sessionId);
-    return (
-      spans !== undefined &&
-      spans.some(
-        (span) =>
-          span.recordCount >= summary.recordCount &&
-          span.minTimestampMs <= summary.minTimestampMs + KEYED_COVERAGE_TIME_SLACK_MS &&
-          span.maxTimestampMs >= summary.maxTimestampMs - KEYED_COVERAGE_TIME_SLACK_MS,
-      )
-    );
-  });
+function findBestMatchingKeyedRecord<Owner>(
+  candidates: readonly KeyedRecordRef<Owner>[] | undefined,
+  recordTimestampMs: number,
+  claimed: ReadonlySet<KeyedRecordRef<Owner>> | undefined,
+  excludeOwner?: Owner,
+): KeyedRecordRef<Owner> | undefined {
+  if (candidates === undefined) return undefined;
+  let best: KeyedRecordRef<Owner> | undefined;
+  let bestFollows = false;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    if (excludeOwner !== undefined && candidate.owners?.has(excludeOwner)) continue;
+    if (claimed?.has(candidate)) continue;
+    const lag = recordTimestampMs - candidate.timestampMs;
+    if (lag < -KEYED_COVERAGE_MAX_LEAD_MS || lag > KEYED_COVERAGE_MAX_LAG_MS) continue;
+    const follows = lag >= 0;
+    const delta = Math.abs(lag);
+    if (
+      best === undefined ||
+      (follows && !bestFollows) ||
+      (follows === bestFollows && delta < bestDelta)
+    ) {
+      best = candidate;
+      bestFollows = follows;
+      bestDelta = delta;
+    }
+  }
+  return best;
 }
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
@@ -1703,7 +1694,6 @@ export const make = Effect.gen(function* () {
     readonly dir: string;
     readonly volumeId: string;
     readonly transcriptDirs?: readonly string[];
-    readonly supplementalDirs?: readonly string[];
     readonly physicalSourceId?: string;
     readonly hostId?: string;
     readonly status?: UsageSource["status"];
@@ -1734,7 +1724,6 @@ export const make = Effect.gen(function* () {
       dir,
       volumeId,
       transcriptDirs,
-      ...(supplementalDirs === undefined ? {} : { supplementalDirs }),
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
     };
     const rootPresence = yield* Effect.forEach(
@@ -1833,60 +1822,126 @@ export const make = Effect.gen(function* () {
       if (sharedSessionProviders.has(provider) && failedPaths === 0) {
         const isWithinSource = withinDirs(transcriptDirs);
         const isSupplemental = withinDirs(supplementalDirs ?? []);
-        const keyedCoverage = new Map<string, RolloutCoverageSpan[]>();
-        const liveStemsBySession = new Map<string, Map<string, number>>();
-        const recordLiveRollout = (filePath: string, summary: SessionKeySummary) => {
-          if (summary.recordCount === 0) return;
-          recordKeyedRolloutCoverage(keyedCoverage, summary);
-          const stem = transcriptBasenameStem(filePath);
-          for (const sessionId of summary.sessionIds) {
-            let stems = liveStemsBySession.get(sessionId);
-            if (stems === undefined) {
-              stems = new Map();
-              liveStemsBySession.set(sessionId, stems);
-            }
-            const previousCount = stems.get(stem) ?? 0;
-            if (summary.recordCount > previousCount) stems.set(stem, summary.recordCount);
-          }
-        };
-        for (const file of read) {
-          if (file.failed || file.records.length === 0 || isSupplemental(file.path)) continue;
-          const entry = fileCache.get(file.path);
-          recordLiveRollout(
-            file.path,
-            summarizeSessionKeys(
-              file.records,
-              entry !== undefined && entry.provider === provider ? entry : undefined,
-            ),
-          );
-        }
         const deletedCandidates: Array<{
           readonly filePath: string;
-          readonly summary: SessionKeySummary;
+          readonly entry: CachedFile;
         }> = [];
+        const candidateSessions = new Set<string>();
         for (const [filePath, entry] of fileCache) {
-          if (entry.provider !== provider || !isWithinSource(filePath) || isSupplemental(filePath))
+          if (
+            entry.provider !== provider ||
+            livePaths.has(filePath) ||
+            !isWithinSource(filePath) ||
+            isSupplemental(filePath)
+          ) {
             continue;
-          const summary = getFileMeta(entry);
-          if (livePaths.has(filePath)) {
-            if (entry.size >= 0) recordLiveRollout(filePath, summary);
-          } else if (summary.sessionIds.length > 0) {
-            deletedCandidates.push({ filePath, summary });
           }
+          const meta = getFileMeta(entry);
+          if (meta.recordCount === 0 || meta.sessionIds.length === 0) continue;
+          deletedCandidates.push({ filePath, entry });
+          for (const sessionId of meta.sessionIds) candidateSessions.add(sessionId);
         }
-        if (
-          deletedCandidates.length > 0 &&
-          (keyedCoverage.size > 0 || liveStemsBySession.size > 0)
-        ) {
-          for (const { filePath, summary } of deletedCandidates) {
+        if (deletedCandidates.length > 0) {
+          const liveNativeKeys = new Map<string, KeyedRecordRef>();
+          const liveKeyedBySignature = new Map<string, KeyedRecordRef[]>();
+          const liveKeylessByStem = new Map<string, Map<string, number>>();
+          const indexedLivePaths = new Set<string>();
+          const indexLiveRecords = (
+            filePath: string,
+            records: readonly UsageRecord[],
+            alreadyCorrected: boolean,
+          ) => {
+            indexedLivePaths.add(filePath);
             const stem = transcriptBasenameStem(filePath);
-            const supersededByKeyed = isSupersededByKeyedCoverage(keyedCoverage, summary);
-            const supersededByMovedStem = summary.sessionIds.every((id) => {
-              const liveCount = liveStemsBySession.get(id)?.get(stem);
-              return liveCount !== undefined && liveCount >= summary.recordCount;
-            });
-            if ((supersededByKeyed || supersededByMovedStem) && deleteFileCache(filePath)) {
-              cacheDirty = true;
+            let stemKeyless: Map<string, number> | undefined;
+            for (const rawRecord of records) {
+              if (!candidateSessions.has(rawRecord.sessionId)) continue;
+              const record = alreadyCorrected ? rawRecord : correctedRecord(rawRecord);
+              if (record.dedupeKey !== null) {
+                if (liveNativeKeys.has(record.dedupeKey)) continue;
+                const ref: KeyedRecordRef = { timestampMs: record.timestampMs };
+                liveNativeKeys.set(record.dedupeKey, ref);
+                appendKeyedRecordRef(liveKeyedBySignature, record, ref);
+              } else {
+                stemKeyless ??= liveKeylessByStem.get(stem);
+                if (stemKeyless === undefined) {
+                  stemKeyless = new Map();
+                  liveKeylessByStem.set(stem, stemKeyless);
+                }
+                const exactKey = usageExactKey(record);
+                stemKeyless.set(exactKey, (stemKeyless.get(exactKey) ?? 0) + 1);
+              }
+            }
+          };
+          for (const file of read) {
+            if (file.failed || file.records.length === 0 || isSupplemental(file.path)) continue;
+            const entry = fileCache.get(file.path);
+            if (entry !== undefined && entry.provider === provider) {
+              if (getFileMeta(entry).sessionIds.some((id) => candidateSessions.has(id))) {
+                indexLiveRecords(file.path, cachedEntryRecords(entry), true);
+              }
+            } else {
+              indexLiveRecords(file.path, file.records, false);
+            }
+          }
+          for (const [filePath, entry] of fileCache) {
+            if (
+              entry.provider !== provider ||
+              entry.size < 0 ||
+              !livePaths.has(filePath) ||
+              indexedLivePaths.has(filePath) ||
+              !isWithinSource(filePath) ||
+              isSupplemental(filePath)
+            ) {
+              continue;
+            }
+            if (!getFileMeta(entry).sessionIds.some((id) => candidateSessions.has(id))) continue;
+            indexLiveRecords(filePath, cachedEntryRecords(entry), true);
+          }
+          if (liveNativeKeys.size > 0 || liveKeylessByStem.size > 0) {
+            for (const { filePath, entry } of deletedCandidates) {
+              const stemKeyless = liveKeylessByStem.get(transcriptBasenameStem(filePath));
+              const records = cachedEntryRecords(entry);
+              const claimedKeyed = new Set<KeyedRecordRef>();
+              const claimedStemKeyless = new Map<string, number>();
+              let covered = true;
+              // Pre-claim all native keys first so one live keyed record cannot cover both a keyed and keyless copy.
+              for (const record of records) {
+                if (record.dedupeKey === null) continue;
+                const liveRef = liveNativeKeys.get(record.dedupeKey);
+                if (liveRef === undefined) {
+                  covered = false;
+                  break;
+                }
+                claimedKeyed.add(liveRef);
+              }
+              if (covered) {
+                for (const record of records) {
+                  if (record.dedupeKey !== null) continue;
+                  const keyedMatch = findBestMatchingKeyedRecord(
+                    liveKeyedBySignature.get(usageRequestSignature(record)),
+                    record.timestampMs,
+                    claimedKeyed,
+                  );
+                  if (keyedMatch !== undefined) {
+                    claimedKeyed.add(keyedMatch);
+                    continue;
+                  }
+                  if (stemKeyless !== undefined) {
+                    const exactKey = usageExactKey(record);
+                    const used = claimedStemKeyless.get(exactKey) ?? 0;
+                    if (used < (stemKeyless.get(exactKey) ?? 0)) {
+                      claimedStemKeyless.set(exactKey, used + 1);
+                      continue;
+                    }
+                  }
+                  covered = false;
+                  break;
+                }
+              }
+              if (covered && deleteFileCache(filePath)) {
+                cacheDirty = true;
+              }
             }
           }
         }
@@ -2268,28 +2323,11 @@ export const make = Effect.gen(function* () {
     }
 
     const filesByDir: DirFileEntry[][] = scannedDirs.map(
-      ({ provider, dir, transcriptDirs, supplementalDirs, files }) => {
-        let retainedFiles: ScannedFile[] = [...(files ?? [])];
-        const livePaths = new Set(retainedFiles.map((file) => file.path));
-        const isRetained = withinDirs(transcriptDirs ?? [dir]);
-        const isSharedSessionProvider = sharedSessionProviders.has(provider);
-        const isSupplemental = isSharedSessionProvider
-          ? withinDirs(supplementalDirs ?? [])
-          : () => false;
-        const keyedCoverage = isSharedSessionProvider
-          ? new Map<string, RolloutCoverageSpan[]>()
-          : undefined;
-        if (keyedCoverage !== undefined) {
-          for (const file of retainedFiles) {
-            if (isSupplemental(file.path)) continue;
-            if (file.cached !== undefined && file.cached.size < 0) continue;
-            recordKeyedRolloutCoverage(
-              keyedCoverage,
-              summarizeSessionKeys(file.records, file.cached),
-            );
-          }
-        }
+      ({ provider, dir, transcriptDirs, files }) => {
+        const retainedFiles: ScannedFile[] = [...(files ?? [])];
         if (transcriptFormats.has(provider)) {
+          const livePaths = new Set(retainedFiles.map((file) => file.path));
+          const isRetained = withinDirs(transcriptDirs ?? [dir]);
           for (const [filePath, entry] of fileCache) {
             if (
               entry.provider !== provider ||
@@ -2298,28 +2336,13 @@ export const make = Effect.gen(function* () {
               !isRetained(filePath)
             )
               continue;
-            if (keyedCoverage !== undefined && entry.size >= 0 && !isSupplemental(filePath)) {
-              recordKeyedRolloutCoverage(keyedCoverage, getFileMeta(entry));
-            }
             retainedFiles.push({
               path: filePath,
-              records:
-                entry.tailRecords.length === 0
-                  ? entry.records
-                  : [...entry.records, ...entry.tailRecords],
+              records: cachedEntryRecords(entry),
               malformedRecords: entry.malformedRecords,
               cached: entry,
             });
           }
-        }
-        if (keyedCoverage !== undefined && keyedCoverage.size > 0) {
-          retainedFiles = retainedFiles.filter((file) => {
-            if (isSupplemental(file.path)) return true;
-            return !isSupersededByKeyedCoverage(
-              keyedCoverage,
-              summarizeSessionKeys(file.records, file.cached),
-            );
-          });
         }
         const kept: DirFileEntry[] = [];
         for (const file of retainedFiles) {
@@ -2545,6 +2568,34 @@ export const make = Effect.gen(function* () {
       }
     }
     const crossFileSessions = sharedSessions(allFiles);
+    const crossFileKeyedBySignature = new Map<string, KeyedRecordRef<DirFileEntry>[]>();
+    if (crossFileSessions.size > 0) {
+      const seenKeyedByDedupeKey = new Map<string, KeyedRecordRef<DirFileEntry>>();
+      for (const file of allFiles) {
+        if (file.cached !== undefined && !getFileMeta(file.cached).hasDedupeKey) continue;
+        for (const rawRecord of file.records) {
+          if (
+            rawRecord.dedupeKey === null ||
+            !sharedSessionProviders.has(rawRecord.provider) ||
+            !crossFileSessions.has(rawRecord.sessionId)
+          ) {
+            continue;
+          }
+          const existing = seenKeyedByDedupeKey.get(rawRecord.dedupeKey);
+          if (existing !== undefined) {
+            existing.owners?.add(file);
+            continue;
+          }
+          const record = correctedRecord(rawRecord);
+          const ref: KeyedRecordRef<DirFileEntry> = {
+            timestampMs: record.timestampMs,
+            owners: new Set([file]),
+          };
+          seenKeyedByDedupeKey.set(rawRecord.dedupeKey, ref);
+          appendKeyedRecordRef(crossFileKeyedBySignature, record, ref);
+        }
+      }
+    }
 
     const rollupContextKey = isDaily
       ? encodeUsageRecordKey([
@@ -2666,6 +2717,7 @@ export const make = Effect.gen(function* () {
         }
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
+        let claimedKeyed: Set<KeyedRecordRef<DirFileEntry>> | undefined;
         for (const rawRecord of records) {
           const record = correctedRecord(rawRecord);
           let usageRecord = record;
@@ -2674,14 +2726,22 @@ export const make = Effect.gen(function* () {
             sharedSessionProviders.has(record.provider) &&
             crossFileSessions.has(record.sessionId)
           ) {
+            const keyedMatch =
+              crossFileKeyedBySignature.size === 0
+                ? undefined
+                : findBestMatchingKeyedRecord(
+                    crossFileKeyedBySignature.get(usageRequestSignature(record)),
+                    record.timestampMs,
+                    claimedKeyed,
+                    file,
+                  );
+            if (keyedMatch !== undefined) {
+              claimedKeyed ??= new Set();
+              claimedKeyed.add(keyedMatch);
+              continue;
+            }
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
-            const key = encodeUsageRecordKey([
-              record.provider,
-              record.sessionId,
-              record.timestampMs,
-              record.model,
-              record.totals,
-            ]);
+            const key = usageExactKey(record);
             const occurrence = (eventOccurrences.get(key) ?? 0) + 1;
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };

@@ -3888,22 +3888,180 @@ describe("UsageService", () => {
           );
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 74);
 
-          // A distinct later keyed rollout does not drop an earlier deleted keyless rollout,
-          // and an earlier keyed rollout with more records does not drop a later disjoint keyless rollout.
+          // A different-totals keyed rollout in the same minute does not drop a deleted keyless rollout,
+          // an enclosing-span keyed rollout (day 1 + day 3) does not suppress a distinct day 2 keyless rollout,
+          // a partial-overlap keyed rollout reconciles matching keyless copies while retaining unmatched ones,
+          // and a rewritten same-stem keyed rollout does not evict a distinct cached response_id.
+          const sameStemRewritePath = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T15-00-00-rewrite-check.jsonl",
+          );
+          const sameStemArchivedPath = NodePath.join(
+            archived,
+            "rollout-2026-08-01T15-00-00-rewrite-check.jsonl.zst",
+          );
+          const day2KeylessPath = NodePath.join(
+            dayDir,
+            "rollout-2026-08-02T10-00-00-enclosing-span.jsonl",
+          );
+          const enclosingKeyedPath = NodePath.join(
+            archived,
+            "rollout-2026-08-01T10-00-00-enclosing-span.jsonl",
+          );
+          const partialKeylessPath = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T16-00-00-partial-overlap.jsonl",
+          );
+          const partialKeyedPath = NodePath.join(
+            archived,
+            "rollout-2026-08-01T16-00-00-partial-overlap.jsonl",
+          );
           yield* Effect.promise(async () => {
             await NodeFSP.mkdir(archived, { recursive: true });
+            // Same minute (10:00:40Z vs 10:00:11Z), different output tokens (9 vs 25): must keep both.
             await NodeFSP.writeFile(
-              NodePath.join(archived, "rollout-2026-08-01T12-00-00-sample-only-live.jsonl"),
+              NodePath.join(archived, "rollout-2026-08-01T10-00-40-sample-only-live.jsonl"),
               keyedRollout("sample-only-live", [
-                { id: "resp_later", ts: "2026-08-01T12:00:00Z", out: 9 },
+                { id: "resp_same_min_other", ts: "2026-08-01T10:00:40Z", out: 9 },
               ]),
             );
+            // Later disjoint keyless rollout for legacy-archived.
             await NodeFSP.writeFile(
               NodePath.join(dayDir, "rollout-2026-08-01T14-00-00-legacy-archived.jsonl"),
               legacyRollout("legacy-archived", 11, "2026-08-01T14:00:00Z"),
             );
+            // Enclosing-span keyed rollout (Aug 1 + Aug 3) vs distinct Aug 2 keyless rollout.
+            await NodeFSP.writeFile(
+              enclosingKeyedPath,
+              keyedRollout("enclosing-span", [
+                { id: "resp_day1", ts: "2026-08-01T09:00:00Z", out: 4 },
+                { id: "resp_day3", ts: "2026-08-03T09:00:00Z", out: 6 },
+              ]),
+            );
+            await NodeFSP.writeFile(
+              day2KeylessPath,
+              legacyRollout("enclosing-span", 13, "2026-08-02T10:00:00Z"),
+            );
+            // Partial overlap: keyless [A(30), B(25)] + keyed [A(30)] => 55, not 85.
+            await NodeFSP.writeFile(
+              partialKeylessPath,
+              [
+                { type: "session_meta", payload: { id: "partial-overlap" } },
+                { type: "turn_context", payload: { model: "gpt-6-astra" } },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T16:00:00Z",
+                  payload: {
+                    type: "token_count",
+                    info: { last_token_usage: { input_tokens: 100, output_tokens: 30 } },
+                  },
+                },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T16:01:00Z",
+                  payload: {
+                    type: "token_count",
+                    info: { last_token_usage: { input_tokens: 100, output_tokens: 25 } },
+                  },
+                },
+              ]
+                .map((line) => encodeUnknownJsonString(line))
+                .join("\n") + "\n",
+            );
+            await NodeFSP.writeFile(
+              partialKeyedPath,
+              keyedRollout("partial-overlap", [
+                { id: "resp_overlap_a", ts: "2026-08-01T16:00:00Z", out: 30 },
+              ]),
+            );
+            // Seed a keyed rollout that will be deleted and replaced by a same-stem rollout with a different response_id.
+            await NodeFSP.writeFile(
+              sameStemRewritePath,
+              keyedRollout("rewrite-check", [
+                { id: "resp_orig_a", ts: "2026-08-01T15:00:00Z", out: 17 },
+              ]),
+            );
           });
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 94);
+          // 74 + 9 + 11 + (4 + 13) [Aug 3 is outside WINDOW] + 55 + 17 = 183
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 183);
+          // Day-2-only summary still sees the distinct Aug 2 keyless rollout (13) + Aug 2 sample receipt (7) = 20.
+          assert.strictEqual(
+            totalOutputTokens(
+              yield* restarted.readSummary({
+                timeZone: "UTC",
+                sinceDay: "2026-08-02" as UsageDay,
+                untilDay: "2026-08-02" as UsageDay,
+              }),
+            ),
+            20,
+          );
+          yield* restarted.awaitPersisted;
+
+          // Replace sameStemRewritePath (resp_orig_a=17) with a same-stem archive holding only resp_new_b=19:
+          // must retain resp_orig_a instead of evicting it by count alone.
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(sameStemRewritePath);
+            await NodeFSP.writeFile(
+              sameStemArchivedPath,
+              NodeZlib.zstdCompressSync(
+                keyedRollout("rewrite-check", [
+                  { id: "resp_new_b", ts: "2026-08-01T15:02:00Z", out: 19 },
+                ]),
+              ),
+            );
+          });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 202);
+          yield* restarted.awaitPersisted;
+
+          // Mixed rollout [keyed resp_mix=14, keyless R=14] copied alongside keyed [resp_mix=14]:
+          // R must not be suppressed by resp_mix (even when both files own resp_mix), nor evicted by it.
+          const mixedPath = NodePath.join(dayDir, "rollout-2026-08-01T17-00-00-mixed-copy.jsonl");
+          const mixedCopyPath = NodePath.join(
+            archived,
+            "rollout-2026-08-01T17-00-00-mixed-copy.jsonl",
+          );
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(
+              mixedPath,
+              [
+                { type: "session_meta", payload: { id: "mixed-copy" } },
+                { type: "turn_context", payload: { model: "gpt-6-astra" } },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T17:00:00Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      total_token_usage: { input_tokens: 100, output_tokens: 14 },
+                      last_token_usage: { input_tokens: 100, output_tokens: 14 },
+                    },
+                  },
+                },
+                {
+                  type: "token_usage_record",
+                  timestamp: "2026-08-01T17:00:02Z",
+                  payload: {
+                    response_id: "resp_mix",
+                    usage: { input_tokens: 100, output_tokens: 14 },
+                  },
+                },
+              ]
+                .map((line) => encodeUnknownJsonString(line))
+                .join("\n") + "\n",
+            );
+            await NodeFSP.writeFile(
+              mixedCopyPath,
+              keyedRollout("mixed-copy", [{ id: "resp_mix", ts: "2026-08-01T17:00:02Z", out: 14 }]),
+            );
+          });
+          // 202 + 14 (resp_mix) + 14 (distinct keyless R) = 230
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 230);
+          yield* restarted.awaitPersisted;
+
+          // Delete mixedPath while mixedCopyPath still holds only resp_mix:
+          // must NOT evict mixedPath (its keyless R is not covered once resp_mix is pre-claimed).
+          yield* Effect.promise(() => NodeFSP.rm(mixedPath));
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 230);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),
