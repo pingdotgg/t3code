@@ -35,8 +35,8 @@ import { NativeColumnContent } from "./NativeColumnContent.ios";
 import {
   isPresentedRoute,
   nativeStackPopAction,
+  nativeWorkspacePopAction,
   partitionStackPresentations,
-  popWholePresentation,
   reconcileStackScreens,
 } from "./workspace-stack-projection";
 
@@ -56,17 +56,30 @@ export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
   };
 }
 
-/** The navigation a presentation envelope gets, so a sheet swiped away takes all its pages. */
+/**
+ * The route an envelope reports for its sheet. The native stack holds a swipe only for that route,
+ * so any page that guards its removal stands in for the sheet.
+ */
+export function sheetEnvelopeRoute(
+  pages: V5StackViewProps["state"]["routes"],
+  preventedRoutes: ReturnType<typeof usePreventRemoveContext>["preventedRoutes"],
+) {
+  return pages.find((page) => preventedRoutes[page.key]?.preventRemove) ?? pages[0]!;
+}
+
+/** UIKit closes a sheet whole, so its dismissal pops from its first page in the live history. */
 export function envelopeNavigation(
   navigation: V5StackViewProps["navigation"],
-  groups: Parameters<typeof popWholePresentation>[1],
+  sheets: readonly V5StackViewProps["state"]["routes"][],
 ): V5StackViewProps["navigation"] {
   return {
     ...navigation,
-    dispatch: (action) =>
-      navigation.dispatch(
-        typeof action === "function" ? action : popWholePresentation(action, groups),
-      ),
+    dispatch: (action) => {
+      const source = "source" in action ? action.source : undefined;
+      const sheet = sheets.find((pages) => pages.some((page) => page.key === source));
+      const pop = sheet && nativeWorkspacePopAction(navigation.getState(), sheet[0]!.key);
+      navigation.dispatch(pop ?? action);
+    },
   };
 }
 
@@ -307,6 +320,7 @@ export function V5CardStackView(
 }
 
 export function V5StackView(props: V5StackViewProps) {
+  const { preventedRoutes } = usePreventRemoveContext();
   const groups = partitionStackPresentations(props.state.routes, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
@@ -315,13 +329,11 @@ export function V5StackView(props: V5StackViewProps) {
     groups.map((group) => {
       const first = group[0]!;
       const descriptor = props.descriptors[first.key]!;
-      const visibleRoute = group.at(-1)!;
       return [
         first.key,
         {
           ...descriptor,
-          navigation: props.descriptors[visibleRoute.key]!.navigation,
-          route: visibleRoute,
+          route: sheetEnvelopeRoute(group, preventedRoutes),
           options: modalEnvelopeOptions(descriptor.options),
           render: () => (
             <V5CardStackView

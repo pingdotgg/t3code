@@ -1,5 +1,4 @@
 import type {
-  NavigationAction,
   NavigationState,
   ParamListBase,
   StackNavigationState,
@@ -154,20 +153,6 @@ export function partitionStackPresentations<T>(
     groups.at(-1)!.push(route);
   }
   return groups;
-}
-
-/**
- * A native dismissal closes a whole sheet, but the envelope pops only the page it shows. Pop every
- * page of that sheet, or the ones under it stay in history unseen and keep the screen below blurred.
- */
-export function popWholePresentation<Action extends NavigationAction>(
-  action: Action,
-  groups: readonly (readonly { readonly key: string }[])[],
-): Action {
-  const group = groups.find((routes) => routes.at(-1)?.key === action.source);
-  if (action.type !== "POP" || !group) return action;
-  const { count = 1 } = (action.payload ?? {}) as { readonly count?: number };
-  return { ...action, payload: { count: count + group.length - 1 } };
 }
 
 /** Keep outgoing screens in place until dismissal; Fabric moves enqueue native pop/push operations. */
