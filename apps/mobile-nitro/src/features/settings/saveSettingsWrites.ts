@@ -1,4 +1,8 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
@@ -30,7 +34,11 @@ export async function saveSettingsWrites(
   for (const { environmentId, result } of results) {
     if (result._tag !== "Failure") continue;
     const cause = squashAtomCommandFailure(result);
-    const error = cause instanceof Error ? cause.message : mNow(msg("Could not save settings"));
+    const error = isAtomCommandInterrupted(result)
+      ? mNow(msg("The connection dropped before this finished."))
+      : cause instanceof Error
+        ? cause.message
+        : mNow(msg("Could not save settings"));
     const environment = targets.find((target) => target.environment.environmentId === environmentId)
       ?.environment.label;
     return writes.length === 1 || environment === undefined

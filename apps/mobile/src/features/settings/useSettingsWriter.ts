@@ -16,7 +16,7 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 
-/** Saves to each environment and resolves to whether all of them took it; an alert says which didn't. */
+/** Saves to each environment. An alert names the ones that failed; a dropped save only reports back. */
 export function useSettingsWriter() {
   const gt = useGT();
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
@@ -31,13 +31,18 @@ export function useSettingsWriter() {
       readonly patch: ServerSettingsPatch;
     }[],
   ) => {
+    let interrupted = false;
     const outcomes = await Promise.all(
       writes.map(async (entry) => {
         const result = await updateSettings({
           environmentId: entry.environmentId,
           input: { patch: entry.patch },
         });
-        if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+        if (result._tag !== "Failure") return null;
+        if (isAtomCommandInterrupted(result)) {
+          interrupted = true;
+          return null;
+        }
         const label =
           targets.find((target) => target.environment.environmentId === entry.environmentId)
             ?.environment.label ?? entry.environmentId;
@@ -49,7 +54,7 @@ export function useSettingsWriter() {
     if (failures.length > 0) {
       Dialog.alert(gt`Could not save settings`, failures.join("\n\n"));
     }
-    return failures.length === 0;
+    return failures.length > 0 ? "failed" : interrupted ? "interrupted" : "saved";
   };
 }
 
@@ -74,10 +79,14 @@ export function useScopedSettings() {
       );
       return false;
     }
-    return writeSettings(
+    const outcome = await writeSettings(
       targets,
       planMobileScopedSettingsPatch(targets, selectedProjectKey !== null, patch),
     );
+    if (outcome === "interrupted") {
+      Dialog.alert(gt`Could not save settings`, gt`The connection dropped before this finished.`);
+    }
+    return outcome === "saved";
   };
   return { targets, save };
 }

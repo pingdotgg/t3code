@@ -642,7 +642,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 <SettingsSection
                   title={gt`Clones`}
-                  footer={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
+                  footer={managedSubtitle(
+                    "ghqCloneLayout",
+                    gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
+                  )}
                 >
                   <SettingsSwitchRow
                     icon="folder"
