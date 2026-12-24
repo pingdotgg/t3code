@@ -32,8 +32,8 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
-/** How long a host's URL prefix, and the project behind a prefixed path, are reused. */
-const PROJECT_PATH_TTL = Duration.minutes(5);
+/** How long a host's URL prefix is reused. */
+const PREFIX_TTL = Duration.minutes(5);
 /** A glab that cannot answer is asked again soon, but not by every read. */
 const UNREADABLE_PREFIX_TTL = Duration.minutes(1);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
@@ -307,6 +307,12 @@ export interface GitLabRepositoryCloneUrls {
   readonly sshUrl: string;
 }
 
+export interface GitLabProjectRef {
+  readonly cwd: string;
+  readonly host?: string | undefined;
+  readonly repository: string;
+}
+
 export class GitLabCli extends Context.Service<
   GitLabCli,
   {
@@ -325,12 +331,15 @@ export class GitLabCli extends Context.Service<
     /**
      * The path GitLab's API knows `repository` by. A path taken from a web URL starts with the
      * URL prefix of a GitLab installed below one (`/gitlab/group/project`); the API's does not.
+     * Looks the prefix up, so a read goes through `onProjectRead` and only a write calls this first.
      */
-    readonly projectPath: (input: {
-      readonly cwd: string;
-      readonly host?: string | undefined;
-      readonly repository: string;
-    }) => Effect.Effect<string, GitLabCliError>;
+    readonly projectPath: (input: GitLabProjectRef) => Effect.Effect<string, GitLabCliError>;
+
+    /** What `projectPath` already settled, else `repository` as given. Never waits on glab. */
+    readonly knownProjectPath: (input: GitLabProjectRef) => Effect.Effect<string>;
+
+    /** Settles `repository` as the project's own path, once GitLab has answered for it. */
+    readonly confirmProjectPath: (input: GitLabProjectRef) => Effect.Effect<void>;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -559,13 +568,47 @@ function withoutPrefix(repository: string, prefix: ReadonlyArray<string>): strin
     : null;
 }
 
-type PrefixedProject = readonly [cwd: string, host: string, repository: string, unprefixed: string];
-const prefixedProjectKey = (project: PrefixedProject) => JSON.stringify(project);
+interface ProjectPath {
+  readonly path: string;
+  /** Kept for good: a project the user lost access to must not turn into another one. */
+  readonly settled: boolean;
+}
+const projectKey = ({ cwd, host, repository }: GitLabProjectRef) =>
+  JSON.stringify([cwd, host, repository.trim()]);
 
-const isNotFound = (error: GitLabCliError) =>
+const parseProjectKey = (key: string) =>
+  JSON.parse(key) as [cwd: string, host: string, repository: string];
+
+export const isNotFound = (error: { readonly _tag: string; readonly cause?: unknown }) =>
   error._tag === "GitLabCliCommandError" &&
   isVcsProcessExitError(error.cause) &&
   error.cause.failureKind === "not-found";
+
+/**
+ * Reads the project by the path at hand, and looks for a URL prefix in it only when GitLab knows
+ * no such project, so every other read costs nothing extra. Not for writes: `run` can run twice.
+ */
+export const onProjectRead = <A, E>(
+  gitlab: Pick<GitLabCli["Service"], "projectPath" | "knownProjectPath">,
+  input: GitLabProjectRef,
+  run: (repository: string) => Effect.Effect<A, E>,
+  errors: {
+    readonly isNotFound: (error: E) => boolean;
+    readonly fromCli: (error: GitLabCliError) => E;
+  },
+): Effect.Effect<A, E> =>
+  gitlab.knownProjectPath(input).pipe(
+    Effect.flatMap((known) =>
+      run(known).pipe(
+        Effect.catchIf(errors.isNotFound, (error) =>
+          gitlab.projectPath(input).pipe(
+            Effect.mapError(errors.fromCli),
+            Effect.flatMap((path) => (path === known ? Effect.fail(error) : run(path))),
+          ),
+        ),
+      ),
+    ),
+  );
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -701,51 +744,90 @@ export const make = Effect.gen(function* () {
           ? Duration.zero
           : exit.value === null
             ? UNREADABLE_PREFIX_TTL
-            : PROJECT_PATH_TTL,
+            : PREFIX_TTL,
     },
   );
 
-  // A top-level group can share the prefix's name, so the path as given is the project if GitLab
-  // has one there.
-  const prefixedProjects = yield* Cache.makeWith(
-    (key: string) => {
-      const [cwd, host, repository, unprefixed] = JSON.parse(key) as PrefixedProject;
-      return execute({
+  // An SSH remote never carries the web prefix, so a path it names is the project's own.
+  const isSshRemotePath = (cwd: string, repository: string) =>
+    process
+      .run({
+        operation: "GitLabCli.remotes",
+        command: "git",
+        args: ["remote", "-v"],
+        cwd,
+        allowNonZeroExit: true,
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.stdout.split("\n").some((line) => {
+            const url = line.split("\t")[1]?.replace(/ \((?:fetch|push)\).*$/, "") ?? "";
+            return (
+              !/^https?:/i.test(url) &&
+              SourceControlProvider.repositoryPathFromRemoteUrl(url)?.toLowerCase() ===
+                repository.toLowerCase()
+            );
+          }),
+        ),
+        Effect.orElseSucceed(() => true),
+      );
+
+  const projectPaths = yield* Cache.makeWith(
+    Effect.fnUntraced(function* (key: string): Effect.fn.Return<ProjectPath, GitLabCliError> {
+      const [cwd, host, repository] = parseProjectKey(key);
+      const prefix = yield* Cache.get(installationPrefixes, host);
+      const unprefixed = prefix === null ? null : withoutPrefix(repository, prefix);
+      if (unprefixed === null) return { path: repository, settled: false };
+      if (yield* isSshRemotePath(cwd, repository)) return { path: repository, settled: true };
+      // A top-level group can share the prefix's name, so the path as given is the project if
+      // GitLab has one there.
+      return yield* execute({
         cwd,
         host,
         args: ["api", `projects/${encodeURIComponent(repository)}`],
       }).pipe(
-        Effect.as(repository),
-        Effect.catchIf(isNotFound, () => Effect.succeed(unprefixed)),
+        Effect.as({ path: repository, settled: true }),
+        Effect.catchIf(isNotFound, () => Effect.succeed({ path: unprefixed, settled: true })),
       );
-    },
+    }),
     {
-      capacity: 256,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? PROJECT_PATH_TTL : Duration.zero),
+      capacity: 1024,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value.settled ? Duration.infinity : Duration.zero,
     },
   );
 
-  // Untraced: runs before every project read and usually answers from memory.
-  const projectPath: GitLabCli["Service"]["projectPath"] = Effect.fnUntraced(function* (input) {
-    const repository = input.repository.trim();
-    const host = input.host;
-    // Below a prefix a project has at least three segments, and gitlab.com has no prefix.
-    if (
-      host === undefined ||
-      hostOf(host) === "gitlab.com" ||
-      pathSegments(repository).length < 3
-    ) {
-      return repository;
-    }
-    const prefix = yield* Cache.get(installationPrefixes, host);
-    const unprefixed = prefix === null ? null : withoutPrefix(repository, prefix);
-    return unprefixed === null
-      ? repository
-      : yield* Cache.get(
-          prefixedProjects,
-          prefixedProjectKey([input.cwd, host, repository, unprefixed]),
-        );
-  });
+  // Below a prefix a project has at least three segments, and gitlab.com has no prefix.
+  const canHavePrefix = ({ host, repository }: GitLabProjectRef) =>
+    host !== undefined && hostOf(host) !== "gitlab.com" && pathSegments(repository).length >= 3;
+
+  const confirmProjectPath: GitLabCli["Service"]["confirmProjectPath"] = (input) =>
+    canHavePrefix(input)
+      ? Cache.set(projectPaths, projectKey(input), {
+          path: input.repository.trim(),
+          settled: true,
+        })
+      : Effect.void;
+
+  const knownProjectPath: GitLabCli["Service"]["knownProjectPath"] = (input) =>
+    canHavePrefix(input)
+      ? Cache.getSuccess(projectPaths, projectKey(input)).pipe(
+          Effect.map((known) =>
+            Option.isSome(known) ? known.value.path : input.repository.trim(),
+          ),
+        )
+      : Effect.succeed(input.repository.trim());
+
+  const projectPath: GitLabCli["Service"]["projectPath"] = Effect.fn("GitLabCli.projectPath")(
+    function* (input) {
+      const repository = input.repository.trim();
+      if (!canHavePrefix(input)) return repository;
+      const { path } = yield* Cache.get(projectPaths, projectKey(input));
+      // The result is not a web path, so nothing may take a second prefix off it.
+      if (path !== repository) yield* confirmProjectPath({ ...input, repository: path });
+      return path;
+    },
+  );
 
   // glab's MR JSON names a fork's source project only by `source_project_id`.
   const resolveSourceProjectPaths = Effect.fn("GitLabCli.resolveSourceProjectPaths")(function* (
@@ -779,6 +861,8 @@ export const make = Effect.gen(function* () {
   return GitLabCli.of({
     execute,
     projectPath,
+    knownProjectPath,
+    confirmProjectPath,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;
@@ -878,12 +962,10 @@ export const make = Effect.gen(function* () {
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
       const lookup = parseRepositoryLookup(input.repository);
       const host = lookup.host;
-      return projectPath({
-        cwd: input.cwd,
-        host: host ?? undefined,
-        repository: lookup.projectPath,
-      }).pipe(
-        Effect.flatMap((repository) =>
+      return onProjectRead(
+        { projectPath, knownProjectPath },
+        { cwd: input.cwd, host: host ?? undefined, repository: lookup.projectPath },
+        (repository) =>
           execute({
             cwd: input.cwd,
             ...(host === null ? {} : { callerNamedHost: host }),
@@ -893,7 +975,8 @@ export const make = Effect.gen(function* () {
               `projects/${encodeURIComponent(repository)}`,
             ],
           }),
-        ),
+        { isNotFound, fromCli: (error) => error },
+      ).pipe(
         Effect.mapError((error) => {
           if (
             error._tag !== "GitLabCliCommandError" ||

@@ -367,20 +367,21 @@ export const make = Effect.gen(function* () {
       function* ({ cwd, context, repository }) {
         if (repository === null) return true;
         const readProject = (project: string) =>
-          gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
-            Effect.flatMap((result) => decodeProject(result.stdout.trim())),
-            Effect.option,
-          );
-        const target = yield* readProject(":fullpath");
+          gitlab
+            .execute({ cwd, args: ["api", `projects/${project}`] })
+            .pipe(Effect.flatMap((result) => decodeProject(result.stdout.trim())));
+        const target = yield* readProject(":fullpath").pipe(Effect.option);
         if (Option.isNone(target)) return true;
         if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
           return true;
         }
-        const path = yield* gitlab
-          .projectPath({ cwd, host: URL.parse(context.provider.baseUrl)?.host, repository })
-          .pipe(Effect.orElseSucceed(() => repository));
         // A remote that still names a renamed project reaches it through GitLab's redirect.
-        const remote = yield* readProject(encodeURIComponent(path));
+        const remote = yield* GitLabCli.onProjectRead(
+          gitlab,
+          { cwd, host: URL.parse(context.provider.baseUrl)?.host, repository },
+          (path) => readProject(encodeURIComponent(path)),
+          { isNotFound: GitLabCli.isNotFound, fromCli: (error) => error },
+        ).pipe(Effect.option);
         return Option.isSome(remote) && remote.value.id === target.value.id;
       },
     ),

@@ -15,6 +15,8 @@ import {
 import {
   IssueTrackerError,
   type IssueInvolvementFilter,
+  type IssueScopeTarget,
+  type IssueTarget,
   type IssueTrackerApi,
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
@@ -895,31 +897,48 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         ),
     } satisfies IssueTrackerApi;
 
-    /** A scope from a web URL can start with the installation's URL prefix, which the API rejects. */
-    const onProject =
-      <I extends { readonly cwd: string; readonly host: string; readonly scope: string }, A>(
+    // A scope from a web URL can start with the installation's URL prefix, which the API rejects.
+    const project = (input: IssueScopeTarget) => ({
+      cwd: input.cwd,
+      host: input.host,
+      repository: input.scope,
+    });
+    const reading =
+      <I extends IssueScopeTarget, A>(
         operation: string,
         run: (input: I) => Effect.Effect<A, IssueTrackerError>,
       ) =>
       (input: I): Effect.Effect<A, IssueTrackerError> =>
-        gitlab.projectPath({ cwd: input.cwd, host: input.host, repository: input.scope }).pipe(
+        GitLabCli.onProjectRead(gitlab, project(input), (scope) => run({ ...input, scope }), {
+          isNotFound: (error) => error.reason === "not-found",
+          fromCli: fail(operation),
+        });
+    const writing =
+      <I extends IssueScopeTarget, A>(
+        operation: string,
+        run: (input: I) => Effect.Effect<A, IssueTrackerError>,
+      ) =>
+      (input: I): Effect.Effect<A, IssueTrackerError> =>
+        gitlab.projectPath(project(input)).pipe(
           Effect.mapError(fail(operation)),
           Effect.flatMap((scope) => run({ ...input, scope })),
         );
 
     return {
       ...tracker,
-      listIssues: onProject("listIssues", tracker.listIssues),
-      getIssueSummaries: onProject("getIssueSummaries", tracker.getIssueSummaries),
-      getIssue: onProject("getIssue", tracker.getIssue),
-      getComments: onProject("getComments", tracker.getComments),
-      create: onProject("create", tracker.create),
-      comment: onProject("comment", tracker.comment),
-      update: onProject("update", tracker.update),
-      setState: onProject("setState", tracker.setState),
-      setReaction: onProject("setReaction", tracker.setReaction),
-      listTemplates: onProject("listTemplates", tracker.listTemplates),
-      listCandidates: onProject("listCandidates", tracker.listCandidates),
+      listIssues: reading("listIssues", tracker.listIssues),
+      getIssueSummaries: reading("getIssueSummaries", tracker.getIssueSummaries),
+      getIssue: reading("getIssue", (input: IssueTarget) =>
+        tracker.getIssue(input).pipe(Effect.tap(() => gitlab.confirmProjectPath(project(input)))),
+      ),
+      getComments: reading("getComments", tracker.getComments),
+      create: writing("create", tracker.create),
+      comment: writing("comment", tracker.comment),
+      update: writing("update", tracker.update),
+      setState: writing("setState", tracker.setState),
+      setReaction: writing("setReaction", tracker.setReaction),
+      listTemplates: reading("listTemplates", tracker.listTemplates),
+      listCandidates: reading("listCandidates", tracker.listCandidates),
     };
   },
 );

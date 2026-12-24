@@ -367,6 +367,7 @@ const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // REST list rows carry full descriptions, so a page can pass the 1 MB default output cap.
 const MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
+const NULL_PROJECT = /^\s*\{\s*"data"\s*:\s*\{\s*"project"\s*:\s*null/;
 const CHECK_IS_NOT_A_JOB = "This check does not identify a native GitLab job.";
 
 export interface GitLabDiscussionThreads {
@@ -1840,14 +1841,33 @@ export const make = Effect.gen(function* () {
     readonly query: string;
     readonly variables: Record<string, unknown>;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
-  }) =>
-    api({
-      cwd: input.cwd,
-      host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({ query: input.query, variables: input.variables }),
-    }).pipe(
+  }) => {
+    const request = (variables: typeof input.variables) =>
+      api({
+        cwd: input.cwd,
+        host: input.host,
+        path: "graphql",
+        method: "POST",
+        stdin: JSON.stringify({ query: input.query, variables }),
+      });
+    return request(input.variables).pipe(
+      // GraphQL answers a path it has no project at with a null project, not with an error.
+      Effect.filterOrElse(
+        (result) => !NULL_PROJECT.test(result.stdout),
+        (result) => {
+          const { fullPath } = input.variables;
+          if (typeof fullPath !== "string") return Effect.succeed(result);
+          return gitlab
+            .projectPath({ cwd: input.cwd, host: input.host, repository: fullPath })
+            .pipe(
+              Effect.flatMap((path) =>
+                path === fullPath
+                  ? Effect.succeed(result)
+                  : request({ ...input.variables, fullPath: path }),
+              ),
+            );
+        },
+      ),
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
         return Result.isSuccess(decoded)
@@ -1862,6 +1882,7 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+  };
 
   // A read GitLab could not answer (an older host, a field it rejects) is not worth failing the
   // surrounding operation for. An unusable CLI or account still reaches the caller.
@@ -2156,29 +2177,31 @@ export const make = Effect.gen(function* () {
     return Effect.forEach(
       reads,
       (read) =>
-        gitlab.projectPath({ cwd: input.cwd, host: input.host, repository: read.repository }).pipe(
-          Effect.flatMap((repository) =>
-            mergeRequestStats({
-              cwd: input.cwd,
-              host: input.host,
-              repository,
-              numbers: read.numbers,
-            }),
+        gitlab
+          .knownProjectPath({ cwd: input.cwd, host: input.host, repository: read.repository })
+          .pipe(
+            Effect.flatMap((repository) =>
+              mergeRequestStats({
+                cwd: input.cwd,
+                host: input.host,
+                repository,
+                numbers: read.numbers,
+              }),
+            ),
+            Effect.map((stats) =>
+              read.numbers.flatMap((number) => {
+                const stat = stats.get(number);
+                return stat === undefined ? [] : [{ repository: read.repository, number, ...stat }];
+              }),
+            ),
+            // One failed read costs its own rows their counts, not every other read's on the page.
+            Effect.catchIf(isOptionalReadFailure, (cause) =>
+              Effect.logWarning("GitLab merge request line count read failed", {
+                repository: read.repository,
+                reason: cause._tag,
+              }).pipe(Effect.as([])),
+            ),
           ),
-          Effect.map((stats) =>
-            read.numbers.flatMap((number) => {
-              const stat = stats.get(number);
-              return stat === undefined ? [] : [{ repository: read.repository, number, ...stat }];
-            }),
-          ),
-          // One failed read costs its own rows their counts, not every other read's on the page.
-          Effect.catchIf(isOptionalReadFailure, (cause) =>
-            Effect.logWarning("GitLab merge request line count read failed", {
-              repository: read.repository,
-              reason: cause._tag,
-            }).pipe(Effect.as([])),
-          ),
-        ),
       { concurrency: STAT_REQUEST_CONCURRENCY },
     ).pipe(Effect.map((results) => results.flat()));
   };
@@ -3257,16 +3280,18 @@ export const make = Effect.gen(function* () {
     ),
   });
 
-  /** Callers name a project by its web path, which can start with the installation's URL prefix. */
-  const onProject =
-    <
-      I extends {
-        readonly cwd: string;
-        readonly host?: string | undefined;
-        readonly repository: string;
-      },
-      A,
-    >(
+  // Callers name a project by its web path, which can start with the installation's URL prefix.
+  const reading =
+    <I extends GitLabCli.GitLabProjectRef, A>(
+      run: (input: I) => Effect.Effect<A, GitLabPullRequestCliError>,
+    ) =>
+    (input: I): Effect.Effect<A, GitLabPullRequestCliError> =>
+      GitLabCli.onProjectRead(gitlab, input, (repository) => run({ ...input, repository }), {
+        isNotFound: GitLabCli.isNotFound,
+        fromCli: (error) => error,
+      });
+  const writing =
+    <I extends GitLabCli.GitLabProjectRef, A>(
       run: (input: I) => Effect.Effect<A, GitLabPullRequestCliError>,
     ) =>
     (input: I): Effect.Effect<A, GitLabPullRequestCliError> =>
@@ -3274,37 +3299,38 @@ export const make = Effect.gen(function* () {
 
   return GitLabPullRequestCli.of({
     ...cli,
-    readCheckLogs: onProject(cli.readCheckLogs),
-    rerunChecks: onProject(cli.rerunChecks),
-    listMergeRequests: onProject(cli.listMergeRequests),
-    getMergeRequestDetail: onProject(cli.getMergeRequestDetail),
-    getListStates: onProject(cli.getListStates),
-    getMergeRequestFileStats: onProject(cli.getMergeRequestFileStats),
-    getMergeRequestWatchFingerprint: onProject(cli.getMergeRequestWatchFingerprint),
-    listNotes: onProject(cli.listNotes),
-    listReactions: onProject(cli.listReactions),
-    getFileRevisions: onProject(cli.getFileRevisions),
-    setReaction: onProject(cli.setReaction),
-    listCommits: onProject(cli.listCommits),
-    getMergeRequestDiff: onProject(cli.getMergeRequestDiff),
-    getMergeRequestDiffFileContents: onProject(cli.getMergeRequestDiffFileContents),
-    getProjectMergeCapabilities: onProject(cli.getProjectMergeCapabilities),
-    getMergeTrainEntry: onProject(cli.getMergeTrainEntry),
-    listProjectLabels: onProject(cli.listProjectLabels),
-    listLabelCandidates: onProject(cli.listLabelCandidates),
-    setLabels: onProject(cli.setLabels),
-    listProjectUsers: onProject(cli.listProjectUsers),
-    searchProjectReferences: onProject(cli.searchProjectReferences),
-    listReviewerCandidates: onProject(cli.listReviewerCandidates),
-    setReviewerRequest: onProject(cli.setReviewerRequest),
-    runMergeRequestAction: onProject(cli.runMergeRequestAction),
-    updateMergeRequest: onProject(cli.updateMergeRequest),
-    commentOnMergeRequest: onProject(cli.commentOnMergeRequest),
-    updateNote: onProject(cli.updateNote),
-    listDiscussions: onProject(cli.listDiscussions),
-    submitReview: onProject(cli.submitReview),
-    replyToDiscussion: onProject(cli.replyToDiscussion),
-    setDiscussionResolution: onProject(cli.setDiscussionResolution),
+    listMergeRequests: reading(cli.listMergeRequests),
+    getMergeRequestDetail: reading((input) =>
+      // Every view, watch and write permission check reads this first.
+      cli.getMergeRequestDetail(input).pipe(Effect.tap(() => gitlab.confirmProjectPath(input))),
+    ),
+    getListStates: reading(cli.getListStates),
+    getMergeRequestFileStats: reading(cli.getMergeRequestFileStats),
+    getMergeRequestWatchFingerprint: reading(cli.getMergeRequestWatchFingerprint),
+    listNotes: reading(cli.listNotes),
+    listReactions: reading(cli.listReactions),
+    getFileRevisions: reading(cli.getFileRevisions),
+    setReaction: writing(cli.setReaction),
+    listCommits: reading(cli.listCommits),
+    getMergeRequestDiff: reading(cli.getMergeRequestDiff),
+    getMergeRequestDiffFileContents: reading(cli.getMergeRequestDiffFileContents),
+    getProjectMergeCapabilities: reading(cli.getProjectMergeCapabilities),
+    getMergeTrainEntry: reading(cli.getMergeTrainEntry),
+    listProjectLabels: reading(cli.listProjectLabels),
+    listLabelCandidates: reading(cli.listLabelCandidates),
+    setLabels: writing(cli.setLabels),
+    listProjectUsers: reading(cli.listProjectUsers),
+    searchProjectReferences: reading(cli.searchProjectReferences),
+    listReviewerCandidates: reading(cli.listReviewerCandidates),
+    setReviewerRequest: writing(cli.setReviewerRequest),
+    runMergeRequestAction: writing(cli.runMergeRequestAction),
+    updateMergeRequest: writing(cli.updateMergeRequest),
+    commentOnMergeRequest: writing(cli.commentOnMergeRequest),
+    updateNote: writing(cli.updateNote),
+    listDiscussions: reading(cli.listDiscussions),
+    submitReview: writing(cli.submitReview),
+    replyToDiscussion: writing(cli.replyToDiscussion),
+    setDiscussionResolution: writing(cli.setDiscussionResolution),
   });
 });
 

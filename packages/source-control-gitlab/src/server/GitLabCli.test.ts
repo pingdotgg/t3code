@@ -332,6 +332,7 @@ layer("GitLabCli.layer", (it) => {
     ({ settings, projects, path }) =>
       Effect.gen(function* () {
         mockedRun.mockImplementation((input) => {
+          if (input.command === "git") return Effect.succeed(processOutput(""));
           if (input.args[0] === "config")
             return Effect.succeed(
               processOutput(new Map(Object.entries(settings)).get(input.args[2]!) ?? ""),

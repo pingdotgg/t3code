@@ -86,6 +86,115 @@ it.effect("reads a merge request from a GitLab installed under a URL prefix", ()
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
+it.effect("reads line counts under a URL prefix, where GraphQL answers a null project", () =>
+  Effect.gen(function* () {
+    const cli = yield* GitLabPullRequestCli.make.pipe(
+      Effect.provide(
+        Layer.mock(GitLabCli.GitLabCli)({
+          knownProjectPath: ({ repository }) => Effect.succeed(repository),
+          projectPath: () => Effect.succeed("team/project"),
+          execute: ({ stdin }) =>
+            Effect.succeed(
+              TestSourceControlHost.processOutput(
+                stdin?.includes('"fullPath":"team/project"')
+                  ? '{"data":{"project":{"mergeRequests":{"nodes":[{"iid":"9","diffStatsSummary":{"additions":3,"deletions":1}}]}}}}'
+                  : '{"data":{"project":null}}',
+              ),
+            ),
+        }),
+      ),
+    );
+
+    const stats = yield* cli.listMergeRequestStats({
+      cwd: "/repo",
+      host: "code.example.com",
+      changeRequests: [{ repository: "gitlab/team/project", number: 9 }],
+    });
+
+    assert.deepStrictEqual(stats, [
+      { repository: "gitlab/team/project", number: 9, additions: 3, deletions: 1 },
+    ]);
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
+it.effect.each([
+  { when: "the merge request was open", remote: "", opened: true },
+  {
+    when: "an SSH remote names the project",
+    remote: "origin\tgit@code.example.com:gitlab/team/project.git (fetch)\n",
+    opened: false,
+  },
+])("never writes to another project after access is lost when $when", ({ remote, opened }) =>
+  Effect.gen(function* () {
+    const target = {
+      cwd: "/repo",
+      host: "code.example.com",
+      repository: "gitlab/team/project",
+      number: 9,
+    };
+    let readable = true;
+    const commands: string[] = [];
+    const native = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              const [command, path = ""] = input.args;
+              const ok = (stdout: string) =>
+                Effect.succeed(TestSourceControlHost.processOutput(stdout));
+              commands.push([input.command, ...input.args].join(" "));
+              if (input.command === "git") return ok(remote);
+              if (command === "config") return ok("gitlab\n");
+              if (path === "graphql") return ok(JSON.stringify({ data: { project: {} } }));
+              if (!readable && path.startsWith("projects/gitlab%2Fteam%2Fproject"))
+                return Effect.fail(
+                  new VcsProcessExitError({
+                    operation: input.operation,
+                    command: input.command,
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: "404 Project Not Found",
+                    failureKind: "not-found",
+                  }),
+                );
+              return ok(
+                JSON.stringify({
+                  iid: 9,
+                  title: "Merge request 9",
+                  web_url: "https://code.example.com/gitlab/team/project/-/merge_requests/9",
+                  source_branch: "feature",
+                  target_branch: "main",
+                  created_at: "2026-07-01T00:00:00Z",
+                  updated_at: "2026-07-02T00:00:00Z",
+                }),
+              );
+            },
+          },
+        }).pipe(Layer.merge(FileSystem.layerNoop({}))),
+      ),
+    );
+    const cli = yield* GitLabPullRequestCli.make.pipe(
+      Effect.provideService(GitLabCli.GitLabCli, native),
+    );
+    if (opened) {
+      yield* cli.getMergeRequestDetail(target);
+      // A project GitLab answers for needs no look at glab's settings.
+      expect(commands.filter((command) => !command.startsWith("glab api "))).toEqual([]);
+    }
+    readable = false;
+    yield* TestClock.adjust("1 hour");
+
+    const read = yield* cli.getMergeRequestDetail(target).pipe(Effect.result);
+    const write = yield* cli
+      .commentOnMergeRequest({ ...target, body: "For the first project" })
+      .pipe(Effect.result);
+
+    assert.strictEqual(read._tag, "Failure");
+    assert.strictEqual(write._tag, "Failure");
+    expect(commands.filter((command) => command.includes("projects/team%2Fproject"))).toEqual([]);
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
 it.effect.each(["merge"] as const)(
   "keeps reads and %s on the selected host when glab prefers another remote",
   (action) =>
@@ -233,6 +342,8 @@ it.effect(
         Effect.provide(
           Layer.mock(GitLabCli.GitLabCli)({
             projectPath: ({ repository }) => Effect.succeed(repository),
+            knownProjectPath: ({ repository }) => Effect.succeed(repository),
+            confirmProjectPath: () => Effect.void,
             execute: (input) => {
               const path = input.args[1] ?? "";
               if (path.includes("/jobs/")) {

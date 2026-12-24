@@ -15,6 +15,8 @@ const layer = it.layer(
     Layer.provide(
       Layer.mock(GitLabCli.GitLabCli)({
         projectPath: ({ repository }) => Effect.succeed(repository),
+        knownProjectPath: ({ repository }) => Effect.succeed(repository),
+        confirmProjectPath: () => Effect.void,
         execute: mockedExecute,
       }),
     ),
