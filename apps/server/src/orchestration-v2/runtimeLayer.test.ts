@@ -1297,7 +1297,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       };
     });
 
-  it.effect("reports a file rewind the server stopped instead of running it again", () =>
+  it.effect("reports file rewinds the server stopped instead of running them again", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1306,7 +1306,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
       const { threadId, rollback } = yield* seedFailingRollbackThread("interrupted-rewind");
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-      const completedAt = yield* DateTime.now;
+      const occurredAt = yield* DateTime.now;
       yield* eventSink.write({
         events: [
           {
@@ -1314,34 +1314,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             type: "run.updated",
             threadId,
             runId: run.id,
-            occurredAt: completedAt,
-            payload: { ...run, status: "completed", completedAt },
+            occurredAt,
+            payload: { ...run, status: "completed", completedAt: occurredAt },
           },
         ],
       });
-      const requestId = CommandId.make("interrupted-rewind-request");
-      yield* rollback(requestId, true);
-      const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "lost" }));
-      assert.equal(claimed.commandId, requestId);
-      yield* outbox.setRewindProgress({
-        effectId: claimed.id,
-        workerId: "lost",
-        progress: "files",
-      });
+      const first = CommandId.make("interrupted-rewind-first");
+      yield* rollback(first, true);
+      const { id: effectId } = Option.getOrThrow(yield* outbox.claimNext({ workerId: "lost" }));
+      yield* outbox.setRewindProgress({ effectId, workerId: "lost", progress: "files" });
+      const second = CommandId.make("interrupted-rewind-second");
+      yield* rollback(second, true);
 
       yield* recovery.recover;
       yield* worker.drain();
 
-      const [effect] = yield* outbox.listByCommandId(requestId);
-      assert.deepEqual([effect?.status, effect?.attemptCount], ["succeeded", 2]);
+      for (const requestId of [first, second]) {
+        assert.equal((yield* outbox.listByCommandId(requestId))[0]?.status, "succeeded");
+      }
       const { thread, turnItems } = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(thread.rollbackFailure?.requestId, requestId);
-      const notice = turnItems.find((item) => item.type === "system_notice");
-      assert.equal(notice?.runId, run.id);
-      assert.include(notice?.message, "some files may be restored");
-
-      yield* rollback(CommandId.make("interrupted-rewind-again"), true);
-      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.rollbackFailure);
+      assert.equal(thread.rollbackFailure?.requestId, second);
+      const notices = turnItems.filter((item) => item.title === "Rewind interrupted");
+      assert.lengthOf(notices, 1);
+      assert.include(JSON.stringify(notices), "some files may be restored");
     }),
   );
 
