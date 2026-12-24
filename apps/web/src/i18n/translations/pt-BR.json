@@ -12889,5 +12889,9 @@
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
   "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
   "bac62ec12d456c64": "Iniciar a cada sessão",
-  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta."
+  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
+  "f5416717675d12c3": "Vinculado",
+  "c0c0088eed04bdaa": "Mantém as requisições de controle de versão neste ambiente.",
+  "ee277fa06d5b661e": "Compartilha dados de PRs com outros ambientes ativados.",
+  "50b9cb99643f1b8c": "As ações podem usar permissões de controle de versão mais amplas que as do ambiente original."
 }

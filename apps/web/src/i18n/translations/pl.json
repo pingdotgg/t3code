@@ -13716,5 +13716,9 @@
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
-  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
+  "f5416717675d12c3": "Połączono",
+  "c0c0088eed04bdaa": "Zachowuj żądania kontroli wersji na tym środowisku.",
+  "ee277fa06d5b661e": "Udostępniaj dane PR innym włączonym środowiskom.",
+  "50b9cb99643f1b8c": "Akcje mogą używać szerszych uprawnień kontroli wersji niż środowisko źródłowe."
 }

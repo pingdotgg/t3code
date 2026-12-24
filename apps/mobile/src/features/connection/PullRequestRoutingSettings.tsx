@@ -1,4 +1,5 @@
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { PULL_REQUEST_ROUTING_OPTIONS } from "@t3tools/client-runtime/pull-request-routing-options";
+import { useGT, useMessages } from "gt-react-native";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -6,7 +7,6 @@ import {
   connectionCatalogDisplayUrl,
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
-  type PullRequestRoutingPermission,
 } from "@t3tools/client-runtime/connection";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -16,30 +16,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
-
-const options: ReadonlyArray<{
-  value: PullRequestRoutingPermission;
-  label: string | Msg;
-  description: string;
-}> = [
-  {
-    value: "off",
-    label: msg({ context: "pull request routing permission" })`Off`,
-    description: msg("Keep source control requests on this environment."),
-  },
-  {
-    value: "read",
-    label: msg("Read PRs"),
-    description: msg("Share PR data with other enabled environments."),
-  },
-  {
-    value: "read-write",
-    label: msg("Read and act"),
-    description: msg(
-      "Actions may use broader source control permissions than the original environment.",
-    ),
-  },
-];
 
 export function PullRequestRoutingSettings() {
   const gt = useGT();
@@ -77,7 +53,10 @@ export function PullRequestRoutingSettings() {
                   </Text>
                 </View>
                 <Text className="text-sm text-foreground-muted">
-                  {m(options.find((option) => option.value === selected)?.label ?? "")}
+                  {m(
+                    PULL_REQUEST_ROUTING_OPTIONS.find((option) => option.value === selected)
+                      ?.label ?? "",
+                  )}
                 </Text>
                 <SymbolView
                   name={expanded === environmentId ? "chevron.up" : "chevron.down"}
@@ -86,7 +65,7 @@ export function PullRequestRoutingSettings() {
                 />
               </Pressable>
               {expanded === environmentId
-                ? options.map((option) => (
+                ? PULL_REQUEST_ROUTING_OPTIONS.map((option) => (
                     <ListChoiceRow
                       key={option.value}
                       label={m(option.label)}

@@ -12988,5 +12988,9 @@
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
-  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port."
+  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
+  "f5416717675d12c3": "Associé",
+  "c0c0088eed04bdaa": "Garder les requêtes de gestion de versions dans cet environnement.",
+  "ee277fa06d5b661e": "Partage les données des PR avec les autres environnements activés.",
+  "50b9cb99643f1b8c": "Les actions peuvent utiliser des autorisations de gestion de versions plus larges que celles de l’environnement d’origine."
 }
