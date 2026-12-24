@@ -12,10 +12,11 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
-  balanceNewChat,
-  offersAutoBalance,
   type NewChatDraft,
+  balanceNewChat,
+  moveNewChatContent,
   newChatDraftAtom,
+  offersAutoBalance,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { readDraftAttachments } from "../../state/composerAttachments.ts";
@@ -207,6 +208,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
           ? props.draft.baseBranch
           : null;
+      moveNewChatContent(props.draft.threadId, environmentId, chosen, match?.id ?? null);
       updateNewChat({
         environmentId: chosen,
         projectId: match?.id ?? null,
