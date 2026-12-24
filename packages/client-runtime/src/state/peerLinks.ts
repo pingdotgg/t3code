@@ -1,4 +1,12 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import type { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
+import * as Schema from "effect/Schema";
+import * as Equal from "effect/Equal";
+import {
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
@@ -27,10 +35,11 @@ import {
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
-import { request, subscribe } from "../rpc/client.ts";
+import { currentSession, request, requestInSession, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   followStreamInEnvironment,
@@ -122,6 +131,17 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   return {
     list,
     names,
+    threadTitle: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:peer-links:thread-title",
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+      execute: Effect.fn("peerLinks.threadTitle")(function* (input: PeerLinkThreadInput) {
+        const session = yield* currentSession();
+        const config = yield* session.initialConfig;
+        if (!config.environment.capabilities.linkThreadTitle) return null;
+        return yield* requestInSession(session, WS_METHODS.peerLinksThreadTitle, input);
+      }),
+    }),
     /**
      * Rereads `environmentId`'s link names when they lack one of `wanted`, however fresh they
      * are. Links made elsewhere (the CLI, another client, a batch) are not pushed, so a reader
@@ -187,6 +207,73 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       },
       onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
     }),
+  };
+}
+
+export function relabelMentions(text: string, titles: ReadonlyMap<string, string>) {
+  if (!titles.size) return text;
+  return replaceComposerContextReferences(text, (reference) => {
+    const label = titles.get(reference.contextId);
+    return label ? formatComposerContextReference({ ...reference, label }) : reference.source;
+  });
+}
+
+export function createThreadMentionTitles(input: {
+  readonly connectionPhaseAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentThreadShell["connectionPhase"]>;
+  readonly shells: {
+    quietThreadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
+  };
+  readonly peers: Pick<ReturnType<typeof createPeerLinkEnvironmentAtoms>, "threadTitle">;
+  readonly orchestration: Pick<
+    ReturnType<typeof createOrchestrationEnvironmentAtoms>,
+    "threadLinkMetadata"
+  >;
+}) {
+  const empty = Atom.make<ReadonlyMap<string, string>>(new Map());
+  const decode = Schema.decodeUnknownSync(
+    Schema.Tuple([
+      EnvironmentId,
+      Schema.Array(Schema.Tuple([Schema.String, EnvironmentId, ThreadId])),
+    ]),
+  );
+  const byMessage = Atom.family((key: string) => {
+    const [via, refs] = decode(JSON.parse(key));
+    return Atom.make((get) => {
+      const titles = new Map<string, string>();
+      for (const [contextId, environmentId, threadId] of refs) {
+        const ref = { environmentId, threadId };
+        const shell = get(input.shells.quietThreadShellAtom(ref));
+        let title = shell?.title;
+        if (
+          environmentId !== via &&
+          get(input.connectionPhaseAtom(environmentId)) !== "connected"
+        ) {
+          const linked = get(input.peers.threadTitle({ environmentId: via, input: ref }));
+          if (AsyncResult.isSuccess(linked) && linked.value) title = linked.value;
+        }
+        if (!title) {
+          const metadata = get(
+            input.orchestration.threadLinkMetadata({
+              environmentId,
+              input: { threadIds: [threadId] },
+            }),
+          );
+          if (AsyncResult.isSuccess(metadata)) title = metadata.value[threadId]?.title;
+        }
+        if (title?.trim()) titles.set(contextId, title.trim());
+      }
+      return titles;
+    }).pipe(Atom.withEquality(Equal.equals));
+  });
+  return (via: EnvironmentId, records: readonly ComposerContextRecord[] | undefined) => {
+    const refs = records?.flatMap((record) =>
+      record.kind === "thread" && "threadId" in record
+        ? [[record.contextId, record.environmentId, record.threadId]]
+        : [],
+    );
+    return refs?.length ? byMessage(JSON.stringify([via, refs])) : empty;
   };
 }
 

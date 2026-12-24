@@ -33,6 +33,7 @@ export function ThreadContextChip(props: {
   record: Pick<ThreadContextRecord, "environmentId" | "threadId" | "title">;
   projectId?: ProjectId | null;
   copyMarkdown?: string;
+  linkedTitle?: string | null | undefined;
   unreadable?: boolean;
 }) {
   const gt = useGT();
@@ -54,7 +55,8 @@ export function ThreadContextChip(props: {
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
-  const title = shellTitle || metadata?.title.trim() || props.record.title;
+  const title =
+    props.linkedTitle?.trim() || shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
   return (

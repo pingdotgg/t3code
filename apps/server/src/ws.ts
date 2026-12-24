@@ -4393,6 +4393,7 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(peerThreadRelay.historyPage(input)),
             ),
+          [WS_METHODS.peerLinksThreadTitle]: (input) => peerThreadRelay.title(input),
           [WS_METHODS.peerLinksThreadItem]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(peerThreadRelay.item(input)),

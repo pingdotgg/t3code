@@ -396,7 +396,13 @@ import { useThreadChipIcons } from "./useThreadChipIcons";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { peerLinkEnvironment, useLinkedEnvironments } from "../../state/peerLinks";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { environmentPresentations } from "../../state/presentation";
+import {
+  createThreadMentionTitles,
+  relabelMentions,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -3281,6 +3287,13 @@ function FileQuotePreview({ record }: { readonly record: ReviewCommentContextRec
   );
 }
 
+const threadMentionTitles = createThreadMentionTitles({
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  shells: environmentThreadShells,
+  peers: peerLinkEnvironment,
+  orchestration: orchestrationEnvironment,
+});
+
 function UserMessageContent(props: UserMessageContentProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -3299,13 +3312,17 @@ function UserMessageContent(props: UserMessageContentProps) {
   );
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
   const checkpoints = useFileLinkCheckpoints(props.text, props.linkHandlers, props.reply);
+  const titles = useAtomValue(threadMentionTitles(props.environmentId, props.context?.records));
   const displayLabel = (label: string, contextId: string) => {
     const record = props.context?.records.find((item) => item.contextId === contextId);
     return record?.kind === "review-comment" && "rangeLabel" in record
       ? reviewCommentChipLabel(label, record.rangeLabel, messages)
       : label;
   };
-  const body = splitUserMessageFileQuotes(liveText, props.context?.records);
+  const body = splitUserMessageFileQuotes(
+    relabelMentions(liveText, titles),
+    props.context?.records,
+  );
   const { text, secrets } = linkPastedSecretReferences(
     replaceComposerContextReferences(body.text, (ref) => {
       const available = props.context?.records.some((record) => record.contextId === ref.contextId);

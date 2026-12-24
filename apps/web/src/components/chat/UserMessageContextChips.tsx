@@ -12,6 +12,7 @@ import {
   COMPOSER_CONTEXT_KINDS,
   type ComposerContextId,
   type KnownComposerContextRecord,
+  type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
@@ -25,6 +26,9 @@ import {
   isVideoAttachment,
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
+import { useEnvironmentConnected } from "~/state/environments";
+import { peerLinkEnvironment, useLinkedEnvironmentLabel } from "~/state/peerLinks";
+import { useEnvironmentQuery } from "~/state/query";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
@@ -373,6 +377,25 @@ interface UserMessageContextRenderContext {
   locale: string | undefined;
 }
 
+function UserMessageThreadChip(props: { record: ThreadContextRecord; copyMarkdown: string }) {
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { environmentId, threadId } = props.record;
+  const connected = useEnvironmentConnected(environmentId);
+  const linked = useLinkedEnvironmentLabel(
+    !connected && environmentId !== activeThreadEnvironmentId ? activeThreadEnvironmentId : null,
+    environmentId,
+  );
+  const title = useEnvironmentQuery(
+    linked === undefined
+      ? null
+      : peerLinkEnvironment.threadTitle({
+          environmentId: activeThreadEnvironmentId,
+          input: { environmentId, threadId },
+        }),
+  ).data;
+  return <ThreadContextChip {...props} linkedTitle={title} />;
+}
+
 function UnavailableUserMessageContextChip(props: UserMessageContextRenderContext) {
   return (
     <UnresolvedChip
@@ -415,7 +438,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "thread",
       render: (record, context) =>
         record.kind === "thread" ? (
-          <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+          <UserMessageThreadChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

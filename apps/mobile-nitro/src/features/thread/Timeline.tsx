@@ -59,6 +59,12 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
+import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import {
+  createThreadMentionTitles,
+  relabelMentions,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -663,8 +669,11 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
+  const titles = useAtomValue(
+    threadMentionTitles(threadRef.environmentId, message.context?.records),
+  );
   const body = splitUserMessageFileQuotes(
-    withSecretNames(presentation.text),
+    withSecretNames(relabelMentions(presentation.text, titles)),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);
@@ -769,6 +778,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
+const threadMentionTitles = createThreadMentionTitles({
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  shells: environmentThreadShells,
+  peers: peerLinkEnvironment,
+  orchestration: orchestrationEnvironment,
+});
+
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
@@ -786,6 +802,9 @@ const UserMessage = memo(function UserMessage(props: {
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  const titles = useAtomValue(
+    threadMentionTitles(threadRef.environmentId, message.context?.records),
+  );
   if (isThreadMoveMessage(message)) {
     return (
       <View>
@@ -807,7 +826,11 @@ const UserMessage = memo(function UserMessage(props: {
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
     withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+      withoutVoiceReferences(
+        relabelMentions(presentation.text, titles),
+        message.context,
+        message.attachments ?? [],
+      ),
     ),
     message.context?.records,
   );
