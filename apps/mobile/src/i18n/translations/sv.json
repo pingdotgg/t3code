@@ -2196,6 +2196,8 @@
   "17fa7b92208c0ff6": ["Det frigörs ", ["size"], " på ", ["environment"], ". Modellen måste hämtas igen för att kunna användas."],
   "3a77f85dc1edd82f": ["Ta bort ", ["model"]],
   "5b811fe10c8da6b8": "Inte tillgängligt än",
+  "2e35cccc2cbb9a4c": "Blandat · Slå av",
+  "fc6bbc6194054549": "Blandat · Slå på",
   "fc230b458d2e6847": ["Ingen ", ["channel"], "-version hittades."],
   "eef2e73fa6620cea": "fäst av markdown-forken",
   "5da8957fc626070a": ["inkluderad i ", ["module"]],

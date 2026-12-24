@@ -2224,6 +2224,8 @@
   "17fa7b92208c0ff6": ["Auf ", ["environment"], " werden ", ["size"], " frei. Um das Modell wieder zu verwenden, muss es erneut heruntergeladen werden."],
   "3a77f85dc1edd82f": [["model"], " löschen"],
   "5b811fe10c8da6b8": "Noch nicht verfügbar",
+  "2e35cccc2cbb9a4c": "Gemischt · Ausschalten",
+  "fc6bbc6194054549": "Gemischt · Einschalten",
   "fc230b458d2e6847": ["Kein ", ["channel"], "-Release gefunden."],
   "eef2e73fa6620cea": "vom Markdown-Fork festgelegt",
   "5da8957fc626070a": ["in ", ["module"], " eingebunden"],

@@ -2196,6 +2196,8 @@
   "17fa7b92208c0ff6": ["Se liberarán ", ["size"], " en ", ["environment"], ". Para volver a usar el modelo, tendrás que descargarlo de nuevo."],
   "3a77f85dc1edd82f": ["Eliminar ", ["model"]],
   "5b811fe10c8da6b8": "Aún no disponible",
+  "2e35cccc2cbb9a4c": "Mixto · Desactivar",
+  "fc6bbc6194054549": "Mixto · Activar",
   "fc230b458d2e6847": ["No se encontró ninguna versión ", ["channel"], "."],
   "eef2e73fa6620cea": "fijado por el fork de Markdown",
   "5da8957fc626070a": ["incluido en ", ["module"]],

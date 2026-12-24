@@ -661,6 +661,7 @@ export function ServerSettingsScreen() {
         title={title}
         description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
+        mixed={uniform(key) === null}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
@@ -854,6 +855,7 @@ export function ServerSettingsScreen() {
                   <ToggleRow
                     title={m(msg("Keep threads with a PR"))}
                     value={uniform("sidebarAutoSettleKeepPullRequests")}
+                    mixed={uniform("sidebarAutoSettleKeepPullRequests") === null}
                     disabled={disabledFor("sidebarAutoSettleKeepPullRequests")}
                     onChange={(value) => write({ sidebarAutoSettleKeepPullRequests: value })}
                   />

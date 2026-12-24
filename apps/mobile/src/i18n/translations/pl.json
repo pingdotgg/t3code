@@ -2196,6 +2196,8 @@
   "17fa7b92208c0ff6": ["W środowisku ", ["environment"], " zwolni się ", ["size"], " miejsca. Ponowne użycie modelu będzie wymagało ponownego pobrania."],
   "3a77f85dc1edd82f": ["Usuń ", ["model"]],
   "5b811fe10c8da6b8": "Not available yet",
+  "2e35cccc2cbb9a4c": "Mieszane · Wyłącz",
+  "fc6bbc6194054549": "Mieszane · Włącz",
   "fc230b458d2e6847": ["Nie znaleziono wydania ", ["channel"], "."],
   "eef2e73fa6620cea": "pinned by the markdown fork",
   "5da8957fc626070a": ["vendored in ", ["module"]],

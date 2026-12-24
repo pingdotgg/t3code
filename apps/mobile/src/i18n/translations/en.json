@@ -2196,6 +2196,8 @@
   "17fa7b92208c0ff6": [["environment"], " will free ", ["size"], " and need to download it again to use it."],
   "3a77f85dc1edd82f": ["Delete ", ["model"]],
   "5b811fe10c8da6b8": "Not available yet",
+  "2e35cccc2cbb9a4c": "Mixed · Set off",
+  "fc6bbc6194054549": "Mixed · Set on",
   "fc230b458d2e6847": ["No ", ["channel"], " release was found."],
   "eef2e73fa6620cea": "pinned by the markdown fork",
   "5da8957fc626070a": ["vendored in ", ["module"]],
