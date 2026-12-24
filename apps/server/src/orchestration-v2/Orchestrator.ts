@@ -12189,7 +12189,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.id === (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined),
     );
     if (original === undefined || original.result === null) return;
-    // Only a task no child run names can end without a result, so these are all a wake can join.
+    // A follow-up that a child run names always ends with a result, so one still missing its
+    // result has an open status and this filter skips nothing a wake can join.
     const { subagents: followupTasks } =
       command.notification === undefined || answeredRunId !== undefined
         ? parent
