@@ -18,7 +18,7 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useState, type ComponentProps, type ReactNode } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread } from "../../lib/sideChatPane";
@@ -36,8 +36,10 @@ import {
   isAgentFinished,
   isThreadWaiting,
   resolveAgentRole,
+  settledGroup,
   stripModelTag,
   type AgentRole,
+  type SettledGroup,
 } from "./agentTree.logic";
 import { useAgentTreeKept, useAgentTreeSpawners } from "./agentTree.state";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -59,8 +61,8 @@ interface TreeContext {
   readonly kept: ReadonlyArray<ThreadId>;
 }
 
-function isTuckedAway(context: TreeContext, agent: RuntimeSubagent): boolean {
-  return isAgentFinished(agent) && !context.kept.includes(agent.childThreadId as ThreadId);
+function tuckedGroup(context: TreeContext, agent: RuntimeSubagent): SettledGroup | null {
+  return context.kept.includes(agent.childThreadId as ThreadId) ? null : settledGroup(agent);
 }
 
 function AgentCard(props: {
@@ -95,7 +97,7 @@ function AgentCard(props: {
     : props.task;
   const viewed = threadId === viewedRef.threadId;
   const className = cn(
-    "block w-full min-w-0 rounded-lg border bg-card px-2.5 py-2 text-left",
+    "group block w-full min-w-0 rounded-lg border bg-card px-2.5 py-2 text-left",
     viewed ? "border-ring" : "border-border",
   );
   const content = (
@@ -125,12 +127,17 @@ function AgentCard(props: {
           {props.elapsed ? <> · {props.elapsed}</> : null}
         </span>
       </span>
-      <span className="mt-1 line-clamp-3 text-xs text-foreground/85">{task}</span>
-      {metadata ? (
-        <span className="mt-1 block truncate text-end text-2xs text-muted-foreground">
-          {metadata.modelLabel}
+      {/* One line until hover or focus, where a title too long for it wraps above the model. */}
+      <span className="mt-1 flex items-baseline gap-x-2 group-hover:flex-wrap group-focus-visible:flex-wrap">
+        <span className="min-w-0 grow truncate text-xs text-foreground/85 group-hover:line-clamp-3 group-hover:whitespace-normal group-focus-visible:line-clamp-3 group-focus-visible:whitespace-normal">
+          {task}
         </span>
-      ) : null}
+        {metadata ? (
+          <span className="ms-auto max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
+            {metadata.modelLabel}
+          </span>
+        ) : null}
+      </span>
     </>
   );
   if (threadId === null || viewed) return <div className={className}>{content}</div>;
@@ -174,34 +181,41 @@ function Branch(props: ComponentProps<"li">) {
   );
 }
 
-/** Branches whose finished agents wait behind a toggle at the end. */
+/** Branches whose settled agents wait behind a toggle per group at the end. */
 function AgentBranches<T>(props: {
   items: ReadonlyArray<T>;
-  finished: (item: T) => boolean;
+  group: (item: T) => SettledGroup | null;
   children: (item: T) => ReactNode;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
-  const done = props.items.filter(props.finished);
+  const [open, setOpen] = useState<Partial<Record<SettledGroup, boolean>>>({});
+  const groups = [
+    ["finished", gt`Finished`],
+    ["failed", gt`Failed`],
+  ] as const;
   return (
     <Branches>
-      {props.items.filter((item) => !props.finished(item)).map(props.children)}
-      {done.length > 0 ? (
-        <>
-          <Branch>
-            <button
-              type="button"
-              aria-expanded={open}
-              className="flex h-8 w-full cursor-pointer items-center gap-1 rounded-lg px-1 text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onClick={() => setOpen(!open)}
-            >
-              <ChevronRightIcon className={cn("size-3", open && "rotate-90")} />
-              {gt`Finished`} · {done.length}
-            </button>
-          </Branch>
-          {open ? done.map(props.children) : null}
-        </>
-      ) : null}
+      {props.items.filter((item) => props.group(item) === null).map(props.children)}
+      {groups.map(([group, label]) => {
+        const members = props.items.filter((item) => props.group(item) === group);
+        if (members.length === 0) return null;
+        return (
+          <Fragment key={group}>
+            <Branch>
+              <button
+                type="button"
+                aria-expanded={open[group] === true}
+                className="flex h-8 w-full cursor-pointer items-center gap-1 rounded-lg px-1 text-2xs font-medium text-muted-foreground outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => setOpen({ ...open, [group]: !open[group] })}
+              >
+                <ChevronRightIcon className={cn("size-3", open[group] && "rotate-90")} />
+                {label} · {members.length}
+              </button>
+            </Branch>
+            {open[group] ? members.map(props.children) : null}
+          </Fragment>
+        );
+      })}
     </Branches>
   );
 }
@@ -254,7 +268,7 @@ function AgentNode(props: {
         elapsed={agent.startedAt === null ? null : <AgentElapsed agent={agent} compact />}
       />
       {members.length > 0 ? (
-        <AgentBranches items={members} finished={(member) => isTuckedAway(context, member)}>
+        <AgentBranches items={members} group={(member) => tuckedGroup(context, member)}>
           {(member) => (
             <AgentNode
               key={member.id}
@@ -306,10 +320,14 @@ function SpawnedAgents(props: {
   return (
     <AgentBranches
       items={records}
-      finished={(record) =>
-        record.parked !== true &&
-        projectedSubagentsToRuntime([record]).every((agent) => isTuckedAway(props.context, agent))
-      }
+      group={(record) => {
+        if (record.parked === true) return null;
+        const groups = projectedSubagentsToRuntime([record]).map((agent) =>
+          tuckedGroup(props.context, agent),
+        );
+        // A workflow goes where its own agent went, once every member has settled.
+        return groups.includes(null) ? null : (groups[0] ?? null);
+      }}
     >
       {(record) => {
         const [agent, ...members] = projectedSubagentsToRuntime([record]);
