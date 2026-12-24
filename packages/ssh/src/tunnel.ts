@@ -76,7 +76,8 @@ const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
-// Allow a ~184 MB archive at 100 KB/s. Fail stalled downloads early with curl.
+// Allow a ~200 MB archive at 100 KB/s. Below 50 KB/s for a minute, curl gives up: that rate
+// cannot finish in time, and a reconnect often gets a faster path (see pinnedRuntime.ts).
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
 const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 35 * 60;
 // The extra 90s covers verification and extraction, which have no timeout.
@@ -726,7 +727,7 @@ if ! t3_runtime_ready; then
   fi
   T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
   t3_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 60 --max-time "$3" "$1" -o "$2"
+    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --speed-limit 51200 --speed-time 60 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
     fi || {
