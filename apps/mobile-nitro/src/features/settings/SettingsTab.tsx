@@ -58,6 +58,8 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
+import { DevicesScreen } from "./DevicesScreen.tsx";
+import { DeviceSourceScreen } from "./DeviceSourceScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
@@ -324,6 +326,17 @@ export function SettingsTab() {
         component={StandardScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
+      />
+      <SettingsStack.Screen
+        name="Devices"
+        component={DevicesScreen}
+        getId={() => "Devices"}
+        options={{ title: m(msg("Devices")) }}
+      />
+      <SettingsStack.Screen
+        name="DeviceSource"
+        component={DeviceSourceScreen}
+        options={{ title: m(msg("Device source")) }}
       />
       <SettingsStack.Screen
         name="Tools"

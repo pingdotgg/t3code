@@ -3,16 +3,11 @@ import {
   type EasDeviceHostConfig as EasDeviceHostConfigType,
 } from "@t3tools/contracts/device";
 import * as Schema from "effect/Schema";
-import { mSource, msg, plural, part } from "gt-react";
-
-import type { MessageResolver } from "../../i18n/messages";
+import { type M, mSource, msg, plural, part } from "gt-i18n";
 
 export const parseEasDeviceHostDraft = Schema.decodeUnknownOption(EasDeviceHostConfig);
 
-export const newEasDeviceHost = (
-  id: string,
-  resolve: MessageResolver = mSource,
-): EasDeviceHostConfigType => ({
+export const newEasDeviceHost = (id: string, resolve: M = mSource): EasDeviceHostConfigType => ({
   kind: "eas",
   id,
   label: resolve(msg("Expo Simulators")),
@@ -22,8 +17,9 @@ export const newEasDeviceHost = (
   maxConcurrentSessions: 2,
 });
 
-/** Adds, replaces, or removes one Expo host. */
 /**
+ * Adds, replaces, or removes one Expo host.
+ *
  * With `keepToken`, the environment keeps the token it holds: a saved token arrives redacted, and
  * one environment's token says nothing about another's. One new to the host uses its own Expo login.
  */
@@ -49,10 +45,7 @@ export function easDeviceHostRemoved(
   return lists.length > 0 && !lists.some((hosts) => hosts.some((host) => host.id === id));
 }
 
-export function easSessionLimits(
-  host: EasDeviceHostConfigType,
-  resolve: MessageResolver = mSource,
-) {
+export function easSessionLimits(host: EasDeviceHostConfigType, resolve: M = mSource) {
   return resolve(
     msg`Up to ${plural(
       { sessions: host.maxConcurrentSessions },

@@ -1,3 +1,4 @@
+import { deviceHubReadiness, incompleteListings } from "@t3tools/client-runtime/device-sources";
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts/device";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -31,12 +32,7 @@ import {
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DeviceLoadingView } from "./DeviceLoadingView";
-import {
-  DeviceSetup,
-  deviceHubReadiness,
-  incompleteListings,
-  isAndroidDiscoveryUncertain,
-} from "./DeviceSetup";
+import { DeviceSetup, isAndroidDiscoveryUncertain } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { trackUserDeviceOpen } from "../preview/agentOpenedPreviews";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";

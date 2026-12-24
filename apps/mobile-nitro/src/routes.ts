@@ -1,3 +1,4 @@
+import type { DeviceHostConfig } from "@t3tools/contracts/device";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -383,6 +384,14 @@ export type SettingsRoutes = {
   };
   ScheduledTasks: undefined;
   Tools: undefined;
+  Devices: undefined;
+  /** One device source, or a new one of `kind`; `environmentId` when it differs between them. */
+  DeviceSource: {
+    readonly kind: "local" | DeviceHostConfig["kind"];
+    readonly hostId: string;
+    readonly environmentId?: EnvironmentId;
+    readonly isNew?: boolean;
+  };
   /** One MCP server, by its row's key; `everywhere` shows it past the Settings filter. */
   ToolsServer: { readonly serverKey: string; readonly everywhere?: boolean };
   /** The MCP server form, on the draft `startMcpServerEditor` made. */

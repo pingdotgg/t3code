@@ -290,7 +290,8 @@ export function ConfirmRow(props: {
 
 /** An action row; `busy` swaps its title for progress text and ignores taps. */
 export function ActionRow(props: {
-  readonly icon: string;
+  /** Left out where the other rows of the section have none. */
+  readonly icon?: string;
   readonly title: string;
   readonly busyTitle?: string;
   readonly busy?: boolean;
@@ -326,7 +327,9 @@ export function ActionRow(props: {
         paddingRight: 18,
       }}
     >
-      <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
+      {props.icon === undefined ? null : (
+        <Icon name={props.icon} size={22} color={inert ? theme.tertiary : (danger ?? theme.icon)} />
+      )}
       {props.problem === undefined ? (
         title
       ) : (
@@ -505,6 +508,8 @@ function SecretInput(props: {
 
 /** How something is doing, with a value at the end and one line under it. Tapping it shows more. */
 export function StatusRow(props: {
+  /** Such as the machine icon of an environment. */
+  readonly icon?: string;
   readonly title: string;
   readonly tone?: "danger";
   readonly value?: string | undefined;
@@ -526,6 +531,7 @@ export function StatusRow(props: {
         paddingBottom: 10,
       }}
     >
+      {props.icon === undefined ? null : <Icon name={props.icon} size={22} color={theme.icon} />}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}

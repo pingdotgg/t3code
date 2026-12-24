@@ -15,9 +15,9 @@ type ListInputRowProps = {
   readonly disabled?: boolean;
   /**
    * For names, paths and addresses: the keyboard doesn't capitalize, correct or restyle what is
-   * typed. "url" also brings up the URL keyboard.
+   * typed. "url" and "number" also bring up their own keyboard.
    */
-  readonly keyboard?: "verbatim" | "url";
+  readonly keyboard?: "verbatim" | "url" | "number";
   /** For a value that can be secret: true masks it, with an eye to show it; false shows it. */
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
@@ -110,7 +110,12 @@ export function ListInputRow(props: ListInputRowProps) {
                   importantForAutofill: "no",
                   spellCheck: false,
                   textContentType: "none",
-                  keyboardType: props.keyboard === "url" ? "url" : "default",
+                  keyboardType:
+                    props.keyboard === "url"
+                      ? "url"
+                      : props.keyboard === "number"
+                        ? "number-pad"
+                        : "default",
                 }
               : {})}
           />

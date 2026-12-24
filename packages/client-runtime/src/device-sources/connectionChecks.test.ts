@@ -1,3 +1,4 @@
+import { mSource } from "gt-i18n";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -6,7 +7,7 @@ import {
   checkDeviceHostConnections,
   parseDeviceHostDraft,
   type DeviceHostCheck,
-} from "./deviceHostConnectionChecks";
+} from "./connectionChecks.ts";
 
 const host = { kind: "ssh" as const, id: "mac", label: "Mac mini", target: "user@mac" };
 const ids = ["a", "b", "c", "d"].map((id) => EnvironmentId.make(id));
@@ -40,6 +41,7 @@ describe("device host connection checks", () => {
         return new Promise((resolve, reject) => pending.set(environmentId, { resolve, reject }));
       },
       (environmentId, result) => results.set(environmentId, result),
+      mSource,
     );
     expect(calls).toEqual(ids.slice(0, 3));
     expect(results.get(ids[0]!)).toEqual({ status: "pending" });

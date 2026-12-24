@@ -102,6 +102,7 @@
     "./media-reference": "./src/mediaReference.ts",
     "./media-source": "./src/mediaSource.ts",
     "./media-actions": "./src/mediaActions.ts",
+    "./device-sources": "./src/device-sources/index.ts",
     "./errors": "./src/errors/index.ts",
     "./rpc": "./src/rpc/index.ts",
     "./state/resume-thread": "./src/state/resumeThread.ts",

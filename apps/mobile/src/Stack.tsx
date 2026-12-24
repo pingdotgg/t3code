@@ -153,6 +153,8 @@ import {
   SettingsVoiceAdvancedRouteScreen,
   SettingsVoiceRouteScreen,
 } from "./features/settings/SettingsVoiceRouteScreen";
+import { SettingsDevicesRouteScreen } from "./features/settings/SettingsDevicesRouteScreen";
+import { SettingsDeviceSourceRouteScreen } from "./features/settings/SettingsDeviceSourceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -227,6 +229,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
+  SettingsDevices: msg("Devices"),
+  SettingsDeviceSource: msg("Device source"),
   SettingsToolsServer: msg("MCP server"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -439,6 +443,15 @@ const SETTINGS_SCREENS = {
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,
     linking: "settings/follow-ups",
+    options: settingsPage(),
+  }),
+  SettingsDevices: createNativeStackScreen({
+    screen: SettingsDevicesRouteScreen,
+    linking: "settings/devices",
+    options: settingsPage(),
+  }),
+  SettingsDeviceSource: createNativeStackScreen({
+    screen: SettingsDeviceSourceRouteScreen,
     options: settingsPage(),
   }),
   SettingsTools: createNativeStackScreen({
