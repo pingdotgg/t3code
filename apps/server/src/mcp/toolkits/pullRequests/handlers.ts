@@ -41,6 +41,7 @@ import * as Schema from "effect/Schema";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
+import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
@@ -1778,12 +1779,17 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        if (summary?.state === "merged") return { ...identityOf(target), state: summary.state };
+        const read = (state: PullRequestState) => ({
+          ...identityOf(target),
+          state,
+          ...(state === "merged" ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
+        });
+        if (summary?.state === "merged") return read(summary.state);
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
           Effect.match({
-            onSuccess: (after) => ({ ...identityOf(target), state: after.state }),
+            onSuccess: ({ state }) => read(state),
             onFailure: (error) => ({
               ...identityOf(target),
               state: null,
