@@ -75,8 +75,7 @@ const SCOPE_CONCURRENCY = 4;
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
 // An issue its tracker confirms unchanged is not read in full again. The confirmation may not
-// cover everything a detail shows (reactions on a comment, a mentioning pull request's state),
-// so a full read is never reused for longer than this.
+// cover everything a detail shows, so a full read is never reused for longer than this.
 const DETAIL_UNCHANGED_TTL = Duration.minutes(5);
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
@@ -287,12 +286,13 @@ const make = Effect.gen(function* () {
         issue: null as TrackerIssueDetail | null,
         readAt: 0,
         version: undefined as string | undefined,
-        // Whether `issue` is known to be no older than `version`. A version first learned
-        // beside a read may be newer than what that read returned, and proves nothing yet.
+        // Whether `version` was known before the read of `issue` began, so the issue is no older
+        // than it. A version learned beside a read may be newer than what that read returned.
         confirmed: false,
       })),
     { capacity: DETAIL_CACHE_CAPACITY, timeToLive: () => Duration.minutes(30) },
   );
+  const scope = yield* Effect.scope;
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) => {
     const cacheKey = detailCacheKey(project, key);
@@ -744,30 +744,35 @@ const make = Effect.gen(function* () {
     if (check === undefined) return yield* read;
     const held = yield* Cache.get(heldDetails, detailCacheKey(project, key));
     const readAt = yield* Clock.currentTimeMillis;
+    const known = held.version;
+    let latest = known;
     if (
       held.issue !== null &&
       held.confirmed &&
-      readAt - held.readAt < Duration.toMillis(DETAIL_UNCHANGED_TTL)
+      readAt - held.readAt < Duration.toMillis(DETAIL_UNCHANGED_TTL) &&
+      // A pull request can close or reopen without its issue changing; a merge is final.
+      held.issue.linkedPullRequests.every((pullRequest) => pullRequest.state === "merged")
     ) {
-      const answer = yield* check({ ...target, known: held.version });
+      const answer = yield* check({ ...target, known });
       if (answer?.unchanged === true) return held.issue;
-      const issue = yield* read;
-      Object.assign(held, { issue, readAt, version: answer?.version, confirmed: answer !== null });
-      return issue;
+      latest = answer?.version ?? known;
+    } else if (held.issue !== null && known === undefined) {
+      // Only an issue read a second time is worth a version, and nothing waits for it: the
+      // read after this one is the first it can vouch for.
+      yield* check(target).pipe(
+        Effect.tap((answer) =>
+          Effect.sync(() => {
+            held.version ??= answer?.version;
+          }),
+        ),
+        Effect.forkIn(scope),
+      );
     }
-    // Nothing waits for the version: it is kept only if it arrived before the issue did.
-    const checking = yield* Effect.forkScoped(check({ ...target, known: held.version }));
     const issue = yield* read;
-    const exit = checking.pollUnsafe();
-    const answer = exit !== undefined && Exit.isSuccess(exit) ? exit.value : null;
-    Object.assign(held, {
-      issue,
-      readAt,
-      version: answer?.version ?? held.version,
-      confirmed: answer?.unchanged === true,
-    });
+    Object.assign(held, { issue, readAt, confirmed: latest !== undefined });
+    if (latest !== undefined) held.version = latest;
     return issue;
-  }, Effect.scoped);
+  });
 
   const detail: IssueService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(

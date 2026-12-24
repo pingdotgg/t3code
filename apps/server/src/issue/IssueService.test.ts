@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -482,16 +483,40 @@ describe("IssueService", () => {
   it.effect("reads an issue in full again only once its tracker says it changed", () =>
     Effect.gen(function* () {
       let reads = 0;
+      let checks = 0;
       let version = "v1";
+      let pullRequest: "open" | "closed" | "merged" | null = null;
+      const firstVersion = yield* Deferred.make<void>();
       const service = yield* makeService({
         projects: [project({ id: "web", repository: "acme/web" })],
         trackers: [
           fakeTracker({
-            // The read yields, as a request does, so the version asked beside it answers first.
             getIssue: (input) =>
-              Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => (reads++, issue(input.key))))),
+              Effect.sync(() => {
+                reads++;
+                return {
+                  ...issue(input.key),
+                  linkedPullRequests:
+                    pullRequest === null
+                      ? []
+                      : [
+                          {
+                            repository: "acme/web",
+                            number: 7,
+                            title: "Fix",
+                            url: "https://github.com/acme/web/pull/7",
+                            state: pullRequest,
+                            isDraft: false,
+                            closesIssue: true,
+                          },
+                        ],
+                };
+              }),
+            // The first version answers after the read beside it, as a slower request would.
             getIssueVersion: ({ known }) =>
-              Effect.succeed({ unchanged: known === version, version }),
+              (checks++ === 0 ? Deferred.await(firstVersion) : Effect.void).pipe(
+                Effect.map(() => ({ unchanged: known === version, version })),
+              ),
           }),
         ],
       });
@@ -499,31 +524,45 @@ describe("IssueService", () => {
       const afterShareExpires = TestClock.adjust("31 seconds").pipe(
         Effect.andThen(service.detail(ref)),
       );
+      // A first read asks for no version.
       yield* service.detail(ref);
-      // A version learned beside a read may be newer than it, so the next read confirms it.
+      expect(checks).toBe(0);
+      // The version asked beside the second read arrives late and vouches for the third.
       yield* afterShareExpires;
-      expect(reads).toBe(2);
+      expect([reads, checks]).toEqual([2, 1]);
+      yield* Deferred.succeed(firstVersion, undefined);
+      yield* afterShareExpires;
+      expect([reads, checks]).toEqual([3, 1]);
       yield* afterShareExpires;
       yield* afterShareExpires;
-      expect(reads).toBe(2);
+      expect([reads, checks]).toEqual([3, 3]);
 
       version = "v2";
       yield* afterShareExpires;
-      expect(reads).toBe(3);
+      expect(reads).toBe(4);
       yield* afterShareExpires;
-      expect(reads).toBe(3);
+      expect(reads).toBe(4);
 
       // An explicit refresh reads the tracker whatever the version says.
       yield* service.detail({ ...ref, refresh: true });
-      expect(reads).toBe(4);
-      yield* afterShareExpires;
-      yield* afterShareExpires;
       expect(reads).toBe(5);
+
+      // A pull request closes without touching its issue, so an unmerged one is always read.
+      pullRequest = "open";
+      yield* afterShareExpires;
+      yield* afterShareExpires;
+      pullRequest = "closed";
+      expect((yield* afterShareExpires).linkedPullRequests[0]?.state).toBe("closed");
+      pullRequest = "merged";
+      expect((yield* afterShareExpires).linkedPullRequests[0]?.state).toBe("merged");
+      const merged = reads;
+      yield* afterShareExpires;
+      expect(reads).toBe(merged);
 
       // What a version does not cover is never reused past its limit.
       yield* TestClock.adjust("5 minutes");
       yield* service.detail(ref);
-      expect(reads).toBe(6);
+      expect(reads).toBe(merged + 1);
     }).pipe(Effect.scoped),
   );
 
