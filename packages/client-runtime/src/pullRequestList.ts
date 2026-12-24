@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
+import { msg, part, plural, type M } from "gt-i18n";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
@@ -23,6 +24,30 @@ export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "update
     .map((entry) => ({ entry, updatedAtMs: Date.parse(entry.updatedAt) || 0 }))
     .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
     .map(({ entry }) => entry);
+}
+
+/**
+ * What a list shows above its rows: each error once, as environments sharing a project report the
+ * same one, and the title of the one row that stands for two or more.
+ */
+export function pullRequestListErrors(errors: ReadonlyArray<string>, resolve: M) {
+  const messages = [...new Set(errors)];
+  const count = messages.length;
+  return {
+    messages,
+    title:
+      count > 1
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`${{ count }} error loading pull requests`,
+                other: part`${{ count }} errors loading pull requests`,
+              },
+            )}`,
+          )
+        : null,
+  };
 }
 
 /** A pull request list's saved filters, per environment scope. */

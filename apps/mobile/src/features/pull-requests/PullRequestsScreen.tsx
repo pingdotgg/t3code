@@ -1,5 +1,6 @@
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
+import { pullRequestListErrors } from "@t3tools/client-runtime/pull-request-list";
 import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
@@ -9,7 +10,7 @@ import {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
@@ -26,6 +27,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
+import { PullRequestCardRow } from "./PullRequestControls";
 import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
@@ -92,6 +94,39 @@ function PullRequestListError(props: { readonly message: string }) {
   );
 }
 
+function PullRequestListErrors(props: {
+  readonly errors: readonly string[];
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+}) {
+  const { messages, title } = pullRequestListErrors(props.errors, useMessages());
+  if (title === null)
+    return messages.map((message) => <PullRequestListError key={message} message={message} />);
+  return (
+    <View>
+      <PullRequestCardRow
+        title={title}
+        accessibilityLabel={title}
+        icon="exclamationmark.triangle"
+        compact
+        expanded={props.expanded}
+        onPress={() => props.onExpandedChange(!props.expanded)}
+      />
+      {props.expanded
+        ? messages.map((message) => (
+            <Text
+              key={message}
+              selectable
+              className="pr-4 pb-3 pl-12 text-sm text-foreground-muted"
+            >
+              {message}
+            </Text>
+          ))
+        : null}
+    </View>
+  );
+}
+
 export function PullRequestsScreen(
   props: {
     readonly sidebar?: boolean;
@@ -118,6 +153,7 @@ export function PullRequestsScreen(
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
   const listRef = useRef<LegendListRef>(null);
+  const [errorsExpanded, setErrorsExpanded] = useState(false);
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("pullRequests"));
   useSearchScrollRestoration(tab.searchMode, () => {
     void listRef.current?.scrollToOffset({
@@ -391,14 +427,14 @@ export function PullRequestsScreen(
               filters={filters}
             />
             {result.data?.errors.length ? (
-              <View key={JSON.stringify(targets)}>
-                {result.data.errors.map((error) => (
-                  <PullRequestListError
-                    key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
-                    message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}
-                  />
-                ))}
-              </View>
+              <PullRequestListErrors
+                expanded={errorsExpanded}
+                onExpandedChange={setErrorsExpanded}
+                errors={result.data.errors.map(
+                  (error) =>
+                    `${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`,
+                )}
+              />
             ) : null}
           </>
         }

@@ -210,6 +210,7 @@
   "59f4536684883ae6": ["Nenhum projeto neste ambiente consegue ler ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Cole a URL completa do pull request; esta thread não tem repositório para resolver o número.",
   "5bff70a6466d1937": ["Cole uma URL completa; o host deste projeto não tem uma URL de ", ["changeRequest"], " conhecida."],
+  "93d5657a811fce9a": [["count", "plural", { "one": [["count"], " erro ao carregar pull requests"], "other": [["count"], " erros ao carregar pull requests"] }]],
   "9ce864da2f04844a": "joinha",
   "2509339fe338e38f": "polegar para baixo",
   "4ab3f217246fe953": "risada",

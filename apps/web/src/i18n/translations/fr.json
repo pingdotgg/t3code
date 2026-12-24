@@ -210,6 +210,7 @@
   "59f4536684883ae6": ["Aucun projet de cet environnement ne peut lire ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Collez l’URL complète de la pull request ; ce fil n’a pas de dépôt auquel rattacher le numéro.",
   "5bff70a6466d1937": ["Collez une URL complète ; l’hôte de ce projet n’a pas de format d’URL connu pour ", ["changeRequest"], "."],
+  "93d5657a811fce9a": [["count", "plural", { "one": [["count"], " erreur de chargement des pull requests"], "other": [["count"], " erreurs de chargement des pull requests"] }]],
   "9ce864da2f04844a": "pouce levé",
   "2509339fe338e38f": "pouce baissé",
   "4ab3f217246fe953": "rire",

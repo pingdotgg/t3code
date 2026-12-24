@@ -3,6 +3,7 @@ import {
   distinctIgnoringCase,
   filterPullRequestList,
   pullRequestListCoveredRepositories,
+  pullRequestListErrors,
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
@@ -53,6 +54,8 @@ import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
   ForgeListNotice,
+  ForgeListNoticeDetail,
+  ForgeListNoticeGroup,
   ForgeListRowSkeleton,
 } from "../forge/ForgeListRow.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -62,7 +65,6 @@ import {
   type EnvironmentPullRequestListEntry,
   pullRequestListInput,
   pullRequestListKey,
-  pullRequestListNotices,
 } from "./pullRequestList.ts";
 import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequestListFilters.tsx";
 import {
@@ -83,6 +85,8 @@ type Rows = {
     readonly selected: boolean;
   };
   notice: { readonly message: string };
+  noticeGroup: { readonly title: string; readonly expanded: boolean };
+  noticeDetail: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
   skeleton: { readonly index: number };
   more: { readonly loading: boolean; readonly error: string | null };
@@ -127,6 +131,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
     Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
   notice: (left, right) => left.data.message === right.data.message,
+  noticeGroup: (left, right) =>
+    left.data.title === right.data.title && left.data.expanded === right.data.expanded,
+  noticeDetail: (left, right) => left.data.message === right.data.message,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
     left.data.title === right.data.title &&
@@ -166,12 +173,29 @@ function MoreRow(props: Rows["more"]) {
   );
 }
 
+const NoticesExpandedContext = createContext<(expanded: boolean) => void>(() => {});
+
+function NoticeGroupRow(props: Rows["noticeGroup"]) {
+  const setExpanded = useContext(NoticesExpandedContext);
+  return (
+    <ForgeListNoticeGroup
+      title={props.title}
+      expanded={props.expanded}
+      onPress={() => setExpanded(!props.expanded)}
+    />
+  );
+}
+
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
   pullRequest: ({ item }) => (
     <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
+  noticeGroup: ({ item }) => (
+    <NoticeGroupRow title={item.data.title} expanded={item.data.expanded} />
+  ),
+  noticeDetail: ({ item }) => <ForgeListNoticeDetail message={item.data.message} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
   ),
@@ -371,12 +395,16 @@ export function PullRequestsScreen() {
   const searchFailed = query !== "" && connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
     () =>
-      pullRequestListNotices(
-        list.loadMoreError === null && listing !== null ? list.failures : [],
-        listing?.errors ?? [],
+      pullRequestListErrors(
+        [
+          ...(list.loadMoreError === null && listing !== null ? list.failures : []),
+          ...(listing?.errors ?? []).map((error) => error.message),
+        ],
+        m,
       ),
-    [list.failures, list.loadMoreError, listing],
+    [list.failures, list.loadMoreError, listing, m],
   );
+  const [noticesExpanded, setNoticesExpanded] = useState(false);
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
@@ -385,8 +413,17 @@ export function PullRequestsScreen() {
     const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
-      ...notices.map((message) => ({
-        type: "notice" as const,
+      ...(notices.title === null
+        ? []
+        : [
+            {
+              type: "noticeGroup" as const,
+              key: "notices",
+              data: { title: notices.title, expanded: noticesExpanded },
+            },
+          ]),
+      ...(notices.title === null || noticesExpanded ? notices.messages : []).map((message) => ({
+        type: notices.title === null ? ("notice" as const) : ("noticeDetail" as const),
         key: `notice:${message}`,
         data: { message },
       })),
@@ -440,6 +477,7 @@ export function PullRequestsScreen() {
     list.loadingMore,
     listing,
     notices,
+    noticesExpanded,
     rows,
     searchFailed,
     selectedPrKey,
@@ -499,7 +537,9 @@ export function PullRequestsScreen() {
               ? { filters: { items: filters.more, onSelect: filters.select } }
               : {})}
           />
-          {pullRequestsList}
+          <NoticesExpandedContext.Provider value={setNoticesExpanded}>
+            {pullRequestsList}
+          </NoticesExpandedContext.Provider>
         </View>
       </LoadMoreContext.Provider>
     </FiltersBarContext.Provider>

@@ -204,6 +204,7 @@
   "59f4536684883ae6": ["No project in this environment can read ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Paste the full pull request URL; this thread has no repository to resolve the number against.",
   "5bff70a6466d1937": ["Paste a full URL; this project's host has no known ", ["changeRequest"], " URL."],
+  "93d5657a811fce9a": [["count", "plural", { "one": [["count"], " error loading pull requests"], "other": [["count"], " errors loading pull requests"] }]],
   "9ce864da2f04844a": "thumbs up",
   "2509339fe338e38f": "thumbs down",
   "4ab3f217246fe953": "laugh",

@@ -2,10 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { mSource } from "gt-i18n";
 
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
+  pullRequestListErrors,
   type PullRequestListControls,
 } from "./pullRequestList.ts";
 
@@ -64,5 +66,19 @@ describe("filterPullRequestList", () => {
   it("matches included and excluded labels case-insensitively", () => {
     expect(numbers({ filters: { labels: [["bug", "DOCS"]] } })).toEqual([1, 3]);
     expect(numbers({}, "-label:BUG")).toEqual([2, 3]);
+  });
+});
+
+describe("pullRequestListErrors", () => {
+  it("groups two or more errors, counting one that several environments report once", () => {
+    const expired = "code: GitHub sign-in expired";
+    expect(pullRequestListErrors([expired, expired], mSource)).toEqual({
+      messages: [expired],
+      title: null,
+    });
+    expect(pullRequestListErrors(["Laptop: timed out", expired, expired], mSource)).toEqual({
+      messages: ["Laptop: timed out", expired],
+      title: "2 errors loading pull requests",
+    });
   });
 });

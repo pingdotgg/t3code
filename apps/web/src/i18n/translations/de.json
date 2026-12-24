@@ -210,6 +210,7 @@
   "59f4536684883ae6": ["Kein Projekt in dieser Umgebung kann ", ["host"], "/", ["repository"], " lesen."],
   "932382623564401f": "Füge die vollständige Pull-Request-URL ein. Dieser Thread hat kein Repository, in dem die Nummer aufgelöst werden kann.",
   "5bff70a6466d1937": ["Füge eine vollständige URL ein. Für den Host dieses Projekts ist kein ", ["changeRequest"], "-URL-Format bekannt."],
+  "93d5657a811fce9a": [["count", "plural", { "one": [["count"], " Fehler beim Laden von Pull Requests"], "other": [["count"], " Fehler beim Laden von Pull Requests"] }]],
   "9ce864da2f04844a": "Daumen hoch",
   "2509339fe338e38f": "Daumen runter",
   "4ab3f217246fe953": "Lachen",

@@ -210,6 +210,7 @@
   "59f4536684883ae6": ["Żaden projekt w tym środowisku nie może odczytać ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Wklej pełny adres URL pull requesta; ten wątek nie ma repozytorium, względem którego można rozpoznać numer.",
   "5bff70a6466d1937": ["Wklej pełny adres URL; host tego projektu nie ma znanego adresu URL dla ", ["changeRequest"], "."],
+  "93d5657a811fce9a": [["count", "plural", { "one": [["count"], " błąd wczytywania pull requestów"], "few": [["count"], " błędy wczytywania pull requestów"], "many": [["count"], " błędów wczytywania pull requestów"], "other": [["count"], " błędu wczytywania pull requestów"] }]],
   "9ce864da2f04844a": "kciuk w górę",
   "2509339fe338e38f": "kciuk w dół",
   "4ab3f217246fe953": "śmiech",

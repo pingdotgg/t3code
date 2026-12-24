@@ -342,22 +342,60 @@ export const FORGE_LIST_SKELETON_ROWS = Array.from({ length: 8 }, (_, index) => 
   data: { index },
 }));
 
+const NOTICE_LAYOUT = {
+  flexDirection: "row" as const,
+  gap: 8,
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingTop: 8,
+  paddingBottom: 8,
+};
+
 /** A failure above the rows: an environment or tracker whose items are missing from the list. */
 export function ForgeListNotice(props: { readonly message: string }) {
   const theme = useTheme();
   return (
-    <View
-      layout={{
-        flexDirection: "row",
-        gap: 8,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-    >
+    <View layout={NOTICE_LAYOUT}>
       <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
       <Text fontSize={13} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
+        {props.message}
+      </Text>
+    </View>
+  );
+}
+
+/** The row that stands for several failures; while expanded, a ForgeListNoticeDetail follows for each. */
+export function ForgeListNoticeGroup(props: {
+  readonly title: string;
+  readonly expanded: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityTitle={props.expanded ? m(msg("Hide details")) : m(msg("Show details"))}
+      layout={{ ...NOTICE_LAYOUT, alignItems: "center", minHeight: 44 }}
+    >
+      <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
+      <Text fontSize={13} color={theme.muted} layout={{ flex: 1 }}>
+        {props.title}
+      </Text>
+      <Icon
+        name={props.expanded ? "chevron.up" : "chevron.down"}
+        size={11}
+        color={theme.iconMuted}
+      />
+    </Pressable>
+  );
+}
+
+export function ForgeListNoticeDetail(props: { readonly message: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ paddingLeft: 38, paddingRight: 16, paddingBottom: 12 }}>
+      <Text fontSize={13} color={theme.muted}>
         {props.message}
       </Text>
     </View>

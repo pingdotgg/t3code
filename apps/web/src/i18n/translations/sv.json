@@ -204,6 +204,7 @@
   "59f4536684883ae6": ["Inget projekt i den här miljön kan läsa ", ["host"], "/", ["repository"], "."],
   "932382623564401f": "Klistra in hela pull request-URL:en; den här tråden har inget repo att slå upp numret i.",
   "5bff70a6466d1937": ["Klistra in en fullständig URL; det här projektets värd har ingen känd URL för ", ["changeRequest"], "."],
+  "93d5657a811fce9a": [["count", "plural", { "one": [["count"], " fel vid inläsning av pull requests"], "other": [["count"], " fel vid inläsning av pull requests"] }]],
   "9ce864da2f04844a": "tummen upp",
   "2509339fe338e38f": "tummen ner",
   "4ab3f217246fe953": "skratt",
