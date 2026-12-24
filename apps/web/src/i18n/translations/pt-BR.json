@@ -13233,6 +13233,5 @@
   "357ace21164fa023": ["Usar ", ["provider"]],
   "aff155d2426f4a2d": ["Remover a chave do ", ["provider"], " de ", ["environment"], "?"],
   "bcf89eb816869618": "Quem a usa para ditado ou leitura em voz alta perderá o acesso.",
-  "ecfde332cd778baf": "Remover chave",
-  "2d9d3ae9615d03f3": ["Revogar todos os outros clientes em ", ["count"], " ambientes?"]
+  "ecfde332cd778baf": "Remover chave"
 }

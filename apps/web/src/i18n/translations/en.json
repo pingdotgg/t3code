@@ -12739,6 +12739,5 @@
   "357ace21164fa023": ["Use ", ["provider"]],
   "aff155d2426f4a2d": ["Remove the ", ["provider"], " key from ", ["environment"], "?"],
   "bcf89eb816869618": "Everyone using it for dictation or read aloud will lose access.",
-  "ecfde332cd778baf": "Remove key",
-  "2d9d3ae9615d03f3": ["Revoke all other clients on ", ["count"], " environments?"]
+  "ecfde332cd778baf": "Remove key"
 }

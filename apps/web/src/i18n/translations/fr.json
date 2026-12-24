@@ -13332,6 +13332,5 @@
   "357ace21164fa023": ["Utiliser ", ["provider"]],
   "aff155d2426f4a2d": ["Retirer la clé ", ["provider"], " de ", ["environment"], " ?"],
   "bcf89eb816869618": "Les personnes qui l’utilisent pour la dictée ou la lecture perdront l’accès.",
-  "ecfde332cd778baf": "Supprimer la clé",
-  "2d9d3ae9615d03f3": ["Révoquer tous les autres clients sur ", ["count"], " environnements ?"]
+  "ecfde332cd778baf": "Supprimer la clé"
 }

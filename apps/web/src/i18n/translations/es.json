@@ -13273,6 +13273,5 @@
   "357ace21164fa023": ["Usar ", ["provider"]],
   "aff155d2426f4a2d": ["¿Quitar la clave de ", ["provider"], " de ", ["environment"], "?"],
   "bcf89eb816869618": "Quienes la usen para dictado o lectura en voz alta perderán el acceso.",
-  "ecfde332cd778baf": "Quitar clave",
-  "2d9d3ae9615d03f3": ["¿Revocar todos los demás clientes en ", ["count"], " entornos?"]
+  "ecfde332cd778baf": "Quitar clave"
 }
