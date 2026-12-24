@@ -46,6 +46,28 @@ describe("resolvePreviewMiniPlayerFrame", () => {
     expect(frame).toEqual({ x: 100, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 602, height: 376 });
   });
 
+  it("adds the control bar's height below the picture, opened and resized", () => {
+    const withBar = { ...source, barHeight: 32 };
+    const opened = resolvePreviewMiniPlayerFrame({
+      width: 400,
+      position: { x: 100, y: 80 },
+      source: withBar,
+      container,
+      obstacles,
+    });
+    expect(opened).toMatchObject({ width: 400, height: 250 + 32 });
+    expect(
+      resizePreviewMiniPlayer({
+        start: opened,
+        direction: "south",
+        delta: { x: 0, y: 50 },
+        source: withBar,
+        container,
+        obstacles,
+      }),
+    ).toMatchObject({ width: 480, height: 300 + 32 });
+  });
+
   it("keeps a tall frame parked beside the composer across layout passes", () => {
     const phone = { width: 390, height: 844 };
     const beside = { composer: { left: 300, right: 900, height: 300 }, detailsCard: null };
