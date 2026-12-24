@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
+  isDelegatedAppThread,
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
@@ -13743,7 +13744,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
-            return yield* Effect.forEach(rows, (row) =>
+            const candidates = yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
                 const thread = overlayThreadUpdatedAt(
                   yield* decodeSweepThread(row.payload_json),
@@ -13799,6 +13800,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   }),
                 } satisfies ProjectionSettlementCandidate;
               }),
+            );
+            if (!candidates.some(isDelegatedAppThread)) return candidates;
+            // thread.auto-settle refuses a delegated thread while its usage-limit resume is armed.
+            const limited = yield* getLimitRecoveryCandidates({
+              ...(threadId === undefined ? {} : { threadId }),
+              now: yield* DateTime.now,
+              autoResume: false,
+              snooze: false,
+              includePendingResumes: true,
+            });
+            const armed = new Set(
+              limited
+                .filter(
+                  ({ limitRecovery, latestRunId, usageLimitResetAt }) =>
+                    limitRecovery?.autoResume &&
+                    limitRecovery.runId === latestRunId &&
+                    limitRecovery.resetAt === usageLimitResetAt,
+                )
+                .map(({ id }) => id),
+            );
+            return candidates.filter(
+              (thread) => !armed.has(thread.id) || !isDelegatedAppThread(thread),
             );
           }),
         )
