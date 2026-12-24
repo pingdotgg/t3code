@@ -698,9 +698,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         (isWaitingPhase(state.phase) || state.phase === "completed" || state.phase === "failed")
       ) {
         const id = isWaitingPhase(state.phase) ? input.waitRequestId : threadShell?.latestRunId;
-        const identity = `${state.phase}:${id ?? ""}`;
         const source = input.subagentWait?.child ?? threadShell;
         const sourceId = source?.id ?? threadId;
+        const request = source?.pendingRuntimeRequest;
+        const identity =
+          request && request.id === input.waitRequestId
+            ? `request:${request.id}`
+            : `${state.phase}:${id ?? ""}`;
         const alerts = publishedAlerts.get(sourceId) ?? new Map<string, PublishedAlert>();
         const previous = alerts.get(identity);
         if (previous) state = { ...state, updatedAt: previous.updatedAt };
@@ -718,7 +722,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               );
             }
           }
-          for (const key of alerts.keys()) if (!open.has(key)) alerts.delete(key);
+          for (const key of alerts.keys()) {
+            if (request && key.startsWith("request:")) continue;
+            if (!open.has(key)) alerts.delete(key);
+          }
         }
         alerts.set(identity, { updatedAt: state.updatedAt, silent });
         publishedAlerts.set(sourceId, alerts);
@@ -1282,6 +1289,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
+          if (
+            (event.type === "runtime-request.updated" && event.payload.status !== "pending") ||
+            (event.type === "turn-item.updated" &&
+              (event.payload.type === "secret_request" || event.payload.type === "link_request") &&
+              event.payload.status !== "waiting")
+          ) {
+            publishedAlerts.get(threadId)?.delete(`request:${event.payload.id}`);
+          }
           if (event.type === "thread.visit-recorded" || event.type === "thread.visited") {
             const pending = pendingAlerts.get(threadId);
             const at = event.payload.lastVisitedAt?.epochMilliseconds;

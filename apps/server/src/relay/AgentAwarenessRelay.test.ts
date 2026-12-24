@@ -334,7 +334,7 @@ describe("AgentAwarenessRelay", () => {
     "publishes a second top-level %s wait that replaces the first",
     (kind) =>
       Effect.gen(function* () {
-        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const { relay, publish, currentShell, publications } = yield* makeTestRelay();
         const waitOn = (id: string, at: string) => {
           const time = DateTime.makeUnsafe(at);
           const login = { taskId: "login", kind: "command", needsUserAction: true } as const;
@@ -356,23 +356,26 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 1);
 
+        const first = yield* Ref.get(currentShell);
         yield* waitOn("request-b", "2026-09-04T12:01:00.000Z");
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 2);
         assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
-        yield* Ref.update(
-          currentShell,
-          (thread) => thread && { ...thread, lastVisitedAt: DateTime.makeUnsafe(NOW) },
-        );
-        yield* relay.publishThread(THREAD_ID);
+        const lastVisitedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
+        const updatedAt = DateTime.add(lastVisitedAt, { seconds: 1 });
+        const visible = first?.pendingRuntimeRequest ? first : yield* Ref.get(currentShell);
+        assert.isNotNull(visible);
+        yield* publish({ ...visible, updatedAt, lastVisitedAt: DateTime.makeUnsafe(NOW) });
+        if (first?.pendingRuntimeRequest) {
+          assert.equal(publications[3]?.state?.alertDisposition, "silent");
+          assert.equal(publications[3]?.state?.updatedAt, NOW);
+        }
         assert.equal(publications[2]?.state?.alertDisposition, "read");
         assert.equal(publications[2]?.state?.updatedAt, NOW);
-        const lastVisitedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
-        yield* Ref.set(currentShell, shell({ status: "running", lastVisitedAt }));
-        yield* relay.publishThread(THREAD_ID);
-        assert.equal(publications[3]?.state?.alertDisposition, "read");
-        assert.equal(publications[3]?.state?.updatedAt, publications[1]?.state?.updatedAt);
-        assert.equal(publications[4]?.state?.phase, "running");
+        yield* publish(shell({ lastVisitedAt }));
+        assert.equal(publications.at(-2)?.state?.alertDisposition, "read");
+        assert.equal(publications.at(-2)?.state?.updatedAt, publications[1]?.state?.updatedAt);
+        assert.equal(publications.at(-1)?.state?.phase, "running");
       }),
   );
 
