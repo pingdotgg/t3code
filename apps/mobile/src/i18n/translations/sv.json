@@ -5709,7 +5709,6 @@
   "e91d7f236678f00d": ["Routning av pull requests för ", ["environment"]],
   "db1e3734340dd332": "Kunde inte spara behörigheten för routning av pull requests",
   "f7b7925a1f069786": "Försök igen innan du lämnar den här skärmen.",
-  "126e9cbfa92cec84": "Välj miljöer du litar på för att dela PR-data och använda varandras åtkomst till versionshantering. Aktivera båda miljöerna. Gäller bara den här klienten.",
   "98ea6718b81be04d": ["Behörigheterna har ändrats för ", ["environment"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",
   "c3aeaa45820bf6e8": "Uppfattat",
@@ -8807,5 +8806,6 @@
   "32d2b3d292a8965e": "Förminska till 2000 px",
   "45390d8b6c97f357": "Vissa leverantörer nekar stora.",
   "4f2158837cc49e6d": "Öppna vid ditt meddelande",
-  "f5530a18dbfc8c47": "I stället för i slutet av tråden."
+  "f5530a18dbfc8c47": "I stället för i slutet av tråden.",
+  "45d4f0d764bf8e6b": "Slå bara på miljöer du litar på: de delar PR:er och åtkomst till versionshantering."
 }

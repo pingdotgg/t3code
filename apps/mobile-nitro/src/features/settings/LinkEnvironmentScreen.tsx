@@ -158,7 +158,8 @@ export function LinkEnvironmentScreen() {
     inFlight.current = false;
     setBusy(false);
     if (failure === null) {
-      setDraft(EMPTY_LINK_DRAFT);
+      // The form may be open again with newer choices by now.
+      setDraft((current) => (current === draft ? EMPTY_LINK_DRAFT : current));
       if (navigation.isFocused()) navigation.goBack();
     } else setError(failure);
   };

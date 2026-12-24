@@ -6369,7 +6369,6 @@
   "e91d7f236678f00d": ["Routing pull requestów ", ["environment"]],
   "db1e3734340dd332": "Nie udało się zapisać uprawnienia routingu pull requestów",
   "f7b7925a1f069786": "Spróbuj ponownie przed opuszczeniem tego ekranu.",
-  "126e9cbfa92cec84": "Wybieraj środowiska, którym ufasz, aby udostępniać dane PR i korzystać z dostępu do kontroli wersji drugiej strony. Włącz oba środowiska. Dotyczy to tylko tego klienta.",
   "98ea6718b81be04d": ["Uprawnienia dla ", ["environment"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre akcje mogą już być niedostępne. Sparuj ponownie nowym łączem z potrzebnymi Ci uprawnieniami.",
   "c3aeaa45820bf6e8": "Rozumiem",
@@ -9700,5 +9699,6 @@
   "32d2b3d292a8965e": "Zmniejszaj do 2000 px",
   "45390d8b6c97f357": "Część dostawców odrzuca duże.",
   "4f2158837cc49e6d": "Od Twojej wiadomości",
-  "f5530a18dbfc8c47": "Zamiast od końca wątku."
+  "f5530a18dbfc8c47": "Zamiast od końca wątku.",
+  "45d4f0d764bf8e6b": "Włączaj tylko zaufane środowiska: współdzielą PR-y i dostęp do repozytoriów."
 }

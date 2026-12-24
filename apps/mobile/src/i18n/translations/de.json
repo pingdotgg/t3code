@@ -6081,7 +6081,6 @@
   "e91d7f236678f00d": ["Pull-Request-Routing für ", ["environment"]],
   "db1e3734340dd332": "Berechtigung für Pull-Request-Routing konnte nicht gespeichert werden",
   "f7b7925a1f069786": "Versuch es erneut, bevor du diese Ansicht verlässt.",
-  "126e9cbfa92cec84": "Wähle Umgebungen, denen du vertraust, um PR-Daten zu teilen und den Versionskontrollzugriff der jeweils anderen zu nutzen. Aktiviere es in beiden Umgebungen. Gilt nur für diesen Client.",
   "98ea6718b81be04d": ["Die Berechtigungen für ", ["environment"], " haben sich geändert"],
   "84e3d9146dd3e79f": "Diese Verbindung verwendet noch die alten Berechtigungen, daher sind einige Aktionen möglicherweise nicht mehr verfügbar. Kopple erneut über einen neuen Link mit den benötigten Berechtigungen.",
   "c3aeaa45820bf6e8": "Verstanden",
@@ -9207,5 +9206,6 @@
   "32d2b3d292a8965e": "Auf 2000 px verkleinern",
   "45390d8b6c97f357": "Einige Anbieter lehnen große ab.",
   "4f2158837cc49e6d": "Bei letzter Nachricht öffnen",
-  "f5530a18dbfc8c47": "Statt am Ende des Threads."
+  "f5530a18dbfc8c47": "Statt am Ende des Threads.",
+  "45d4f0d764bf8e6b": "Nur vertrauenswürdige Umgebungen einschalten: Sie teilen PRs und Git-Zugriff."
 }

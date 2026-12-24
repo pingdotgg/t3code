@@ -5939,7 +5939,6 @@
   "e91d7f236678f00d": ["Enrutamiento de pull requests de ", ["environment"]],
   "db1e3734340dd332": "No se pudo guardar el permiso de enrutamiento de pull requests",
   "f7b7925a1f069786": "Vuelve a intentarlo antes de salir de esta pantalla.",
-  "126e9cbfa92cec84": "Elige los entornos en los que confías para compartir datos de PR y usar el acceso al control de versiones de los demás. Activa ambos entornos. Solo se aplica a este cliente.",
   "98ea6718b81be04d": ["Los permisos de ", ["environment"], " han cambiado"],
   "84e3d9146dd3e79f": "Esta conexión aún usa los permisos anteriores, así que puede que algunas acciones ya no estén disponibles. Vuelve a emparejar con un enlace nuevo que tenga los permisos que necesitas.",
   "c3aeaa45820bf6e8": "Entendido",
@@ -9047,5 +9046,6 @@
   "32d2b3d292a8965e": "Reducir a 2000 px",
   "45390d8b6c97f357": "Algunos rechazan las grandes.",
   "4f2158837cc49e6d": "Abrir en tu último mensaje",
-  "f5530a18dbfc8c47": "En vez del final del hilo."
+  "f5530a18dbfc8c47": "En vez del final del hilo.",
+  "45d4f0d764bf8e6b": "Activa solo entornos de confianza: comparten PR y acceso al control de código."
 }

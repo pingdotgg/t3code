@@ -5903,7 +5903,6 @@
   "e91d7f236678f00d": ["Roteamento de pull requests de ", ["environment"]],
   "db1e3734340dd332": "Não foi possível salvar a permissão de roteamento de pull requests",
   "f7b7925a1f069786": "Tente novamente antes de sair desta tela.",
-  "126e9cbfa92cec84": "Escolha os ambientes em que você confia para compartilhar dados de PRs e usar o acesso ao controle de versão uns dos outros. Ative nos dois ambientes. Isso vale só para este cliente.",
   "98ea6718b81be04d": ["As permissões de ", ["environment"], " mudaram"],
   "84e3d9146dd3e79f": "Esta conexão ainda usa as permissões antigas, então algumas ações podem não estar mais disponíveis. Pareie novamente usando um novo link com as permissões de que você precisa.",
   "c3aeaa45820bf6e8": "Entendi",
@@ -9011,5 +9010,6 @@
   "32d2b3d292a8965e": "Reduzir para 2000 px",
   "45390d8b6c97f357": "Alguns provedores têm limite.",
   "4f2158837cc49e6d": "Abrir na sua mensagem",
-  "f5530a18dbfc8c47": "Em vez do fim da conversa."
+  "f5530a18dbfc8c47": "Em vez do fim da conversa.",
+  "45d4f0d764bf8e6b": "Ative só ambientes confiáveis: eles compartilham PRs e acesso ao controle de código."
 }

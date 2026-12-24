@@ -5457,7 +5457,6 @@
   "e91d7f236678f00d": [["environment"], " pull request routing"],
   "db1e3734340dd332": "Could not save pull request routing permission",
   "f7b7925a1f069786": "Try again before leaving this screen.",
-  "126e9cbfa92cec84": "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
   "98ea6718b81be04d": ["Permissions have changed for ", ["environment"]],
   "84e3d9146dd3e79f": "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
   "c3aeaa45820bf6e8": "Got it",
@@ -8555,5 +8554,6 @@
   "32d2b3d292a8965e": "Resize images to 2000px",
   "45390d8b6c97f357": "Some providers reject large ones.",
   "4f2158837cc49e6d": "Open at your last message",
-  "f5530a18dbfc8c47": "Instead of the end of the thread."
+  "f5530a18dbfc8c47": "Instead of the end of the thread.",
+  "45d4f0d764bf8e6b": "Only turn on environments you trust: they share PRs and source control access."
 }
