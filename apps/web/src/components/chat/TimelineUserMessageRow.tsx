@@ -598,8 +598,12 @@ export function FoldedMessageHeader(props: {
   const Icon = props.icon;
   const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
   const labelClassName = cn(
-    "shrink-0 text-muted-foreground",
-    props.fitLabel !== true && "max-w-1/2 truncate",
+    "text-muted-foreground",
+    props.fitLabel === true
+      ? "shrink-0"
+      : props.expanded
+        ? "min-w-0 truncate"
+        : "shrink-0 max-w-1/2 truncate",
   );
   const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
   const toggle = (
@@ -607,13 +611,24 @@ export function FoldedMessageHeader(props: {
       type="button"
       aria-expanded={props.expanded}
       // A message of attachments alone has no summary, and its label is then a link beside this.
-      aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
+      // With no summary the label is a link beside this toggle; when expanded the preview is hidden.
+      aria-label={
+        props.onOpenLabel && !props.summary
+          ? props.label
+          : props.onOpenLabel && props.expanded
+            ? props.summary.normalize("NFC")
+            : undefined
+      }
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className={cn(
         "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
         // Beside a link, it still takes clicks anywhere else on the row.
-        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
+        props.onOpenLabel
+          ? props.expanded
+            ? "shrink-0 before:absolute before:inset-0"
+            : "min-w-0 flex-1 before:absolute before:inset-0"
+          : "w-full pl-3",
       )}
     >
       {props.onOpenLabel ? null : (
@@ -625,12 +640,14 @@ export function FoldedMessageHeader(props: {
         </>
       )}
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
-        {props.summary.normalize("NFC")}
-      </span>
+      {!props.expanded ? (
+        <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
+          {props.summary.normalize("NFC")}
+        </span>
+      ) : null}
       <ChevronDownIcon
         className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
+          "ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform",
           props.expanded && "rotate-180",
         )}
       />
