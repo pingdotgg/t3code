@@ -1,18 +1,18 @@
 name: Fork test results
-description: Lets pull requests from forks reuse the test results that main recorded.
+description: Saves test results on main pushes and restores them for fork pull requests.
 inputs:
   mode:
-    description: '"restore" before the tests, "save" after them'
+    description: 'Action mode: "restore" before tests, or "save" after tests.'
     required: true
   suite:
-    description: Name of the job and shard, such as server-1
+    description: Cache key label for the job and shard (for example, server-1).
     required: true
 runs:
   using: composite
   steps:
-    # Forks get no shared task cache credentials, so without this they rerun every test file.
-    # Vite+ checks each result against its inputs, so a file the pull request affects still runs.
-    # Same-repository pull requests read the shared cache, which is fresher.
+    # Fork PRs do not get shared cache credentials, so they would otherwise run every test.
+    # Vite+ validates inputs before reusing an entry, so tests affected by the PR still run.
+    # Same-repo PRs skip this step and read the fresher shared cache.
     - name: Restore test results from main
       if: >-
         inputs.mode == 'restore' && github.event_name == 'pull_request' &&
@@ -23,8 +23,8 @@ runs:
         key: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-latest
         restore-keys: test-results-v1-${{ inputs.suite }}-${{ runner.os }}-${{ runner.arch }}-
 
-    # One save an hour: main gets a push every few minutes, and the repository's cache is 25 GB.
-    # Main never restores this, so each save holds one run's results and does not grow.
+    # Save at most once per hour: main merges often, and the GitHub Actions cache limit is 25 GB.
+    # Pushes to main never restore this cache, so each entry holds one run and stays bounded.
     - name: Resolve save key
       id: save
       if: inputs.mode == 'save' && github.event_name == 'push'
