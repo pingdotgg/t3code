@@ -182,9 +182,11 @@ function RetentionRow({
 
 export function StorageCleanupSections({
   environments,
+  pending,
   ...section
 }: SectionProps & {
   readonly environments: readonly SettingsTarget[];
+  readonly pending: boolean;
 }) {
   const m = useMessages();
   const [running, setRunning] = useState(false);
@@ -258,7 +260,8 @@ export function StorageCleanupSections({
             busyTitle={m(msg("Deleting…"))}
             busy={running}
             spinner
-            disabled={runnable.length === 0}
+            // A run started now would use the rules from before the save.
+            disabled={pending || runnable.length === 0}
             onPress={() => void deleteNow()}
           />
         </GroupedSection>

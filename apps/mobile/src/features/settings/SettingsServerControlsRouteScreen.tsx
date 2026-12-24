@@ -722,6 +722,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       targets={displayTargets}
                       environments={selectedTargets}
                       writable={writableEnvironments}
+                      pending={pendingWrites > 0}
                       disabled={disabled}
                       write={write}
                     />
