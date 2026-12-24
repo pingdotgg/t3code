@@ -2493,37 +2493,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         ]);
       }),
     );
-    it.effect.each([
-      { name: "pins a default past the short list", model: "oc/m11", expected: "oc/m11" },
-      { name: "names an alias by its id", model: "oc/m10-previous", expected: "oc/m10" },
-      { name: "prefers the project default", model: "oc/m11", expected: "oc/m11", project: true },
-      { name: "skips a hidden model", model: "oc/m02", expected: undefined },
-      { name: "skips an unadvertised model", model: "oc/gone", expected: undefined },
-      { name: "skips a disabled instance", model: "oc/m11", expected: undefined, disabled: true },
-    ])("returns the user's default model: $name", ({ model, expected, ...row }) =>
-      Effect.gen(function* () {
-        const selection = { instanceId: opencodeInstanceId, model };
-        const capabilities = yield* capabilitiesWith(
-          undefined,
-          "disabled" in row ? [catalog[0]!, { ...catalog[1]!, enabled: false }] : catalog,
-          {
+    it.effect.each([{ source: "global" }, { source: "project" }])(
+      "returns the user's $source default model and lists it past the short list",
+      ({ source }) =>
+        Effect.gen(function* () {
+          const selection = { instanceId: opencodeInstanceId, model: "oc/m11" };
+          const capabilities = yield* capabilitiesWith(undefined, catalog, {
             providerInstances: { [opencodeInstanceId]: { driver: "opencode", enabled: true } },
-            ...("project" in row
-              ? {
+            ...(source === "global"
+              ? { defaultModelSelection: selection }
+              : {
                   defaultModelSelection: { instanceId: codexInstanceId, model: "gpt-6" },
                   projectSettingsOverrides: { [projectId]: { defaultModelSelection: selection } },
-                }
-              : { defaultModelSelection: selection }),
-          },
-        );
-        assert.deepEqual(
-          [capabilities.defaultProviderInstanceId, capabilities.defaultModel],
-          expected === undefined ? [undefined, undefined] : [opencodeInstanceId, expected],
-        );
-        if (expected !== undefined) {
-          assert.include(listing(capabilities)[1]?.models ?? [], expected);
-        }
-      }),
+                }),
+          });
+          assert.equal(capabilities.defaultProviderInstanceId, opencodeInstanceId);
+          assert.equal(capabilities.defaultModel, "oc/m11");
+          assert.include(listing(capabilities)[1]?.models ?? [], "oc/m11");
+        }),
     );
   });
 

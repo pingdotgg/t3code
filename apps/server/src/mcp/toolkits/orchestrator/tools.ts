@@ -85,7 +85,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "Models for `delegate_task`; `search` finds more. Omit targets unless asked; for a named model, prefer `defaultProviderInstanceId`.",
+    "Models for `delegate_task`; `search` finds more. Omit `target` unless asked; for a named model, prefer `defaultProviderInstanceId`.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,

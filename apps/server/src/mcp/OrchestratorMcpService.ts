@@ -3293,44 +3293,21 @@ const make = Effect.gen(function* () {
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
-      // Snapshots list instances any project enables; delegate_task checks the caller's project.
-      const callerConstraints = (provider: ServerProvider) =>
-        providerConstraints(
-          enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-          orchestrationCapableInstanceIds.has(provider.instanceId),
-        );
-      const projectRead =
-        parent === undefined
-          ? Option.some(Option.none())
-          : yield* projects.getById(parent.thread.projectId).pipe(Effect.option);
       // A failed read could hide the project's own default, so report none rather than the global one.
-      const defaultSelection = Option.match(projectRead, {
-        onNone: () => null,
-        onSome: (project) =>
-          resolveProjectSettings(
-            settings,
-            parent?.thread.projectId ?? null,
-            Option.getOrNull(project),
-          ).settings.defaultModelSelection,
-      });
-      const defaultProvider = providers.find(
-        (provider) => provider.instanceId === defaultSelection?.instanceId,
-      );
-      const defaultSlug =
-        !defaultSelection ||
-        defaultProvider === undefined ||
-        callerConstraints(defaultProvider).length > 0
-          ? undefined
-          : (advertisedModel(defaultProvider, defaultSelection.model)?.slug ??
-            antigravitySuffixedModel(defaultProvider, defaultSelection.model)?.model);
-      const defaultModel =
-        defaultProvider !== undefined &&
-        visibleModels(
-          defaultProvider,
-          settings.providerModelPreferences?.[defaultProvider.instanceId],
-        ).some((model) => model.slug === defaultSlug)
-          ? defaultSlug
-          : undefined;
+      const defaultSelection =
+        parent === undefined
+          ? null
+          : yield* projects.getById(parent.thread.projectId).pipe(
+              Effect.map(
+                (project) =>
+                  resolveProjectSettings(
+                    settings,
+                    parent.thread.projectId,
+                    Option.getOrNull(project),
+                  ).settings.defaultModelSelection,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3343,13 +3320,20 @@ const make = Effect.gen(function* () {
               ?.models.find((model) => model.slug === inherited?.model)?.capabilities
               ?.optionDescriptors,
           ) ?? [],
-        ...(defaultProvider === undefined || defaultModel === undefined
+        ...(defaultSelection === null
           ? {}
-          : { defaultProviderInstanceId: defaultProvider.instanceId, defaultModel }),
+          : {
+              defaultProviderInstanceId: defaultSelection.instanceId,
+              defaultModel: defaultSelection.model,
+            }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
-          const constraints = callerConstraints(provider);
+          // Snapshots list instances any project enables; delegate_task checks the caller's project.
+          const constraints = providerConstraints(
+            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+            orchestrationCapableInstanceIds.has(provider.instanceId),
+          );
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -3363,8 +3347,8 @@ const make = Effect.gen(function* () {
             isPinned: (model) =>
               model.isCustom ||
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              (provider.instanceId === defaultProvider?.instanceId &&
-                model.slug === defaultModel) ||
+              (defaultSelection?.instanceId === provider.instanceId &&
+                defaultSelection.model === model.slug) ||
               isFavorite(model),
           });
           return {

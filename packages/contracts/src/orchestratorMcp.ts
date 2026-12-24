@@ -939,7 +939,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   inheritedModel: Schema.NullOr(Schema.String),
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
-  /** The user's default model: the caller's project default, else the global one. Omitted when a child task could not run it. */
+  /** The user's default model: the caller's project default, else the global one. */
   defaultProviderInstanceId: Schema.optional(ProviderInstanceId),
   defaultModel: Schema.optional(Schema.String),
   runtimeMode: RuntimeMode,
