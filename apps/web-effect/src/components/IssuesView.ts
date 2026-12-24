@@ -1077,7 +1077,15 @@ export const IssuesView = Html.component({
                 summary:
                   hiddenProjects.length === 0
                     ? m(msg("All projects"))
-                    : m(msg`${{ hidden: hiddenProjects.length }} hidden`),
+                    : m(
+                        msg`${plural(
+                          { hidden: hiddenProjects.length },
+                          {
+                            one: part`${{ hidden: hiddenProjects.length }} hidden`,
+                            other: part`${{ hidden: hiddenProjects.length }} hidden`,
+                          },
+                        )}`,
+                      ),
                 checked: [
                   ...(hiddenProjects.length === 0 ? [ALL] : []),
                   ...filterProjects
