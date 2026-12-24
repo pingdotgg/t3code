@@ -2329,6 +2329,8 @@ type DrawEvent =
       readonly url: string;
       readonly anchorId: string;
       readonly pullRequest: boolean;
+      /** A `#123` reference autolink, which may borrow a project on its host. */
+      readonly reference: boolean;
       /** Shaped like an issue link, whose card shows the issue (apps/web's IssueLinkPreview). */
       readonly issue: boolean;
       /** A pull request chip's context, whose details stand in when no preview shows. */
@@ -2362,6 +2364,7 @@ const externalLinkOf = (target: EventTarget | null) => {
       link: threadChip,
       url: "",
       pullRequest: false,
+      reference: false,
       issue: false,
       contextId: null,
       thread: {
@@ -2377,6 +2380,7 @@ const externalLinkOf = (target: EventTarget | null) => {
       link: chip,
       url: "",
       pullRequest: true,
+      reference: false,
       issue: false,
       contextId: chip.dataset.pullRequestChip ?? "",
       thread: null,
@@ -2384,16 +2388,17 @@ const externalLinkOf = (target: EventTarget | null) => {
   }
   const link = target.closest<HTMLAnchorElement>("a[target='_blank'][href]");
   if (link === null) return null;
-  const url =
-    link.dataset.pullRequestAutolink === "reference"
-      ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
-      : link.href;
+  const reference = link.dataset.pullRequestAutolink === "reference";
+  const url = reference
+    ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
+    : link.href;
   return url !== null && sourceControlClients.parseChangeRequestUrl(url) !== null
-    ? { link, url, pullRequest: true, issue: false, contextId: null, thread: null }
+    ? { link, url, pullRequest: true, reference, issue: false, contextId: null, thread: null }
     : {
         link,
         url: link.href,
         pullRequest: false,
+        reference: false,
         issue: mayBeIssueLink(link.href),
         contextId: null,
         thread: null,
@@ -2608,11 +2613,20 @@ const DrawChatMarkdown = Mount.makeStream(
           hoveredLink = found.link;
           if (found.link.id === "") found.link.id = `t3-markdown-link-${++linkCardAnchorSeq}`;
           const anchorId = found.link.id;
-          const { url, pullRequest, issue, contextId, thread } = found;
+          const { url, pullRequest, reference, issue, contextId, thread } = found;
           clearTimeout(openTimer);
           openTimer = setTimeout(
             () =>
-              offer({ _tag: "linkHover", url, anchorId, pullRequest, issue, contextId, thread }),
+              offer({
+                _tag: "linkHover",
+                url,
+                anchorId,
+                pullRequest,
+                reference,
+                issue,
+                contextId,
+                thread,
+              }),
             pullRequest || issue ? LINK_CARD_OPEN_DELAY_MS : LINK_TOOLTIP_OPEN_DELAY_MS,
           );
         };
@@ -2771,6 +2785,7 @@ export const ChatMarkdownMessage = UiSchema.TaggedEnum({
     url: Schema.String,
     anchorId: Schema.String,
     pullRequest: Schema.Boolean,
+    reference: Schema.Boolean,
     issue: Schema.optional(Schema.Boolean),
     contextId: Schema.NullOr(Schema.String),
     thread: Schema.NullOr(HoveredThread),
@@ -3276,6 +3291,8 @@ export const ChatMarkdown = Html.component({
         url: Schema.String,
         anchorId: Schema.String,
         pullRequest: Schema.Boolean,
+        /** A `#123` reference autolink, whose card may borrow a project on its host. */
+        reference: Schema.optional(Schema.Boolean),
         /** An issue link, whose card shows the issue once a project can read it. */
         issue: Schema.optional(Schema.Boolean),
         /** A pull request chip's details, shown when its preview can't be. */
@@ -3311,7 +3328,7 @@ export const ChatMarkdown = Html.component({
       overLinkCard: false,
     }),
     update: {
-      HoveredLink: ($, { url, anchorId, pullRequest, issue, contextId, thread }) => {
+      HoveredLink: ($, { url, anchorId, pullRequest, reference, issue, contextId, thread }) => {
         if (thread !== null) {
           const environmentId =
             thread.environmentId === ""
@@ -3345,6 +3362,7 @@ export const ChatMarkdown = Html.component({
             url: details?.url ?? url,
             anchorId,
             pullRequest: details !== null || (pullRequest && $.props.environmentId !== undefined),
+            reference,
             issue: issue === true && $.props.environmentId !== undefined,
             details,
           }),
@@ -3749,6 +3767,7 @@ export const ChatMarkdown = Html.component({
                     url: event.url,
                     anchorId: event.anchorId,
                     pullRequest: event.pullRequest,
+                    reference: event.reference,
                     issue: event.issue,
                     contextId: event.contextId,
                     thread: event.thread,
@@ -3835,6 +3854,7 @@ export const ChatMarkdown = Html.component({
               ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
               ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
               ...(linkCard.details === null ? {} : { details: linkCard.details }),
+              ...(linkCard.reference === true ? { reference: true } : {}),
             },
             onEmit: (event) => {
               switch (event._tag) {

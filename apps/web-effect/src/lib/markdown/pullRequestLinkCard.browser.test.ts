@@ -28,6 +28,7 @@ const Host = Html.component({
     markdown: Schema.String,
     chips: Schema.optional(Schema.Array(MarkdownContextChip)),
     offline: Schema.optional(Schema.Boolean),
+    changeRequest: Schema.optional(Schema.Struct({ provider: Schema.String, url: Schema.String })),
   }),
   model: Schema.Null,
   message: Schema.Never,
@@ -51,6 +52,9 @@ const Host = Html.component({
                   ...(h.props.offline === true ? {} : { environmentId: LOCAL_ENVIRONMENT_ID }),
                   threadId: ThreadId.make("thread-1"),
                   ...(h.props.chips === undefined ? {} : { contextChips: h.props.chips }),
+                  ...(h.props.changeRequest === undefined
+                    ? {}
+                    : { changeRequest: h.props.changeRequest }),
                 },
               }),
             ],
@@ -146,6 +150,43 @@ it.live(
         expect((yield* PlayServers).primary.misses.splice(0)).toEqual([
           "local: issue 404, which the tracker does not hold",
         ]);
+      }),
+    ).pipe(Effect.provide(app)),
+);
+
+it.live(
+  "a #number reference in another repository on the project's host shows its card, as apps/web (#62890)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (container) => Effect.sync(() => container.remove()),
+        );
+        // A pull request body from pingdotgg/infra, which no project checks out.
+        yield* Layer.build(
+          BrowserHost.mount(
+            Host,
+            {
+              markdown: "Follows #138.",
+              changeRequest: {
+                provider: "github",
+                url: "https://github.com/pingdotgg/infra/pull/1",
+              },
+            },
+            container,
+          ),
+        );
+        const link = () =>
+          [...container.querySelectorAll("a")].find((a) => a.textContent === "#138") ?? null;
+        yield* Effect.promise(() => expect.poll(link, { timeout: 20_000 }).not.toBeNull());
+        // Focus opens the card as resting on the link does, and no other test can move it.
+        link()?.focus();
+        yield* Effect.promise(() =>
+          expect
+            .poll(cardText, { timeout: 20_000 })
+            .toContain("fix(server): retry flaky provider handshakes"),
+        );
       }),
     ).pipe(Effect.provide(app)),
 );

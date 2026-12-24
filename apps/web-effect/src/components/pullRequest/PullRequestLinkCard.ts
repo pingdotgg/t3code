@@ -171,6 +171,8 @@ const Props = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   /** A draft's project, which has no thread to name it yet. */
   projectId: Schema.optional(ProjectId),
+  /** A `#123` reference autolink: a project on its host lends it a reader, as apps/web. */
+  reference: Schema.optional(Schema.Boolean),
 });
 
 /**
@@ -453,6 +455,7 @@ function targetOf(props: typeof Props.Type, state: ShellState | null) {
     url,
     projectId:
       props.projectId ?? state.threads.find((thread) => thread.id === props.threadId)?.projectId,
+    lendHostProject: props.reference === true,
   });
 }
 
