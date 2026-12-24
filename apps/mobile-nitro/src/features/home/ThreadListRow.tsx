@@ -1,4 +1,4 @@
-import { canTogglePromptSuggestions } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -11,6 +11,7 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import { canTogglePromptSuggestions } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type {
   EnvironmentProject,
@@ -376,6 +377,7 @@ export function themeRowStyles(theme: Theme) {
 /** What a row reads beyond its list item; rows re-render when any of it changes. */
 export interface ThreadRowContext {
   readonly project: EnvironmentProject | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly canOperate: boolean;
@@ -417,16 +419,6 @@ function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext)
       : left[key] === right[key],
   );
 }
-
-export const ENVIRONMENT_MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
 
 const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
@@ -567,7 +559,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       size: 12,
       color,
     })),
-    ...Object.values(ENVIRONMENT_MACHINE_SYMBOLS).map((name) => ({
+    ...Object.values(MACHINE_SYMBOLS).map((name) => ({
       name,
       size: 13,
       color: tone.tertiary,
@@ -723,6 +715,7 @@ function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boo
 type CardContext = Pick<
   ThreadRowContext,
   | "project"
+  | "projectDisplayName"
   | "projectIconFallbacks"
   | "environmentLabel"
   | "machine"
@@ -797,6 +790,7 @@ function slimIssuesContent(
     environmentId: thread.environmentId,
     title: thread.title,
     project: null,
+    projectDisplayName: null,
     branch: null,
     issues: thread.issues,
     issueAction,
@@ -872,6 +866,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 faviconPath: project.faviconPath,
                 projectIcon: project.projectIcon,
               },
+        projectDisplayName: context.projectDisplayName,
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
         isWorktree: Boolean(thread.worktreePath?.trim()),
@@ -1143,7 +1138,7 @@ function defaultThreadCard(
           <View layout={ENV_ROW_LAYOUT}>
             {context.machine === undefined ? null : (
               <Icon
-                name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
+                name={MACHINE_SYMBOLS[context.machine]}
                 size={13}
                 color={tone.tertiary}
                 opacity={fadeOpacity}
