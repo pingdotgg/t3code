@@ -168,8 +168,19 @@ it.effect("a hidden project icon stays hidden on Settled rows (#61423)", () =>
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const settled = HtmlLocator.role("button", { name: /^Old notes/ });
     yield* play.click(HtmlLocator.role("button", { name: /Settled/ }));
-    // The project's monogram leads the row until the layout hides it.
-    yield* play.expect(settled).toHaveText(/^(?!Old notes)./);
+    // The project's icon leads the row until the layout hides it. It is a monogram or, once the
+    // server mints the icon file's URL, that image, so the check is on its slot, not its text.
+    const icon = Locator.inside(
+      settled,
+      // Either form: neither not-a-monogram nor not-an-image.
+      Locator.not(
+        Locator.and(
+          Locator.not(Locator.attr("data-slot", "project-monogram")),
+          Locator.not(Locator.tag("img")),
+        ),
+      ),
+    );
+    yield* play.expect(icon).toHaveCount(1);
 
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
     yield* settings.updateClientSettings({
@@ -180,6 +191,7 @@ it.effect("a hidden project icon stays hidden on Settled rows (#61423)", () =>
         hidden: ["projectIcon", "branch:wide"],
       },
     });
+    yield* play.expect(icon).toBeAbsent();
     yield* play.expect(settled).toHaveText(/^Old notes/);
   }).pipe(
     Effect.provide(
