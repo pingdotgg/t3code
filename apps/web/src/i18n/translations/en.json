@@ -12450,5 +12450,9 @@
   "f524249a7d244eac": "Transcribe on",
   "2d2ebf90be26bf17": ["Runs ", ["vendor"], "'s installer, which may also change your shell profile."],
   "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " update on ", ["environment"], "."], "other": [["count"], " updates on ", ["environment"], "."] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " update on ", ["environments"], " environments."], "other": [["count"], " updates on ", ["environments"], " environments."] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " update on ", ["environments"], " environments."], "other": [["count"], " updates on ", ["environments"], " environments."] }]],
+  "e8afbd4194912418": "Reads its session history and sign-in.",
+  "59b07e1480fafc69": "Reads its usage database and Go key.",
+  "57284451f30ec803": "Reads your account's usage from Cursor.",
+  "5a8fe9ec38fb777e": "Reads its session history."
 }

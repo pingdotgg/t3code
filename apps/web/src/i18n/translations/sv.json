@@ -12724,5 +12724,9 @@
   "f524249a7d244eac": "Transkribera på",
   "2d2ebf90be26bf17": ["Kör installationsprogrammet från ", ["vendor"], ", som även kan ändra din skalprofil."],
   "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " uppdatering på ", ["environment"], "."], "other": [["count"], " uppdateringar på ", ["environment"], "."] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " uppdatering i ", ["environments"], " miljöer."], "other": [["count"], " uppdateringar i ", ["environments"], " miljöer."] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " uppdatering i ", ["environments"], " miljöer."], "other": [["count"], " uppdateringar i ", ["environments"], " miljöer."] }]],
+  "e8afbd4194912418": "Läser sessionshistorik och inloggning.",
+  "59b07e1480fafc69": "Läser användningsdatabasen och Go-nyckeln.",
+  "57284451f30ec803": "Läser ditt kontos användning från Cursor.",
+  "5a8fe9ec38fb777e": "Läser sessionshistoriken."
 }

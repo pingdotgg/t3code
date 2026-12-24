@@ -86,6 +86,7 @@ import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
 import { ProviderAccount } from "./ProvidersScreen.tsx";
+import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
 export function ProviderScreen() {
@@ -428,6 +429,12 @@ function ProviderDetail(props: {
         provider={provider}
       />
     ) : null,
+    <ProviderUsageAccess
+      key="usage-access"
+      instance={instance}
+      disabled={disabled}
+      onApply={(next) => void saveNow(next)}
+    />,
     managedCodex ? null : (
       <ProviderProgramSection
         key="program"

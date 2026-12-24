@@ -12224,5 +12224,9 @@
   "f524249a7d244eac": "받아쓰기 위치",
   "2d2ebf90be26bf17": [["vendor"], "의 설치 프로그램을 실행하며, 셸 프로필도 변경될 수 있습니다."],
   "ee259f524d89c2a9": [["count", "plural", { "one": [["environment"], "에 업데이트 ", ["count"], "개가 있습니다."], "other": [["environment"], "에 업데이트 ", ["count"], "개가 있습니다."] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], "개 환경에 업데이트 ", ["count"], "개가 있습니다."], "other": [["environments"], "개 환경에 업데이트 ", ["count"], "개가 있습니다."] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], "개 환경에 업데이트 ", ["count"], "개가 있습니다."], "other": [["environments"], "개 환경에 업데이트 ", ["count"], "개가 있습니다."] }]],
+  "e8afbd4194912418": "세션 기록과 로그인 정보를 읽습니다.",
+  "59b07e1480fafc69": "사용량 데이터베이스와 Go 키를 읽습니다.",
+  "57284451f30ec803": "Cursor에서 계정 사용량을 읽습니다.",
+  "5a8fe9ec38fb777e": "세션 기록을 읽습니다."
 }

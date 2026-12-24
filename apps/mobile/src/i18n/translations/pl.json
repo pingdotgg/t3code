@@ -7601,9 +7601,6 @@
   "6548d89073d94bb4": [{ "i": 1, "v": "v" }, ". Otwórz ChatGPT na połączonym koncie."],
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "411d9136c9e0dae3": "Pokazać użycie agentów?",
-  "b8621dc367f22530": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
-  "16d1331d666983ae": "Możesz to zmienić dla każdego agenta w wersji webowej lub desktopowej: Ustawienia → Dostawcy.",
-  "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Zezwól",
   "25c7d7571a5d3ccf": "Nie zezwalaj",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", pozostało ", ["remaining"], "%"],
@@ -8739,5 +8736,13 @@
       "plural",
       { "few": [["count"], " aktualizacje, środowiska: ", ["environments"], "."], "many": [["count"], " aktualizacji, środowiska: ", ["environments"], "."], "one": [["count"], " aktualizacja, środowiska: ", ["environments"], "."], "other": [["count"], " aktualizacji, środowiska: ", ["environments"], "."] }
     ]
-  ]
+  ],
+  "15f3744fd066db33": "Ustawienia środowiska nie zostały jeszcze wczytane.",
+  "e8afbd4194912418": "Odczytuje historię sesji i dane logowania.",
+  "59b07e1480fafc69": "Odczytuje bazę danych użycia i klucz Go.",
+  "57284451f30ec803": "Odczytuje użycie Twojego konta w Cursor.",
+  "5a8fe9ec38fb777e": "Odczytuje historię sesji.",
+  "099d3beda52fbffc": "Wybierz agentów, których użycie może odczytywać T3 Code.",
+  "203a9c38bae061ea": "Możesz to zmienić w Ustawienia → Dostawcy.",
+  "9cd256a649ccf009": "Dostęp do użycia"
 }

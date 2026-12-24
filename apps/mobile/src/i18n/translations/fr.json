@@ -7130,9 +7130,6 @@
   "6548d89073d94bb4": [{ "i": 1, "v": "v" }, ". Ouvrez ChatGPT avec le compte que vous avez connecté."],
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "411d9136c9e0dae3": "Afficher l’utilisation des agents ?",
-  "b8621dc367f22530": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
-  "16d1331d666983ae": "Vous pouvez modifier ce choix pour chaque agent dans Réglages → Fournisseurs, sur le web ou l'ordinateur.",
-  "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Autoriser",
   "25c7d7571a5d3ccf": "Ne pas autoriser",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % restant"],
@@ -8130,5 +8127,13 @@
   "c36d8cc2ca5c87b3": "Échec de la mise à jour du fournisseur",
   "cddefc89c74b753c": "Échec des mises à jour des fournisseurs",
   "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environment"], "."], "other": [["count"], " mises à jour sur ", ["environment"], "."] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environments"], " environnements."], "other": [["count"], " mises à jour sur ", ["environments"], " environnements."] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environments"], " environnements."], "other": [["count"], " mises à jour sur ", ["environments"], " environnements."] }]],
+  "15f3744fd066db33": "Les réglages de l’environnement ne sont pas encore chargés.",
+  "e8afbd4194912418": "Lit son historique de sessions et sa connexion.",
+  "59b07e1480fafc69": "Lit sa base d’utilisation et sa clé Go.",
+  "57284451f30ec803": "Lit l’utilisation de votre compte dans Cursor.",
+  "5a8fe9ec38fb777e": "Lit son historique de sessions.",
+  "099d3beda52fbffc": "Choisissez les agents dont T3 Code peut lire l’utilisation.",
+  "203a9c38bae061ea": "Vous pouvez modifier cela dans Réglages → Fournisseurs.",
+  "9cd256a649ccf009": "Accès à l'utilisation"
 }

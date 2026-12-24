@@ -12944,5 +12944,9 @@
   "f524249a7d244eac": "Transcrever em",
   "2d2ebf90be26bf17": ["Executa o instalador da ", ["vendor"], ", que também pode alterar seu perfil do shell."],
   "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " atualização em ", ["environment"], "."], "other": [["count"], " atualizações em ", ["environment"], "."] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " atualização em ", ["environments"], " ambientes."], "other": [["count"], " atualizações em ", ["environments"], " ambientes."] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " atualização em ", ["environments"], " ambientes."], "other": [["count"], " atualizações em ", ["environments"], " ambientes."] }]],
+  "e8afbd4194912418": "Lê o histórico de sessões e o login.",
+  "59b07e1480fafc69": "Lê o banco de dados de uso e a chave do Go.",
+  "57284451f30ec803": "Lê o uso da sua conta no Cursor.",
+  "5a8fe9ec38fb777e": "Lê o histórico de sessões."
 }

@@ -12011,5 +12011,9 @@
   "f524249a7d244eac": "转写位置",
   "2d2ebf90be26bf17": ["将运行 ", ["vendor"], " 的安装程序，它也可能更改你的 shell 配置文件。"],
   "ee259f524d89c2a9": [["count", "plural", { "other": [["environment"], " 上有 ", ["count"], " 个更新。"], "one": [["environment"], " 上有 ", ["count"], " 个更新。"] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], " 个环境中有 ", ["count"], " 个更新。"], "other": [["environments"], " 个环境中有 ", ["count"], " 个更新。"] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["environments"], " 个环境中有 ", ["count"], " 个更新。"], "other": [["environments"], " 个环境中有 ", ["count"], " 个更新。"] }]],
+  "e8afbd4194912418": "读取其会话历史和登录信息。",
+  "59b07e1480fafc69": "读取其用量数据库和 Go 密钥。",
+  "57284451f30ec803": "从 Cursor 读取你账户的用量。",
+  "5a8fe9ec38fb777e": "读取其会话历史。"
 }

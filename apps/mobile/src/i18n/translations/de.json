@@ -7266,9 +7266,6 @@
   "6548d89073d94bb4": [{ "i": 1, "v": "v" }, ". Öffne ChatGPT mit dem verbundenen Konto."],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
-  "b8621dc367f22530": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
-  "16d1331d666983ae": "Du kannst das für jeden Agenten in den Web- oder Desktop-Einstellungen unter Anbieter ändern.",
-  "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Erlauben",
   "25c7d7571a5d3ccf": "Nicht erlauben",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % übrig"],
@@ -8270,5 +8267,13 @@
   "c36d8cc2ca5c87b3": "Anbieter-Update fehlgeschlagen",
   "cddefc89c74b753c": "Anbieter-Updates fehlgeschlagen",
   "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " Update auf ", ["environment"], "."], "other": [["count"], " Updates auf ", ["environment"], "."] }]],
-  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " Update in ", ["environments"], " Umgebungen."], "other": [["count"], " Updates in ", ["environments"], " Umgebungen."] }]]
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " Update in ", ["environments"], " Umgebungen."], "other": [["count"], " Updates in ", ["environments"], " Umgebungen."] }]],
+  "15f3744fd066db33": "Die Einstellungen der Umgebung sind noch nicht geladen.",
+  "e8afbd4194912418": "Liest den Sitzungsverlauf und die Anmeldung.",
+  "59b07e1480fafc69": "Liest die Nutzungsdatenbank und den Go-Schlüssel.",
+  "57284451f30ec803": "Liest die Nutzung deines Kontos bei Cursor.",
+  "5a8fe9ec38fb777e": "Liest den Sitzungsverlauf.",
+  "099d3beda52fbffc": "Wähle die Agenten, deren Nutzung T3 Code lesen darf.",
+  "203a9c38bae061ea": "Du kannst das unter Einstellungen → Anbieter ändern.",
+  "9cd256a649ccf009": "Nutzungszugriff"
 }
