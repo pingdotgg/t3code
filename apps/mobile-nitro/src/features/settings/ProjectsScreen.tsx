@@ -46,6 +46,7 @@ import {
   preferencesAtom,
   projectGroupingAtom,
   readPreferences,
+  readWrittenPreferences,
   savePreferences,
 } from "../../state/preferences.ts";
 import { selectedSettingsProjectKeyAtom, selectSettingsProject } from "./EnvironmentPicker.tsx";
@@ -542,7 +543,7 @@ function CheckoutRow(props: {
       if (readPreferences().projectGroupingOverrides !== overrides) return;
       appAtomRegistry.set(preferencesAtom, {
         ...readPreferences(),
-        projectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+        projectGroupingOverrides: readWrittenPreferences().projectGroupingOverrides,
       });
       follow(movedTo, props.groupKey);
       void showAlert(mNow(msg("Could not save grouping rule")), mNow(msg("An error occurred.")));
