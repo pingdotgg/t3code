@@ -10,6 +10,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
@@ -393,6 +394,44 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const unblocked = Option.getOrThrow(yield* outbox.claimNext({ workerId: "wakeup-worker" }));
       assert.equal(unblocked.request.type, "terminal.cleanup");
       yield* outbox.succeed({ effectId: unblocked.id, workerId: "wakeup-worker" });
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  it.effect("claims a request answer while its thread's turn start is running", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "startup-answer-worker";
+      const commandId = CommandId.make("command:outbox-startup-answer");
+      const threadId = ThreadId.make("thread:outbox-startup-answer");
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-startup-answer:start",
+          commandId,
+          threadId,
+          request: { type: "provider-turn.start", runId: RunId.make("run:outbox-startup-answer") },
+        },
+      ]);
+      const start = Option.getOrThrow(yield* outbox.claimNext({ workerId, lane: "turns" }));
+      assert.equal(start.request.type, "provider-turn.start");
+
+      yield* outbox.enqueue([
+        {
+          id: "effect:outbox-startup-answer:respond",
+          commandId,
+          threadId,
+          request: {
+            type: "runtime-request.respond",
+            providerSessionId: ProviderSessionId.make("provider-session:outbox-startup-answer"),
+            requestId: RuntimeRequestId.make("request:outbox-startup-answer"),
+            decision: "accept",
+          },
+        },
+      ]);
+      const answer = yield* outbox.claimNext({ workerId, lane: "control" });
+      assert.deepEqual(
+        Option.map(answer, (effect) => effect.id),
+        Option.some("effect:outbox-startup-answer:respond"),
+      );
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
