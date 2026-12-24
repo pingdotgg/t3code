@@ -125,10 +125,12 @@ export function settleCredential(
   credential: SourceControlCredential,
   draft: SecretSettingDraft,
   sources: ReadonlyArray<SecretRequestSource>,
+  /** Adding one needs a value, even where the host already has one. */
+  adding: boolean,
   resolve: M = mSource,
 ): { readonly patch: ServerSettingsPatch | null } | { readonly problem: string } {
   if (credential.secret && isBlankSecretDraft(draft)) {
-    return isCredentialSet(credential)
+    return isCredentialSet(credential) && !adding
       ? { patch: null }
       : { problem: resolve(msg("Enter a value.")) };
   }
