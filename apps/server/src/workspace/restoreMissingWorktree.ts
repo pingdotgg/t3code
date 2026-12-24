@@ -1,10 +1,7 @@
-import {
-  ThreadId,
-  type OrchestrationV2LinkOrigin,
-  type Project,
-  type ProjectId,
-  type TerminalCwdNotFoundError,
-} from "@t3tools/contracts";
+import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -173,14 +170,21 @@ const resolveRecreateBase = Effect.fn("restoreMissingWorktree.resolveRecreateBas
   return null;
 });
 
-/** What to check out for a removed worktree, also when its branch is gone. */
-export const missingWorktreeInput = Effect.fn("missingWorktreeInput")(function* (
+/** Checks a removed worktree out again, also when cleanup deleted its branch. */
+export const addCheckout = Effect.fn("restoreMissingWorktree.addCheckout")(function* (
   gitWorkflow: GitWorkflowService.GitWorkflowService["Service"],
   input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string },
+  createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
 ) {
   const { cwd, worktreePath, branch } = input;
-  if ((yield* gitWorkflow.listLocalBranchNames(cwd)).includes(branch)) {
-    return { cwd, refName: branch, path: worktreePath };
+  yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
+  const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
+  if (localBranchNames.includes(branch)) {
+    yield* gitWorkflow.createWorktree(
+      { cwd, refName: branch, path: worktreePath },
+      createWorktreeOptions,
+    );
+    return;
   }
   const remoteName = yield* gitWorkflow
     .resolvePrimaryRemoteName(cwd)
@@ -188,19 +192,26 @@ export const missingWorktreeInput = Effect.fn("missingWorktreeInput")(function* 
   // Push keeps the tracking ref current, so recovery reads it without fetching.
   const pushedRef = yield* gitWorkflow.resolvePublishedBranchRef(cwd, branch);
   if (pushedRef !== null) {
-    return { cwd, refName: pushedRef, newRefName: branch, path: worktreePath };
+    yield* gitWorkflow.createWorktree(
+      { cwd, refName: pushedRef, newRefName: branch, path: worktreePath },
+      createWorktreeOptions,
+    );
+    return;
   }
   const base = yield* resolveRecreateBase(gitWorkflow, cwd, remoteName);
   if (base === null) {
     return yield* new WorktreeRecreateNoBaseError({ worktreePath, branch });
   }
-  return {
-    cwd,
-    refName: base.refName,
-    newRefName: branch,
-    ...(base.baseRefName === undefined ? {} : { baseRefName: base.baseRefName }),
-    path: worktreePath,
-  };
+  yield* gitWorkflow.createWorktree(
+    {
+      cwd,
+      refName: base.refName,
+      newRefName: branch,
+      ...(base.baseRefName === undefined ? {} : { baseRefName: base.baseRefName }),
+      path: worktreePath,
+    },
+    createWorktreeOptions,
+  );
 });
 
 export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree")(function* (
@@ -293,21 +304,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     },
   );
 
-  const addCheckout = Effect.fn("restoreMissingWorktree.addCheckout")(function* (
-    input: { readonly cwd: string; readonly worktreePath: string; readonly branch: string },
-    createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
-  ) {
-    yield* gitWorkflow.pruneWorktrees({ cwd: input.cwd });
-    yield* gitWorkflow.createWorktree(
-      yield* missingWorktreeInput(gitWorkflow, input),
-      createWorktreeOptions,
-    );
-  });
   const recreateMissingWorktree = Effect.fn("restoreMissingWorktree.recreate")(function* (
-    input: Parameters<typeof addCheckout>[0],
+    input: Parameters<typeof addCheckout>[1],
   ) {
     let mark: string | null = null;
-    yield* addCheckout(input, {
+    yield* addCheckout(gitWorkflow, input, {
       progress: {
         onWorktreeClaimed: (worktreePath) =>
           recordPendingSubmodules(worktreePath).pipe(

@@ -7,7 +7,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -85,7 +85,11 @@ export const make = Effect.gen(function* () {
       credential.value.source === "gh" &&
       credential.value.account !== undefined &&
       chosen.includes(credential.value.account)
-      ? { GH_TOKEN: credential.value.token }
+      ? {
+          GH_TOKEN: Redacted.make(Redacted.value(credential.value.token), {
+            label: `${locator.host}/${credential.value.account}`,
+          }),
+        }
       : NONE;
   });
 });

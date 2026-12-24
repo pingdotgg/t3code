@@ -1,15 +1,17 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  ProviderThreadId,
+  ThreadId,
   type CommandId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
-  type OrchestrationV2DomainEvent,
-  ProviderThreadId,
   repositoryRewindCheckpoint,
-  ThreadId,
-  VcsProcessExitError,
-} from "@t3tools/contracts";
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,7 +25,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
-import { missingWorktreeInput } from "../workspace/restoreMissingWorktree.ts";
+import { addCheckout } from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   withCheckpointRestoreReservation,
@@ -325,15 +327,21 @@ export const layer: Layer.Layer<
           branch,
           projectCommands: TaskFolders.projectCommandsForLink(context.thread.linkOrigin),
           recreate: (checkout) =>
-            gitWorkflow.pruneWorktrees({ cwd: checkout.repositoryPath }).pipe(
-              Effect.andThen(
-                gitWorkflow.createWorktree(
-                  { cwd: checkout.repositoryPath, refName: branch, path: checkout.worktreePath },
-                  // The restore that follows needs index.lock.
-                  { refreshIndexBeforeReturning: true },
+            gitWorkflow
+              .pruneWorktrees({
+                cwd: checkout.repositoryPath,
+                path: checkout.worktreePath,
+                branch,
+              })
+              .pipe(
+                Effect.andThen(
+                  gitWorkflow.createWorktree(
+                    { cwd: checkout.repositoryPath, refName: branch, path: checkout.worktreePath },
+                    // The restore that follows needs index.lock.
+                    { refreshIndexBeforeReturning: true },
+                  ),
                 ),
               ),
-            ),
         });
       } else if (worktreePath != null && branch != null) {
         // Recreated only where the server would have made it, as turn start does.
@@ -349,18 +357,10 @@ export const layer: Layer.Layer<
           yield* ensureProviderCanOpen;
           const project = yield* projects.get(context.thread.projectId);
           if (Option.isSome(project)) {
-            const recreate = gitWorkflow.pruneWorktrees({ cwd: project.value.workspaceRoot }).pipe(
-              // Cleanup can have deleted the branch with the worktree.
-              Effect.andThen(
-                missingWorktreeInput(gitWorkflow, {
-                  cwd: project.value.workspaceRoot,
-                  worktreePath,
-                  branch,
-                }),
-              ),
-              Effect.flatMap((checkout) =>
-                gitWorkflow.createWorktree(checkout, { refreshIndexBeforeReturning: true }),
-              ),
+            const recreate = addCheckout(
+              gitWorkflow,
+              { cwd: project.value.workspaceRoot, worktreePath, branch },
+              { refreshIndexBeforeReturning: true },
             );
             if (leftover) {
               if (!(yield* isolated)) return yield* sharedWorkspace();
