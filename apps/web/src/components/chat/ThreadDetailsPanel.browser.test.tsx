@@ -552,6 +552,19 @@ it.each([
   await expect.element(message).toHaveValue("Explain the change");
   await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
 
+  await _returned.unmount();
+  using _away = setup({
+    workspaceRoot: "/work/away",
+    folder: "/work/away",
+    repo: { currentBranch: "away", refs: [] },
+    workingTree: { insertions: 1, deletions: 0, files: ["away.txt"] },
+  });
+  using _back = open(row.returnsOn);
+  await using _returnedAgain = await render(gitActions);
+  await openCommitDialog();
+  await expect.element(message).toHaveValue("Explain the change");
+  await expect.element(excluded).toHaveLength(createsBranch ? 1 : 0);
+
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect.element(message).not.toBeInTheDocument();
   await openCommitDialog();

@@ -1061,6 +1061,7 @@ function CheckoutGitActionsControl({
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
+  const restoredFailedCommitKeyRef = useRef<string | null>(null);
   const [featureCommitSelection, setFeatureCommitSelection] = useState<{
     readonly createdBranch: string | null;
   } | null>(null);
@@ -1069,6 +1070,11 @@ function CheckoutGitActionsControl({
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
     useState<PendingDefaultBranchAction | null>(null);
+  const discardRestoredFailedCommit = () => {
+    if (restoredFailedCommitKeyRef.current === null) return;
+    failedCommits.delete(restoredFailedCommitKeyRef.current);
+    restoredFailedCommitKeyRef.current = null;
+  };
   const sourceControlScope = { environmentId: activeEnvironmentId, cwd: gitCwd };
   const vcsActionState = useAtomValue(vcsActionManager.stateAtom(sourceControlScope));
   const inlineSuccessExpired = useDeadlinePassed(inlineSuccess?.expiresAtMs ?? null);
@@ -1421,6 +1427,7 @@ function CheckoutGitActionsControl({
     if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
     const commitMessage = dialogCommitMessage.trim();
 
+    discardRestoredFailedCommit();
     setIsCommitDialogOpen(false);
     setDialogCommitMessage("");
     setIsEditingFiles(false);
@@ -1446,6 +1453,14 @@ function CheckoutGitActionsControl({
       // Keep a typed message for the retry unless the user already started a new one.
       setDialogCommitMessage((current) => current || commitMessage);
     }
+  };
+
+  const closeCommitDialog = () => {
+    discardRestoredFailedCommit();
+    setIsCommitDialogOpen(false);
+    setDialogCommitMessage("");
+    setExcludedFiles(new Set());
+    setIsEditingFiles(false);
   };
 
   const runQuickAction = () => {
@@ -1515,9 +1530,10 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
+    restoredFailedCommitKeyRef.current = null;
     const saved = failedCommits.get(failedCommitKey);
-    failedCommits.delete(failedCommitKey);
     if (saved && !dialogCommitMessage && excludedFiles.size === 0) {
+      restoredFailedCommitKeyRef.current = failedCommitKey;
       setDialogCommitMessage(saved.message);
       setExcludedFiles(saved.excludedFiles);
       setSelectionBranch(saved.selectionBranch);
@@ -1930,12 +1946,7 @@ function CheckoutGitActionsControl({
       <Dialog
         open={isCommitDialogOpen}
         onOpenChange={(open) => {
-          if (!open) {
-            setIsCommitDialogOpen(false);
-            setDialogCommitMessage("");
-            setExcludedFiles(new Set());
-            setIsEditingFiles(false);
-          }
+          if (!open) closeCommitDialog();
         }}
       >
         <DialogPopup>
@@ -1975,6 +1986,7 @@ function CheckoutGitActionsControl({
                         checked={allSelected}
                         indeterminate={!allSelected && !noneSelected}
                         onCheckedChange={() => {
+                          discardRestoredFailedCommit();
                           setExcludedFiles(
                             allSelected ? new Set(allFiles.map((f) => f.path)) : new Set(),
                           );
@@ -2037,6 +2049,7 @@ function CheckoutGitActionsControl({
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
                             const toggleExcluded = () => {
+                              discardRestoredFailedCommit();
                               setExcludedFiles((prev) => {
                                 const next = new Set(prev);
                                 if (next.has(file.path)) {
@@ -2137,23 +2150,17 @@ function CheckoutGitActionsControl({
               </p>
               <Textarea
                 value={dialogCommitMessage}
-                onChange={(event) => setDialogCommitMessage(event.target.value)}
+                onChange={(event) => {
+                  discardRestoredFailedCommit();
+                  setDialogCommitMessage(event.target.value);
+                }}
                 placeholder={gt`Leave empty to auto-generate`}
                 size="sm"
               />
             </div>
           </DialogPanel>
           <DialogFooter variant="bare">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setIsCommitDialogOpen(false);
-                setDialogCommitMessage("");
-                setExcludedFiles(new Set());
-                setIsEditingFiles(false);
-              }}
-            >
+            <Button variant="outline" size="sm" onClick={closeCommitDialog}>
               <T>Cancel</T>
             </Button>
             <Button
