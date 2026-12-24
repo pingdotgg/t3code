@@ -333,6 +333,21 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function t3McpExtension(pi: ExtensionAPI) {
+  // Another extension's session_start hook can start a run before a T3 turn owns the session.
+  // Pi reruns this factory for each session, so its first run waits here until T3 admits it.
+  // Pi may compact first, which is a model request too. T3 prompts only from a turn, so a run
+  // its prompt starts needs no question.
+  let admission: Promise<unknown> | undefined;
+  const awaitAdmission = async (_event: unknown, ctx: ExtensionContext) => {
+    admission ??= ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, "");
+    await admission;
+  };
+  pi.on("input", (event) => {
+    if (event.source === "rpc") admission ??= Promise.resolve();
+  });
+  pi.on("session_before_compact", awaitAdmission);
+  pi.on("before_agent_start", awaitAdmission);
+
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.

@@ -83,6 +83,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import {
   findReportedPiModel,
   makePiRpcConnection,
+  PiRpcTimeoutError,
   resolvePiModelSlug,
   piRecordField as recordField,
   piRecordNumber as recordNumber,
@@ -104,6 +105,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -664,9 +666,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       let unsolicitedActivityDetected = false;
       // Turn failures can leave Pi alive; pump termination retires the runtime.
       let runtimeRetired = false;
-      // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
+      // Open while registration may terminate Pi, so the pump awaits its replacement.
       let registrationLifecycle: Deferred.Deferred<void> | null = null;
       let pendingWake: PiWake | null = null;
+      // From attaching a native session until its first turn, a run an extension starts is held.
+      let awaitingFirstTurn = true;
+      let heldRunRequestId: string | null = null;
+      // Prompts wait until an admitted run is under way: one queued into a run that aborts itself
+      // while starting is never read.
+      let admittedRunStarting = false;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
         readonly touched: Set<string>;
@@ -747,7 +755,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       let rejectedHeldCount = 0;
 
       const sendPrompt = Effect.fnUntraced(function* (prompt: PiPromptSend) {
-        if (nativeCompacting) {
+        if (nativeCompacting || admittedRunStarting) {
           heldPrompts.push(prompt);
           return;
         }
@@ -932,6 +940,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             compactionPointReporting = false;
             rejectedHeldCount = 0;
             heldPrompts.length = 0;
+            heldRunRequestId = null;
+            admittedRunStarting = false;
             if (threadState !== null) threadState.settledTurn = null;
           }),
         );
@@ -1045,6 +1055,25 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return null;
       };
 
+      // Session hooks can wait on the user, so only time without an open dialog counts.
+      const sessionRequest = (record: PiRpcRecord) =>
+        Effect.raceFirst(
+          request(record, Infinity),
+          Effect.gen(function* () {
+            for (let waitedMs = 0; waitedMs < PI_SESSION_TIMEOUT_MS;) {
+              yield* Effect.sleep(Duration.seconds(1));
+              waitedMs = pendingPrompts.size > 0 ? 0 : waitedMs + 1_000;
+            }
+            return yield* new PiRpcTimeoutError({
+              operation: String(record["type"]),
+              timeoutMs: PI_SESSION_TIMEOUT_MS,
+            });
+          }),
+        );
+
+      const admitRun = (requestId: string) =>
+        connection.send({ type: "extension_ui_response", id: requestId, confirmed: true });
+
       const lifecycleRequest = Effect.fn("PiAdapter.lifecycleRequest")(
         function* (record: PiRpcRecord) {
           if (extensionStatusReset !== null)
@@ -1062,7 +1091,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             )
               return yield* protocolError("Pi transport closed during status reset");
             yield* Deferred.await(reset.ready);
-            const result = yield* request(record, PI_SESSION_TIMEOUT_MS);
+            const result = yield* sessionRequest(record);
             if (recordField(result, "cancelled") === true) {
               yield* sessionEventPermit.withPermits(1)(
                 Effect.gen(function* () {
@@ -2027,6 +2056,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         if (nativeRequestId === undefined) return;
+        if (method === "confirm" && recordString(event, "title") === PI_T3_RUN_ADMISSION_TITLE) {
+          if (awaitingFirstTurn && rollbackBarrier === null) heldRunRequestId = nativeRequestId;
+          else yield* admitRun(nativeRequestId);
+          return;
+        }
         // The extension's follow-up input has an empty placeholder; its multi-select input does not.
         const inputTitle =
           method === "input" && event["placeholder"] === ""
@@ -3158,7 +3192,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               PiRpcError: Effect.fnUntraced(function* (error: PiRpcError) {
                 // Let activation replace the failed startup before publishing its transport error.
                 if (initialActivationPending) yield* Deferred.await(initialActivationDone);
-                if (registrationLifecycle !== null) yield* Deferred.await(registrationLifecycle);
+                if (registrationLifecycle !== null && activeConnection === connection)
+                  yield* Deferred.await(registrationLifecycle);
                 if (activeConnection !== connection) return undefined;
                 return yield* error;
               }),
@@ -3182,6 +3217,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     Effect.forkIn(scope),
                   );
                 }
+              }
+              if (
+                event["type"] === "agent_settled" ||
+                event["type"] === "extension_error" ||
+                (event["type"] === "message_start" &&
+                  recordString(event["message"], "role") === "assistant")
+              )
+                admittedRunStarting = false;
+              if (heldPrompts.length > 0 && !nativeCompacting && !admittedRunStarting) {
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.
                 rejectedHeldCount = 0;
@@ -3890,6 +3934,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* forkSessionIntoCwd(sessionFile, { type: "nothing" }, providerThreadCreatedAt);
       });
 
+      const whilePumpAwaitsReplacement = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          const gate = Deferred.makeUnsafe<void>();
+          registrationLifecycle = gate;
+          return effect.pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                if (registrationLifecycle === gate) registrationLifecycle = null;
+                return Deferred.succeed(gate, undefined);
+              }),
+            ),
+          );
+        });
+
       const registerThread = Effect.fnUntraced(
         function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
           if (rollbackBarrier !== null)
@@ -3920,7 +3978,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           // It also recovers a failed spawn session before lifecycleRequest offers to its dead queue.
           let stateData =
             !needsNewSession || initialActivationPending
-              ? yield* request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS)
+              ? yield* sessionRequest({ type: "get_state" })
               : undefined;
           const liveSessionFile = stateSessionFile(stateData);
           // Switching replaces the session and reloads extensions, so keep an already attached file.
@@ -3937,6 +3995,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             lastNativeThreadId = resumeId ?? lastNativeThreadId;
             // Failed lifecycle operations can still change native sessions; invalidate bindings and defaults.
             threadState = null;
+            awaitingFirstTurn = true;
             appliedModel = null;
             appliedThinking = null;
             appliedSessionName = null;
@@ -3953,23 +4012,22 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     }),
                   )
                 : lifecycleRequest({ type: "new_session" });
-            const gate = yield* Deferred.make<void>();
-            registrationLifecycle = gate;
-            const result = yield* lifecycle.pipe(
-              // The failed request terminated Pi; a fresh-session fallback needs a live one.
-              Effect.tapError((error) =>
-                (error._tag === "PiRpcError" || error._tag === "PiRpcTimeoutError") &&
-                !closed &&
-                !stopRequested &&
-                !unsolicitedActivityDetected
-                  ? replaceConnection().pipe(Effect.ignore)
-                  : Effect.void,
-              ),
-              Effect.ensuring(
-                Effect.suspend(() => {
-                  if (registrationLifecycle === gate) registrationLifecycle = null;
-                  return Deferred.succeed(gate, undefined);
-                }),
+            // Pi replaces a session only once it is idle, which a held run never lets it be.
+            if (heldRunRequestId !== null)
+              yield* whilePumpAwaitsReplacement(
+                connection.terminate.pipe(Effect.andThen(replaceConnection())),
+              );
+            const result = yield* whilePumpAwaitsReplacement(
+              lifecycle.pipe(
+                // The failed request terminated Pi; a fresh-session fallback needs a live one.
+                Effect.tapError((error) =>
+                  (error._tag === "PiRpcError" || error._tag === "PiRpcTimeoutError") &&
+                  !closed &&
+                  !stopRequested &&
+                  !unsolicitedActivityDetected
+                    ? replaceConnection().pipe(Effect.ignore)
+                    : Effect.void,
+                ),
               ),
             );
             if (recordField(result, "cancelled") === true) {
@@ -4452,7 +4510,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   nativeThreadRef: state.providerThread.nativeThreadRef,
                 };
                 state.activeTurn = activeTurn;
-                activeTurn.adoptedWake = wake !== null && !continuation;
+                activeTurn.adoptedWake =
+                  (wake !== null || heldRunRequestId !== null) && !continuation;
+                if (!continuation) {
+                  awaitingFirstTurn = false;
+                  if (heldRunRequestId !== null) {
+                    admittedRunStarting = true;
+                    yield* admitRun(heldRunRequestId);
+                    heldRunRequestId = null;
+                  }
+                }
                 yield* releaseAsyncCompletionWakeHolds();
                 if (compactCommand !== null) {
                   yield* connection.send(compactRpcRecord(compactCommand));
@@ -4831,7 +4898,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (state.activeTurn !== null) {
               return yield* protocolError("Cannot roll back while a Pi turn is active");
             }
-            if (pendingWake !== null) {
+            if (pendingWake !== null || heldRunRequestId !== null) {
               return yield* protocolError("Cannot roll back while native Pi work awaits a turn");
             }
             const target =
@@ -4849,6 +4916,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     threadState !== state ||
                     state.activeTurn !== null ||
                     pendingWake !== null ||
+                    heldRunRequestId !== null ||
                     closed ||
                     stopRequested
                   )

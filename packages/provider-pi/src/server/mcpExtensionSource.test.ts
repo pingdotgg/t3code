@@ -13,6 +13,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
@@ -61,6 +62,7 @@ async function loadHooks(
   },
 ) {
   const handlers = new Map<string, unknown>();
+  const firstHandlers = new Map<string, unknown>();
   await mcpExtensionScript.runInNewContext({
     process: {
       env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
@@ -73,14 +75,48 @@ async function loadHooks(
     NodePath,
     stripFrontmatter: (content: string) => content,
     pi: {
-      on: (name: string, handler: unknown) => handlers.set(name, handler),
+      on: (name: string, handler: unknown) => {
+        handlers.set(name, handler);
+        if (!firstHandlers.has(name)) firstHandlers.set(name, handler);
+      },
       registerCommand: () => {},
       getCommands: () => commands,
       getAllTools: () => toolPolicy?.tools,
     },
   });
-  return handlers;
+  return Object.assign(handlers, { first: firstHandlers });
 }
+
+describe("Pi run admission", () => {
+  it.each([
+    { name: "asks T3 before a run an extension starts", source: "extension", asks: 1 },
+    { name: "starts a run T3 prompted without asking", source: "rpc", asks: 0 },
+  ])("$name", async ({ source, asks }) => {
+    const { first } = await loadHooks();
+    const hook = (name: string) =>
+      first.get(name) as (event: unknown, ctx: unknown) => Promise<void> | undefined;
+    const answers: Array<() => void> = [];
+    const confirm = (title: string) => {
+      assert.equal(title, PI_T3_RUN_ADMISSION_TITLE);
+      return new Promise<void>((resolve) => answers.push(resolve));
+    };
+    let started = false;
+    hook("input")({ text: "continue", source }, {});
+    const compacting = hook("session_before_compact")({}, { ui: { confirm } });
+    const starting = hook("before_agent_start")({}, { ui: { confirm } })!.then(() => {
+      started = true;
+    });
+    assert.lengthOf(answers, asks);
+    if (asks > 0) {
+      await Promise.resolve();
+      assert.isFalse(started);
+      answers[0]!();
+    }
+    await Promise.all([compacting, starting]);
+    await hook("before_agent_start")({}, { ui: { confirm } });
+    assert.lengthOf(answers, asks);
+  });
+});
 
 describe("Pi orchestration prompt section", () => {
   it.each([

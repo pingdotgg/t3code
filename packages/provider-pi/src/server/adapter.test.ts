@@ -74,6 +74,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RUN_ADMISSION_TITLE,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
@@ -984,6 +985,76 @@ describe("PiAdapter", () => {
       });
       yield* fresh.startTurn("Hello pi");
       yield* replacement.takeRequest("prompt");
+    }),
+  );
+
+  piTest(
+    "holds work a restored session starts until a turn owns it, however late its dialog is answered",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      fake.queueState({ sessionFile: "/fake/other-session.jsonl" });
+      fake.deferNextLifecycle("switch_session");
+      const resuming = yield* thread.resume().pipe(Effect.forkChild);
+      const switching = yield* fake.takeRequest("switch_session");
+      yield* fake.emit(pi.confirm("resume-goal", "Resume paused goal?"));
+      const dialog = yield* harness.awaitRequest();
+      yield* TestClock.adjust(Duration.seconds(119));
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: dialog.id,
+        decision: "accept",
+      });
+      yield* fake.takeRequest("extension_ui_response");
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* fake.emitAll(pi.confirm("goal-run", PI_T3_RUN_ADMISSION_TITLE), {
+        type: "response",
+        id: switching["id"],
+        command: "switch_session",
+        success: true,
+        data: { cancelled: false },
+      });
+      yield* Fiber.join(resuming);
+      assert.lengthOf(fake.requestsOf("extension_ui_response"), 1);
+
+      const turn = yield* thread.startTurn("Hello pi");
+      const admitted = yield* fake.takeRequest("extension_ui_response");
+      assert.include(admitted, { id: "goal-run", confirmed: true });
+      // A run that aborts itself while starting would never read a prompt queued into it.
+      yield* fake.emitAll(pi.agentStart, pi.settled(true));
+      yield* fake.takeRequest("prompt");
+      const requests = fake.allRequests().map((request) => request["type"]);
+      assert.isAbove(requests.lastIndexOf("prompt"), requests.lastIndexOf("extension_ui_response"));
+      yield* fake.emit(pi.promptAck());
+      yield* fake.emitTurnEnd("Done");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(harness.requests().every((request) => request.id === dialog.id));
+    }),
+  );
+
+  piTest(
+    "replaces Pi to leave a session whose restored work is still held",
+    Effect.gen(function* () {
+      const held = yield* makeFakePi();
+      const replacement = yield* makeFakePi();
+      let spawns = 0;
+      const spawner = ChildProcessSpawner.make((cmd) =>
+        ++spawns === 1 ? held.spawner.spawn(cmd) : replacement.spawner.spawn(cmd),
+      );
+      const { harness, thread } = yield* openPi({ fake: held, spawner });
+      const fresh = afterEvents(harness);
+      // The status proves the pump handled the admission request before it.
+      yield* held.emitAll(
+        pi.confirm("goal-run", PI_T3_RUN_ADMISSION_TITLE),
+        pi.status("goal", "Resuming"),
+      );
+      yield* awaitSession(harness, "ready", fresh);
+
+      const next = yield* harness.ensureThread({
+        threadId: THREAD_ID,
+        existingProviderThread: { ...thread.currentProviderThread(), nativeThreadRef: null },
+      });
+      yield* next.startTurn("Hello pi");
+      yield* replacement.takeRequest("prompt");
+      assert.isEmpty(held.requestsOf("extension_ui_response"));
     }),
   );
 

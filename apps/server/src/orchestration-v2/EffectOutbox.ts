@@ -538,6 +538,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- Restoring a session can ask the user something and wait for it, so the answer
+            -- passes the running effect that restores it and whatever is queued behind that.
+            AND NOT (
+              candidate.effect_type = 'runtime-request.respond'
+              AND active.effect_type != 'runtime-request.respond'
+              AND EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS restoring
+                WHERE restoring.thread_id = candidate.thread_id
+                  AND restoring.status = 'running'
+                  AND restoring.effect_type IN (
+                    'provider-turn.start', 'provider-turn.restart', 'provider-thread.rollback'
+                  )
+              )
+            )
         )
       `;
 

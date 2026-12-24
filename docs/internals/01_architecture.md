@@ -41,7 +41,9 @@ commit and feeds results back as commands. A command acknowledgement therefore m
 committed, not that provider, checkpoint, or follow-up work finished. Never put external I/O in
 command decisions or the database transaction. Effects tied to a lost provider process are retired
 on recovery rather than replayed. Effects run in separate worker lanes by kind so a hung provider
-call cannot hold up a Stop or cleanup, but one thread's effects still run in order across lanes.
+call cannot hold up a Stop or cleanup, but one thread's effects still run in order across lanes,
+except where waiting would deadlock: an answer to a provider's question passes the turn start or
+rollback that is restoring the session, because the restore can be waiting for that answer.
 
 The event log retains only a bounded replay window, so projections cannot be rebuilt from scratch
 from the log. Retained events must remain decodable across upgrades: schema changes affect stored
