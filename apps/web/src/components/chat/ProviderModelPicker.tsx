@@ -446,6 +446,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             !props.disabled &&
             event.pointerType === "mouse" &&
             event.button === 0 &&
+            // Virtual clicks can send a mouse pointerdown without a physical press.
+            event.buttons === 1 &&
+            event.pressure > 0 &&
             !event.ctrlKey;
           if (!openedOnPress.current) return;
           const popup = popupRef.current;
@@ -462,7 +465,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             event.preventDefault();
             searchInputRef.current.focus({ preventScroll: true });
           }
-          startTransition(() => setIsMenuOpen(true));
+          startTransition(() => {
+            // Release the preview even if the controlled parent declines the open request.
+            setPreparing(false);
+            setIsMenuOpen(true);
+          });
         }}
         onClick={(event) => {
           // Ignore the release of the opening mouse press, but keep keyboard and shortcut clicks.
