@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { definition } from "../shared/definition.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 
@@ -2236,6 +2237,65 @@ layer("GitLabPullRequestCli.layer", (it) => {
       }),
     );
   });
+
+  it.effect("reads a merge request on a GitLab installed below a URL prefix", () =>
+    Effect.gen(function* () {
+      const host = "code.example.com";
+      const webUrl = `https://${host}/gitlab/team/subgroup/project`;
+      // As glab 1.124.0 answers for a host with `subfolder: gitlab`.
+      mockedExecute.mockImplementation((request) => {
+        const { args } = request;
+        const command = args.join(" ");
+        if (command.startsWith("auth status")) {
+          return Effect.succeed(
+            output(
+              `${host}\n  \u2713 Logged in to ${host} as root\n  \u2713 REST API Endpoint: https://${host}/gitlab/api/v4/\n  \u2713 Subfolder: gitlab\n`,
+            ),
+          );
+        }
+        if (command.startsWith("config get subfolder")) return Effect.succeed(output("gitlab\n"));
+        if (command.startsWith("repo view")) {
+          return Effect.succeed(
+            output(
+              JSON.stringify({ path_with_namespace: "team/subgroup/project", web_url: webUrl }),
+            ),
+          );
+        }
+        if (args.includes("graphql")) {
+          return Effect.succeed(output(JSON.stringify({ data: { project: null } })));
+        }
+        if (command.includes("projects/team%2Fsubgroup%2Fproject/merge_requests/9")) {
+          return Effect.succeed(
+            output(mergeRequestJson({ iid: 9, web_url: `${webUrl}/-/merge_requests/9` })),
+          );
+        }
+        return Effect.fail(
+          new GitLabCli.GitLabCliCommandError({
+            operation: "execute",
+            command: "glab",
+            cwd: request.cwd,
+            cause: new VcsProcessExitError({
+              operation: "GitLabCli.execute",
+              command: "glab",
+              cwd: request.cwd,
+              exitCode: 1,
+              detail: "404 Project Not Found",
+            }),
+          }),
+        );
+      });
+      const link = definition.parseChangeRequestUrl(new URL(`${webUrl}/-/merge_requests/9`));
+      assert.isNotNull(link);
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const detail = yield* cli.getMergeRequestDetail({
+        cwd: "/w",
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+      });
+      expect(detail).toMatchObject({ number: 9, url: `${webUrl}/-/merge_requests/9` });
+    }),
+  );
 });
 
 it("asks for a numeric reference's iid besides the recent issues and merge requests", () => {
