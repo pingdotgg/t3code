@@ -1144,16 +1144,21 @@ describe("UsageService", () => {
         yield* Effect.gen(function* () {
           const id = ProviderInstanceId.make("copilot-work");
           const config = yield* ServerSettings.ServerSettingsService;
-          const instance = {
-            driver: ProviderDriverKind.make("githubCopilot"),
-            enabled: true,
-            environment: [
-              { name: "COPILOT_HOME", value: NodePath.dirname(root), sensitive: false },
-            ],
-          };
-          const setAccess = (usageAccess?: "allowed" | "denied") =>
+          const defaults = (yield* config.getSettings).providerInstances;
+          const setAccess = (
+            usageAccess?: "allowed" | "denied",
+            directory = NodePath.dirname(root),
+          ) =>
             config.updateSettings({
-              providerInstances: { [id]: { ...instance, ...(usageAccess ? { usageAccess } : {}) } },
+              providerInstances: {
+                ...defaults,
+                [id]: {
+                  driver: ProviderDriverKind.make("githubCopilot"),
+                  enabled: true,
+                  environment: [{ name: "COPILOT_HOME", value: directory, sensitive: false }],
+                  ...(usageAccess ? { usageAccess } : {}),
+                },
+              },
             });
           yield* setAccess();
           const service = yield* UsageService.make;
@@ -1186,6 +1191,10 @@ describe("UsageService", () => {
           yield* Effect.promise(() => NodeFSP.appendFile(fork, call("e", "fork", "unknown-model")));
           const restarted = yield* UsageService.make;
           assert.strictEqual(totalOutputTokens(yield* read(restarted)), 80);
+          yield* restarted.awaitPersisted;
+          yield* setAccess("allowed", NodePath.join(home, "other-copilot"));
+          const moved = yield* UsageService.make;
+          assert.isEmpty((yield* moved.readSummary({ ...WINDOW, provisional: true })).buckets);
           yield* setAccess("denied");
           assert.isEmpty((yield* read(restarted)).buckets);
         }).pipe(
