@@ -77,6 +77,11 @@ export const UsageBucket = Schema.Struct({
   /** Absent from older servers; merges then estimate it from the unpriced record share. */
   unpricedTokens: Schema.optional(NonNegativeInt),
   sessions: NonNegativeInt,
+  /**
+   * Order-independent hash of the cell's records, equal on any host that read the same records,
+   * such as a transcript folder copied to another machine. Absent from older servers.
+   */
+  recordDigest: Schema.optional(TrimmedNonEmptyString),
 });
 export type UsageBucket = typeof UsageBucket.Type;
 

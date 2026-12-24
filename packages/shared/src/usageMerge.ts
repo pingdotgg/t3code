@@ -456,14 +456,44 @@ export function mergeUsage(
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
-
-  for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
+  const owned = current.map((environment) => ({
+    environment,
+    ...ownedContribution(
       environment,
       ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
       sourceKey,
+    ),
+  }));
+  // One history copied to another machine is a different source with equal cells; count it once,
+  // keeping the most completely priced copy so the total does not depend on environment order.
+  const countedRecordCells = new Map<
+    string,
+    { readonly bucket: UsageBucket; readonly environmentId: EnvironmentId }
+  >();
+  for (const { environment, buckets } of owned) {
+    for (const bucket of buckets) {
+      if (bucket.recordDigest === undefined) continue;
+      const cell = `${bucketKey(bucket)}\u0000${bucket.recordDigest}`;
+      const counted = countedRecordCells.get(cell);
+      if (
+        counted === undefined ||
+        bucket.unpricedRecords < counted.bucket.unpricedRecords ||
+        (bucket.unpricedRecords === counted.bucket.unpricedRecords &&
+          environment.environmentId < counted.environmentId)
+      ) {
+        countedRecordCells.set(cell, { bucket, environmentId: environment.environmentId });
+      }
+    }
+  }
+
+  for (const { environment, buckets: ownedBuckets, sessionsByProvider } of owned) {
+    const buckets = ownedBuckets.filter(
+      (bucket) =>
+        bucket.recordDigest === undefined ||
+        countedRecordCells.get(`${bucketKey(bucket)}\u0000${bucket.recordDigest}`)?.bucket ===
+          bucket,
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
