@@ -1758,6 +1758,7 @@ export const make = Effect.gen(function* () {
       localBranchExists?: boolean;
       remoteName?: string | null;
     },
+    statusRead: boolean,
   ) =>
     [
       cwd,
@@ -1769,6 +1770,9 @@ export const make = Effect.gen(function* () {
       String(prLookupEpoch(cwd)),
       // A lookup made while the remote's host had not answered is not the answer once it has.
       String(sourceControlProviders.unknownRemoteGeneration()),
+      // Status settles for what is remembered of such a host and other reads wait for it, so
+      // neither may be handed the other's lookup.
+      sourceControlProviders.hasUnansweredRemote() ? (statusRead ? "status" : "wait") : "",
     ].join("\u0000");
   const prLookupFailureStreakByKey = new Map<string, number>();
   const nextPrLookupFailureTtl = (key: string) => {
@@ -1921,7 +1925,11 @@ export const make = Effect.gen(function* () {
   ) {
     // Upstream changes must not orphan the same branch's fallback value.
     const branchKey = `${cwd}\u0000${details.branch}`;
-    const cacheKey = prLookupCacheKey(cwd, details);
+    const cacheKey = prLookupCacheKey(
+      cwd,
+      details,
+      yield* SourceControlProviderRegistry.StatusRead,
+    );
     if (refreshMissingPullRequest) {
       const cached = yield* Cache.getOption(prLookupCache, cacheKey).pipe(
         Effect.orElseSucceed(() => Option.none()),
@@ -4125,13 +4133,17 @@ export const make = Effect.gen(function* () {
       `defaultBranch\u0000${defaultRemoteName}`,
       gitCore.resolveDefaultBranchName(cacheCwd, defaultRemoteName),
     ).pipe(Effect.orElseSucceed(() => null));
-    const cacheKey = prLookupCacheKey(cacheCwd, {
-      branch,
-      upstreamRef,
-      defaultBranch,
-      localBranchExists,
-      ...(localBranchExists ? {} : { remoteName }),
-    });
+    const cacheKey = prLookupCacheKey(
+      cacheCwd,
+      {
+        branch,
+        upstreamRef,
+        defaultBranch,
+        localBranchExists,
+        ...(localBranchExists ? {} : { remoteName }),
+      },
+      yield* SourceControlProviderRegistry.StatusRead,
+    );
     if (options.refresh) {
       const cached = yield* Effect.exit(Cache.getOption(prLookupCache, cacheKey));
       if (Exit.isSuccess(cached) ? Option.isSome(cached.value) : options.retryFailure === true)

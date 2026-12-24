@@ -704,6 +704,7 @@ function makeManager(input?: {
   /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
   providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
   unknownRemoteGeneration?: () => number;
+  hasUnansweredRemote?: () => boolean;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -815,6 +816,7 @@ function makeManager(input?: {
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
           unknownRemoteGeneration: () => input?.unknownRemoteGeneration?.() ?? 0,
+          hasUnansweredRemote: () => input?.hasUnansweredRemote?.() ?? false,
         }),
       ),
     ),
@@ -1989,6 +1991,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       let generation = 0;
       const { manager } = yield* makeManager({
         unknownRemoteGeneration: () => generation,
+        hasUnansweredRemote: () => generation === 0,
         providerScenario: {
           prListSequence: [
             [],
@@ -2003,11 +2006,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               },
             ],
           ],
+          prListOtherwise: [
+            {
+              number: 12,
+              title: "Feature",
+              url: "https://git.example.test/team/repo/-/merge_requests/12",
+              baseRefName: "main",
+              headRefName: "feature",
+              state: "open",
+            },
+          ],
         },
       });
 
       expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
       yield* TestClock.adjust("2 seconds");
+      expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
+      // A read that waits for the host is not handed what status settled for.
+      const waited = yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" });
+      expect(waited?.number).toBe(12);
       expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
 
       generation += 1;

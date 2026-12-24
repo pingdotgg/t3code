@@ -466,14 +466,17 @@ it.effect.each([
       assert.deepStrictEqual(kinds(yield* statusRead("a")), unanswered);
       assert.strictEqual(probes, 2);
       assert.strictEqual(registry.unknownRemoteGeneration(), 0);
+      assert.strictEqual(registry.hasUnansweredRemote(), true);
 
       // Back up: the next read uses the host, and a settled answer is not asked for again.
       host = "up";
       yield* Deferred.succeed(stalled, undefined);
       yield* Effect.yieldNow;
       assert.strictEqual(registry.unknownRemoteGeneration(), 1);
+      assert.strictEqual(registry.hasUnansweredRemote(), true);
       const answered = ["gitlab", "gitlab", undefined];
       assert.deepStrictEqual(kinds(yield* statusRead("a")), answered);
+      assert.strictEqual(registry.hasUnansweredRemote(), false);
       yield* TestClock.adjust("10 seconds");
       assert.deepStrictEqual(kinds(yield* statusRead("b")), answered);
       assert.strictEqual(probes, 2);

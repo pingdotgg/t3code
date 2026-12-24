@@ -90,6 +90,8 @@ export class SourceControlProviderRegistry extends Context.Service<
     readonly discover: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoveryItem>>;
     /** Changes when a host that had not answered is placed anew; results built on it are stale. */
     readonly unknownRemoteGeneration: () => number;
+    /** While true, a status read and any other read of a remote may be given different answers. */
+    readonly hasUnansweredRemote: () => boolean;
   }
 >()("t3/sourceControl/SourceControlProviderRegistry") {}
 
@@ -322,18 +324,26 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     }
   >();
   let unknownRemoteGeneration = 0;
+  const unansweredRemotes = new Set<string>();
   // A verdict some host did not answer for is remembered too, so a status read does not sit
   // through the probe's timeout again. One probe at a time asks the host again, shared by the
   // reads that arrive while it runs.
   const unknownRemoteVerdict = Effect.fnUntraced(function* (request: UnknownRemoteLookup) {
     const askedAtMs = yield* Clock.currentTimeMillis;
     const known = yield* Cache.get(unknownRemoteCache, request);
-    if (
-      (known.verdict.settled && known.verdict.offline !== true) ||
-      known.checkedAtMs >= askedAtMs
-    ) {
+    if (known.verdict.settled && known.verdict.offline !== true) {
+      unansweredRemotes.delete(request.key);
       return known.verdict;
     }
+    if (
+      !unansweredRemotes.has(request.key) &&
+      unansweredRemotes.size >= UNKNOWN_REMOTE_CACHE_CAPACITY
+    ) {
+      const oldest = unansweredRemotes.keys().next().value;
+      if (oldest !== undefined) unansweredRemotes.delete(oldest);
+    }
+    unansweredRemotes.add(request.key);
+    if (known.checkedAtMs >= askedAtMs) return known.verdict;
     const statusRead = yield* StatusRead;
     const now = yield* Clock.currentTimeMillis;
     let recheck = unansweredRechecks.get(request.key);
@@ -469,6 +479,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
       return resolveHandle(input).pipe(Effect.map((handle) => handle.provider));
     }),
     unknownRemoteGeneration: () => unknownRemoteGeneration,
+    hasUnansweredRemote: () => unansweredRemotes.size > 0,
     discover: input.discoverySpecs().pipe(
       Effect.flatMap((discoverySpecs) =>
         Effect.forEach(

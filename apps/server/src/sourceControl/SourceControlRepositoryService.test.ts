@@ -78,6 +78,7 @@ function layer(input: {
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
           unknownRemoteGeneration: () => 0,
+          hasUnansweredRemote: () => false,
         }),
       ),
     ),
