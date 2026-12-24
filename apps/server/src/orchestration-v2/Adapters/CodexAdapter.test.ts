@@ -1863,6 +1863,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
+      let relayed: ReadonlyArray<string> | undefined;
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-codex-mcp"),
         threadId: ThreadId.make(`thread-${scenario}`),
@@ -1871,6 +1872,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer secret-codex-token",
         browserToolsAvailable: true,
+        relayCommands: (session) =>
+          Effect.sync(() => {
+            relayed ??= session.tools?.servers.flatMap(({ name, transport, eager }) =>
+              transport.type === "stdio" && !eager ? [name] : [],
+            );
+            return session;
+          }),
         tools: {
           servers: [
             {
@@ -1897,6 +1905,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 args: ["chrome-devtools-mcp@latest"],
                 env: [],
               },
+            },
+            {
+              name: "remote",
+              transport: { type: "stdio", command: "node", args: [], env: [] },
             },
             {
               name: "switched",
@@ -2001,10 +2013,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         args: [],
         env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
       });
-      assert.deepEqual(config["mcp_servers.switched"], {
-        url: "https://example.com/mcp",
-        http_headers: {},
-      });
+      // Codex merges entries of one name and refuses a command with a URL, so its own one stays.
+      assert.notProperty(config, "mcp_servers.switched");
+      assert.notProperty(config, "mcp_servers.remote");
+      // A command it already has under that name stays a command, not a relay address.
+      assert.deepEqual(relayed, ["managed", "devtools"]);
       assert.equal(config["mcp_servers.remote.enabled"], false);
       assert.deepEqual(config["mcp_servers.linear"], {
         url: "https://mcp.linear.app/mcp",
@@ -2033,6 +2046,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         enabled_tools: ["t3_thread_wait", "delegate_task"],
         omit_tools_from: ["code_mode", "deferred"],
       });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("asks Codex to refresh MCP tools when a server says its list changed", () =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({ scenario: "mcp-tool-list-changed" });
+      const startParams = controller.requests().find((request) => request.method === "thread/start")
+        ?.params as { readonly config?: Record<string, unknown> };
+      assert.equal(startParams?.config?.["features.mcp_tool_list_changed"], true);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -3371,6 +3393,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           readonly config?: Record<string, unknown>;
         };
         assert.equal(olderStart.config?.["features.async_compaction"], true);
+        // Codex before 0.164.0 does not know this feature and can refuse the thread over it.
+        assert.notProperty(olderStart.config, "features.mcp_tool_list_changed");
 
         // A user's own compact limit can sit below 85%, where Codex would never start in the background.
         const limited = yield* openCodexHarness({
