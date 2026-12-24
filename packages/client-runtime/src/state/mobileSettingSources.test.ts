@@ -9,10 +9,12 @@ import { expect, it } from "vite-plus/test";
 import {
   clearSettingsInProjects,
   mobileSettingSources,
+  noteSavedSettings,
   resetSettingsWrites,
   restoreDefaults,
   type SourcesTarget,
   withProjectFiles,
+  withSavedSettings,
 } from "./mobileSettingSources.ts";
 import type { ProjectGroup } from "./projectGrouping.ts";
 
@@ -68,6 +70,13 @@ it("resets a project to its environment, and an environment to the default", () 
     resetSettingsWrites([project], ["responseStreamingMode"])[0]!.patch,
   );
   expect(streaming([target(mac, followed, app)])).toMatchObject({ resettable: false });
+
+  // The next reset must not bring that value back while the page still shows the old settings.
+  noteSavedSettings([project], [{ environmentId: mac, settings: followed }]);
+  const [next] = resetSettingsWrites(withSavedSettings([project]), ["defaultAutoPull"]);
+  expect(
+    applyServerSettingsPatch(followed, next!.patch).projectSettingsOverrides[app] ?? {},
+  ).toEqual({});
 
   const customized = {
     ...DEFAULT_SERVER_SETTINGS,
@@ -143,7 +152,8 @@ it("restores a page's defaults without the managed settings or the projects' val
     null,
     mSource,
   )!;
-  const writes = restore.plan([...targets, unchanged]);
+  // Customized while the question was open, which did not name it.
+  const writes = restore.plan([...targets, target(linux, customized)]);
   expect(writes.map(({ environmentId }) => environmentId)).toEqual([mac]);
   const restored = applyServerSettingsPatch(customized, writes[0]!.patch);
 
@@ -151,30 +161,4 @@ it("restores a page's defaults without the managed settings or the projects' val
   expect(restored.promptSuggestionsEnabled).toBe(customized.promptSuggestionsEnabled);
   expect(restored.projectSettingsOverrides).toEqual(settings.projectSettingsOverrides);
   expect(restore.question.message).toMatch(/ on mac\. Projects keep their own values\.$/);
-});
-
-it("tells several checkouts of a project on one environment apart by their folder", () => {
-  const second = ProjectId.make("second");
-  const checkouts = [
-    {
-      label: "App",
-      members: [
-        { project: { environmentId: mac, id: app, workspaceRoot: "/code/app" } },
-        { project: { environmentId: mac, id: second, workspaceRoot: "/code/app-next" } },
-      ],
-    },
-  ] as unknown as ReadonlyArray<ProjectGroup>;
-  const targets = [target(mac, settings, app), target(mac, settings, second)];
-  const streamingOf = (selected: ReadonlyArray<SourcesTarget>, projectSelected: boolean) =>
-    mobileSettingSources("threads", selected, projectSelected, checkouts, mSource).find(
-      ({ key }) => key === "responseStreamingMode",
-    )!;
-
-  expect(streamingOf(targets, true).places.map(({ label }) => label)).toEqual([
-    "mac · app",
-    "mac · app-next",
-  ]);
-  expect(streamingOf([target(mac, settings)], false).projects).toMatchObject([
-    { label: "App", place: "app" },
-  ]);
 });

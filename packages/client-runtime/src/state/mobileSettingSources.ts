@@ -324,6 +324,43 @@ interface SettingsWrite {
   readonly patch: ServerSettingsPatch;
 }
 
+/** What an environment answered to a write, by the settings it still showed at that moment. */
+const savedSettings = new WeakMap<ServerSettings, ServerSettings>();
+
+export function noteSavedSettings(
+  targets: ReadonlyArray<SourcesTarget>,
+  replies: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly settings: ServerSettings;
+  }>,
+): void {
+  for (const { environmentId, settings } of replies) {
+    const shown = targets.find(({ environment }) => environment.environmentId === environmentId);
+    if (shown) savedSettings.set(shown.environment.serverConfig.settings, settings);
+  }
+}
+
+/**
+ * The targets with what was last saved. A project's values are written whole, so a reset built
+ * from settings that don't show the one before it yet would bring that value back.
+ */
+export const withSavedSettings = (
+  targets: ReadonlyArray<SourcesTarget>,
+): ReadonlyArray<SourcesTarget> =>
+  targets.map((target) => {
+    const { environment } = target;
+    const settings = savedSettings.get(environment.serverConfig.settings);
+    return settings === undefined
+      ? target
+      : {
+          ...target,
+          environment: {
+            ...environment,
+            serverConfig: { ...environment.serverConfig, settings },
+          },
+        };
+  });
+
 /** Drops projects' own values for settings, so they follow their environment again. */
 export function clearSettingsInProjects(
   environments: ReadonlyArray<SourcesEnvironment>,
@@ -403,10 +440,13 @@ export function restoreDefaults(
   const settings = sources.filter(({ resettable, locked }) => resettable && locked === null);
   // The question can stay open while the settings change, so this runs again once it is answered.
   const plan = (current: ReadonlyArray<SourcesTarget>) =>
-    resetSettingsWrites(
-      current,
-      settings.map(({ key }) => key),
-    );
+    [...new Set(current.map(({ environment }) => environment.environmentId))].flatMap((id) => {
+      const there = current.filter(({ environment }) => environment.environmentId === id);
+      const policy = there[0]?.environment.serverConfig.managedPolicy;
+      // The server refuses the whole write if a policy has locked one of them by now.
+      const keys = settings.flatMap(({ key }) => (isManagedSettingPath(policy, key) ? [] : [key]));
+      return resetSettingsWrites(there, keys);
+    });
   const writes = plan(targets);
   if (writes.length === 0) return null;
   const count = settings.length;
@@ -446,7 +486,13 @@ export function restoreDefaults(
           ].join(" "),
     confirmText: resolve(msg("Restore defaults")),
   };
-  return { question, plan };
+  // Another environment can connect while the question is open, and it does not name that one.
+  const named = new Set(writes.map(({ environmentId }) => environmentId));
+  return {
+    question,
+    plan: (current: ReadonlyArray<SourcesTarget>) =>
+      plan(current).filter(({ environmentId }) => named.has(environmentId)),
+  };
 }
 
 /** Asked before the selection's own value is dropped. */

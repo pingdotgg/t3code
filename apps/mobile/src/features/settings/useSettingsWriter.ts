@@ -4,7 +4,7 @@ import {
   writeToEnvironments,
 } from "@t3tools/client-runtime/environment-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -64,6 +64,11 @@ export function useSettingsWriter() {
   return async (
     targets: readonly ScopedMobileSettingsTarget[],
     writes: readonly SettingsWrite[],
+    /** What an environment saved, which its settings here can take a moment to show. */
+    onSaved?: (reply: {
+      readonly environmentId: EnvironmentId;
+      readonly settings: ServerSettings;
+    }) => void,
   ) => {
     const outcomes = await Promise.all(
       writes.map(async (entry) => {
@@ -71,8 +76,11 @@ export function useSettingsWriter() {
           environmentId: entry.environmentId,
           input: { patch: entry.patch },
         });
+        if (result._tag !== "Failure") {
+          onSaved?.({ environmentId: entry.environmentId, settings: result.value });
+          return null;
+        }
         // A dropped connection counts too: the environment may not have saved it.
-        if (result._tag !== "Failure") return null;
         const label = environmentLabel(targets, entry.environmentId);
         const error = formatEnvironmentQueryError(result.cause, m);
         return gt`${{ environment: label }}: ${{ error }}`;

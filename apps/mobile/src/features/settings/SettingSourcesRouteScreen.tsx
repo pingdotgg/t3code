@@ -5,6 +5,7 @@ import {
   isLongSettingValue,
   type MobileSourcesPage,
   mobileSettingSources,
+  noteSavedSettings,
   type OverridingProject,
   resetSettingQuestion,
   resetSettingsWrites,
@@ -12,6 +13,7 @@ import {
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
+  withSavedSettings,
 } from "@t3tools/client-runtime/state/mobile-setting-sources";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -84,7 +86,12 @@ function useSettingSources(page: MobileSourcesPage) {
       targets.every(({ environment }) => writable.has(environment.environmentId)),
     save: async (plan: WritePlan) => {
       setSaving(true);
-      await writeSettings(latest.current, plan(latest.current));
+      const current = latest.current;
+      const replies: Parameters<typeof noteSavedSettings>[1][number][] = [];
+      await writeSettings(current, plan(withSavedSettings(current)), (reply) => {
+        replies.push(reply);
+      });
+      noteSavedSettings(latest.current, replies);
       setSaving(false);
     },
   };
@@ -227,7 +234,16 @@ function SourceDetails({
   const ask = (
     question: Pick<Parameters<typeof Dialog.confirm>[0], "title" | "message" | "confirmText">,
     plan: WritePlan,
-  ) => void Dialog.confirm({ ...question, destructive: true, onConfirm: () => void save(plan) });
+  ) => {
+    // Another environment can connect while the question is open, and it does not name that one.
+    const named: WritePlan = (current) =>
+      plan(
+        current.filter(({ environment }) =>
+          environments.some(({ environmentId }) => environmentId === environment.environmentId),
+        ),
+      );
+    void Dialog.confirm({ ...question, destructive: true, onConfirm: () => void save(named) });
+  };
   const clear = (entries: ReadonlyArray<OverridingProject>) =>
     ask(clearProjectsQuestion(source, entries, m), (current) =>
       clearSettingsInProjects(

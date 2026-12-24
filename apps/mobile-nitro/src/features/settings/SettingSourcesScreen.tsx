@@ -5,6 +5,7 @@ import {
   createProjectFilesAtom,
   isLongSettingValue,
   mobileSettingSources,
+  noteSavedSettings,
   type OverridingProject,
   resetSettingQuestion,
   resetSettingsWrites,
@@ -12,6 +13,7 @@ import {
   type SettingSource,
   settingSourcesSummary,
   withProjectFiles,
+  withSavedSettings,
 } from "@t3tools/client-runtime/state/mobile-setting-sources";
 import {
   isAtomCommandInterrupted,
@@ -84,14 +86,18 @@ function useSettingSources(page: ServerSettingsPage) {
     save: async (plan: WritePlan) => {
       setSaving(true);
       const failures = await Promise.all(
-        plan(latest.current).map(async ({ environmentId, patch }) => {
+        plan(withSavedSettings(latest.current)).map(async ({ environmentId, patch }) => {
           const result = await runAtomCommand(
             appAtomRegistry,
             serverEnvironment.updateSettings,
             { environmentId, input: { patch } },
             { reportFailure: false },
           );
-          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
+          if (result._tag !== "Failure") {
+            noteSavedSettings(latest.current, [{ environmentId, settings: result.value }]);
+            return [];
+          }
+          if (isAtomCommandInterrupted(result)) return [];
           const error = squashAtomCommandFailure(result);
           const label = targets.find(
             ({ environment }) => environment.environmentId === environmentId,
@@ -235,7 +241,14 @@ function SourceDetails({
     },
     plan: WritePlan,
   ) => {
-    if (await confirm({ ...question, destructive: true })) await save(plan);
+    // Another environment can connect while the question is open, and it does not name that one.
+    const named: WritePlan = (current) =>
+      plan(
+        current.filter(({ environment }) =>
+          environments.some(({ environmentId }) => environmentId === environment.environmentId),
+        ),
+      );
+    if (await confirm({ ...question, destructive: true })) await save(named);
   };
   const clear = (entries: ReadonlyArray<OverridingProject>) =>
     void ask(clearProjectsQuestion(source, entries, m), (current) =>

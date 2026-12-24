@@ -8,8 +8,7 @@ import {
   settingValueForLayer,
 } from "@t3tools/client-runtime/state/setting-inheritance";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
 import { T, useGT, useMessages, plural, part } from "gt-react";
