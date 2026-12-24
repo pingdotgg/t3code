@@ -596,7 +596,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const [chosenSection, setSection] = useState<"overview" | "artifacts" | "activity" | "guide">(
     () => {
       const kind = parsePullRequestAnchor(params.navigationUrl)?.kind;
-      return kind === "timeline" || kind === "commits" ? "activity" : "overview";
+      return kind === "timeline" || kind === "commits"
+        ? "activity"
+        : kind === "artifacts"
+          ? "artifacts"
+          : "overview";
     },
   );
   const requestedSection = useRef(chosenSection);
@@ -699,6 +703,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       selectSection("overview");
       // Checks and the description head Overview, which a reused screen may have scrolled past.
       scrollViews.current.overview?.scrollToOffset({ offset: -contentTopInset, animated: false });
+    } else if (target?.kind === "artifacts") {
+      selectSection("artifacts");
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link selects its native PR section or diff even when the route is reused
