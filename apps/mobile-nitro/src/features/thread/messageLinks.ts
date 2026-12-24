@@ -10,6 +10,7 @@ import {
   type ThreadLink,
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
+import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { parseWorkflowRunHref, type WorkflowRunLink } from "@t3tools/shared/workflowRunLinks";
 
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
@@ -97,6 +98,17 @@ export function threadLinkStep(
 ): "stay" | "pop" | "push" {
   if (isThreadRoute(routes[index], ref)) return "stay";
   return isThreadRoute(routes[index - 1], ref) ? "pop" : "push";
+}
+
+/**
+ * The workspace folder a file link names by ending in a separator, relative to the root and ""
+ * for the root itself. The file viewer reads its path as a file, so these open in the browser.
+ */
+export function workspaceFolderPath(path: string, workspaceRoot: string | null): string | null {
+  if (workspaceRoot === null || !/[\\/]$/.test(path)) return null;
+  const inside = isAbsolutePath(path) ? workspaceRelativeFilePath(path, workspaceRoot) : path;
+  if (inside === null) return null;
+  return inside === "." ? "" : inside.replaceAll("\\", "/").replace(/\/+$/, "");
 }
 
 /** The ids of a link's own long-press menu items; a link without any keeps Open, Copy and Share. */

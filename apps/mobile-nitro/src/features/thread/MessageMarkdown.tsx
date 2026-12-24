@@ -100,6 +100,7 @@ import {
   messageLinkTarget,
   threadLinkRef,
   threadLinkStep,
+  workspaceFolderPath,
 } from "./messageLinks.ts";
 import {
   buildMessageImageGallery,
@@ -466,6 +467,14 @@ function openMessageLink(
         environmentHomeDirectory(threadRef.environmentId),
       );
       if (paths === null) return;
+      const folder = workspaceFolderPath(paths.open, workspaceRoot);
+      if (folder !== null) {
+        navigation.push("ThreadFiles", {
+          ...threadRef,
+          ...(folder === "" ? {} : { directory: folder }),
+        });
+        return;
+      }
       const open = (filePath: string) =>
         navigation.push("ThreadFile", {
           ...threadRef,

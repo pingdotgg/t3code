@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
-import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
+import { messageLinkTarget, threadLinkRef, workspaceFolderPath } from "./messageLinks.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -17,6 +17,28 @@ const known = (...refs: ReadonlyArray<ScopedThreadRef>) => ({
         entry.environmentId === candidate.environmentId && entry.threadId === candidate.threadId,
     ),
   refs: () => refs,
+});
+
+describe("workspaceFolderPath", () => {
+  it.each([
+    // As a reply's `[out](C:\\demo\\output\\)` reaches the link handler.
+    ["C:/demo/output/", "C:\\demo", "output"],
+    ["C:\\demo\\src\\app\\", "C:\\demo", "src/app"],
+    ["C:/demo/", "C:\\demo", ""],
+    ["src/app/", "/repo", "src/app"],
+    ["C:/demo/output/a.ts", "C:\\demo", null],
+    ["C:/other/output/", "C:\\demo", null],
+    ["src/app/", null, null],
+  ])("reads %s in %s as the folder %s", (path, workspaceRoot, folder) => {
+    expect(workspaceFolderPath(path, workspaceRoot)).toBe(folder);
+  });
+
+  it("keeps the separator that names a folder through the link target", () => {
+    expect(messageLinkTarget("C:/demo/output/", false, [])).toEqual({
+      kind: "file",
+      path: "C:/demo/output/",
+    });
+  });
 });
 
 describe("messageLinkTarget", () => {
