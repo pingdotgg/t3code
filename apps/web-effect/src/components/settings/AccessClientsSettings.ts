@@ -7,7 +7,6 @@ import {
   type AccessEnvironment,
   type AccessPlace,
   accessColumns,
-  accessFailureMessage,
   accessPlaceDetails,
   accessPlaceLabel,
   buildAccessClientRows,
@@ -15,21 +14,17 @@ import {
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
-  deviceRevocationFailure,
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
-  revokeDevice,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
 import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg, plural, part } from "gt-i18n";
@@ -45,12 +40,9 @@ import {
   GetAccessAcrossEnvironments,
   GetDeviceKey,
 } from "../../queries/settings/GetAccessAcrossEnvironments.ts";
-import * as Environments from "../../services/Environments.ts";
-import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
-import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
-import * as Stream from "effect/Stream";
-import { Button, Dialog, LucideIcon, Settings, Spinner, Table } from "../../ui/index.ts";
+import { Button, Dialog, LucideIcon, Settings, Table } from "../../ui/index.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
+import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
 import { formatAccessTimestamp } from "./AgentsSettingsUi.ts";
 
 /** The settings search target of the clients view. */
@@ -64,141 +56,12 @@ const CLIENT_ICONS = {
   unknown: Globe,
 } as const;
 
-/** apps/web's AccessRevokeDialog step, with what its confirm runs. */
-const RevokeStep = Schema.Struct({
-  title: Schema.String,
-  message: Schema.String,
-  confirm: Schema.String,
-  failed: Schema.Boolean,
-  /** Closes the client's page once done, because nothing is left of it. */
-  last: Schema.Boolean,
-  run: Schema.Union([
-    Schema.TaggedStruct("Device", {
-      proofKey: Schema.String,
-      name: Schema.String,
-      targets: Schema.Array(EnvironmentId),
-    }),
-    Schema.TaggedStruct("Session", {
-      environmentId: EnvironmentId,
-      label: Schema.String,
-      sessionId: AuthSessionId,
-    }),
-  ]),
-});
-type RevokeStep = typeof RevokeStep.Type;
-
-/** What a revoke left to do: null once it all worked, else the failure to retry. */
-const RevokeOutcome = Schema.NullOr(
-  Schema.Struct({
-    title: Schema.String,
-    message: Schema.String,
-    /** What is left to revoke, for a device. */
-    targets: Schema.Array(EnvironmentId),
-  }),
-);
-
 const environmentOf = (member: AccessMember, retrying: boolean): AccessEnvironment => ({
   ...member,
   failure: member.failure === null ? null : { error: member.failure },
   retrying,
   approvalRequired: member.approvalRequired ?? undefined,
 });
-
-class RevokeAccess extends Command.Service<RevokeAccess>()(
-  "settings/AccessClientsSettings/RevokeAccess",
-  {
-    args: {
-      run: RevokeStep.fields.run,
-      members: Schema.Array(AccessMember),
-      locale: Schema.String,
-    },
-    success: RevokeOutcome,
-    invalidates: () => [AgentsAccessTag],
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const environments = yield* Environments.Environments;
-      const context = yield* Effect.context<
-        SettingsAgentsApi.SettingsAgentsApi | EnvironmentServices.EnvironmentServices
-      >();
-      const inEnvironment = <A>(
-        environmentId: EnvironmentId,
-        use: (
-          api: SettingsAgentsApi.SettingsAgentsApi["Service"],
-        ) => Effect.Effect<A, SettingsAgentsApi.SettingsAgentsError>,
-      ) =>
-        EnvironmentServices.inEnvironment(environmentId)(
-          Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, use),
-        ).pipe(Effect.provideContext(context));
-      return ({ run, members, locale }) =>
-        Effect.gen(function* () {
-          const m = messagesFor(locale);
-          const runPromiseExit = Effect.runPromiseExitWith(yield* Effect.context<never>());
-          const all = members.map((member) => environmentOf(member, false));
-          const connected = new Set(
-            Option.getOrElse(yield* Stream.runHead(environments.entries), () => [])
-              .filter((entry) => entry.phase === "connected")
-              .map((entry) => entry.environmentId),
-          );
-          if (run._tag === "Session") {
-            const member = members.find((each) => each.environmentId === run.environmentId);
-            const failed = (message: string) => ({
-              title: m(msg("Could not revoke client access")),
-              message,
-              targets: [],
-            });
-            if (member?.canWrite !== true) {
-              return failed(m(msg("This connection does not have permission to manage access.")));
-            }
-            const result = yield* Effect.result(
-              inEnvironment(run.environmentId, (api) => api.revokeClientSession(run.sessionId)),
-            );
-            if (result._tag === "Success") return null;
-            const error =
-              result.failure._tag === "SettingsAgentsRequestError"
-                ? result.failure.cause
-                : result.failure;
-            return failed(
-              accessFailureMessage(error, run.label, m) ??
-                m(msg("The action could not be completed. Try again.")),
-            );
-          }
-          const revocation: DeviceRevocation = {
-            proofKey: run.proofKey,
-            name: run.name,
-            targets: all.filter(({ environmentId }) => run.targets.includes(environmentId)),
-            locked: [],
-            unknown: [],
-          };
-          const outcome = yield* Effect.promise(() =>
-            revokeDevice(revocation, revocation.targets, {
-              isConnected: (environmentId) => connected.has(environmentId),
-              canWrite: (environmentId) =>
-                members.find((member) => member.environmentId === environmentId)?.canWrite === true,
-              revoke: (environmentId, proofKey) =>
-                runPromiseExit(
-                  inEnvironment(environmentId, (api) => api.revokeConnectDevice(proofKey)),
-                ).then((exit) =>
-                  AsyncResult.fromExit(
-                    Exit.mapError(exit, (error) =>
-                      error._tag === "SettingsAgentsRequestError" ? error.cause : error,
-                    ),
-                  ),
-                ),
-            }),
-          );
-          const failure = deviceRevocationFailure(outcome, run.name, m);
-          return failure === null
-            ? null
-            : {
-                ...failure,
-                targets: outcome.failed.map(({ environment }) => environment.environmentId),
-              };
-        });
-    }),
-  );
-}
 
 /** Asks the environments again; the read is shared, so every failed one is retried. */
 class RetryAccess extends Command.Service<RetryAccess>()(
@@ -217,10 +80,9 @@ const AccessClientsMessage = UiSchema.TaggedEnum({
   PressedRow: { key: Schema.String, request: Schema.NullOr(EnvironmentId) },
   ClosedDetails: {},
   PressedRetry: {},
-  PressedRevoke: { step: RevokeStep },
+  PressedRevoke: { step: RevokeStep, last: Schema.Boolean },
   ClosedRevoke: {},
-  PressedConfirmRevoke: {},
-  CompletedRevoke: { outcome: RevokeOutcome },
+  Revoked: {},
 });
 type Msg = typeof AccessClientsMessage.Type;
 type H = Html.H<Msg>;
@@ -239,8 +101,13 @@ const AccessClientsModel = Schema.Struct({
       name: Schema.NullOr(Schema.String),
     }),
   ),
-  step: Schema.NullOr(RevokeStep),
-  busy: Schema.Boolean,
+  revoke: Schema.NullOr(
+    Schema.Struct({
+      step: RevokeStep,
+      /** Closes the client's page once done, because nothing is left of it. */
+      last: Schema.Boolean,
+    }),
+  ),
 });
 
 /** Each environment's last answer: a ready one replaces what was seen, one that isn't keeps it. */
@@ -265,10 +132,10 @@ export const AccessClientsSettings = Html.component({
     access: { query: GetAccessAcrossEnvironments, args: () => ({ connected: [] }) },
     deviceKey: { query: GetDeviceKey, args: () => ({}) },
   },
-  restore: (model) => ({ ...model, step: null, busy: false }),
+  restore: (model) => ({ ...model, revoke: null }),
 })
   .make({
-    init: () => ({ open: null, step: null, busy: false }),
+    init: () => ({ open: null, revoke: null }),
     update: {
       PressedRow: ($, { key, request }) =>
         request !== null
@@ -280,44 +147,15 @@ export const AccessClientsSettings = Html.component({
                 name: null,
               },
             }),
-      ClosedDetails: ($) => ($.model.step === null ? $.evolve({ open: null }) : $.model),
+      ClosedDetails: ($) => ($.model.revoke === null ? $.evolve({ open: null }) : $.model),
       PressedRetry: ($) => $.run(RetryAccess.make().pipe(Command.asNoop)),
-      PressedRevoke: ($, { step }) => $.evolve({ step }),
-      ClosedRevoke: ($) => ($.model.busy ? $.model : $.evolve({ step: null })),
-      PressedConfirmRevoke: ($) => {
-        const step = $.model.step;
-        if (step === null || $.model.busy) return $.model;
-        return $.evolve({ busy: true }).run(
-          RevokeAccess.make({
-            run: step.run,
-            members: Option.getOrElse(AsyncResult.value($.queries.access), () => []),
-            locale: $.reads.i18n.locale,
-          }).pipe(Command.map((outcome) => AccessClientsMessage.CompletedRevoke({ outcome }))),
-        );
-      },
-      CompletedRevoke: ($, { outcome }) => {
-        const step = $.model.step;
-        if (step === null) return $.evolve({ busy: false });
-        if (outcome === null) {
-          return $.evolve({
-            busy: false,
-            step: null,
-            open: (open) => (step.last ? null : open),
-          });
-        }
-        const m = messagesFor($.reads.i18n.locale);
-        return $.evolve({
-          busy: false,
-          step: {
-            ...step,
-            title: outcome.title,
-            message: outcome.message,
-            confirm: m(msg("Try again")),
-            failed: true,
-            run: step.run._tag === "Device" ? { ...step.run, targets: outcome.targets } : step.run,
-          },
-        });
-      },
+      PressedRevoke: ($, { step, last }) => $.evolve({ revoke: { step, last } }),
+      ClosedRevoke: ($) => $.evolve({ revoke: null }),
+      Revoked: ($) =>
+        $.evolve({
+          revoke: null,
+          open: (open) => ($.model.revoke?.last === true ? null : open),
+        }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -388,17 +226,20 @@ export const AccessClientsSettings = Html.component({
         model.open === null
           ? null
           : ClientDetails(h, model, model.open, environments, rows, deviceKey, nowMs, m),
-        model.step === null ? null : RevokeDialog(h, model.step, model.busy, m),
+        model.revoke === null
+          ? null
+          : AccessRevokeDialog(h, {
+              props: { step: model.revoke.step },
+              onEmit: (event) =>
+                event._tag === "Revoked"
+                  ? AccessClientsMessage.Revoked()
+                  : AccessClientsMessage.ClosedRevoke(),
+            }),
       );
     },
   })
   .pipe(
-    Component.provide([
-      GetAccessAcrossEnvironments.layer,
-      GetDeviceKey.layer,
-      RevokeAccess.layer,
-      RetryAccess.layer,
-    ]),
+    Component.provide([GetAccessAcrossEnvironments.layer, GetDeviceKey.layer, RetryAccess.layer]),
   );
 
 const ClientsTable = (
@@ -620,14 +461,15 @@ const ClientPage = (
       step: {
         ...deviceRevocationCopy(confirmed, row, m),
         failed: false,
-        last: targets.length === row.places.length,
+        requireApproval: null,
         run: {
           _tag: "Device",
           proofKey: device.proofKey,
           name: device.name,
-          targets: targets.map(({ environmentId }) => environmentId),
+          targets: targets.map(({ environmentId, label }) => ({ environmentId, label })),
         },
       },
+      last: targets.length === row.places.length,
     });
   };
   const sessionStep = (place: AccessPlace) =>
@@ -636,7 +478,7 @@ const ClientPage = (
         ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatAccessTimestamp, m),
         confirm: m(msg("Revoke")),
         failed: false,
-        last: row.places.length === 1,
+        requireApproval: null,
         run: {
           _tag: "Session",
           environmentId: place.environment.environmentId,
@@ -644,6 +486,7 @@ const ClientPage = (
           sessionId: place.sessions[0]!.sessionId,
         },
       },
+      last: row.places.length === 1,
     });
   return [
     Dialog.Header(h).children(
@@ -740,37 +583,3 @@ const PlaceRow = (
           .attr("aria-label", m(msg`Revoke on ${{ environment: environment.label }}`))
           .children(m(msg("Revoke"))),
   );
-
-/** apps/web's AccessRevokeDialog: asks first, and stays open to try again what failed. */
-const RevokeDialog = (h: H, step: RevokeStep, busy: boolean, m: Messages) =>
-  Dialog.AlertRoot(h, {
-    key: "access-revoke",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => AccessClientsMessage.ClosedRevoke() }),
-    view: (dialog) =>
-      Dialog.AlertContent(h, dialog, {
-        children: [
-          Dialog.Header(h).children(
-            Dialog.Title(h, dialog).attr("dir", textDirection(step.title)).children(step.title),
-            Dialog.Description(h, dialog).children(
-              h.span
-                .class("block whitespace-pre-line")
-                .attr("dir", textDirection(step.message))
-                .children(step.message),
-            ),
-          ),
-          Dialog.Footer(h).children(
-            Button(h, {
-              variant: "outline",
-              disabled: busy,
-              onPress: AccessClientsMessage.ClosedRevoke(),
-            }).children(step.failed ? m(msg("Close")) : m(msg("Cancel"))),
-            Button(h, {
-              variant: "destructive",
-              disabled: busy,
-              onPress: AccessClientsMessage.PressedConfirmRevoke(),
-            }).children(busy ? Spinner(h, { resolve: m }) : null, step.confirm),
-          ),
-        ],
-      }),
-  });

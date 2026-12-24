@@ -5,6 +5,10 @@ import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/au
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { applyAuthAccessStreamEvent } from "@t3tools/client-runtime/state/auth";
+import { type AuthAccessSnapshot } from "@t3tools/contracts/auth";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -41,16 +45,17 @@ const hostOf = (address: string | null) =>
   address === null ? (globalThis.location?.host ?? "") : (URL.parse(address)?.host ?? address);
 
 /**
- * Who can reach each environment switched on, as apps/web's createAccessEnvironmentsAtom reads
- * them: offline ones say so, and one whose session can't read access is "denied".
+ * Who can reach each environment switched on, as apps/web's createAccessEnvironmentsAtom follows
+ * them: each connected one's access stream live, offline ones say so, and one whose session can't
+ * read access is "denied".
  */
-export class GetAccessAcrossEnvironments extends Query.Service<GetAccessAcrossEnvironments>()(
+export class GetAccessAcrossEnvironments extends Query.StreamService<GetAccessAcrossEnvironments>()(
   "settings-agents/GetAccessAcrossEnvironments",
   {
     /** `connected` keys the read on the machines connected now; the read finds them itself. */
     args: { connected: Schema.Array(EnvironmentId) },
     success: Schema.Array(AccessMember),
-    staleTime: "30 seconds",
+    // Invalidating reopens every environment's stream, which is how a failed one is tried again.
     tags: [AgentsAccessTag, AgentsEnvironmentTag],
   },
 ) {
@@ -58,43 +63,42 @@ export class GetAccessAcrossEnvironments extends Query.Service<GetAccessAcrossEn
     Effect.gen(function* () {
       const environments = yield* Environments.Environments;
       const context = yield* Effect.context<
-        | SettingsAgentsApi.SettingsAgentsApi
-        | ServerConfig.ServerConfig
-        | EnvironmentServices.EnvironmentServices
+        ServerConfig.ServerConfig | EnvironmentServices.EnvironmentServices
       >();
-      const read = Effect.fn("GetAccessAcrossEnvironments.read")(function* (
-        entry: Environments.EnvironmentEntry,
-      ) {
-        const grants = yield* Effect.result(environments.sessionGrants(entry.environmentId));
-        const scopes =
-          grants._tag === "Success" && grants.success.authenticated ? grants.success.scopes : [];
-        const canRead = scopes.includes(AuthAccessReadScope);
-        const canWrite = scopes.includes(AuthAccessWriteScope);
-        return yield* EnvironmentServices.inEnvironment(entry.environmentId)(
+      const failed = (failure: string) =>
+        ({
+          machine: resolveEnvironmentMachineKind(null),
+          read: "failed",
+          failure,
+          canWrite: false,
+          canCreateLink: false,
+          lists: null,
+          approvalRequired: null,
+        }) as const;
+      const follow = (entry: Environments.EnvironmentEntry) =>
+        Stream.unwrap(
           Effect.gen(function* () {
+            const grants = yield* Effect.result(environments.sessionGrants(entry.environmentId));
+            const scopes =
+              grants._tag === "Success" && grants.success.authenticated
+                ? grants.success.scopes
+                : [];
+            const canRead = scopes.includes(AuthAccessReadScope);
+            const canWrite = scopes.includes(AuthAccessWriteScope);
             const config = Option.getOrNull(
-              yield* Stream.runHead(
-                Stream.unwrap(Effect.map(ServerConfig.ServerConfig, (service) => service.config)),
-              ).pipe(Effect.orElseSucceed(() => Option.none())),
+              yield* EnvironmentServices.inEnvironment(entry.environmentId)(
+                Stream.runHead(
+                  Stream.unwrap(Effect.map(ServerConfig.ServerConfig, (service) => service.config)),
+                ),
+              ).pipe(
+                Effect.provideContext(context),
+                Effect.orElseSucceed(() => Option.none()),
+              ),
             );
-            const snapshot = canRead
-              ? yield* Effect.result(
-                  Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (api) => api.accessSnapshot),
-                )
-              : null;
-            const lists =
-              snapshot?._tag === "Success" && snapshot.success !== null
-                ? environmentAccessLists(snapshot.success)
-                : null;
-            const failure =
-              lists !== null
-                ? null
-                : grants._tag === "Failure"
-                  ? grants.failure.message
-                  : snapshot?._tag === "Failure"
-                    ? SettingsAgentsApi.settingsAgentsErrorText(snapshot.failure)
-                    : null;
-            return {
+            const member = (
+              lists: AccessMember["lists"],
+              failure: string | null,
+            ): Omit<AccessMember, "environmentId" | "label" | "online"> => ({
               machine: resolveEnvironmentMachineKind(config),
               read:
                 lists !== null
@@ -111,59 +115,88 @@ export class GetAccessAcrossEnvironments extends Query.Service<GetAccessAcrossEn
                 managedCapabilityDenial(config?.managedPolicy, "remoteClients") === undefined,
               lists,
               approvalRequired: config?.settings.requireConnectDeviceApproval ?? null,
-            } as const;
-          }),
-        );
-      });
-      return () =>
-        Effect.gen(function* () {
-          const entries = Option.getOrElse(yield* Stream.runHead(environments.entries), () => []);
-          const listed = entries.filter((entry) => entry.primary || entry.enabled !== false);
-          // Two machines can share a name; the picker tells them apart by host the same way.
-          const labelOf = (entry: Environments.EnvironmentEntry) =>
-            listed.some(
-              (other) => other.environmentId !== entry.environmentId && other.label === entry.label,
-            )
-              ? `${entry.label} · ${hostOf(entry.address)}`
-              : entry.label;
-          return yield* Effect.forEach(
-            listed,
-            (entry) => {
-              const base = {
-                environmentId: entry.environmentId,
-                label: labelOf(entry),
-                online: entry.phase === "connected",
-              };
-              return entry.phase !== "connected"
-                ? Effect.succeed<AccessMember>({
-                    ...base,
-                    machine: resolveEnvironmentMachineKind(null),
-                    read: "pending",
-                    failure: null,
-                    canWrite: false,
-                    canCreateLink: false,
-                    lists: null,
-                    approvalRequired: null,
-                  })
-                : read(entry).pipe(
-                    Effect.map((member): AccessMember => ({ ...base, ...member })),
-                    Effect.catchCause((cause) =>
-                      Effect.succeed<AccessMember>({
-                        ...base,
-                        machine: resolveEnvironmentMachineKind(null),
-                        read: "failed" as const,
-                        failure: String(cause),
-                        canWrite: false,
-                        canCreateLink: false,
-                        lists: null,
-                        approvalRequired: null,
-                      }),
+            });
+            if (!canRead) {
+              return Stream.succeed(
+                member(null, grants._tag === "Failure" ? grants.failure.message : null),
+              );
+            }
+            return environments
+              .rpc(entry.environmentId)
+              .follow((client) => client[WS_METHODS.subscribeAuthAccess]({}))
+              .pipe(
+                Stream.mapAccum(
+                  (): AuthAccessSnapshot | null => null,
+                  (current, event) => {
+                    const next =
+                      event.type === "snapshot"
+                        ? event.payload
+                        : current === null
+                          ? null
+                          : applyAuthAccessStreamEvent(current, event);
+                    return [next, next === null ? [] : [next]];
+                  },
+                ),
+                Stream.map((snapshot) => member(environmentAccessLists(snapshot), null)),
+                // Lost connections are retried within the stream, so a failure is final.
+                Stream.catch((error) =>
+                  Stream.succeed(
+                    member(
+                      null,
+                      SettingsAgentsApi.settingsAgentsErrorText(
+                        new SettingsAgentsApi.SettingsAgentsRequestError({
+                          operation: "access",
+                          cause: error,
+                        }),
+                      ),
                     ),
-                  );
-            },
-            { concurrency: "unbounded" },
-          );
-        }).pipe(Effect.provideContext(context));
+                  ),
+                ),
+              );
+          }),
+        ).pipe(Stream.catchCause((cause) => Stream.succeed(failed(Cause.pretty(cause)))));
+      return () =>
+        environments.entries.pipe(
+          Stream.map((entries) => {
+            const listed = entries.filter((entry) => entry.primary || entry.enabled !== false);
+            // Two machines can share a name; the picker tells them apart by host the same way.
+            return listed.map((entry) => ({
+              entry,
+              label: listed.some(
+                (other) =>
+                  other.environmentId !== entry.environmentId && other.label === entry.label,
+              )
+                ? `${entry.label} · ${hostOf(entry.address)}`
+                : entry.label,
+              online: entry.phase === "connected",
+            }));
+          }),
+          // Only what changes a member reopens the streams.
+          Stream.changesWith(
+            (left, right) =>
+              left.length === right.length &&
+              left.every(
+                (each, index) =>
+                  each.entry.environmentId === right[index]!.entry.environmentId &&
+                  each.label === right[index]!.label &&
+                  each.online === right[index]!.online,
+              ),
+          ),
+          Stream.switchMap((listed) =>
+            listed.length === 0
+              ? Stream.succeed<ReadonlyArray<AccessMember>>([])
+              : Stream.zipLatestAll(
+                  ...listed.map(({ entry, label, online }) => {
+                    const base = { environmentId: entry.environmentId, label, online };
+                    return (
+                      online
+                        ? follow(entry)
+                        : Stream.succeed({ ...failed(""), read: "pending" as const, failure: null })
+                    ).pipe(Stream.map((member): AccessMember => ({ ...base, ...member })));
+                  }),
+                ),
+          ),
+        );
     }),
   );
 }

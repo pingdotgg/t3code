@@ -94,7 +94,19 @@ import {
 } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsAccess } from "../../queries/settings/GetAgentsAccess.ts";
 import { GetDeviceKey } from "../../queries/settings/GetAccessAcrossEnvironments.ts";
-import { canRevokeOtherClients } from "@t3tools/client-runtime/environment-access";
+import {
+  canRevokeOtherClients,
+  isConnectClientSession,
+  revokesConnectDevices,
+} from "@t3tools/client-runtime/environment-access";
+import {
+  type AccessEnvironment as MatrixAccessEnvironment,
+  deviceName,
+  deviceRevocationCopy,
+  otherClientsRevocationCopy,
+  sessionRevocationCopy,
+} from "@t3tools/client-runtime/access-matrix";
+import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
@@ -123,7 +135,6 @@ import {
   Menu,
   QrCode,
   Settings,
-  Spinner,
   Switch,
   Textarea,
   Toast,
@@ -162,15 +173,6 @@ const AccessEnvironment = Schema.Struct({
 });
 type AccessEnvironment = typeof AccessEnvironment.Type;
 
-/** A revoke held while approval for new T3 Connect devices is off, as apps/web's dialog asks. */
-const PendingConnectRevoke = Schema.Struct({
-  title: Schema.String,
-  action: AccessAction,
-  id: Schema.String,
-  turnOnApproval: Schema.Boolean,
-  busy: Schema.Boolean,
-});
-
 const PairingDraft = Schema.Struct({
   label: Schema.String,
   scopes: Schema.Array(Schema.String),
@@ -202,23 +204,6 @@ class RunAccessAction extends Command.Service<RunAccessAction>()(
             return api.approveConnectDevice(id).pipe(Effect.asVoid);
         }
       };
-    }),
-  );
-}
-
-/** Revokes every client but this one, succeeding with how many it revoked. */
-class RevokeOtherClients extends Command.Service<RevokeOtherClients>()(
-  "settings/AccessSettings/RevokeOtherClients",
-  {
-    success: Schema.Number,
-    error: SettingsAgentsApi.SettingsAgentsError,
-    invalidates: () => [AgentsAccessTag],
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return () => api.revokeOtherClientSessions;
     }),
   );
 }
@@ -325,22 +310,16 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
   PressedReveal: { value: Schema.String },
   ClosedReveal: {},
   CompletedCopyMcpUrl: { url: Schema.String, failed: Schema.Boolean },
-  CompletedRevokeOthers: {
-    revoked: Schema.NullOr(Schema.Number),
-    error: Schema.NullOr(Schema.String),
-  },
   CompletedCopy: {
     label: Schema.Literals(["link", "code"]),
     text: Schema.String,
     error: Schema.NullOr(Schema.String),
   },
   ElapsedCopyFeedback: { copy: Schema.Number },
-  PressedRevoke: { action: AccessAction, id: Schema.String, title: Schema.NullOr(Schema.String) },
+  PressedRevoke: { action: AccessAction, id: Schema.String },
   PressedApproveDevice: { id: Schema.String },
-  ToggledTurnOnApproval: { checked: Schema.Boolean },
-  PressedConfirmConnectRevoke: {},
-  RequestedCloseConnectRevoke: {},
-  CompletedRequireApproval: { error: Schema.NullOr(Schema.String) },
+  PressedRevokeStep: { step: RevokeStep },
+  ClosedRevokeStep: {},
   CompletedAccessAction: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
@@ -907,7 +886,6 @@ const PairingLinkRow = (
             onPress: AccessSettingsMessage.PressedRevoke({
               action: "revokePairingLink",
               id: link.id,
-              title: null,
             }),
           })
             .attr("aria-label", m(msg`Revoke ${{ name }}`))
@@ -1108,7 +1086,7 @@ const RevealDialog = (
 const ClientRow = (
   h: H,
   session: AgentsClientSession,
-  revoking: string | null,
+  revoke: RevokeSteps | null,
   nowMs: number,
   canWrite: boolean,
   m: Messages,
@@ -1181,15 +1159,11 @@ const ClientRow = (
             : Button(h, {
                 size: "xs",
                 variant: "destructive-outline",
-                disabled: revoking === session.sessionId || !canWrite,
-                onPress: AccessSettingsMessage.PressedRevoke({
-                  action: "revokeClientSession",
-                  id: session.sessionId,
-                  title: session.cloudConnect ? m(msg`Revoke ${{ name: session.label }}?`) : null,
-                }),
+                disabled: !canWrite,
+                onPress: revoke?.session(session.sessionId) ?? undefined,
               })
                 .attr("aria-label", m(msg`Revoke ${{ name: session.label }}`))
-                .children(revoking === session.sessionId ? m(msg("Revoking…")) : m(msg("Revoke"))),
+                .children(m(msg("Revoke"))),
         ),
       ),
     );
@@ -1201,6 +1175,7 @@ const ConnectDevicesSection = (
   devices: ReadonlyArray<AgentsConnectDevice>,
   busy: string | null,
   canWrite: boolean,
+  revoke: RevokeSteps | null,
   m: Messages,
 ) =>
   Settings.Section(h, {
@@ -1243,7 +1218,6 @@ const ConnectDevicesSection = (
                     onPress: AccessSettingsMessage.PressedRevoke({
                       action: "revokePairingLink",
                       id: request.id,
-                      title: null,
                     }),
                   }).children(m(msg("Deny"))),
                   Button(h, {
@@ -1281,80 +1255,14 @@ const ConnectDevicesSection = (
                   Button(h, {
                     size: "xs",
                     variant: "destructive-outline",
-                    disabled: busy === device.proofKeyThumbprint || !canWrite,
-                    onPress: AccessSettingsMessage.PressedRevoke({
-                      action: "revokeConnectDevice",
-                      id: device.proofKeyThumbprint,
-                      title: m(msg`Revoke ${{ name: device.name ?? m(msg("this device")) }}?`),
-                    }),
-                  }).children(
-                    busy === device.proofKeyThumbprint ? m(msg("Revoking…")) : m(msg("Revoke")),
-                  ),
+                    disabled: !canWrite,
+                    onPress: revoke?.device(device.proofKeyThumbprint) ?? undefined,
+                  }).children(m(msg("Revoke"))),
                 ),
             ),
           ),
       ),
     ],
-  });
-
-const ConnectRevokeDialog = (h: H, pending: typeof PendingConnectRevoke.Type, m: Messages) =>
-  Dialog.AlertRoot(h, {
-    key: "connect-revoke",
-    props: { open: true },
-    onEmit: Dialog.events(h, {
-      onClose: () => AccessSettingsMessage.RequestedCloseConnectRevoke(),
-    }),
-    view: (dialog) =>
-      Dialog.AlertContent(h, dialog, {
-        children: [
-          Dialog.Header(h).children(
-            Dialog.Title(h, dialog).children(pending.title),
-            Dialog.Description(h, dialog).children(
-              m(
-                msg(
-                  "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
-                ),
-              ),
-            ),
-            h.label.class("mt-2 flex cursor-pointer items-start gap-3").children(
-              h.span.class("mt-0.5 flex").children(
-                Checkbox(h, {
-                  key: "turn-on-approval",
-                  checked: pending.turnOnApproval,
-                  disabled: pending.busy,
-                  label: m(msg("Require approval for new devices")),
-                  onCheckedChange: (checked) =>
-                    AccessSettingsMessage.ToggledTurnOnApproval({ checked }),
-                }),
-              ),
-              h.span
-                .class("min-w-0")
-                .children(
-                  h.span
-                    .class("block text-sm font-medium text-foreground")
-                    .children(m(msg("Require approval for new devices"))),
-                  h.span
-                    .class("block text-xs text-muted-foreground")
-                    .children(
-                      m(msg("The device has to be approved here before it can connect again.")),
-                    ),
-                ),
-            ),
-          ),
-          Dialog.Footer(h).children(
-            Button(h, {
-              variant: "outline",
-              disabled: pending.busy,
-              onPress: AccessSettingsMessage.RequestedCloseConnectRevoke(),
-            }).children(m(msg("Cancel"))),
-            Button(h, {
-              variant: "destructive",
-              disabled: pending.busy,
-              onPress: AccessSettingsMessage.PressedConfirmConnectRevoke(),
-            }).children(pending.busy ? Spinner(h, { resolve: m }) : null, m(msg("Revoke"))),
-          ),
-        ],
-      }),
   });
 
 const summarize = (
@@ -1543,6 +1451,7 @@ const AuthorizedClients = (
   network: DesktopNetworkAccess | null,
   broadcasting: boolean,
   deviceKey: string | null,
+  revoke: RevokeSteps | null,
   m: Messages,
 ) => {
   const canRead = grantsScope(grants, AuthAccessReadScope);
@@ -1643,27 +1552,12 @@ const AuthorizedClients = (
                       variant: "destructive-outline",
                       // Other T3 Connect devices count too: they sign in again without a session.
                       disabled:
-                        model.revoking !== null ||
+                        revoke === null ||
                         !canRevokeOtherClients(canRead ? (value?.lists ?? null) : null, deviceKey),
-                      onPress: AccessSettingsMessage.PressedRevoke({
-                        action: "revokeOtherClientSessions",
-                        id: "",
-                        title:
-                          value !== null &&
-                          (value.connectDevices.length > 0 ||
-                            value.clientSessions.some(
-                              (session) => !session.current && session.cloudConnect === true,
-                            ))
-                            ? m(msg("Revoke all other clients?"))
-                            : null,
-                      }),
+                      onPress: revoke?.others() ?? undefined,
                     })
                       .class("max-w-full")
-                      .children(
-                        model.revoking === "revokeOtherClientSessions"
-                          ? m(msg("Revoking…"))
-                          : m(msg("Revoke others")),
-                      ),
+                      .children(m(msg("Revoke others"))),
                     Button(h, {
                       size: "xs-multiline",
                       variant: "default",
@@ -1732,14 +1626,7 @@ const AuthorizedClients = (
                             : [
                                 ...links.map(linkRow),
                                 ...sessions.map((session) =>
-                                  ClientRow(
-                                    h,
-                                    session,
-                                    model.revoking,
-                                    model.nowMs,
-                                    canRevokeRow,
-                                    m,
-                                  ),
+                                  ClientRow(h, session, revoke, model.nowMs, canRevokeRow, m),
                                 ),
                               ],
                       }),
@@ -1750,35 +1637,103 @@ const AuthorizedClients = (
 };
 
 const accessAction = (action: typeof AccessAction.Type, id: string) =>
-  action === "revokeOtherClientSessions"
-    ? RevokeOtherClients.make({}).pipe(
-        Command.match({
-          onSuccess: (revoked) =>
-            AccessSettingsMessage.CompletedRevokeOthers({ revoked, error: null }),
-          onFailure: (error) =>
-            AccessSettingsMessage.CompletedRevokeOthers({
-              revoked: null,
-              error: SettingsAgentsApi.settingsAgentsErrorText(error),
-            }),
-        }),
-      )
-    : RunAccessAction.make({ action, id }).pipe(
-        agentsResult((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
-      );
+  RunAccessAction.make({ action, id }).pipe(
+    agentsResult((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
+  );
 
-/** What `revoking` holds while an action runs: its target, or the action when it has none. */
-const revokingKey = (action: typeof AccessAction.Type, id: string) => (id === "" ? action : id);
+/**
+ * What each revoke button asks before it writes, as apps/web's ConnectionsSettings builds its
+ * AccessRevokeDialog steps. Approval for new devices is offered when the revoked device could
+ * otherwise sign straight back in.
+ */
+const revokeStepsFor = (
+  environment: AccessEnvironment,
+  lists: AgentsAccess["lists"],
+  canWrite: boolean,
+  deviceKey: string | null,
+  m: Messages,
+) => {
+  const { environmentId, label } = environment;
+  const target: MatrixAccessEnvironment = {
+    environmentId,
+    label,
+    machine: environment.machine,
+    online: true,
+    read: "ready",
+    failure: null,
+    retrying: false,
+    canWrite,
+    canCreateLink: false,
+    lists,
+    approvalRequired: environment.requireConnectDeviceApproval ?? undefined,
+  };
+  const offer = (signsBackIn: boolean) =>
+    signsBackIn && environment.requireConnectDeviceApproval === false && canWrite
+      ? environmentId
+      : null;
+  const press = (step: RevokeStep) => AccessSettingsMessage.PressedRevokeStep({ step });
+  return {
+    session: (sessionId: string) => {
+      const session = lists?.clientSessions.find((each) => each.sessionId === sessionId);
+      if (session === undefined) return null;
+      const place = { environment: target, sessions: [session], approved: null };
+      return press({
+        ...sessionRevocationCopy(place, 0, deviceKey, formatAccessTimestamp, m),
+        confirm: m(msg("Revoke")),
+        failed: false,
+        requireApproval: offer(isConnectClientSession(session)),
+        run: { _tag: "Session", environmentId, label, sessionId: session.sessionId },
+      });
+    },
+    others: () =>
+      press({
+        ...otherClientsRevocationCopy(target, deviceKey, m),
+        confirm: m(msg("Revoke others")),
+        failed: false,
+        requireApproval: offer(revokesConnectDevices(lists)),
+        run: { _tag: "Others", environmentId, label },
+      }),
+    device: (proofKey: string) => {
+      const device = lists?.connectDevices?.find((each) => each.proofKeyThumbprint === proofKey);
+      if (device === undefined) return null;
+      const revocation = {
+        proofKey,
+        name: deviceName(device, m),
+        targets: [target],
+        locked: [],
+        unknown: [],
+      };
+      return press({
+        ...deviceRevocationCopy(
+          revocation,
+          { places: [{ environment: target, sessions: [], approved: device }] },
+          m,
+        ),
+        failed: false,
+        requireApproval: offer(true),
+        run: {
+          _tag: "Device",
+          proofKey,
+          name: revocation.name,
+          targets: [{ environmentId, label }],
+        },
+      });
+    },
+  };
+};
+type RevokeSteps = ReturnType<typeof revokeStepsFor>;
 
 const connectDevicesSection = (
   h: H,
   access: AgentsAccess,
   busy: string | null,
   canWrite: boolean,
+  revoke: RevokeSteps | null,
   m: Messages,
 ) => {
   const requests = access.pairingLinks.filter((link) => link.connectRequest !== undefined);
   return requests.length > 0 || access.connectDevices.length > 0
-    ? ConnectDevicesSection(h, requests, access.connectDevices, busy, canWrite, m)
+    ? ConnectDevicesSection(h, requests, access.connectDevices, busy, canWrite, revoke, m)
     : null;
 };
 
@@ -1807,7 +1762,7 @@ const AccessSettingsModel = Schema.Struct({
   /** The default endpoint picked under Network access on this device. */
   defaultEndpointKey: Schema.NullOr(Schema.String),
   revoking: Schema.NullOr(Schema.String),
-  pendingConnectRevoke: Schema.NullOr(PendingConnectRevoke),
+  revokeStep: Schema.NullOr(RevokeStep),
   error: Schema.NullOr(Schema.String),
 });
 
@@ -1861,7 +1816,7 @@ export const AccessSettings = Html.component({
     copied: null,
     creating: false,
     revoking: null,
-    pendingConnectRevoke: null,
+    revokeStep: null,
   }),
 })
   .make({
@@ -1882,7 +1837,7 @@ export const AccessSettings = Html.component({
       copied: null,
       defaultEndpointKey: defaultEndpointKey.read(),
       revoking: null,
-      pendingConnectRevoke: null,
+      revokeStep: null,
       error: null,
     }),
     subscriptions: ({ model }) => [
@@ -2167,84 +2122,34 @@ export const AccessSettings = Html.component({
           }),
         );
       },
-      PressedRevoke: ($, { action, id, title }) => {
-        if ($.model.revoking !== null) return $.model;
-        // With approval off a revoked T3 Connect device signs straight back in, so offer to turn
-        // it on first (apps/web's RevokeConnectDeviceDialog). Older servers have no such setting.
-        if (title !== null && $.model.environment?.requireConnectDeviceApproval === false) {
-          return $.evolve({
-            pendingConnectRevoke: { title, action, id, turnOnApproval: true, busy: false },
-          });
-        }
-        return $.evolve({ revoking: revokingKey(action, id), error: null }).run(
-          accessAction(action, id),
-        );
-      },
-      CompletedRevokeOthers: ($, { revoked, error }) => {
-        const done = $.evolve({ revoking: null, pendingConnectRevoke: null, error });
-        if (revoked === null) return done;
-        const m = messagesFor($.reads.i18n.locale);
-        return done.send(
-          Toast.Owner,
-          Toast.add({
-            id: "access:revoke-others",
-            variant: "success",
-            title:
-              revoked === 1
-                ? m(msg("Revoked 1 other client"))
-                : m(
-                    msg`${plural({ count: revoked }, { other: gtPart`Revoked ${{ count: revoked }} clients` })}`,
-                  ),
-            description: m(
-              msg("Other paired clients will need a new pairing link before reconnecting."),
-            ),
-          }),
-        );
-      },
+      PressedRevoke: ($, { action, id }) =>
+        $.model.revoking !== null
+          ? $.model
+          : $.evolve({ revoking: id, error: null }).run(accessAction(action, id)),
+      PressedRevokeStep: ($, { step }) => $.evolve({ revokeStep: step }),
+      ClosedRevokeStep: ($) => $.evolve({ revokeStep: null }),
       PressedApproveDevice: ($, { id }) =>
         $.model.revoking !== null
           ? $.model
           : $.evolve({ revoking: id, error: null }).run(accessAction("approveConnectDevice", id)),
-      ToggledTurnOnApproval: ($, { checked }) =>
-        $.evolve({
-          pendingConnectRevoke: (pending) =>
-            pending === null ? null : { ...pending, turnOnApproval: checked },
-        }),
-      RequestedCloseConnectRevoke: ($) =>
-        $.model.pendingConnectRevoke?.busy === true
-          ? $.model
-          : $.evolve({ pendingConnectRevoke: null }),
-      PressedConfirmConnectRevoke: ($) => {
-        const pending = $.model.pendingConnectRevoke;
-        if (pending === null || pending.busy) return $.model;
-        const busy = $.evolve({ pendingConnectRevoke: { ...pending, busy: true }, error: null });
-        return pending.turnOnApproval
-          ? busy.run(
-              SaveServerSettings.make({ patch: { requireConnectDeviceApproval: true } }).pipe(
-                agentsResult((error) => AccessSettingsMessage.CompletedRequireApproval({ error })),
-              ),
-            )
-          : busy
-              .evolve({ revoking: revokingKey(pending.action, pending.id) })
-              .run(accessAction(pending.action, pending.id));
-      },
-      CompletedRequireApproval: ($, { error }) => {
-        const pending = $.model.pendingConnectRevoke;
-        if (pending === null) return $.model;
-        return error === null
-          ? $.evolve({ revoking: revokingKey(pending.action, pending.id) }).run(
-              accessAction(pending.action, pending.id),
-            )
-          : $.evolve({ pendingConnectRevoke: { ...pending, busy: false }, error });
-      },
-      CompletedAccessAction: ($, { error }) =>
-        $.evolve({ revoking: null, pendingConnectRevoke: null, error }),
+      CompletedAccessAction: ($, { error }) => $.evolve({ revoking: null, error }),
       DismissedError: ($) => $.evolve({ error: null }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const access = h.queries.access;
       const grants = Option.getOrNull(AsyncResult.value(h.queries.grants));
+      const deviceKey = Option.getOrNull(AsyncResult.value(h.queries.deviceKey));
+      const revoke =
+        model.environment === null
+          ? null
+          : revokeStepsFor(
+              model.environment,
+              AsyncResult.isSuccess(access) ? access.value.lists : null,
+              grantsScope(grants, AuthAccessWriteScope),
+              deviceKey,
+              m,
+            );
       return Settings.Page(h).children(
         model.renaming !== null && model.environment !== null
           ? RenameEnvironmentDialog(
@@ -2294,7 +2199,8 @@ export const AccessSettings = Html.component({
             onNone: () => true,
             onSome: (settings) => settings.broadcastMode,
           }),
-          Option.getOrNull(AsyncResult.value(h.queries.deviceKey)),
+          deviceKey,
+          revoke,
           m,
         ),
         model.reveal === null
@@ -2313,10 +2219,17 @@ export const AccessSettings = Html.component({
               access.value,
               model.revoking,
               grantsScope(grants, AuthAccessWriteScope),
+              revoke,
               m,
             )
           : null,
-        model.pendingConnectRevoke ? ConnectRevokeDialog(h, model.pendingConnectRevoke, m) : null,
+        model.revokeStep === null
+          ? null
+          : AccessRevokeDialog(h, {
+              key: "access-revoke",
+              props: { step: model.revokeStep },
+              onEmit: () => AccessSettingsMessage.ClosedRevokeStep(),
+            }),
         model.draft ? CreateDialog(h, model.draft, model.creating, grants?.scopes ?? [], m) : null,
         model.useInAnotherApp
           ? UseInAnotherAppDialog(h, {
@@ -2352,7 +2265,6 @@ export const AccessSettings = Html.component({
       LiveServerUpdate.layer,
       GetCloudLinkState.layer,
       RunAccessAction.layer,
-      RevokeOtherClients.layer,
       CreatePairingLink.layer,
       CopyAgentsText.layer,
       SaveServerSettings.layer,

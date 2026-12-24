@@ -1,7 +1,9 @@
 import {
+  AuthAccessStreamError,
   type AuthAccessSnapshot,
   type AuthClientSession,
   type AuthConnectDevice,
+  type AuthPairingLink,
   AuthEnvironmentScopes,
   AuthMcpClientAccess,
   AuthStandardClientScopes,
@@ -26,6 +28,10 @@ export interface AccessOptions {
   readonly mcpClientName?: string;
   /** T3 Connect devices the server let in before the story. */
   readonly connectDevices?: ReadonlyArray<AuthConnectDevice>;
+  /** Pairing links the server issued before the story, such as a T3 Connect device's request. */
+  readonly pairingLinks?: ReadonlyArray<AuthPairingLink>;
+  /** How many access reads fail before one is answered, as a host whose access store errors. */
+  readonly readFailures?: number;
 }
 
 /** A T3 Connect device the server let in at `approvedAt` (ISO), named by its label. */
@@ -42,6 +48,16 @@ export const connectDevice = (
 
 const ISSUED_AT = DateTime.makeUnsafe("2026-11-27T00:00:00.000Z");
 const EXPIRES_AT = DateTime.makeUnsafe("2026-12-27T00:00:00.000Z");
+
+/** A T3 Connect device waiting for approval, showing `code`, named by its label. */
+export const connectRequest = (id: string, label: string, code: string): AuthPairingLink => ({
+  id,
+  scopes: [],
+  subject: "connect-device",
+  createdAt: ISSUED_AT,
+  expiresAt: EXPIRES_AT,
+  connectDeviceRequest: { verificationCode: code, client: { label, deviceType: "mobile" } },
+});
 
 /** A client's session, connected unless the story says otherwise. */
 export const clientSession = (
@@ -90,7 +106,7 @@ const decodeApproval = Schema.decodeUnknownSync(
 export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
   let revision = 0;
   let snapshot: AuthAccessSnapshot = {
-    pairingLinks: [],
+    pairingLinks: options.pairingLinks ?? [],
     clientSessions: [
       clientSession("this-browser", "This browser", {
         current: true,
@@ -101,9 +117,17 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
     ],
     connectDevices: options.connectDevices ?? [],
   };
-  const stream = subscription(ctx.host, WS_METHODS.subscribeAuthAccess, () => [
-    { version: 1, revision, type: "snapshot", payload: snapshot },
-  ]);
+  let readFailures = options.readFailures ?? 0;
+  const stream = subscription(
+    ctx.host,
+    WS_METHODS.subscribeAuthAccess,
+    () => [{ version: 1, revision, type: "snapshot", payload: snapshot }],
+    () => {
+      if (readFailures === 0) return undefined;
+      readFailures -= 1;
+      return new AuthAccessStreamError({ message: "The access store is unavailable." });
+    },
+  );
   const change = (next: AuthAccessSnapshot) => {
     snapshot = next;
     revision += 1;
