@@ -8,6 +8,7 @@ import {
 } from "../../../lib/androidNavigationStyle";
 
 import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { withMobileTheme } from "@t3tools/client-runtime/theme-editor";
 import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import * as Atom from "effect/reactivity/Atom";
@@ -69,7 +70,11 @@ interface AppearancePreferencesContextValue {
   readonly themeIds: MobileThemeIds;
   readonly customThemes: ReadonlyArray<ThemeDefinition>;
   /** Adds or replaces a theme, and with `select` uses it where it has a palette. */
-  readonly saveCustomTheme: (theme: ThemeDefinition, options: { readonly select: boolean }) => void;
+  /** Rejects when the theme could not be stored; the list is then as it was. */
+  readonly saveCustomTheme: (
+    theme: ThemeDefinition,
+    options: { readonly select: boolean },
+  ) => Promise<void>;
   readonly removeCustomTheme: (theme: ThemeDefinition) => void;
   readonly themeMode: MobileThemeMode;
   readonly androidNavigationStyle: AndroidNavigationStyle;
@@ -324,18 +329,20 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   ) => {
     const current = storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {};
     const patch = customThemesPatch(current, change(current.customThemes ?? []), selected);
-    updateThemePreferences({
+    return savePreferences({
       ...patch,
       themeId: themeAppearance === "dark" ? patch.darkThemeId : patch.lightThemeId,
     });
   };
-  const saveCustomTheme = (theme: ThemeDefinition, options: { readonly select: boolean }) =>
-    updateCustomThemes(
+  const saveCustomTheme = async (theme: ThemeDefinition, options: { readonly select: boolean }) => {
+    const result = await updateCustomThemes(
       (themes) => withMobileTheme(themes, theme),
       options.select ? theme : undefined,
     );
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  };
   const removeCustomTheme = (theme: ThemeDefinition) =>
-    updateCustomThemes((themes) => themes.filter(({ id }) => id !== theme.id));
+    void updateCustomThemes((themes) => themes.filter(({ id }) => id !== theme.id));
 
   const setThemeMode = (value: MobileThemeMode) => {
     const current = currentRuntimeState();

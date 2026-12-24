@@ -234,7 +234,8 @@ export function createMobileThemePairPatch(value: MobileThemeId) {
   };
 }
 
-const OKLCH_PATTERN = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+(-?[\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/;
+const OKLCH_PATTERN =
+  /^oklch\(\s*((?:\d+(?:\.\d*)?|\.\d+))\s+((?:\d+(?:\.\d*)?|\.\d+))\s+(-?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*\/\s*((?:\d+(?:\.\d*)?|\.\d+)))?\s*\)$/;
 
 function linearToSrgb(value: number): number {
   const converted = value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;

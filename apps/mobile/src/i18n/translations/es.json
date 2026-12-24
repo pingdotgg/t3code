@@ -9051,5 +9051,6 @@
   "a1655bd80e367d44": "Pliega los hilos en ejecución hasta que te necesiten. Los hilos activos no se pueden mover.",
   "bf2043fa0a26bec1": "No se pudieron cargar las tareas",
   "fe8029ba14cfa8e4": [["environment"], " · No se puede ejecutar"],
-  "71421d67ef713441": [["environment"], " · En pausa"]
+  "71421d67ef713441": [["environment"], " · En pausa"],
+  "bfa75b761a735abb": "Sus colores se eliminarán de este dispositivo."
 }

@@ -50,7 +50,8 @@ const fromLenientJsonString = new SchemaTransformation.Transformation(
 export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
   Schema.String.pipe(Schema.decodeTo(schema, fromLenientJsonString));
 
-const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
+/** Reads JSON that may hold comments and trailing commas. */
+export const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
 
 function balancedObjectEnd(text: string, start: number): number {
   let depth = 0;

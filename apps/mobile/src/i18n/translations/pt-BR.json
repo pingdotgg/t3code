@@ -9015,5 +9015,6 @@
   "a1655bd80e367d44": "Recolhe as threads em execução até precisarem de você. Threads ativas não podem ser movidas.",
   "bf2043fa0a26bec1": "Não foi possível carregar as tarefas",
   "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
-  "71421d67ef713441": [["environment"], " · Pausada"]
+  "71421d67ef713441": [["environment"], " · Pausada"],
+  "bfa75b761a735abb": "As cores dele serão excluídas deste dispositivo."
 }

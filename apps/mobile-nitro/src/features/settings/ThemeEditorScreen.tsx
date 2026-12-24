@@ -120,8 +120,10 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
     draft.appearances.includes(active) ? active : (draft.appearances[0] ?? "light"),
   );
   const [attempted, setAttempted] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
-  const problem = attempted ? themeDraftProblem(draft, customThemes) : null;
+  // While it saves, the new theme is already in the list and would clash with its own draft.
+  const problem = attempted && !saving ? themeDraftProblem(draft, customThemes) : null;
 
   const leaving = useRef(false);
   useLayoutEffect(() => {
@@ -148,7 +150,8 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
     });
   }, [changed, navigation, m]);
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     dismissKeyboard();
     setAttempted(true);
     const found = themeDraftProblem(draft, readPreferences().customThemes);
@@ -158,8 +161,11 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
       return;
     }
     try {
-      saveCustomTheme(themeFromDraft(draft, m), draft.editing === null);
+      const theme = themeFromDraft(draft, m);
+      setSaving(true);
+      await saveCustomTheme(theme, draft.editing === null);
     } catch (cause) {
+      setSaving(false);
       void showAlert(m(msg("Could not save the theme.")), errorDisplayMessage(cause, m) ?? "");
       return;
     }
@@ -174,7 +180,7 @@ function ThemeForm(props: { readonly draft: ThemeDraft; readonly changed: boolea
         title={{
           text: draft.editing === null ? m(msg("Create theme")) : m(msg("Edit theme")),
         }}
-        confirm={{ label: m(msg("Save")), onPress: save }}
+        confirm={{ label: m(msg("Save")), onPress: () => void save() }}
       />
       <SettingsPage lazy scrollTo={scrollTo}>
         <GroupedSection

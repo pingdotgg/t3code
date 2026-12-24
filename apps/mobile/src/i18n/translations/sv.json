@@ -8811,5 +8811,6 @@
   "a1655bd80e367d44": "Fäller ihop trådar som körs tills de behöver dig. Aktiva trådar kan inte flyttas.",
   "bf2043fa0a26bec1": "Kunde inte läsa in uppgifter",
   "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
-  "71421d67ef713441": [["environment"], " · Pausad"]
+  "71421d67ef713441": [["environment"], " · Pausad"],
+  "bfa75b761a735abb": "Dess färger tas bort från den här enheten."
 }
