@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  fetch: vi.fn(),
+  written: new Map<string, number[]>(),
 }));
 
 vi.mock("expo-file-system", () => {
@@ -56,10 +58,26 @@ vi.mock("expo-file-system", () => {
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
+
+    writableStream(): WritableStream<Uint8Array> {
+      const bytes: number[] = [];
+      mocks.written.set(this.uri, bytes);
+      return new WritableStream({ write: (chunk) => void bytes.push(...chunk) });
+    }
+
+    open() {
+      const bytes = mocks.written.get(this.uri) ?? [];
+      return {
+        readBytes: async (length: number) => new Uint8Array(bytes.slice(0, length)),
+        close: () => undefined,
+      };
+    }
   }
 
-  return { Directory, File, Paths: { cache: "file:///cache" } };
+  return { Directory, File, FileMode: { ReadOnly: "r" }, Paths: { cache: "file:///cache" } };
 });
+
+vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
 
@@ -74,6 +92,8 @@ vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSo
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
+  isFileResponseMismatch,
+  openAttachmentInViewer,
   shareLocalAttachment,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
@@ -96,6 +116,8 @@ beforeEach(() => {
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
+  mocks.fetch.mockReset();
+  mocks.written.clear();
   mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
   mocks.copy.mockResolvedValue(undefined);
   mocks.share.mockResolvedValue(undefined);
@@ -342,5 +364,47 @@ describe("attachment preview files", () => {
     await task;
     expect(mocks.share).not.toHaveBeenCalled();
     expect(mocks.deleted).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("opening a web link named like a file", () => {
+  const html = { "content-type": "text/html; charset=utf-8" };
+  const openWebLink = () =>
+    openAttachmentInViewer({
+      uri: "https://forge.example/blob/main/report.docx",
+      attachment: { name: "report.docx", mimeType: "application/octet-stream" },
+      signal: new AbortController().signal,
+      webLink: true,
+    });
+
+  it.each([
+    [
+      "a page about the file",
+      new Response("\n<!doctype html><title>report</title>", { headers: html }),
+    ],
+    ["a sign-in error", new Response("Forbidden", { status: 403 })],
+  ])("reports a mismatch when the server answers with %s", async (_case, response) => {
+    mocks.fetch.mockResolvedValue(response);
+
+    const failure = await openWebLink().catch((error: unknown) => error);
+
+    expect(isFileResponseMismatch(failure)).toBe(true);
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(mocks.directories.size).toBe(1);
+  });
+
+  it("opens a real document that the server labels as HTML", async () => {
+    mocks.fetch.mockResolvedValue(new Response("PK\u0003\u0004 document", { headers: html }));
+
+    await openWebLink();
+
+    expect(mocks.open).toHaveBeenCalledOnce();
+  });
+
+  it("does not mistake a dropped connection for a page", () => {
+    expect(isFileResponseMismatch(new Error("The network connection was lost."))).toBe(false);
+    expect(isFileResponseMismatch(new Error("Download failed: response has status: 404"))).toBe(
+      true,
+    );
   });
 });

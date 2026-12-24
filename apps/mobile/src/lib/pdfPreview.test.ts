@@ -6,7 +6,12 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   close: vi.fn(),
 }));
-vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
+vi.mock("./attachmentDownload", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./attachmentDownload")>()),
+  downloadAttachmentForPreview: mocks.download,
+}));
+vi.mock("./uuid", () => ({ uuidv4: () => "id" }));
+vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: vi.fn() }));
 vi.mock("expo-file-system", () => ({
   File: class {
     open() {
@@ -16,6 +21,7 @@ vi.mock("expo-file-system", () => ({
   FileMode: { ReadOnly: "r" },
 }));
 
+import { isFileResponseMismatch } from "./attachmentDownload";
 import { isPdfPreviewUri, pdfLinkUrl, preparePdfPreview } from "./pdfPreview";
 
 beforeEach(() => {
@@ -73,9 +79,14 @@ describe("preparing native PDFs", () => {
 
   it("rejects an HTML response and removes the download", async () => {
     mocks.read.mockResolvedValue(new TextEncoder().encode("<html"));
-    await expect(
-      preparePdfPreview("https://remote.test/a.pdf", new AbortController().signal),
-    ).rejects.toThrow("did not return a PDF");
+    const failure = await preparePdfPreview(
+      "https://remote.test/a.pdf",
+      new AbortController().signal,
+    ).catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      message: "The server did not return a PDF. Check the connection and try again.",
+    });
+    expect(isFileResponseMismatch(failure)).toBe(true);
     expect(mocks.close).toHaveBeenCalledOnce();
     expect(mocks.dispose).toHaveBeenCalledOnce();
   });

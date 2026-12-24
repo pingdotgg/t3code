@@ -7,9 +7,11 @@ import { useContext, useEffect, useEffectEvent, useState, type ComponentType } f
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import {
   downloadAndShareAttachment,
+  isFileResponseMismatch,
   nativeViewerErrorMessage,
   shareLocalAttachment,
 } from "../../lib/attachmentDownload";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { m } from "../../i18n/messages";
 import { refreshAssetUrl } from "../../state/assets";
@@ -180,7 +182,13 @@ function ResolvedFilePreview(
   }
   const uri = uris[selectedIndex];
   if (!uri) return null;
-  const onOpenError = (error: unknown) => {
+  const onOpenError = async (error: unknown) => {
+    if (
+      selected.webLink &&
+      isFileResponseMismatch(error) &&
+      (await tryOpenExternalUrl(uri, "markdown-link"))
+    )
+      return;
     if (props.onOpenError) return props.onOpenError(error);
     Dialog.alert(gt("Could not open preview"), nativeViewerErrorMessage(error), [
       { text: gt("Cancel"), style: "cancel" },
