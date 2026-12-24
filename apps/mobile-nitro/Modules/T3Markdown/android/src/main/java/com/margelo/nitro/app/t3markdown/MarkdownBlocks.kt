@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Region
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
@@ -888,9 +889,17 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
     val line = drawn.getLineForVertical(y.toInt())
     val formulaSpan = content.getSpans(drawn.getLineStart(line), drawn.getLineEnd(line), FormulaSpan::class.java)
       .firstOrNull {
-        val left = drawn.getPrimaryHorizontal(content.getSpanStart(it))
-        val right = drawn.getPrimaryHorizontal(content.getSpanEnd(it))
-        x >= min(left, right) && x <= max(left, right)
+        // At a soft wrap the end offset belongs to the next line. Clip Android's selection
+        // to this line's text so the trailing selection margin isn't a formula hit either.
+        val path = Path()
+        drawn.getSelectionPath(content.getSpanStart(it), content.getSpanEnd(it), path)
+        val clip = Region(
+          drawn.getLineLeft(line).roundToInt(), drawn.getLineTop(line),
+          drawn.getLineRight(line).roundToInt(), drawn.getLineBottom(line),
+        )
+        val selection = Region()
+        selection.setPath(path, clip)
+        selection.contains(x.toInt(), y.toInt())
       }
     view.setText(content, TextView.BufferType.SPANNABLE)
     view.customSelectionActionModeCallback = object : ActionMode.Callback {
