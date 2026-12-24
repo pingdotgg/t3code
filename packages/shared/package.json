@@ -610,6 +610,10 @@
       "types": "./src/markdownPipeline.ts",
       "import": "./src/markdownPipeline.ts"
     },
+    "./markdownRanges": {
+      "types": "./src/markdownRanges.ts",
+      "import": "./src/markdownRanges.ts"
+    },
     "./threadFindText": {
       "types": "./src/threadFindText.ts",
       "import": "./src/threadFindText.ts"
