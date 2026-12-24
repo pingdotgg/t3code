@@ -102,19 +102,19 @@ export const DEFAULT_WEBHOOK_SIGNATURE: ScheduledTaskWebhookSignature = {
 function webhookSignatureEdited(draft: ScheduleDraft): boolean {
   const { signature, savedSignature } = draft;
   return (
-    draft.signatureSecret.trim() !== "" ||
     signature?.header !== savedSignature?.header ||
     signature?.encoding !== savedSignature?.encoding ||
     signature?.prefix !== savedSignature?.prefix
   );
 }
 
-/** Whether the check is on without the header or a secret it needs. */
+/** Whether a save would turn the check on, or change it, without the header or a secret it needs. */
 export function webhookSignatureIncomplete(
   draft: ScheduleDraft,
   hasStoredSecret: boolean,
 ): boolean {
   if (draft.mode !== "webhook" || draft.signature === null) return false;
+  if (!webhookSignatureEdited(draft)) return false;
   return (
     draft.signature.header.trim() === "" ||
     (draft.signatureSecret.trim() === "" && !hasStoredSecret)
@@ -148,8 +148,13 @@ export function scheduleFromDraft(
       sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
     const parsedFilters = sendFilters ? parseWebhookFilterDrafts(draft.filters) : null;
     if (parsedFilters !== null && !("filters" in parsedFilters)) return null;
-    const signature = webhookSignatureEdited(draft) ? draft.signature : storedSignature;
     const secret = draft.signatureSecret.trim();
+    // A new secret alone keeps the scheme another client may have changed meanwhile.
+    const signature = webhookSignatureEdited(draft)
+      ? draft.signature
+      : secret
+        ? (storedSignature ?? draft.signature)
+        : storedSignature;
     return {
       type: "webhook",
       signature:
