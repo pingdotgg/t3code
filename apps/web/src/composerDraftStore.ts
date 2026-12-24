@@ -76,6 +76,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import { questionAttachmentDraftEnvironmentPrefix } from "@t3tools/client-runtime/state/thread-requests";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -1815,10 +1816,6 @@ function queuedRunEditThreadRef(draftId: string): ScopedThreadRef | null {
   if (!draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)) return null;
   const rest = draftId.slice(QUEUED_RUN_EDIT_DRAFT_PREFIX.length);
   return parseScopedThreadKey(rest.slice(0, rest.lastIndexOf(":")));
-}
-
-export function questionAttachmentDraftEnvironmentPrefix(environmentId: EnvironmentId): string {
-  return `${encodeURIComponent(JSON.stringify(environmentId))}:question-`;
 }
 
 function draftKeyBelongsToEnvironment(draftKey: string, environmentId: EnvironmentId): boolean {

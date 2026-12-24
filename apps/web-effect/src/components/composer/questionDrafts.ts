@@ -2,10 +2,14 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   appendUnsentAnswers,
   onThreadRequestsResolved,
+  questionAttachmentDraftKey,
+  questionAttachmentDraftPrefix,
+  resolvedQuestionDraftKeys,
   unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,8 +22,8 @@ import {
   storedAnswerText,
   withAnswerTranscript,
 } from "../../domain/composer/pendingQuestion.ts";
-import { PendingQuestion } from "../../model.ts";
-import { readDraft, writeDraft } from "./composerDraftFile.ts";
+import { PendingQuestion, UploadedAttachment } from "../../model.ts";
+import { readDraft, savedDraftKeys, writeDraft } from "./composerDraftFile.ts";
 
 /** An open question and the answers given to it so far; null before any. */
 export const StoredQuestion = Schema.Struct({
@@ -64,6 +68,104 @@ const saveReturnedAnswers = (draftKey: string, returned: ReadonlyArray<ReturnedQ
   writeDraft(draftKey, { ...saved, text: appendUnsentAnswers(saved.text, answers) });
 };
 
+/** An uploaded file given to one of an open question's answers, with an image's bytes. */
+export const SavedQuestionFile = Schema.Struct({
+  questionId: Schema.String,
+  uploaded: UploadedAttachment,
+  dataUrl: Schema.optional(Schema.String),
+});
+export type SavedQuestionFile = typeof SavedQuestionFile.Type;
+
+/**
+ * apps/web's question attachment drafts: the files given to an open question's answers, saved
+ * under each question's own composer-draft key, so they outlive the composer and a reload.
+ */
+export const readQuestionFiles = (
+  environmentId: string,
+  threadId: string,
+  pending: PendingQuestion,
+): ReadonlyArray<SavedQuestionFile> =>
+  pending.questions.flatMap((question) => {
+    const saved = readDraft(
+      questionAttachmentDraftKey(environmentId, threadId, pending.requestId, question.id),
+    );
+    return (saved?.attachments ?? []).map((uploaded) => {
+      const dataUrl = saved?.imageBytes?.[uploaded.id];
+      return { questionId: question.id, uploaded, ...(dataUrl === undefined ? {} : { dataUrl }) };
+    });
+  });
+
+/** Saves the files given to `pending`'s answers, each question's under its own key. */
+export const saveQuestionFiles = (
+  environmentId: string,
+  threadId: string,
+  pending: PendingQuestion,
+  files: ReadonlyArray<SavedQuestionFile>,
+) => {
+  for (const question of pending.questions) {
+    const key = questionAttachmentDraftKey(environmentId, threadId, pending.requestId, question.id);
+    const mine = files.filter((file) => file.questionId === question.id);
+    if (mine.length === 0) {
+      if (readDraft(key) !== null) writeDraft(key, null);
+      continue;
+    }
+    const imageBytes = Object.fromEntries(
+      mine.flatMap((file) =>
+        file.dataUrl === undefined ? [] : [[file.uploaded.id, file.dataUrl]],
+      ),
+    );
+    writeDraft(key, {
+      text: "",
+      attachments: mine.map((file) => file.uploaded),
+      ...(Object.keys(imageBytes).length === 0 ? {} : { imageBytes }),
+    });
+  }
+};
+
+/**
+ * apps/web's returnUnsentAnswersToThreadDraft for files: those given to questions that closed
+ * unanswered join the thread's saved draft, as many as it has room for; every closed question's
+ * own saved files go.
+ */
+const returnQuestionFiles = (
+  draftKey: string,
+  environmentId: string,
+  threadId: string,
+  pendingRequestIds: ReadonlyArray<string>,
+  unansweredRequestIds: ReadonlyArray<string>,
+) => {
+  const prefix = questionAttachmentDraftPrefix(environmentId, threadId);
+  const resolved = resolvedQuestionDraftKeys(savedDraftKeys(), prefix, pendingRequestIds);
+  if (resolved.length === 0) return;
+  const others = new Set(resolvedQuestionDraftKeys(resolved, prefix, unansweredRequestIds));
+  const returning = resolved.flatMap((key) => {
+    const saved = others.has(key) ? null : readDraft(key);
+    return saved === null ? [] : [saved];
+  });
+  for (const key of resolved) writeDraft(key, null);
+  if (returning.length === 0) return;
+  const saved = readDraft(draftKey) ?? { text: "", attachments: [] };
+  const attachments = [...saved.attachments];
+  const imageBytes = { ...saved.imageBytes };
+  const held = new Set(attachments.map((attachment) => attachment.id));
+  let room = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - attachments.length - (saved.files?.length ?? 0);
+  for (const draft of returning) {
+    for (const attachment of draft.attachments) {
+      if (room <= 0 || held.has(attachment.id)) continue;
+      room -= 1;
+      held.add(attachment.id);
+      attachments.push(attachment);
+      const bytes = draft.imageBytes?.[attachment.id];
+      if (bytes !== undefined) imageBytes[attachment.id] = bytes;
+    }
+  }
+  writeDraft(draftKey, {
+    ...saved,
+    attachments,
+    ...(Object.keys(imageBytes).length === 0 ? {} : { imageBytes }),
+  });
+};
+
 // Resolution can come from anywhere, another device or the turn ending, with the thread closed.
 const questionsAtom = Atom.family((draftKey: string) =>
   Atom.writable(
@@ -72,6 +174,13 @@ const questionsAtom = Atom.family((draftKey: string) =>
         onThreadRequestsResolved(
           ({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
             if (threadKey({ environmentId, threadId }) !== draftKey) return;
+            returnQuestionFiles(
+              draftKey,
+              environmentId,
+              threadId,
+              pendingRequestIds,
+              unansweredRequestIds,
+            );
             const current = Option.getOrElse(get.self<StoredQuestions>(), () => NONE);
             const returned = unansweredRequestIds.flatMap((requestId): ReturnedQuestion[] => {
               const entry = current[requestId];

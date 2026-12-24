@@ -396,6 +396,26 @@ export function userInputDraftKey(
   return JSON.stringify([environmentId, threadId, requestId]);
 }
 
+/** The start of every composer-draft key that holds a machine's question answer files. */
+export function questionAttachmentDraftEnvironmentPrefix(environmentId: string): string {
+  return `${encodeURIComponent(JSON.stringify(environmentId))}:question-`;
+}
+
+/** The start of every composer-draft key that holds a thread's question answer files. */
+export function questionAttachmentDraftPrefix(environmentId: string, threadId: string): string {
+  return `${questionAttachmentDraftEnvironmentPrefix(environmentId)}${encodeURIComponent(JSON.stringify(threadId))}-`;
+}
+
+/** The composer-draft key the files given to one question's answer are kept under. */
+export function questionAttachmentDraftKey(
+  environmentId: string,
+  threadId: string,
+  requestId: string,
+  questionId: string,
+): string {
+  return `${questionAttachmentDraftPrefix(environmentId, threadId)}${encodeURIComponent(JSON.stringify([requestId, questionId]))}`;
+}
+
 /**
  * Drops the thread's drafts for requests outside `pendingRequestIds`, leaving
  * other threads alone. Returns the input itself when nothing is dropped.
