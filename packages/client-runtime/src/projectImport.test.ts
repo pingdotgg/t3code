@@ -7,7 +7,7 @@ import {
   isNewOnboardingProject,
   partitionOnboardingProjects,
   resolveOnboardingProjectId,
-} from "./projectImport.logic";
+} from "./projectImport.ts";
 
 const now = Date.parse("2026-08-22T12:00:00.000Z");
 

@@ -333,7 +333,9 @@
     "./provider-advanced": "./src/providerAdvanced.ts",
     "./state/turn-detail-announcement": "./src/state/turnDetailAnnouncement.ts",
     "./device-sources": "./src/device-sources/index.ts",
-    "./project-folders": "./src/projectFolders.ts"
+    "./project-folders": "./src/projectFolders.ts",
+    "./project-import": "./src/projectImport.ts",
+    "./state/agent-sessions": "./src/state/agentSessions.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

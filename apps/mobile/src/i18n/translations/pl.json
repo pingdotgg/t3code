@@ -9484,5 +9484,22 @@
   "010aab97503c9cb2": "Nie udało się cofnąć zatwierdzenia",
   "fde32582280275c3": "Układ worktree",
   "6b361038608a1989": "To połączenie nie może zatwierdzać poleceń. Użyj klienta z dostępem do terminala.",
-  "c34bdbb41baf2a85": "Polecenia z t3.json, które przygotowują wątki worktree. Działają z twoimi uprawnieniami i dopiero po zatwierdzeniu ich dokładnej treści."
+  "c34bdbb41baf2a85": "Polecenia z t3.json, które przygotowują wątki worktree. Działają z twoimi uprawnieniami i dopiero po zatwierdzeniu ich dokładnej treści.",
+  "a70db33352edefce": "Importuj projekty",
+  "fee3994e1b335f40": ["Z historii ", ["sources"]],
+  "b4279af606b15e73": [["count", "plural", { "few": ["Zaimportowano ", ["count"], " wątki."], "many": ["Zaimportowano ", ["count"], " wątków."], "one": ["Zaimportowano ", ["count"], " wątek."], "other": ["Zaimportowano ", ["count"], " wątków."] }]],
+  "4f68d674d19acce9": [["count", "plural", { "few": ["Nie udało się zaimportować ", ["count"], " wątków."], "many": ["Nie udało się zaimportować ", ["count"], " wątków."], "one": ["Nie udało się zaimportować ", ["count"], " wątku."], "other": ["Nie udało się zaimportować ", ["count"], " wątków."] }]],
+  "d95855c349d15cb6": [["count", "plural", { "one": [["count"], " wątek"], "few": [["count"], " wątki"], "many": [["count"], " wątków"], "other": [["count"], " wątku"] }]],
+  "31d8b68d0984aee3": "Nie zaimportowano",
+  "e1f900435f902f1d": "Importuj",
+  "a51573ca14539f7d": ["Szukanie projektów w historii ", ["sources"], "…"],
+  "734eecd7a4079d49": "Nie udało się sprawdzić projektów",
+  "330d24056812f096": ["Nie znaleziono projektów w historii ", ["sources"], "."],
+  "6daab8aae0be1038": "Każdy wybrany projekt zostanie dodany wraz z wątkami. Pliki na dysku pozostaną bez zmian.",
+  "e713386e51caeebe": [["selected"], " z ", ["total"]],
+  "0ae42c826bd6def7": [["count", "plural", { "one": ["Nie zaimportowano ", ["count"], " projektu"], "few": ["Nie zaimportowano ", ["count"], " projektów"], "many": ["Nie zaimportowano ", ["count"], " projektów"], "other": ["Nie zaimportowano ", ["count"], " projektu"] }]],
+  "97768279bb2c7c63": "Inne foldery",
+  "2b05cda909713662": ["Przeglądanie ", { "i": 1, "v": "v" }, " w poszukiwaniu projektów w Twojej historii…"],
+  "d3552539c76d387a": "Osiągnięto limit skanowania. Niektóre projekty lub rozmowy mogą nie zostać uwzględnione.",
+  "27e2c59b9e59f246": "To połączenie nie może importować projektów ani historii wątków."
 }

@@ -8795,5 +8795,22 @@
   "010aab97503c9cb2": "Não foi possível revogar a aprovação",
   "fde32582280275c3": "Layout de worktree",
   "6b361038608a1989": "Esta conexão não pode aprovar comandos. Use um cliente com acesso ao terminal.",
-  "c34bdbb41baf2a85": "Comandos do t3.json que preparam threads com worktree. Eles são executados com suas permissões e só depois que você aprova o texto exato."
+  "c34bdbb41baf2a85": "Comandos do t3.json que preparam threads com worktree. Eles são executados com suas permissões e só depois que você aprova o texto exato.",
+  "a70db33352edefce": "Importar projetos",
+  "fee3994e1b335f40": ["Do seu histórico do ", ["sources"]],
+  "b4279af606b15e73": [["count", "plural", { "one": [["count"], " thread importada."], "other": [["count"], " threads importadas."] }]],
+  "4f68d674d19acce9": [["count", "plural", { "one": ["Não foi possível importar ", ["count"], " thread."], "other": ["Não foi possível importar ", ["count"], " threads."] }]],
+  "d95855c349d15cb6": [["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],
+  "31d8b68d0984aee3": "Não importado",
+  "e1f900435f902f1d": "Importar",
+  "a51573ca14539f7d": ["Procurando projetos no seu histórico do ", ["sources"], "…"],
+  "734eecd7a4079d49": "Não foi possível verificar os projetos",
+  "330d24056812f096": ["Nenhum projeto encontrado no seu histórico do ", ["sources"], "."],
+  "6daab8aae0be1038": "Cada projeto escolhido é adicionado com suas threads. Os arquivos no disco não são alterados.",
+  "e713386e51caeebe": [["selected"], " de ", ["total"]],
+  "0ae42c826bd6def7": [["count", "plural", { "one": [["count"], " projeto não importado"], "other": [["count"], " projetos não importados"] }]],
+  "97768279bb2c7c63": "Outras pastas",
+  "2b05cda909713662": ["Procurando projetos no seu histórico do ", { "i": 1, "v": "v" }, "…"],
+  "d3552539c76d387a": "Limite de varredura atingido. Alguns projetos ou conversas podem estar faltando.",
+  "27e2c59b9e59f246": "Esta conexão não pode importar projetos nem histórico de threads."
 }

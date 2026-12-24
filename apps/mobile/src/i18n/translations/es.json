@@ -8831,5 +8831,22 @@
   "010aab97503c9cb2": "No se pudo revocar la aprobación",
   "fde32582280275c3": "Diseño de worktrees",
   "6b361038608a1989": "Esta conexión no puede aprobar comandos. Usa un cliente con acceso a la terminal.",
-  "c34bdbb41baf2a85": "Comandos de t3.json que preparan los hilos con worktree. Se ejecutan con tus permisos y solo cuando apruebas su texto exacto."
+  "c34bdbb41baf2a85": "Comandos de t3.json que preparan los hilos con worktree. Se ejecutan con tus permisos y solo cuando apruebas su texto exacto.",
+  "a70db33352edefce": "Importar proyectos",
+  "fee3994e1b335f40": ["De tu historial de ", ["sources"]],
+  "b4279af606b15e73": [["count", "plural", { "one": ["Se importó ", ["count"], " hilo."], "other": ["Se importaron ", ["count"], " hilos."] }]],
+  "4f68d674d19acce9": [["count", "plural", { "one": ["No se pudo importar ", ["count"], " hilo."], "other": ["No se pudieron importar ", ["count"], " hilos."] }]],
+  "d95855c349d15cb6": [["count", "plural", { "one": [["count"], " hilo"], "other": [["count"], " hilos"] }]],
+  "31d8b68d0984aee3": "No importado",
+  "e1f900435f902f1d": "Importar",
+  "a51573ca14539f7d": ["Buscando proyectos en tu historial de ", ["sources"], "…"],
+  "734eecd7a4079d49": "No se pudieron comprobar los proyectos",
+  "330d24056812f096": ["No se encontraron proyectos en tu historial de ", ["sources"], "."],
+  "6daab8aae0be1038": "Cada proyecto que elijas se añade con sus hilos. Los archivos del disco no se modifican.",
+  "e713386e51caeebe": [["selected"], " de ", ["total"]],
+  "0ae42c826bd6def7": [["count", "plural", { "one": [["count"], " proyecto no importado"], "other": [["count"], " proyectos no importados"] }]],
+  "97768279bb2c7c63": "Otras carpetas",
+  "2b05cda909713662": ["Buscando proyectos en tu historial de ", { "i": 1, "v": "v" }, "…"],
+  "d3552539c76d387a": "Se alcanzó el límite de escaneo. Puede que falten algunos proyectos o conversaciones.",
+  "27e2c59b9e59f246": "Esta conexión no puede importar proyectos ni historial de hilos."
 }

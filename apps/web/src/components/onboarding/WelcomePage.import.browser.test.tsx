@@ -142,7 +142,9 @@ vi.mock(import("../../onboarding/useProjectScans"), async (original) => {
         state.scan({ environmentId });
         return {
           environmentId,
-          data: (state.scanPending ? null : { candidates, truncated: false }) as never,
+          data: (state.scanPending
+            ? null
+            : { candidates, scannedAt: new Date(NOW).toISOString(), truncated: false }) as never,
           isPending: state.scanPending,
           error: state.scanError,
           refresh: state.refreshScan,

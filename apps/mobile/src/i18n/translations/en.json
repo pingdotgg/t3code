@@ -8339,5 +8339,22 @@
   "010aab97503c9cb2": "Could not revoke the approval",
   "fde32582280275c3": "Worktree layout",
   "6b361038608a1989": "This connection cannot approve commands. Use a client that can use the terminal.",
-  "c34bdbb41baf2a85": "Commands from t3.json that set up worktree threads. They run with your permissions, and only once you approve their exact text."
+  "c34bdbb41baf2a85": "Commands from t3.json that set up worktree threads. They run with your permissions, and only once you approve their exact text.",
+  "a70db33352edefce": "Import projects",
+  "fee3994e1b335f40": ["From your ", ["sources"], " history"],
+  "b4279af606b15e73": [["count", "plural", { "one": ["Imported ", ["count"], " thread."], "other": ["Imported ", ["count"], " threads."] }]],
+  "4f68d674d19acce9": [["count", "plural", { "one": [["count"], " thread could not be imported."], "other": [["count"], " threads could not be imported."] }]],
+  "d95855c349d15cb6": [["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],
+  "31d8b68d0984aee3": "Not imported",
+  "e1f900435f902f1d": "Import",
+  "a51573ca14539f7d": ["Looking for projects in your ", ["sources"], " history…"],
+  "734eecd7a4079d49": "Could not check projects",
+  "330d24056812f096": ["No projects found in your ", ["sources"], " history."],
+  "6daab8aae0be1038": "Each project you pick is added with its threads. Files on disk are not touched.",
+  "e713386e51caeebe": [["selected"], " of ", ["total"]],
+  "0ae42c826bd6def7": [["count", "plural", { "one": [["count"], " project not imported"], "other": [["count"], " projects not imported"] }]],
+  "97768279bb2c7c63": "Other folders",
+  "2b05cda909713662": ["Looking for projects in your ", { "i": 1, "v": "v" }, " history…"],
+  "d3552539c76d387a": "Scan limit reached. Some projects or conversations may be missing.",
+  "27e2c59b9e59f246": "This connection cannot import projects or thread history."
 }

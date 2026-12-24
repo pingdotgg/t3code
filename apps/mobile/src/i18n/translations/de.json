@@ -8991,5 +8991,22 @@
   "010aab97503c9cb2": "Die Genehmigung konnte nicht widerrufen werden",
   "fde32582280275c3": "Worktree-Layout",
   "6b361038608a1989": "Diese Verbindung kann keine Befehle genehmigen. Verwende einen Client mit Terminalzugriff.",
-  "c34bdbb41baf2a85": "Befehle aus t3.json, die Worktree-Threads einrichten. Sie laufen mit deinen Rechten und erst, wenn du ihren genauen Wortlaut genehmigst."
+  "c34bdbb41baf2a85": "Befehle aus t3.json, die Worktree-Threads einrichten. Sie laufen mit deinen Rechten und erst, wenn du ihren genauen Wortlaut genehmigst.",
+  "a70db33352edefce": "Projekte importieren",
+  "fee3994e1b335f40": ["Aus deinem ", ["sources"], "-Verlauf"],
+  "b4279af606b15e73": [["count", "plural", { "one": [["count"], " Thread importiert."], "other": [["count"], " Threads importiert."] }]],
+  "4f68d674d19acce9": [["count", "plural", { "one": [["count"], " Thread konnte nicht importiert werden."], "other": [["count"], " Threads konnten nicht importiert werden."] }]],
+  "d95855c349d15cb6": [["count", "plural", { "one": [["count"], " Thread"], "other": [["count"], " Threads"] }]],
+  "31d8b68d0984aee3": "Nicht importiert",
+  "e1f900435f902f1d": "Importieren",
+  "a51573ca14539f7d": ["Projekte in deinem ", ["sources"], "-Verlauf werden gesucht…"],
+  "734eecd7a4079d49": "Projekte konnten nicht geprüft werden",
+  "330d24056812f096": ["In deinem ", ["sources"], "-Verlauf wurden keine Projekte gefunden."],
+  "6daab8aae0be1038": "Jedes ausgewählte Projekt wird mit seinen Threads hinzugefügt. Dateien auf der Festplatte bleiben unverändert.",
+  "e713386e51caeebe": [["selected"], " von ", ["total"]],
+  "0ae42c826bd6def7": [["count", "plural", { "one": [["count"], " Projekt nicht importiert"], "other": [["count"], " Projekte nicht importiert"] }]],
+  "97768279bb2c7c63": "Andere Ordner",
+  "2b05cda909713662": ["Suche nach Projekten in deinem ", { "i": 1, "v": "v" }, "-Verlauf…"],
+  "d3552539c76d387a": "Suchlimit erreicht. Einige Projekte oder Unterhaltungen fehlen möglicherweise.",
+  "27e2c59b9e59f246": "Diese Verbindung kann keine Projekte oder Thread-Verläufe importieren."
 }
