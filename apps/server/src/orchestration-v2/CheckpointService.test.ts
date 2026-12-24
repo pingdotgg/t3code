@@ -207,7 +207,11 @@ it.effect(
 
         // A tracked repository's next turn is recorded even when it ends clean, or a rewind past it
         // would take a later turn's start for the state before it.
-        const endRepositoryTurn = (ordinalWithinScope: number, scope = repository) =>
+        const endRepositoryTurn = (
+          ordinalWithinScope: number,
+          scope = repository,
+          baselineRecorded = true,
+        ) =>
           checkpoints
             .captureRepository({
               scope,
@@ -216,7 +220,7 @@ it.effect(
               ordinalWithinScope,
               capturedAt: repository.createdAt,
               baselineCapturedAt: repository.createdAt,
-              baselineRecorded: true,
+              baselineRecorded,
             })
             .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
         assert.deepEqual(yield* endRepositoryTurn(2), Option.some("error"));
@@ -230,7 +234,15 @@ it.effect(
         // The thread's own folder is refused as well, which fails the call.
         yield* Effect.flip(checkpoints.captureBaseline({ scope, ordinalWithinScope: 3, thread }));
         yield* Ref.set(cleanHead, "committed");
-        assert.deepEqual(yield* endRepositoryTurn(4, fresh), Option.some("ready"));
+        assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
+
+        // After a restart a large file can also run out the baseline's time before its size is
+        // known, which leaves only the refused turn's record to go by.
+        const restarted = {
+          ...repository,
+          id: CheckpointScopeId.make("checkpoint-scope:restarted"),
+        };
+        assert.deepEqual(yield* endRepositoryTurn(3, restarted), Option.some("ready"));
         yield* Ref.set(captures, []);
 
         // Snapshots at turn start return once a turn fits again.

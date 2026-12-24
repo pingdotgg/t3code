@@ -1181,9 +1181,7 @@ export const layer: Layer.Layer<
     )(function* (input) {
       const { cwd, id } = input.scope;
       const baselineOrdinal = input.ordinalWithinScope - 1;
-      // This turn started without a snapshot, so it is always recorded: a rewind reads no record as
-      // no change, and would restore a later turn's files.
-      const unknownStart = oversizedScopes.has(id);
+      const wasOversized = oversizedScopes.has(id);
       const capturesBeforeLock = capturesSoFar(cwd);
       const start = yield* withWorkspaceLock(
         cwd,
@@ -1194,7 +1192,7 @@ export const layer: Layer.Layer<
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const unchanged = { changed: false as const, cleanHead };
+          const unchanged = { changed: false as const, cleanHead, unknownStart: false };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
@@ -1222,6 +1220,11 @@ export const layer: Layer.Layer<
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
             .pipe(Effect.orElseSucceed(() => false));
+          // The turn before this one was recorded without its snapshot, or this one started without
+          // one. Such a turn is always recorded: a rewind reads no record as no change, and would
+          // restore a later turn's files. The record outlives a restart and a retry; the set doesn't.
+          const unknownStart =
+            wasOversized || (input.baselineRecorded && !baselineExists && cleanAtStart === null);
           if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
             if (known !== undefined && cleanAtStart !== null) {
@@ -1238,7 +1241,7 @@ export const layer: Layer.Layer<
               return unchanged;
             }
           }
-          return { changed: true as const, cleanHead };
+          return { changed: true as const, cleanHead, unknownStart };
         }),
       );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
@@ -1271,7 +1274,7 @@ export const layer: Layer.Layer<
       }
       yield* noteRepositoryState(id, settled);
       // A pull or a commit of what was already there moves the snapshot and lists no file.
-      return !unknownStart &&
+      return !start.unknownStart &&
         !summaryFailed &&
         checkpoint.files.length === 0 &&
         (baseline === null || baseline.status === "ready")
