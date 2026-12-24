@@ -1570,7 +1570,9 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --tool-error-icon: var(--error-foreground);
   --error-surface: var(--app-theme-error-surface);
   --destructive: var(--error);
-  --destructive-fill: oklch(from var(--error) min(l, 0.57) c h);
+  @supports (color: oklch(from white min(l, 0.57) c h)) {
+    --destructive-fill: oklch(from var(--destructive) min(l, 0.57) c h);
+  }
   --destructive-foreground: var(--error-foreground);
   --warning: var(--app-theme-warning);
   --warning-foreground: var(--app-theme-warning-foreground);
