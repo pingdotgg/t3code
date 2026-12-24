@@ -36,6 +36,7 @@ const GENERATED_FILES = new Set([
   "mix.lock",
   "module.bazel.lock",
   "npm-shrinkwrap.json",
+  "next-env.d.ts",
   "package-lock.json",
   "package.resolved",
   "packages.lock.json",
@@ -47,6 +48,7 @@ const GENERATED_FILES = new Set([
   "poetry.lock",
   "pubspec.lock",
   "uv.lock",
+  "worker-configuration.d.ts",
   "yarn.lock",
 ]);
 const GENERATED_NAME =
