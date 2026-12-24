@@ -1214,6 +1214,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
+  /** The delegated task whose child ran again to make this one. */
+  followUpOfTaskId: Schema.optional(NodeId),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -1821,6 +1823,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
       parentRunId: RunId,
       generation: PositiveInt,
       taskIds: Schema.Array(NodeId),
+      /** For each of `taskIds` that is a follow-up, the task it follows. */
+      followUpOfTaskIds: Schema.optional(Schema.Record(Schema.String, NodeId)),
     }),
   ),
   /** The fresh scheduled session whose question this message answers, which it continues. */

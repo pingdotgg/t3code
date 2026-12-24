@@ -218,6 +218,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
+  delegatedFollowUpLabel,
   isBufferedProviderNotification,
   isLaunchCompletion,
   isUnreadSteer,
@@ -1217,7 +1218,7 @@ function delegatedCompletionWakeDetail(
       const label =
         task === undefined
           ? `Delegated task ${taskId} reached a terminal state`
-          : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}]${thread} (…${taskId.slice(-4)})`;
+          : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}]${thread} (…${taskId.slice(-4)})${delegatedFollowUpLabel(task.followUpOfTaskId)}`;
       if (task?.result != null) {
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
@@ -1229,6 +1230,44 @@ function delegatedCompletionWakeDetail(
       return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
+}
+
+function followUpOfTaskIds(
+  taskIds: ReadonlyArray<string>,
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+) {
+  const followUps = tasks.flatMap((task) =>
+    task.followUpOfTaskId !== undefined && taskIds.includes(task.id)
+      ? [[task.id, task.followUpOfTaskId] as const]
+      : [],
+  );
+  return followUps.length === 0 ? {} : { followUpOfTaskIds: Object.fromEntries(followUps) };
+}
+
+/**
+ * Whether a follow-up's reply equals the child's last result. An unfinished task may
+ * end before it in the same pass, so then the last result is not known.
+ */
+function repeatsLastResult(
+  childTasks: ReadonlyArray<OrchestrationV2Subagent>,
+  taskId: NodeId,
+  reply: string,
+): boolean {
+  const others = childTasks.filter((task) => task.id !== taskId);
+  const endedAt = (task: OrchestrationV2Subagent) =>
+    task.completedAt === null ? Infinity : DateTime.toEpochMillis(task.completedAt);
+  const lastEndedAt = others.reduce((last, task) => Math.max(last, endedAt(task)), 0);
+  // Tasks that ended together are all candidates for the last result.
+  const last = others.filter((task) => endedAt(task) === lastEndedAt);
+  return (
+    last.length > 0 &&
+    last.every(
+      (task) =>
+        task.status === "completed" &&
+        task.completionDelivery?.state !== "disposed" &&
+        task.result === reply,
+    )
+  );
 }
 
 // Startup recovery settles whatever is still missed after this window.
@@ -4791,6 +4830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               parentRunId: parentRun.id,
               generation: delivery.generation,
               taskIds: remainingTaskIds,
+              ...followUpOfTaskIds(remainingTaskIds, remainingTasks),
             },
             updatedAt: now,
           },
@@ -9433,6 +9473,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentRunId: requestedCompletion.parentRunId,
         generation: delivery.generation,
         taskIds: delivery.taskIds,
+        ...followUpOfTaskIds(delivery.taskIds, projection.subagents),
       };
     }
     // A steer that switches provider needs a new turn. A provider that cannot restart its
@@ -12285,6 +12326,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running",
       progress: undefined,
       cancelledRunId: undefined,
+      followUpOfTaskId: original.id,
       result: null,
       startedAt: now,
       completedAt: null,
@@ -18011,6 +18053,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     parentRunId: input.parentRun.id,
                     generation: delivery.generation,
                     taskIds,
+                    ...followUpOfTaskIds(taskIds, [
+                      ...input.parentProjection.subagents,
+                      input.updatedTask,
+                    ]),
                   },
                   updatedAt: input.now,
                 },
@@ -18207,6 +18253,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** Whether no parent or user message, a steer included, asked for any of these runs. */
+  const childStartedRuns = Effect.fn("Orchestrator.childStartedRuns")(function* (
+    childThreadId: ThreadId,
+    runIds: ReadonlyArray<RunId>,
+  ) {
+    const { messages } = yield* projectionStore.getThreadRecords(childThreadId, ["messages"], {
+      messageRoles: ["user"],
+      messageRunIds: runIds,
+    });
+    return (
+      messages.length > 0 &&
+      messages.every(
+        (message) =>
+          message.notification !== undefined || message.delegatedCompletion !== undefined,
+      )
+    );
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -18218,6 +18282,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly settledContinuationOf?: RunId;
         readonly syncRunId?: RunId;
         readonly task: OrchestrationV2Subagent;
+        /** Every task of this child, as read under the parent lock. */
+        readonly childTasks: ReadonlyArray<OrchestrationV2Subagent>;
         readonly resultRun?: OrchestrationV2Run;
       },
     ) {
@@ -18432,6 +18498,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
+      const repeatsReply =
+        !cancelled &&
+        terminalStatus === "completed" &&
+        task.id !== forkedFrom.nodeId &&
+        task.completionDelivery?.state === "pending" &&
+        // A run that ended without a reply may still have done the work the parent waits for.
+        result.messageId !== null &&
+        repeatsLastResult(options.childTasks, task.id, result.text) &&
+        (yield* childStartedRuns(
+          childThreadId,
+          taskRuns.map((run) => run.id),
+        ));
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
@@ -18445,7 +18523,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cancelledRunId: childRun.id,
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
-          : {}),
+          : repeatsReply
+            ? { completionDelivery: { state: "delivered" as const, observedByRunId: null } }
+            : {}),
       };
       const completionPlan = yield* planDelegatedCompletionDelivery({
         parentProjection,
@@ -18612,6 +18692,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* finalizeAppOwnedSubagentTask(childControls, {
         ...options,
         task,
+        childTasks: parent.subagents,
         ...(progress.resultRun === undefined ? {} : { resultRun: progress.resultRun }),
       });
     }
@@ -18863,6 +18944,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           )
         : undefined;
+    // A run cut before its agent wrote anything may never have read the results.
+    const unread =
+      deliveryRun.status === "cancelled" &&
+      !(yield* projectionStore.hasRunAgentOutput(threadId, runId));
     const now = yield* DateTime.now;
     const nextTaskStates = new Map<
       OrchestrationV2Subagent["id"],
@@ -18881,7 +18966,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const retryTask = retryPlan?.retryTaskIds.has(task.id) === true;
       if (retryTask) reopenedForRetry = true;
       nextTaskStates.set(task.id, {
-        state: deliveryRun.status === "cancelled" || retryTask ? "pending" : "delivered",
+        state: unread || retryTask ? "pending" : "delivered",
         observedByRunId: null,
       });
     }
