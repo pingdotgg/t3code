@@ -1,3 +1,4 @@
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -372,6 +373,11 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  /** Where the values of a server settings page come from, or all about one of them. */
+  SettingSources: {
+    readonly page: ServerSettingsPage;
+    readonly setting?: keyof ServerSettings;
+  };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

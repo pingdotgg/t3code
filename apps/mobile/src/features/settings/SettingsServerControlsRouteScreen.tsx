@@ -48,6 +48,7 @@ import {
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
+import { SettingSourcesRow } from "./SettingSourcesRouteScreen";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -715,6 +716,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 ) : null}
               </>
             ) : null}
+            <SettingSourcesRow page={props.page} />
           </>
         )}
       </ScrollView>

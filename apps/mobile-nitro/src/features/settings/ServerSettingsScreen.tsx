@@ -62,6 +62,7 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
+import { SettingSourcesRow } from "./SettingSourcesScreen.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -961,6 +962,8 @@ export function ServerSettingsScreen() {
             targets={selectedTargets}
           />
         ) : null}
+
+        <SettingSourcesRow page={page} />
 
         {error === null ? null : <Note tone="danger">{error}</Note>}
       </SettingsPage>

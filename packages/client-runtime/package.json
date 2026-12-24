@@ -165,6 +165,8 @@
     "./state/session": "./src/state/session.ts",
     "./state/usage-access": "./src/state/usageAccess.ts",
     "./state/client-state": "./src/state/clientState.ts",
+    "./state/mobile-setting-sources": "./src/state/mobileSettingSources.ts",
+    "./state/setting-inheritance": "./src/state/settingInheritance.ts",
     "./state/shared-settings": "./src/state/sharedSettings.ts",
     "./state/shell": "./src/state/shell.ts",
     "./state/unstarted-thread-model": "./src/state/unstartedThreadModel.ts",

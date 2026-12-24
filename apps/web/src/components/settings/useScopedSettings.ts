@@ -1,3 +1,7 @@
+import {
+  type ProjectOverrideEntry,
+  type SettingField,
+} from "@t3tools/client-runtime/state/setting-inheritance";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -31,10 +35,8 @@ import {
   scopedSettingsAreMixed,
   scopedSettingsSource,
   settlePendingScopedWrites,
-  type ProjectOverrideEntry,
   type ScopedSettingsPatch,
   type ScopedSettingsTarget,
-  type SettingField,
 } from "./scopedSettings";
 import { targetsLackingModel } from "./useScopedModelAvailability";
 
