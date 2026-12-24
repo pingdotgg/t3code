@@ -128,15 +128,15 @@ export function GeneralScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection>
-        <GroupedRow
-          title={m(msg("Language"))}
-          detail={
+      <GroupedSection separated>
+        <ValueRow
+          label={m(msg("Language"))}
+          value={
             SUPPORTED_LOCALES.includes(preferences.language)
               ? nativeLanguageName(preferences.language)
               : m(msg("System default"))
           }
-          chevron
+          chevron="right"
           onPress={() => navigation.navigate("Language")}
         />
         <ValueRow
@@ -159,7 +159,7 @@ export function GeneralScreen() {
           }
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Projects"))}>
+      <GroupedSection separated title={m(msg("Projects"))}>
         <ValueRow
           label={m(msg("Project grouping"))}
           value={m(GROUPING_OPTIONS[preferences.projectGroupingMode].title)}
@@ -200,7 +200,7 @@ export function GeneralScreen() {
           }
         />
       </GroupedSection>
-      <GroupedSection title={m(msg("Confirmations"))}>
+      <GroupedSection separated title={m(msg("Confirmations"))}>
         <ToggleRow
           title={m(msg("Unpin thread"))}
           value={preferences.confirmThreadUnpin}
@@ -257,7 +257,7 @@ export function LanguageScreen() {
   ];
   return (
     <SettingsPage>
-      <GroupedSection>
+      <GroupedSection separated>
         {options.map((option) => (
           <ChoiceRow
             key={option.language}
