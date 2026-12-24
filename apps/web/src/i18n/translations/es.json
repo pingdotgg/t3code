@@ -13144,5 +13144,8 @@
   "c4c8cf748993aeba": "Resultado anterior",
   "c94335661dcdebb0": "Seleccionar resultado",
   "f101ed3586e8039c": "Cerrar paleta de comandos",
-  "061d208c7f28b37c": ["Ir al hilo ", ["n"]]
+  "061d208c7f28b37c": ["Ir al hilo ", ["n"]],
+  "5359406321699493": "Falta el encabezado",
+  "c48b9620cac2f1b7": "Falta el secreto",
+  "e883d93c25adae8f": ["Activada · ", ["header"]]
 }

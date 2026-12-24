@@ -149,6 +149,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTask":
     case "ScheduledTaskDeliveries":
     case "ScheduledTaskDelivery":
+    case "ScheduledTaskSignature":
       return "scheduled-tasks";
     case "Devices":
     case "DeviceSource":

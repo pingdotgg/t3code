@@ -8163,8 +8163,6 @@
   "d713a16db5371d65": "Body",
   "d016468aeddc1f00": "(empty)",
   "18c38d0acecbeb81": "T3 Connect can hold requests for up to 24 hours while this environment is offline.",
-  "3251afd79525a3fd": "Require signature",
-  "c44384bc2871dca0": "Reject requests without a valid HMAC-SHA256 signature of the body.",
   "d79fec3060cebf1f": "Play",
   "4bd6d5c945dae995": "Test",
   "e31ab43e664b6759": "Lint",
@@ -8412,5 +8410,9 @@
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Less often",
   "830cff6cd71685a3": "Manual only",
-  "a31fa8f2c8cf4c54": "Could not save load balancing"
+  "a31fa8f2c8cf4c54": "Could not save load balancing",
+  "1ca3a47311b4e186": "Signature",
+  "5359406321699493": "Header needed",
+  "c48b9620cac2f1b7": "Secret needed",
+  "e883d93c25adae8f": ["On · ", ["header"]]
 }

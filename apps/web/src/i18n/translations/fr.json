@@ -13203,5 +13203,8 @@
   "c4c8cf748993aeba": "Résultat précédent",
   "c94335661dcdebb0": "Choisir le résultat",
   "f101ed3586e8039c": "Fermer la palette de commandes",
-  "061d208c7f28b37c": ["Aller au fil ", ["n"]]
+  "061d208c7f28b37c": ["Aller au fil ", ["n"]],
+  "5359406321699493": "En-tête requis",
+  "c48b9620cac2f1b7": "Secret requis",
+  "e883d93c25adae8f": ["Activée · ", ["header"]]
 }

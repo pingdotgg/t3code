@@ -8655,8 +8655,6 @@
   "d713a16db5371d65": "Cuerpo",
   "d016468aeddc1f00": "(vacío)",
   "18c38d0acecbeb81": "T3 Connect puede retener solicitudes hasta 24 horas mientras este entorno está sin conexión.",
-  "3251afd79525a3fd": "Exigir firma",
-  "c44384bc2871dca0": "Rechaza las solicitudes sin una firma HMAC-SHA256 válida del cuerpo.",
   "d79fec3060cebf1f": "Reproducir",
   "4bd6d5c945dae995": "Probar",
   "e31ab43e664b6759": "Lint",
@@ -8906,5 +8904,9 @@
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Con menos frecuencia",
   "830cff6cd71685a3": "Solo manual",
-  "a31fa8f2c8cf4c54": "No se pudo guardar el equilibrio de carga"
+  "a31fa8f2c8cf4c54": "No se pudo guardar el equilibrio de carga",
+  "1ca3a47311b4e186": "Firma",
+  "5359406321699493": "Falta el encabezado",
+  "c48b9620cac2f1b7": "Falta el secreto",
+  "e883d93c25adae8f": ["Activada · ", ["header"]]
 }

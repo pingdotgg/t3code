@@ -13104,5 +13104,8 @@
   "c4c8cf748993aeba": "Resultado anterior",
   "c94335661dcdebb0": "Selecionar resultado",
   "f101ed3586e8039c": "Fechar paleta de comandos",
-  "061d208c7f28b37c": ["Ir para a conversa ", ["n"]]
+  "061d208c7f28b37c": ["Ir para a conversa ", ["n"]],
+  "5359406321699493": "Falta o cabeçalho",
+  "c48b9620cac2f1b7": "Falta o segredo",
+  "e883d93c25adae8f": ["Ativada · ", ["header"]]
 }

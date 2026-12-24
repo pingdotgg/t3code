@@ -8815,8 +8815,6 @@
   "d713a16db5371d65": "Body",
   "d016468aeddc1f00": "(leer)",
   "18c38d0acecbeb81": "T3 Connect kann Anfragen bis zu 24 Stunden zurückhalten, solange diese Umgebung offline ist.",
-  "3251afd79525a3fd": "Signatur verlangen",
-  "c44384bc2871dca0": "Anfragen ohne gültige HMAC-SHA256-Signatur des Bodys ablehnen.",
   "d79fec3060cebf1f": "Abspielen",
   "4bd6d5c945dae995": "Test",
   "e31ab43e664b6759": "Lint",
@@ -9066,5 +9064,9 @@
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Seltener",
   "830cff6cd71685a3": "Nur manuell",
-  "a31fa8f2c8cf4c54": "Lastverteilung konnte nicht gespeichert werden"
+  "a31fa8f2c8cf4c54": "Lastverteilung konnte nicht gespeichert werden",
+  "1ca3a47311b4e186": "Signatur",
+  "5359406321699493": "Header fehlt",
+  "c48b9620cac2f1b7": "Geheimnis fehlt",
+  "e883d93c25adae8f": ["An · ", ["header"]]
 }

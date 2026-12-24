@@ -9286,8 +9286,6 @@
   "d713a16db5371d65": "Treść",
   "d016468aeddc1f00": "(puste)",
   "18c38d0acecbeb81": "T3 Connect może przechować żądania do 24 godzin, gdy to środowisko jest offline.",
-  "3251afd79525a3fd": "Wymagaj podpisu",
-  "c44384bc2871dca0": "Odrzucaj żądania bez prawidłowego podpisu HMAC-SHA256 treści.",
   "d79fec3060cebf1f": "Uruchom",
   "4bd6d5c945dae995": "Testuj",
   "e31ab43e664b6759": "Lintuj",
@@ -9559,5 +9557,9 @@
   "ca272a649715dd4d": "Normalnie",
   "796905c02c52d80b": "Rzadziej",
   "830cff6cd71685a3": "Tylko ręcznie",
-  "a31fa8f2c8cf4c54": "Nie udało się zapisać równoważenia obciążenia"
+  "a31fa8f2c8cf4c54": "Nie udało się zapisać równoważenia obciążenia",
+  "1ca3a47311b4e186": "Podpis",
+  "5359406321699493": "Brak nagłówka",
+  "c48b9620cac2f1b7": "Brak sekretu",
+  "e883d93c25adae8f": ["Włączony · ", ["header"]]
 }

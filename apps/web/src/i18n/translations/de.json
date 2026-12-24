@@ -13398,5 +13398,8 @@
   "c4c8cf748993aeba": "Vorheriges Ergebnis",
   "c94335661dcdebb0": "Ergebnis auswählen",
   "f101ed3586e8039c": "Befehlspalette schließen",
-  "061d208c7f28b37c": ["Zu Thread ", ["n"]]
+  "061d208c7f28b37c": ["Zu Thread ", ["n"]],
+  "5359406321699493": "Header fehlt",
+  "c48b9620cac2f1b7": "Geheimnis fehlt",
+  "e883d93c25adae8f": ["An · ", ["header"]]
 }

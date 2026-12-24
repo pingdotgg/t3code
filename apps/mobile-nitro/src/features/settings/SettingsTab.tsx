@@ -1,4 +1,5 @@
 import { TEXT_SETTINGS } from "@t3tools/client-runtime/settings-text";
+import { ScheduledTaskSignatureScreen } from "./ScheduledTaskSignatureScreen.tsx";
 import {
   ScheduledTaskDeliveriesScreen,
   ScheduledTaskDeliveryScreen,
@@ -125,6 +126,7 @@ const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
 const StandardDeliveriesScreen = standardSettings(ScheduledTaskDeliveriesScreen);
+const StandardSignatureScreen = standardSettings(ScheduledTaskSignatureScreen);
 const StandardDeliveryScreen = standardSettings(ScheduledTaskDeliveryScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
 const StandardProjectScreen = standardSettings(ProjectScreen);
@@ -508,6 +510,11 @@ export function SettingsTab() {
           title:
             route.params.taskId === null ? m(msg("New scheduled task")) : m(msg("Scheduled task")),
         })}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTaskSignature"
+        component={StandardSignatureScreen}
+        options={{ title: m(msg("Signature")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTaskDeliveries"

@@ -8415,8 +8415,6 @@
   "d713a16db5371d65": "Brödtext",
   "d016468aeddc1f00": "(tom)",
   "18c38d0acecbeb81": "T3 Connect kan hålla förfrågningar i upp till 24 timmar medan den här miljön är offline.",
-  "3251afd79525a3fd": "Kräv signatur",
-  "c44384bc2871dca0": "Avvisa begäranden utan en giltig HMAC-SHA256-signatur av brödtexten.",
   "d79fec3060cebf1f": "Spela",
   "4bd6d5c945dae995": "Testa",
   "e31ab43e664b6759": "Linta",
@@ -8666,5 +8664,9 @@
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Mer sällan",
   "830cff6cd71685a3": "Endast manuellt",
-  "a31fa8f2c8cf4c54": "Det gick inte att spara lastbalanseringen"
+  "a31fa8f2c8cf4c54": "Det gick inte att spara lastbalanseringen",
+  "1ca3a47311b4e186": "Signatur",
+  "5359406321699493": "HTTP-header saknas",
+  "c48b9620cac2f1b7": "Hemlighet saknas",
+  "e883d93c25adae8f": ["På · ", ["header"]]
 }

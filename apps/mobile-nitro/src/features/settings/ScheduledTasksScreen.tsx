@@ -1,13 +1,12 @@
 import {
-  DEFAULT_WEBHOOK_SIGNATURE,
   webhookSignatureIncomplete,
+  webhookSignatureSummary,
   parseIntervalMinutes,
   scheduleDraftForTask,
   scheduleFromDraft,
   type ScheduleDraft,
 } from "@t3tools/client-runtime/scheduled-task-schedule";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
-import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -87,15 +86,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import {
-  ActionRow,
-  Note,
-  SettingsPage,
-  Switch,
-  TextBlock,
-  ToggleRow,
-  ValueRow,
-} from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, Switch, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   type SettingsTarget,
@@ -486,7 +477,6 @@ function FormField(props: {
   readonly multiline?: boolean;
   /** For header names, templates and paths: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
-  readonly secret?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -494,30 +484,21 @@ function FormField(props: {
       <Text fontSize={14} color={theme.secondary}>
         {props.label}
       </Text>
-      {props.secret === true ? (
-        <SecureTextField
-          // The masked field starts empty, so a value typed before it was last hidden shows as dots.
-          placeholder={props.defaultValue === "" ? (props.placeholder ?? "") : "••••••••"}
-          editable={props.disabled !== true}
-          onChangeText={props.onChange}
-        />
-      ) : (
-        <TextInput
-          defaultValue={props.defaultValue}
-          placeholder={props.placeholder ?? ""}
-          multiline={props.multiline === true}
-          onTextChanged={(change) => props.onChange(change.text)}
-          verbatim={props.verbatim}
-          onBeforeTextChange={(edit) =>
-            props.disabled === true
-              ? edit.text
-              : props.verbatim === true
-                ? plainTypedText(edit.text, edit.proposedText)
-                : edit.proposedText
-          }
-          layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
-        />
-      )}
+      <TextInput
+        defaultValue={props.defaultValue}
+        placeholder={props.placeholder ?? ""}
+        multiline={props.multiline === true}
+        onTextChanged={(change) => props.onChange(change.text)}
+        verbatim={props.verbatim}
+        onBeforeTextChange={(edit) =>
+          props.disabled === true
+            ? edit.text
+            : props.verbatim === true
+              ? plainTypedText(edit.text, edit.proposedText)
+              : edit.proposedText
+        }
+        layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
+      />
     </View>
   );
 }
@@ -1426,13 +1407,14 @@ function ScheduledTaskEditor(props: {
                 )}
               </Caption>
             </View>
-            <WebhookSignatureRows
+            <Hairline key="signature-separator" />
+            <ValueRow
               key="signature"
-              schedule={draft.schedule}
-              base={base.schedule}
-              hasStoredSecret={task?.webhook?.hasSecret === true}
+              label={m(msg("Signature"))}
+              value={webhookSignatureSummary(draft.schedule, task?.webhook?.hasSecret === true, m)}
+              chevron="right"
               disabled={disabled}
-              onChange={updateSchedule}
+              onPress={() => navigation.push("ScheduledTaskSignature")}
             />
           </>
         )}
@@ -1579,97 +1561,6 @@ function WebhookScheduleDetails(props: {
 function Hairline() {
   const theme = useTheme();
   return <View layout={{ height: 1, marginLeft: 18 }} style={{ background: theme.separator }} />;
-}
-
-const SIGNATURE_ENCODINGS = ["hex", "base64"] as const;
-
-function WebhookSignatureRows(props: {
-  readonly schedule: ScheduleDraft;
-  /** Inputs are uncontrolled: one remounts when it takes a value saved elsewhere. */
-  readonly base: ScheduleDraft;
-  readonly hasStoredSecret: boolean;
-  readonly disabled: boolean;
-  readonly onChange: (patch: Partial<Pick<ScheduleDraft, "signature" | "signatureSecret">>) => void;
-}) {
-  const m = useMessages();
-  const { signature, savedSignature } = props.schedule;
-  const encodingLabel = m(msg("Encoding"));
-  return (
-    <View>
-      <Hairline />
-      <ToggleRow
-        title={m(msg("Require signature"))}
-        value={signature !== null}
-        disabled={props.disabled}
-        onChange={(on) =>
-          props.onChange({
-            signature: on ? (savedSignature ?? DEFAULT_WEBHOOK_SIGNATURE) : null,
-            signatureSecret: "",
-          })
-        }
-      />
-      {signature === null ? null : (
-        <View key="fields">
-          <Hairline />
-          <FormField
-            key={`header:${props.base.signature?.header ?? ""}`}
-            label={m(msg("Header"))}
-            placeholder={DEFAULT_WEBHOOK_SIGNATURE.header}
-            defaultValue={signature.header}
-            verbatim
-            disabled={props.disabled}
-            onChange={(header) => props.onChange({ signature: { ...signature, header } })}
-          />
-          <Hairline />
-          <FormField
-            key={`prefix:${props.base.signature?.prefix ?? ""}`}
-            label={m(msg("Prefix"))}
-            placeholder={m(msg("None"))}
-            defaultValue={signature.prefix}
-            verbatim
-            disabled={props.disabled}
-            onChange={(prefix) => props.onChange({ signature: { ...signature, prefix } })}
-          />
-          <Hairline />
-          <ValueRow
-            label={encodingLabel}
-            value={signature.encoding}
-            chevron="down"
-            disabled={props.disabled}
-            menu={
-              <MenuOverlay
-                accessibilityTitle={encodingLabel}
-                items={SIGNATURE_ENCODINGS.map((encoding) => ({
-                  id: encoding,
-                  title: encoding,
-                  group: "encoding",
-                  on: encoding === signature.encoding,
-                }))}
-                onSelect={(id) => {
-                  const encoding = SIGNATURE_ENCODINGS.find((entry) => entry === id);
-                  if (encoding) props.onChange({ signature: { ...signature, encoding } });
-                }}
-              />
-            }
-          />
-          <Hairline />
-          <FormField
-            label={m(msg("Secret"))}
-            placeholder={
-              props.hasStoredSecret ? m(msg("Saved. Type to replace it.")) : m(msg("Shared secret"))
-            }
-            defaultValue={props.schedule.signatureSecret}
-            secret
-            disabled={props.disabled}
-            onChange={(signatureSecret) => props.onChange({ signatureSecret })}
-          />
-        </View>
-      )}
-      <Caption>
-        {m(msg("Reject requests without a valid HMAC-SHA256 signature of the body."))}
-      </Caption>
-    </View>
-  );
 }
 
 function WebhookFilterRows(props: {

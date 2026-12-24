@@ -1,3 +1,4 @@
+import { ScheduledTaskSignatureRouteScreen } from "./features/settings/ScheduledTaskSignatureRouteScreen";
 import {
   ScheduledTaskDeliveriesRouteScreen,
   ScheduledTaskDeliveryRouteScreen,
@@ -278,6 +279,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
+  SettingsScheduledTaskSignature: msg("Signature"),
   SettingsScheduledTaskDeliveries: msg("Deliveries"),
   SettingsScheduledTaskDelivery: msg({ context: "one webhook request" })`Delivery`,
   SettingsClientStorage: msg("Client Storage"),
@@ -613,6 +615,10 @@ const SETTINGS_SCREENS = {
   SettingsModelPicker: createNativeStackScreen({
     screen: SettingsModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsScheduledTaskSignature: createNativeStackScreen({
+    screen: ScheduledTaskSignatureRouteScreen,
+    options: settingsPage(),
   }),
   SettingsScheduledTaskDeliveries: createNativeStackScreen({
     screen: ScheduledTaskDeliveriesRouteScreen,
