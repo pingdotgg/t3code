@@ -217,7 +217,7 @@ export function ThreadHandoffRow(props: {
     <ThreadHandoffDivider
       environmentId={props.environmentId}
       endpoints={endpoints}
-      label={m(msg("Context handoff"))}
+      label={endpoints.recovered ? m(msg("Recovered context")) : m(msg("Context handoff"))}
       failed={item.status === "failed"}
     />
   );

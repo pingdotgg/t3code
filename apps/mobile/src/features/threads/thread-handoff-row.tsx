@@ -139,7 +139,7 @@ export function ThreadHandoffRow(props: {
       endpoints={endpoints}
       iconColor={color}
       surfaceColor={props.surfaceColor}
-      label={gt`Context handoff`}
+      label={endpoints.recovered ? gt`Recovered context` : gt`Context handoff`}
       failed={item.status === "failed"}
     />
   );

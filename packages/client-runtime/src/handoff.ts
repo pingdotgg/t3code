@@ -22,7 +22,10 @@ export type HandoffTimelineRun = Pick<
   "id" | "ordinal" | "providerInstanceId" | "modelSelection"
 >;
 
-export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
+type ResolvedHandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
+export type HandoffEndpoints = Omit<ResolvedHandoffEndpoints, "recovered"> & {
+  readonly recovered?: boolean;
+};
 
 export function resolvePendingHandoff(
   projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
@@ -72,7 +75,13 @@ export function resolvePendingHandoff(
 export function resolveHandoffEndpoints(
   item: Pick<
     Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
-    "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
+    | "runId"
+    | "fromModelSelections"
+    | "fromProviderInstanceIds"
+    | "fromProviderThreadIds"
+    | "toModel"
+    | "toProviderInstanceId"
+    | "toProviderThreadId"
   >,
   runs: ReadonlyArray<HandoffTimelineRun>,
 ) {
@@ -82,6 +91,11 @@ export function resolveHandoffEndpoints(
     (handoffRun !== undefined && handoffRun.providerInstanceId === item.toProviderInstanceId
       ? handoffRun.modelSelection.model
       : undefined);
+  // The provider could not resume or rewind its conversation, so it restarted with its own history.
+  // Compare conversations, not models: a fork or merge-back on one model is still a handoff.
+  const recovered =
+    item.fromProviderThreadIds.length > 0 &&
+    item.fromProviderThreadIds.every((id) => id === item.toProviderThreadId);
   const fromEndpoints: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
     readonly model?: string | undefined;
@@ -92,7 +106,13 @@ export function resolveHandoffEndpoints(
           instanceId,
           model: latestRunModelBefore(runs, instanceId, handoffRun?.ordinal),
         }));
-  return { from: fromEndpoints, to: { instanceId: item.toProviderInstanceId, model: toModel } };
+  // An account change has no note of its own on the message, unlike a model change, so name both.
+  const sameAccount = fromEndpoints.every((from) => from.instanceId === item.toProviderInstanceId);
+  return {
+    from: recovered && sameAccount ? [] : fromEndpoints,
+    to: { instanceId: item.toProviderInstanceId, model: toModel },
+    recovered,
+  };
 }
 
 function latestRunModelBefore(

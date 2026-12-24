@@ -857,7 +857,13 @@ export function HandoffRow(props: {
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
   return (
     <TimelineSystemDivider
-      label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
+      label={
+        props.pending
+          ? gt`Context handoff pending`
+          : props.endpoints.recovered
+            ? gt`Recovered context`
+            : gt`Context handoff`
+      }
       icon={ArrowRightLeftIcon}
       centerDetail
       tone={props.failed ? "danger" : "neutral"}
