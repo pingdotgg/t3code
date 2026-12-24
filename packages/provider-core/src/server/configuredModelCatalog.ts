@@ -16,6 +16,7 @@ export class ModelCatalogError extends Schema.TaggedError<ModelCatalogError>()(
   {
     reason: Schema.String,
     authorizationFailed: Schema.optionalKey(Schema.Boolean),
+    transient: Schema.optionalKey(Schema.Boolean),
   },
 ) {}
 
@@ -46,7 +47,10 @@ async function readCatalog(response: Response): Promise<ReadonlyArray<CatalogMod
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401 || response.status === 403)
       throw new ModelCatalogError({ reason: "Catalog access denied.", authorizationFailed: true });
-    throw new ModelCatalogError({ reason: "Model catalog unavailable." });
+    throw new ModelCatalogError({
+      reason: "Model catalog unavailable.",
+      transient: response.status >= 500 || response.status === 408 || response.status === 429,
+    });
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -141,7 +145,10 @@ export function fetchConfiguredModels(
     catch: (error) =>
       isCatalogError(error)
         ? error
-        : new ModelCatalogError({ reason: "Model catalog unavailable." }),
+        : new ModelCatalogError({
+            reason: "Model catalog unavailable.",
+            transient: !(error instanceof SyntaxError),
+          }),
   });
 }
 
