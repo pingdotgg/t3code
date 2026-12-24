@@ -18,10 +18,12 @@ import {
   type RuntimeMode,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -29,6 +31,7 @@ import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 
+import * as ServerConfig from "../../../config.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
@@ -164,6 +167,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly attachmentsDir?: string;
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -261,6 +265,10 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       ...options.git,
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+    Layer.mock(ServerConfig.ServerConfig)({
+      attachmentsDir: options.attachmentsDir ?? "/attachments",
+    } as ServerConfig.ServerConfig["Service"]),
+    NodeServices.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
   );
@@ -2431,6 +2439,48 @@ describe("source control tools", () => {
       }),
     );
   });
+
+  it.effect("saves a large diff to an owner-only file named by its head commit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const small =
+        "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
+      const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
+      const pages: Record<string, PullRequestDiffResult> = {
+        first: {
+          patch: large,
+          truncated: true,
+          nextCursor: "2",
+          omittedFileStats: [{ path: "huge.json", additions: 7, deletions: 5 }],
+        },
+        "2": { patch: large, truncated: false, nextCursor: "3" },
+        "3": { patch: small, truncated: false, nextCursor: null },
+      };
+      const harness = yield* makeHarness({
+        attachmentsDir: yield* fs.makeTempDirectoryScoped({ prefix: "t3-pull-request-diffs-" }),
+        thread: branchThread,
+        pullRequests: {
+          detail: () => Effect.succeed(detail),
+          activity: () => Effect.succeed(activity),
+          diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
+        },
+      });
+      const first = (yield* harness.call("pull_request_read", { include: ["diff"] })).diff!;
+      expect(first).toMatchObject({
+        files: "1\t1\told.sql => new.sql\n900\t0\tgen.ts\n7\t5\thuge.json (not in the patch)",
+        truncated: true,
+      });
+      expect(first.patch).toBeUndefined();
+      expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
+      expect(yield* fs.readFileString(first.patchFile!)).toBe(large);
+      expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
+      const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
+        .diff!;
+      expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
+      const last = yield* harness.call("pull_request_read", { cursor: second.nextCursor! });
+      expect(last.diff).toEqual({ patch: small, truncated: false, nextCursor: null });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("replies to and resolves a review thread, and refuses resolving without one", () =>
     Effect.gen(function* () {

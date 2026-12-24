@@ -118,6 +118,9 @@ const layerPullRequestsTest = McpHttpServer.layerPullRequestsToolkit.pipe(
       Layer.mock(GitManager.GitManager)({}),
       Layer.mock(Orchestrator.OrchestratorV2)({}),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+      Layer.mock(ServerConfig.ServerConfig)({
+        attachmentsDir: "/attachments",
+      } as ServerConfig.ServerConfig["Service"]),
       ServerSettings.layerTest(),
       NodeServices.layer,
       NodeCrypto.layer,
@@ -1823,6 +1826,9 @@ it.effect(
               }),
               Layer.mock(GitManager.GitManager)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
+              Layer.mock(ServerConfig.ServerConfig)({
+                attachmentsDir: "/attachments",
+              } as ServerConfig.ServerConfig["Service"]),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
                   Effect.succeed({
@@ -1955,6 +1961,9 @@ it.effect(
               }),
               Layer.mock(GitManager.GitManager)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
+              Layer.mock(ServerConfig.ServerConfig)({
+                attachmentsDir: "/attachments",
+              } as ServerConfig.ServerConfig["Service"]),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: () =>
                   Effect.succeed({ projectId: ProjectId.make("project-1") } as never),
