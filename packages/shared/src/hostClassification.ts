@@ -75,8 +75,19 @@ const isSpecialPurposeIpv4Address = (parts: readonly number[]): boolean =>
 
 export const isLocalLoopbackHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
-  if (normalized === "localhost" || normalized === "::1") return true;
-  return parseIpv4Address(normalized)?.[0] === 127;
+  if (normalized === "localhost") return true;
+  // WHATWG URLs serialize ::ffff:127.0.0.1 as ::ffff:7f00:1, and a dual-stack
+  // socket reports its peer in the dotted form; both name 127.0.0.0/8.
+  const ipv4 = parseIpv4Address(normalized) ?? parseIpv4MappedIpv6Address(normalized);
+  if (ipv4) return ipv4[0] === 127;
+  const ipv6 = parseIpv6Address(normalized);
+  if (!ipv6) return false;
+  if (ipv6.slice(0, 7).every((part) => part === 0)) return ipv6[7] === 1;
+  return (
+    ipv6.slice(0, 5).every((part) => part === 0) &&
+    ipv6[5] === 0xffff &&
+    ipv6[6]! >>> 8 === 127
+  );
 };
 
 /** MagicDNS or fd7a:115c:a1e0::/48 identifies Tailscale; shared 100.64.0.0/10 addresses alone do not. */
