@@ -96,6 +96,12 @@ export function filterConversationItems(
 }
 
 /** apps/web's comment filter, under its key: whether bot and resolved comments show. */
+/** apps/web's one saved order for the Summary comments and the Timeline, kept across pull requests. */
+export const commentOrderStore = storedJson(
+  "t3code:pull-request-comment-order:v1",
+  Schema.Literals(["newest", "oldest"]),
+);
+
 export const commentFilterStore = storedJson(
   "t3code:pull-request-comment-filter:v1",
   Schema.Struct({ bots: Schema.Boolean, resolved: Schema.Boolean }),

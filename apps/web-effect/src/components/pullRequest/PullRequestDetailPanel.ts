@@ -70,7 +70,7 @@ import {
   savedTimelineGroups,
   timelineKey,
 } from "./pullRequestTimelineMemory.ts";
-import { commentFilterStore } from "./conversationItems.ts";
+import { commentFilterStore, commentOrderStore } from "./conversationItems.ts";
 import {
   allowedMergeMethods,
   CONFIRMED_ACTIONS,
@@ -418,9 +418,9 @@ export const PullRequestDetailPanel = Html.component({
         // apps/web's saved comment filter; hidden by default.
         hideBots: !commentFilterStore.readOr({ bots: false, resolved: false }).bots,
         hideResolved: !commentFilterStore.readOr({ bots: false, resolved: false }).resolved,
-        // apps/web shows the newest comments and activity first.
-        commentOrder: "newest",
-        timelineOrder: "newest",
+        // apps/web's saved order, newest first by default, shared by comments and activity.
+        commentOrder: commentOrderStore.readOr("newest"),
+        timelineOrder: commentOrderStore.readOr("newest"),
         openTimelineGroups: savedTimelineGroups($.props.reference),
         codeCommit: null,
         revealLink: null,
@@ -1418,10 +1418,18 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({ hideResolved: (v) => !v }).run(
           commentFilterStore.save({ bots: !$.model.hideBots, resolved: $.model.hideResolved }),
         ),
-      ToggledCommentOrder: ($) =>
-        $.evolve({ commentOrder: (o) => (o === "newest" ? "oldest" : "newest") }),
-      ToggledTimelineOrder: ($) =>
-        $.evolve({ timelineOrder: (o) => (o === "newest" ? "oldest" : "newest") }),
+      ToggledCommentOrder: ($) => {
+        const order = $.model.commentOrder === "newest" ? "oldest" : "newest";
+        return $.evolve({ commentOrder: order, timelineOrder: order }).run(
+          commentOrderStore.save(order),
+        );
+      },
+      ToggledTimelineOrder: ($) => {
+        const order = $.model.timelineOrder === "newest" ? "oldest" : "newest";
+        return $.evolve({ commentOrder: order, timelineOrder: order }).run(
+          commentOrderStore.save(order),
+        );
+      },
       PressedOpenPicker: ($, { picker }) =>
         $.model.picker === picker
           ? $.evolve({ picker: null })

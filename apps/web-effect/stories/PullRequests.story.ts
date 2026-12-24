@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -609,4 +610,22 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("the comment order is remembered across pull requests, in apps/web's key (#62633)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(row(142));
+    yield* play.click(HtmlLocator.role("button", { name: "Show oldest comments first" }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Show newest comments first" }))
+      .toExist();
+    const { local } = yield* storedLocally;
+    assert.strictEqual(local?.["t3code:pull-request-comment-order:v1"], '"oldest"');
+    // Another pull request opens in the same order.
+    yield* play.click(row(138));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Show newest comments first" }))
+      .toExist();
+  }).pipe(Effect.provide(pullRequestsApp())),
 );
