@@ -23,7 +23,10 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ThreadShell,
@@ -181,7 +184,10 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 }));
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -948,6 +954,22 @@ describe("mobile composer drafts", () => {
     expect(migrated.context?.records).toEqual(draft.context?.records);
     setComposerDraftText(key, "before after");
     expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
+
+    // A full context costs a recording its chip, never its audio.
+    const mentions = Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
+      threadContextRecord(
+        {
+          environmentId: EnvironmentId.make("environment-1"),
+          threadId: ThreadId.make(`mentioned-${index}`),
+        },
+        "Mentioned",
+      ),
+    );
+    const full = mentions.map(formatComposerContextReference).join(" ");
+    setComposerDraftText(key, full);
+    setComposerDraftContext(key, { version: 1, records: mentions });
+    expect(appendComposerDraftAttachments(key, [recording], { appendReference: true })).toBe(0);
+    expect(getComposerDraftSnapshot(key)).toMatchObject({ text: full, attachments: [recording] });
   });
 
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {

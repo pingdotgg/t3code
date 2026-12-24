@@ -159,7 +159,11 @@ function load() {
           };
         }
       }
-      for (const [key, draft] of Object.entries(saved)) saved[key] = withoutLostAttachments(draft);
+      // Few drafts name an attachment, so most launches skip the walk.
+      if (raw?.includes('"attachmentId"')) {
+        for (const [key, draft] of Object.entries(saved))
+          saved[key] = withoutLostAttachments(draft);
+      }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };

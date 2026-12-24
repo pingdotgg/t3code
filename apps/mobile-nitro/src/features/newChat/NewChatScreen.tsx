@@ -1,4 +1,4 @@
-import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -356,8 +356,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           environmentId,
           threadId: draft.threadId,
           title:
-            truncate(threadTitleTextFromPrompt(text.split("\n")[0]!, mNow), 60) ||
-            mNow(msg("New thread")),
+            truncate(
+              replaceComposerContextReferences(
+                text.split("\n")[0]!,
+                (reference) => reference.label,
+              ),
+              60,
+            ) || mNow(msg("New thread")),
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
         });
       }

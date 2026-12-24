@@ -416,6 +416,75 @@ it("saves without the queued file after deleting its last inline chip", async ()
   expect(saved?.edit?.context?.records).toEqual([]);
 });
 
+it("saves a recording added to a queued message whose context is full", async () => {
+  const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
+    await import("./threadRun.ts");
+  const { environmentId } = environment("queued-full", "connected", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded" }),
+  );
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  const file = {
+    type: "file",
+    id: ChatAttachmentId.make("notes"),
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 12,
+  } as const;
+  const { type: _type, id: attachmentId, ...fields } = file;
+  const records = [
+    {
+      ...fields,
+      version: 1,
+      kind: "file",
+      contextId: ComposerContextId.make("ctx-notes"),
+      label: file.name,
+      attachmentId,
+    } as const,
+    ...Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS - 1 }, (_, index) =>
+      threadContextRecord(
+        { environmentId, threadId: ThreadId.make(`mentioned-${index}`) },
+        "Mentioned",
+      ),
+    ),
+  ];
+  beginQueuedRunEdit(ref, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: records.map(formatComposerContextReference).join(" "),
+    existingAttachments: [file],
+    context: { version: 1, records },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    followsThreadSelection: true,
+  });
+  const key = composerDraftKey(ref);
+  await addVoiceRecording({
+    key,
+    environmentId,
+    path: "/tmp/voice.wav",
+    driver: undefined,
+    durationMillis: 1500,
+    capabilities: undefined,
+    selectableModels: [],
+    decode: async () => new Uint8Array(64).buffer,
+    signal: new AbortController().signal,
+    maxBytes: 1_000_000,
+    existingCount: 1,
+    draft: undefined,
+    queuedRecords: records,
+    onInserted: () => {},
+  });
+  const { text } = readComposerDraft(key);
+  const added = readDraftAttachments(key);
+  saved = undefined;
+  expect(await saveQueuedRunEdit(ref, text, added, composerDraftContext(key, text))).toBeNull();
+  const edit = (saved as EditQueuedRunInput | undefined)?.edit;
+  expect(edit?.attachments).toHaveLength(2);
+  expect(edit?.context?.records).toHaveLength(COMPOSER_CONTEXT_MAX_RECORDS);
+});
+
 it("keeps a recording at its captured caret and its audio with its chip", async () => {
   const { environmentId } = environment("voice-inline", "connected", null);
   const key = `${environmentId}:thread`;
@@ -433,6 +502,7 @@ it("keeps a recording at its captured caret and its audio with its chip", async 
       maxBytes: 1_000_000,
       existingCount: 0,
       draft: { ownerKey: key, text, selection: { start: 0, end: caret } },
+      queuedRecords: undefined,
       onInserted: () => {},
     });
     return readDraftAttachments(key).at(-1)!;

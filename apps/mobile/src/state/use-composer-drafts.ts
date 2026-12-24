@@ -1669,8 +1669,11 @@ export function appendComposerDraftAttachments(
     const skipImageReferences =
       options?.skipImageReferencesWithoutText === true &&
       replaceComposerContextReferences(existing.text, () => "").trim().length === 0;
+    const contextFull = (existing.context?.records.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS;
     const needsReference = (attachment: DraftComposerAttachment) =>
       options?.appendReference === true &&
+      // A recording cannot be picked again, so a full context costs it only its chip.
+      !(contextFull && voiceMessageDuration(attachment) !== null) &&
       !(skipImageReferences && isImageDraftAttachment(attachment));
     const plan = (retained: ComposerDraft, allowReferences: boolean) => {
       const seen = [...retained.attachments];

@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadTitleTextFromPrompt } from "@t3tools/client-runtime/operations";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
   caretAfterReferenceInsertion,
@@ -52,6 +51,7 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   isInsideMarkdownCode,
+  replaceComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1016,6 +1016,7 @@ export const Composer = memo(function Composer(props: {
               maxBytes: maxAudioBytes,
               existingCount: keptAttachments.length,
               draft,
+              queuedRecords: queuedEdit?.context?.records,
               onInserted: (text, edit) => {
                 // The composer may have been remounted since the recording started.
                 const loader = draftLoaders.get(composerKey);
@@ -1494,7 +1495,10 @@ export const Composer = memo(function Composer(props: {
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
         props.threadRef,
-        threadTitleTextFromPrompt(reviewComments.text.split("\n")[0] ?? "", m).slice(0, 60),
+        replaceComposerContextReferences(
+          reviewComments.text.split("\n")[0] ?? "",
+          (reference) => reference.label,
+        ).slice(0, 60),
       );
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);

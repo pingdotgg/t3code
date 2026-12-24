@@ -46,7 +46,12 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
-import { ComposerContextId, type FileContextRecord } from "@t3tools/contracts/composerContext";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+  type ComposerContextRecord,
+  type FileContextRecord,
+} from "@t3tools/contracts/composerContext";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
@@ -437,7 +442,8 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
 
 /**
  * Keeps the draft's recordings to those its text names, so a deleted chip's audio is not sent.
- * Runs on every keystroke: `references` are the ones the chips were just drawn from.
+ * Runs on every keystroke: `references` are the ones the chips were just drawn from, and a
+ * recording's chip has its attachment's id, so the draft's records are not searched for it.
  */
 export function syncDraftRecordings(
   key: string,
@@ -446,28 +452,22 @@ export function syncDraftRecordings(
 ): void {
   const attachments = readDraftAttachments(key);
   const detached = detachedRecordings.get(key)?.attachments ?? EMPTY;
-  if (detached.length === 0 && attachments.every((file) => voiceMessageDuration(file) === null))
-    return;
-  const recordings = readComposerDraft(key).records.flatMap((record) =>
-    record.kind === "file" && "attachmentId" in record && voiceMessageDuration(record) !== null
-      ? [record]
-      : [],
+  const named = ({ id }: DraftAttachment) => references.some(({ contextId }) => contextId === id);
+  const dropped = attachments.filter(
+    (file) =>
+      voiceMessageDuration(file) !== null &&
+      !named(file) &&
+      // A recording added to a full draft never had a chip.
+      readComposerDraft(key).records.some(({ contextId }) => contextId === file.id),
   );
-  const named = new Set(references.map((reference) => reference.contextId));
-  const unnamedIds = new Set<string>();
-  const namedIds = new Set<string>();
-  for (const record of recordings) {
-    (named.has(record.contextId) ? namedIds : unnamedIds).add(record.attachmentId);
-  }
-  const dropped = attachments.filter(({ id }) => unnamedIds.has(id));
-  const restored = detached.filter(({ id }) => namedIds.has(id));
+  const restored = detached.filter(named);
   if (dropped.length === 0 && restored.length === 0) return;
   detachedRecordings.set(key, {
     environmentId,
-    attachments: [...detached.filter(({ id }) => !namedIds.has(id)), ...dropped],
+    attachments: [...detached.filter((file) => !restored.includes(file)), ...dropped],
   });
   setDraft(key, environmentId, [
-    ...attachments.filter(({ id }) => !unnamedIds.has(id)),
+    ...attachments.filter((file) => !dropped.includes(file)),
     ...restored,
   ]);
 }
@@ -679,6 +679,8 @@ export async function addVoiceRecording(input: {
   readonly maxBytes: number;
   readonly existingCount: number;
   readonly draft: VoiceDraftSnapshot | undefined;
+  /** Records of the queued message being edited; saving merges them with the draft's. */
+  readonly queuedRecords: ReadonlyArray<ComposerContextRecord> | undefined;
   readonly onInserted: (
     text: string,
     edit: ReturnType<typeof inlineContextReferenceReplacement>,
@@ -719,7 +721,12 @@ export async function addVoiceRecording(input: {
     mimeType: attachment.mimeType,
     sizeBytes: attachment.sizeBytes,
   };
-  if (!addComposerDraftRecord(input.key, record)) {
+  const usedIds = new Set(
+    [...(input.queuedRecords ?? []), ...readComposerDraft(input.key).records].map(
+      ({ contextId }) => contextId,
+    ),
+  );
+  if (usedIds.size >= COMPOSER_CONTEXT_MAX_RECORDS || !addComposerDraftRecord(input.key, record)) {
     // A draft full of context still takes the recording, as an attachment without a chip.
     setDraft(input.key, input.environmentId, [...existing, attachment]);
     return;
