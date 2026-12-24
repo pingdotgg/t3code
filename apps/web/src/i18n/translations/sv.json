@@ -9709,7 +9709,7 @@
   "6f931c9ab8fa5f6e": "Tomma platshållare",
   "c346cb0e2efc48cc": ["Tomma platshållare: ", ["fields"]],
   "35acdd5b785b9f56": "HTTP-headers",
-  "c4a5007af7ea4eb1": "Fråga",
+  "c4a5007af7ea4eb1": "Frågeparametrar",
   "87735bb456317f47": "Brödtext (avkortad)",
   "d713a16db5371d65": "Brödtext",
   "87a8aa2d2ec7fee1": [["count", "plural", { "one": [["count"], " tom platshållare"], "other": [["count"], " tomma platshållare"] }]],
@@ -11254,7 +11254,7 @@
   "dcf7fd3cc178c7d3": "Uppgiften är pausad",
   "0b4bb4e046d6fc32": "Hastighetsbegränsad",
   "422484200eafc3e7": "För gammal",
-  "f7dd19c838cedc00": "Öppnade fönster",
+  "f7dd19c838cedc00": "Sammanslagningsfönster öppnat",
   "501f7cad16bb6365": "Kördes",
   "78f1a93496fc08c7": "Inställningen gäller hela miljön och kan inte åsidosättas av ett projekt.",
   "2cd5344147152fed": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att spara en projektåsidosättning.",
@@ -12678,5 +12678,5 @@
   "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
   "97b1c933652c3404": "Anslutningen bröts innan uppgifterna lästes in.",
   "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
-  "71421d67ef713441": [["environment"], " · Pausad"]
+  "594c74edc819a75c": [["environment"], " · Pausad · ", ["schedule"]]
 }

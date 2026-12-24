@@ -7575,5 +7575,5 @@
   "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
   "bf2043fa0a26bec1": "Could not load tasks",
   "fe8029ba14cfa8e4": [["environment"], " · Can't run"],
-  "71421d67ef713441": [["environment"], " · Paused"]
+  "594c74edc819a75c": [["environment"], " · Paused · ", ["schedule"]]
 }

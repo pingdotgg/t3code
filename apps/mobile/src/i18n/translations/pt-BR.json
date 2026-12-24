@@ -8031,5 +8031,5 @@
   "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
   "bf2043fa0a26bec1": "Não foi possível carregar as tarefas",
   "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
-  "71421d67ef713441": [["environment"], " · Pausada"]
+  "594c74edc819a75c": [["environment"], " · Pausada · ", ["schedule"]]
 }
