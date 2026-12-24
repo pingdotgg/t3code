@@ -906,14 +906,16 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect.skipIf(windowsHost)("updates an agy shim through mise upgrade antigravity-cli", () =>
+  it.effect.skipIf(windowsHost)("updates agy through the mise shim and latest link", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-" });
       const h = yield* makeHarness({ environment: [{ name: "PATH", value: bin }] });
       const shim = h.path.join(bin, "agy");
+      const agy = yield* h.makeExecutable("mise/installs/antigravity-cli/1.5.11");
+      const latest = h.path.join(agy.managedVersionDirectory, "..", "latest");
       const install = {
-        install_path: h.first.managedVersionDirectory,
+        install_path: agy.managedVersionDirectory,
         requested_version: "latest",
         active: true,
       };
@@ -921,7 +923,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         h.path.join(bin, "mise"),
         `#!/bin/sh
 case "$*" in
-  "which agy") echo ${shellQuote(h.first.executablePath)} ;;
+  "which agy") echo ${shellQuote(agy.executablePath)} ;;
   "ls --json --installed antigravity-cli") echo ${shellQuote(JSON.stringify([install]))} ;;
   "ls --json --installed") echo ${shellQuote(JSON.stringify({ "antigravity-cli": [install] }))} ;;
   *) exit 1 ;;
@@ -930,17 +932,20 @@ esac
         { mode: 0o755 },
       );
       yield* fs.symlink("mise", shim);
-      h.controls.selected = {
-        executablePath: shim,
-        source: "path",
-        version: "1.5.11",
-        managedVersionDirectory: null,
-      };
-      const maintenance = yield* h.instance.snapshot.resolveMaintenance();
-      expect(maintenance.update).toMatchObject({
-        executable: h.path.join(bin, "mise"),
-        args: ["upgrade", "antigravity-cli"],
-      });
+      yield* fs.symlink(install.install_path, latest);
+      for (const executablePath of [shim, h.path.join(latest, "agy")]) {
+        h.controls.selected = {
+          executablePath,
+          source: "path",
+          version: "1.5.11",
+          managedVersionDirectory: null,
+        };
+        const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+        expect(maintenance.update).toMatchObject({
+          executable: h.path.join(bin, "mise"),
+          args: ["upgrade", "antigravity-cli"],
+        });
+      }
     }),
   );
 
