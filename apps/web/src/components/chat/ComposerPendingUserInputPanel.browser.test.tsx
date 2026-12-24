@@ -240,3 +240,26 @@ it("shows the next question from the top after the previous one was scrolled", a
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
 });
+
+it.each([
+  { part: "label", text: "Incremental" },
+  { part: "description", text: "One module at a time" },
+])("dragging across an option's $part selects its text without answering", async ({ text }) => {
+  const onToggleOption = vi.fn(() => true);
+  await using screen = await render(panel(onToggleOption));
+  const target = screen.getByText(text, { exact: true });
+  await expect.element(target).toBeVisible();
+  const range = document.createRange();
+  range.selectNodeContents(target.element());
+  const { width, height } = range.getBoundingClientRect();
+  window.getSelection()?.removeAllRanges();
+
+  await userEvent.dragAndDrop(target, target, {
+    sourcePosition: { x: 1, y: height / 2 },
+    targetPosition: { x: width - 1, y: height / 2 },
+    steps: 10,
+  });
+
+  expect(window.getSelection()?.toString()).toBe(text);
+  expect(onToggleOption).not.toHaveBeenCalled();
+});
