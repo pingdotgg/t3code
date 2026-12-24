@@ -8958,7 +8958,6 @@
   "01b7b4768d977681": "Separados",
   "a1655bd80e367d44": "Recolhe as threads em execução até precisarem de você. Threads ativas não podem ser movidas.",
   "bf2043fa0a26bec1": "Não foi possível carregar as tarefas",
-  "fe8029ba14cfa8e4": [["environment"], " · Não pode ser executada"],
   "bfa75b761a735abb": "As cores dele serão excluídas deste dispositivo.",
   "9ac172353573cf85": "Após cada turno",
   "5d8a9aa50b045cfd": "Agentes podem usar o navegador",
@@ -9017,7 +9016,6 @@
   "e0ba31a8b02bd1a8": "Ativar",
   "baea704ad2d62caa": "Executa fluxos de várias etapas de arquivos do servidor. Desativado, eles esperam.",
   "7e88b2d7ff376023": "Toque e segure uma thread e escolha “Adicionar ao grupo” em “Mais”. Forks entram sozinhos.",
-  "594c74edc819a75c": [["environment"], " · Pausada · ", ["schedule"]],
   "3a511d1100879924": "A regra define a qual projeto um checkout pertence neste dispositivo.",
   "ee6b1f7b7cfc72c4": "Substitui qualquer outra ação executada nesse momento.",
   "4e8bad9d8e67b461": "Substituir a versão mais recente?",
@@ -9065,5 +9063,7 @@
   "8df2dbefb38f01e9": "Configuração não salva",
   "80d6f348b2263cd0": "Configuração salva em alguns ambientes",
   "1c87438d92076772": ["Não foi possível salvar em ", ["label"], ": ", ["message"]],
-  "e75521c17d51ef09": ["Salvo em ", ["environments"], "."]
+  "e75521c17d51ef09": ["Salvo em ", ["environments"], "."],
+  "5c8385206c044a41": "Não pode ser executada",
+  "317de69d0b76a9ae": ["Pausada · ", ["schedule"]]
 }
