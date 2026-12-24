@@ -1,26 +1,32 @@
+import { type ProjectId, type ThreadId, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitCommandError,
-  isRuntimeModeAbove,
-  linkOriginIsFenced,
-  managedPolicyDeniedMessage,
-  managedRuntimeModeDenial,
-  type OrchestrationV2LinkOrigin,
-  type ProjectId,
-  type ProjectTrackedFolder,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
-  type TaskFolder,
-  TaskFolderError,
-  type TaskFolderRepository,
-  type ThreadId,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+} from "@t3tools/contracts/git";
+import {
+  managedPolicyDeniedMessage,
+  managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2LinkOrigin,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import {
+  isRuntimeModeAbove,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import {
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  TaskFolderError,
+  type TaskFolder,
+  type TaskFolderRepository,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
-  T3_PROJECT_FILE_NAME,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workspaceFolders";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -1124,7 +1130,7 @@ const make = Effect.gen(function* () {
         // concurrent `git worktree add`'s folder before Git locks it.
         if (laidOut) {
           yield* git
-            .pruneWorktrees({ cwd: checkout.repositoryPath })
+            .pruneWorktrees({ cwd: checkout.repositoryPath, path: checkout.worktreePath })
             .pipe(Effect.ignoreCause({ log: true }));
         }
         return true;
@@ -1410,7 +1416,7 @@ const make = Effect.gen(function* () {
               layout.command,
               empty,
               branch,
-              input.baseBranch,
+              baseBranch,
               taskPlan.repositories.map((repository) => repository.path),
               // Listed only now: a branch that appeared during the wait is not this attempt's to
               // delete. Noted only once the command is cleared: one refused after its wait made
@@ -1634,7 +1640,10 @@ const make = Effect.gen(function* () {
               layoutStarted
                 ? Effect.forEach(
                     checkedOutFrom,
-                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    (cwd) =>
+                      git
+                        .pruneWorktrees({ cwd, path: mapped(empty, cwd) })
+                        .pipe(Effect.ignoreCause({ log: true })),
                     { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                   )
                 : Effect.void,

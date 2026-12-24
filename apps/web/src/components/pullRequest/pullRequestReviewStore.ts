@@ -1,7 +1,7 @@
-import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts";
+import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist, type PersistStorage } from "zustand/middleware";
 
 import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
@@ -48,23 +48,119 @@ type PersistedReviewDrafts = Pick<
   "drafts" | "summaries" | "commentBodies"
 >;
 
-function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
-  const candidate = persisted as Partial<Record<keyof PersistedReviewDrafts, unknown>> | null;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const FIELDS = ["drafts", "summaries", "commentBodies"] as const;
+
+function restoreReviewDrafts(persisted: unknown) {
+  const candidate = isRecord(persisted) ? persisted : {};
+  const unrestored: Record<string, unknown> = {};
+  const entries = (field: (typeof FIELDS)[number]) => {
+    const value = candidate[field];
+    if (isRecord(value)) return Object.entries(value);
+    if (value !== undefined) unrestored[field] = value;
+    return [];
+  };
+  const setAside = (field: string, key: string, value: unknown) => {
+    unrestored[field] = { ...(unrestored[field] as object | undefined), [key]: value };
+  };
   const drafts: Record<string, ReadonlyArray<PendingReviewComment>> = {};
-  for (const [key, comments] of Object.entries(candidate?.drafts ?? {})) {
-    const valid = Array.isArray(comments) ? comments.filter(isPendingComment) : [];
+  for (const [key, comments] of entries("drafts")) {
+    if (!Array.isArray(comments)) {
+      setAside("drafts", key, comments);
+      continue;
+    }
+    const valid = comments.filter(isPendingComment);
     if (valid.length > 0) drafts[key] = valid;
+    if (valid.length < comments.length) {
+      setAside(
+        "drafts",
+        key,
+        comments.filter((entry) => !isPendingComment(entry)),
+      );
+    }
   }
-  const summaries: Record<string, string> = {};
-  for (const [key, body] of Object.entries(candidate?.summaries ?? {})) {
-    if (typeof body === "string") summaries[key] = body;
-  }
-  const commentBodies: Record<string, string> = {};
-  for (const [key, body] of Object.entries(candidate?.commentBodies ?? {})) {
-    if (typeof body === "string") commentBodies[key] = body;
-  }
-  return { drafts, summaries, commentBodies };
+  const strings = (field: "summaries" | "commentBodies") => {
+    const bodies: Record<string, string> = {};
+    for (const [key, body] of entries(field)) {
+      if (typeof body === "string") bodies[key] = body;
+      else setAside(field, key, body);
+    }
+    return bodies;
+  };
+  const restored: PersistedReviewDrafts = {
+    drafts,
+    summaries: strings("summaries"),
+    commentBodies: strings("commentBodies"),
+  };
+  return { restored, unrestored };
 }
+
+function browserStorage() {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const storage = resolveStorage(browserStorage());
+
+// Drafts for every PR share one stored value. What this build cannot restore from it is appended
+// to `state.unrestored` and written back by each save in the same setItem, so a save never erases
+// it, an edit at the same key cannot replace it, and no second storage key is needed.
+const NOTHING_CARRIED: Record<string, unknown> = { version: 0 };
+let carried = NOTHING_CARRIED;
+
+function readReviewDrafts(raw: string | null) {
+  carried = NOTHING_CARRIED;
+  if (raw === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {}
+  // Like zustand's own reader, only a numeric version other than ours marks another format.
+  const ours = isRecord(value) && (typeof value.version !== "number" || value.version === 0);
+  const state = ours && isRecord(value) ? value.state : undefined;
+  if (!isRecord(value) || !isRecord(state)) {
+    carried = { version: 0, state: { unrestored: [raw] } };
+    return null;
+  }
+  const { restored, unrestored } = restoreReviewDrafts(state);
+  const earlier =
+    state.unrestored === undefined
+      ? []
+      : Array.isArray(state.unrestored)
+        ? state.unrestored
+        : [state.unrestored];
+  const list = Object.keys(unrestored).length > 0 ? [...earlier, unrestored] : earlier;
+  carried = {
+    version: 0,
+    ...value,
+    state: { ...state, ...(list.length > 0 ? { unrestored: list } : {}) },
+  };
+  return { state: restored, version: 0 };
+}
+
+function writeReviewDrafts(state: PersistedReviewDrafts) {
+  return JSON.stringify({
+    ...carried,
+    state: { ...(carried.state as object | undefined), ...state },
+  });
+}
+
+const reviewDraftStorage: PersistStorage<PersistedReviewDrafts> = {
+  getItem: (name) => {
+    const raw = storage.getItem(name);
+    return raw instanceof Promise ? raw.then(readReviewDrafts) : readReviewDrafts(raw);
+  },
+  setItem: (name, value) => storage.setItem(name, writeReviewDrafts(value.state)),
+  removeItem: (name) => {
+    carried = NOTHING_CARRIED;
+    return storage.removeItem(name);
+  },
+};
 
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
   persist(
@@ -122,11 +218,9 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
     }),
     {
       name: "t3code:pull-request-review-drafts:v1",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
-      ),
+      storage: reviewDraftStorage,
       partialize: ({ drafts, summaries, commentBodies }) => ({ drafts, summaries, commentBodies }),
-      merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
+      merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted).restored }),
     },
   ),
 );
