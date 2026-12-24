@@ -8710,5 +8710,34 @@
   "806253588c3c3610": ["Znikną z wyboru modelu w ", ["environment"], ". Informacja o wcześniej ukrytych modelach nie zostanie zachowana."],
   "88a0640fe7a05a52": "Te modele dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "f8a27a694d6bb429": "Ustawienia",
-  "2d2ebf90be26bf17": ["Uruchamia instalator firmy ", ["vendor"], ", który może też zmienić profil powłoki."]
+  "2d2ebf90be26bf17": ["Uruchamia instalator firmy ", ["vendor"], ", który może też zmienić profil powłoki."],
+  "4b615738deb70c94": "Zaktualizuj wszystkie",
+  "2fd03f62620acaab": "Nowe sesje będą używać zaktualizowanego dostawcy.",
+  "cb1b1265696a5ca0": "Nowe sesje będą używać zaktualizowanych dostawców.",
+  "666af1b83069d690": "Aktualizacja dostawcy nie powiodła się.",
+  "eb94b23fe20192fe": "Aktualizacja dostawcy nie zakończyła się.",
+  "eb080430ec6f90b7": "Dostawca zaktualizowany",
+  "dfd683e458979c89": [["count", "plural", { "few": ["Zaktualizowano ", ["count"], " dostawców"], "many": ["Zaktualizowano ", ["count"], " dostawców"], "one": ["Zaktualizowano ", ["count"], " dostawcę"], "other": ["Zaktualizowano ", ["count"], " dostawców"] }]],
+  "d401d208d8c246e9": [
+    [
+      "total",
+      "plural",
+      {
+        "few": [["failed"], " z ", ["total"], " aktualizacji dostawców nie powiodły się"],
+        "many": [["failed"], " z ", ["total"], " aktualizacji dostawców nie powiodło się"],
+        "one": [["failed"], " z ", ["total"], " aktualizacji dostawcy nie powiodła się"],
+        "other": [["failed"], " z ", ["total"], " aktualizacji dostawców nie powiodło się"]
+      }
+    ]
+  ],
+  "c36d8cc2ca5c87b3": "Aktualizacja dostawcy nie powiodła się",
+  "cddefc89c74b753c": "Aktualizacje dostawców nie powiodły się",
+  "ee259f524d89c2a9": [["count", "plural", { "few": [["count"], " aktualizacje w ", ["environment"], "."], "many": [["count"], " aktualizacji w ", ["environment"], "."], "one": [["count"], " aktualizacja w ", ["environment"], "."], "other": [["count"], " aktualizacji w ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [
+    [
+      "count",
+      "plural",
+      { "few": [["count"], " aktualizacje, środowiska: ", ["environments"], "."], "many": [["count"], " aktualizacji, środowiska: ", ["environments"], "."], "one": [["count"], " aktualizacja, środowiska: ", ["environments"], "."], "other": [["count"], " aktualizacji, środowiska: ", ["environments"], "."] }
+    ]
+  ]
 }

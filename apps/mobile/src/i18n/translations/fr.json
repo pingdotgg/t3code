@@ -8118,5 +8118,17 @@
   "806253588c3c3610": ["Ils disparaissent du sélecteur de modèles sur ", ["environment"], ". Ceux que vous aviez déjà masqués ne sont pas mémorisés."],
   "88a0640fe7a05a52": "Ces modèles s’appliquent à tout l’environnement. Sélectionnez Tous les projets pour les modifier.",
   "f8a27a694d6bb429": "Paramètres",
-  "2d2ebf90be26bf17": ["Exécute le programme d’installation de ", ["vendor"], ", qui peut aussi modifier votre profil shell."]
+  "2d2ebf90be26bf17": ["Exécute le programme d’installation de ", ["vendor"], ", qui peut aussi modifier votre profil shell."],
+  "4b615738deb70c94": "Tout mettre à jour",
+  "2fd03f62620acaab": "Les nouvelles sessions utiliseront le fournisseur mis à jour.",
+  "cb1b1265696a5ca0": "Les nouvelles sessions utiliseront les fournisseurs mis à jour.",
+  "666af1b83069d690": "Échec de la mise à jour du fournisseur.",
+  "eb94b23fe20192fe": "La mise à jour du fournisseur ne s’est pas terminée.",
+  "eb080430ec6f90b7": "Fournisseur mis à jour",
+  "dfd683e458979c89": [["count", "plural", { "one": [["count"], " fournisseur mis à jour"], "other": [["count"], " fournisseurs mis à jour"] }]],
+  "d401d208d8c246e9": [["total", "plural", { "one": ["Échec de ", ["failed"], " mise à jour de fournisseur sur ", ["total"]], "other": ["Échec de ", ["failed"], " mises à jour de fournisseurs sur ", ["total"]] }]],
+  "c36d8cc2ca5c87b3": "Échec de la mise à jour du fournisseur",
+  "cddefc89c74b753c": "Échec des mises à jour des fournisseurs",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environment"], "."], "other": [["count"], " mises à jour sur ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " mise à jour sur ", ["environments"], " environnements."], "other": [["count"], " mises à jour sur ", ["environments"], " environnements."] }]]
 }

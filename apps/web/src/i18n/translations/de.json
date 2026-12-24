@@ -13236,5 +13236,7 @@
   "3d73d849ff490318": "Diktierfunktion aktivieren",
   "ef18889a17246e0b": "transkription",
   "f524249a7d244eac": "Transkribieren auf",
-  "2d2ebf90be26bf17": ["Führt das Installationsprogramm von ", ["vendor"], " aus, das auch dein Shell-Profil ändern kann."]
+  "2d2ebf90be26bf17": ["Führt das Installationsprogramm von ", ["vendor"], " aus, das auch dein Shell-Profil ändern kann."],
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " Update auf ", ["environment"], "."], "other": [["count"], " Updates auf ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " Update in ", ["environments"], " Umgebungen."], "other": [["count"], " Updates in ", ["environments"], " Umgebungen."] }]]
 }

@@ -8062,5 +8062,17 @@
   "806253588c3c3610": ["Eles saem do seletor de modelos em ", ["environment"], ". Quais estavam ocultos antes não fica registrado."],
   "88a0640fe7a05a52": "Estes modelos se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "f8a27a694d6bb429": "Configurações",
-  "2d2ebf90be26bf17": ["Executa o instalador da ", ["vendor"], ", que também pode alterar seu perfil do shell."]
+  "2d2ebf90be26bf17": ["Executa o instalador da ", ["vendor"], ", que também pode alterar seu perfil do shell."],
+  "4b615738deb70c94": "Atualizar tudo",
+  "2fd03f62620acaab": "As novas sessões vão usar o provedor atualizado.",
+  "cb1b1265696a5ca0": "As novas sessões vão usar os provedores atualizados.",
+  "666af1b83069d690": "Falha ao atualizar o provedor.",
+  "eb94b23fe20192fe": "A atualização do provedor não terminou.",
+  "eb080430ec6f90b7": "Provedor atualizado",
+  "dfd683e458979c89": [["count", "plural", { "one": [["count"], " provedor atualizado"], "other": [["count"], " provedores atualizados"] }]],
+  "d401d208d8c246e9": [["total", "plural", { "one": [["failed"], " de ", ["total"], " atualização de provedor falhou"], "other": [["failed"], " de ", ["total"], " atualizações de provedores falharam"] }]],
+  "c36d8cc2ca5c87b3": "Falha ao atualizar o provedor",
+  "cddefc89c74b753c": "Falha ao atualizar os provedores",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " atualização em ", ["environment"], "."], "other": [["count"], " atualizações em ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " atualização em ", ["environments"], " ambientes."], "other": [["count"], " atualizações em ", ["environments"], " ambientes."] }]]
 }

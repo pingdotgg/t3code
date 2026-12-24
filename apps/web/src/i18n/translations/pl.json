@@ -13769,5 +13769,13 @@
   "3d73d849ff490318": "Włącz dyktowanie",
   "ef18889a17246e0b": "transkrypcja",
   "f524249a7d244eac": "Transkrybuj na",
-  "2d2ebf90be26bf17": ["Uruchamia instalator firmy ", ["vendor"], ", który może też zmienić profil powłoki."]
+  "2d2ebf90be26bf17": ["Uruchamia instalator firmy ", ["vendor"], ", który może też zmienić profil powłoki."],
+  "ee259f524d89c2a9": [["count", "plural", { "few": [["count"], " aktualizacje w ", ["environment"], "."], "many": [["count"], " aktualizacji w ", ["environment"], "."], "one": [["count"], " aktualizacja w ", ["environment"], "."], "other": [["count"], " aktualizacji w ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [
+    [
+      "count",
+      "plural",
+      { "few": [["count"], " aktualizacje, środowiska: ", ["environments"], "."], "many": [["count"], " aktualizacji, środowiska: ", ["environments"], "."], "one": [["count"], " aktualizacja, środowiska: ", ["environments"], "."], "other": [["count"], " aktualizacji, środowiska: ", ["environments"], "."] }
+    ]
+  ]
 }

@@ -12982,5 +12982,7 @@
   "3d73d849ff490318": "Activar el dictado",
   "ef18889a17246e0b": "transcripción",
   "f524249a7d244eac": "Transcribir en",
-  "2d2ebf90be26bf17": ["Ejecuta el instalador de ", ["vendor"], ", que también puede modificar tu perfil de shell."]
+  "2d2ebf90be26bf17": ["Ejecuta el instalador de ", ["vendor"], ", que también puede modificar tu perfil de shell."],
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " actualización en ", ["environment"], "."], "other": [["count"], " actualizaciones en ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " actualización en ", ["environments"], " entornos."], "other": [["count"], " actualizaciones en ", ["environments"], " entornos."] }]]
 }

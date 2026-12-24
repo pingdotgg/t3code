@@ -8098,5 +8098,17 @@
   "806253588c3c3610": ["Desaparecen del selector de modelos en ", ["environment"], ". No se guarda cuáles tenías ocultos antes."],
   "88a0640fe7a05a52": "Estos modelos se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "f8a27a694d6bb429": "Ajustes",
-  "2d2ebf90be26bf17": ["Ejecuta el instalador de ", ["vendor"], ", que también puede modificar tu perfil de shell."]
+  "2d2ebf90be26bf17": ["Ejecuta el instalador de ", ["vendor"], ", que también puede modificar tu perfil de shell."],
+  "4b615738deb70c94": "Actualizar todo",
+  "2fd03f62620acaab": "Las sesiones nuevas usarán el proveedor actualizado.",
+  "cb1b1265696a5ca0": "Las sesiones nuevas usarán los proveedores actualizados.",
+  "666af1b83069d690": "Falló la actualización del proveedor.",
+  "eb94b23fe20192fe": "La actualización del proveedor no terminó.",
+  "eb080430ec6f90b7": "Proveedor actualizado",
+  "dfd683e458979c89": [["count", "plural", { "one": [["count"], " proveedor actualizado"], "other": [["count"], " proveedores actualizados"] }]],
+  "d401d208d8c246e9": [["total", "plural", { "one": ["Falló la actualización de ", ["failed"], " de ", ["total"], " proveedor"], "other": ["Fallaron ", ["failed"], " de ", ["total"], " actualizaciones de proveedores"] }]],
+  "c36d8cc2ca5c87b3": "Falló la actualización del proveedor",
+  "cddefc89c74b753c": "Fallaron las actualizaciones de proveedores",
+  "ee259f524d89c2a9": [["count", "plural", { "one": [["count"], " actualización en ", ["environment"], "."], "other": [["count"], " actualizaciones en ", ["environment"], "."] }]],
+  "a2dc6f9019170ad9": [["count", "plural", { "one": [["count"], " actualización en ", ["environments"], " entornos."], "other": [["count"], " actualizaciones en ", ["environments"], " entornos."] }]]
 }
