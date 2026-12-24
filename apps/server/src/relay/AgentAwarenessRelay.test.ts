@@ -168,6 +168,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
   options: {
     readonly respond?: (attempt: number) => Response | Promise<Response>;
     readonly linked?: boolean;
+    readonly desktopActive?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -276,7 +277,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getById: () => Ref.get(currentProject).pipe(Effect.asSome),
   };
   const layerSecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, secrets);
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
+  const relay = yield* AgentAwarenessRelay.makeWithSource({
+    threads,
+    projects,
+    desktopActive: Effect.succeed(options.desktopActive ?? false),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
@@ -304,6 +309,22 @@ const makeTestRelay = Effect.fnUntraced(function* (
 });
 
 describe("AgentAwarenessRelay", () => {
+  it.effect("keeps live progress but silences alerts during desktop activity", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay({ desktopActive: true });
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "failed" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepStrictEqual(
+        publications.map(({ state }) => [state?.phase, state?.alertDisposition]),
+        [
+          ["running", undefined],
+          ["failed", "silent"],
+        ],
+      );
+    }),
+  );
+
   it.effect.each(["command", "user_input"] as const)(
     "publishes a second top-level %s wait that replaces the first",
     (kind) =>
@@ -328,6 +349,12 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 2);
         assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
+        const lastVisitedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
+        yield* Ref.set(currentShell, shell({ status: "running", lastVisitedAt }));
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[2]?.state?.alertDisposition, "read");
+        assert.equal(publications[2]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+        assert.equal(publications[3]?.state?.phase, "running");
       }),
   );
 
@@ -354,13 +381,12 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[1]?.state?.phase, "waiting_for_approval");
 
       // A rename keeps the same request's alert time, so the phone doesn't re-alert.
-      yield* setShell(
-        shell({
-          status: "completed",
-          title: "Renamed thread",
-          updatedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
-        }),
-      );
+      const renamed = shell({
+        status: "completed",
+        title: "Renamed thread",
+        updatedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+      });
+      yield* setShell(renamed);
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 3);
       assert.equal(publications[2]?.state?.threadTitle, "Renamed thread");
@@ -384,13 +410,18 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
       assert.equal(publications[4]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+      assert.equal(publications[4]?.state?.alertDisposition, "silent");
 
+      yield* setShell({ ...renamed, lastVisitedAt: later });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[5]?.state?.alertDisposition, "read");
+      assert.equal(publications[5]?.state?.updatedAt, DateTime.formatIso(later));
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 6);
-      assert.equal(publications[5]?.state?.phase, "completed");
+      assert.equal(publications.length, 7);
+      assert.equal(publications[6]?.state?.phase, "completed");
     }),
   );
 
@@ -762,6 +793,20 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.drain;
       assert.equal(publications[1]?.state?.phase, "completed");
 
+      const lastVisitedAt = terminal.updatedAt;
+      yield* Ref.set(currentShell, { ...terminal, lastVisitedAt });
+      yield* Queue.offer(events, {
+        id: EventId.make("event:visited"),
+        type: "thread.visit-recorded",
+        threadId: THREAD_ID,
+        occurredAt: lastVisitedAt,
+        payload: { lastVisitedAt },
+      });
+      yield* Queue.take(pulls);
+      yield* relay.drain;
+      assert.equal(publications[2]?.state?.alertDisposition, "read");
+      assert.equal(publications[2]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+
       const now = yield* DateTime.now;
       const settled = {
         ...terminal,
@@ -779,11 +824,11 @@ describe("AgentAwarenessRelay", () => {
       });
       yield* Queue.take(pulls);
       yield* relay.drain;
-      assert.equal(publications.length, 2);
+      assert.equal(publications.length, 3);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 3);
-      assert.equal(publications[2]?.state, null);
+      assert.equal(publications.length, 4);
+      assert.equal(publications[3]?.state, null);
     }),
   );
 

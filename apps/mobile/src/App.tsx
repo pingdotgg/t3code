@@ -3,7 +3,7 @@ import { installComposerAttachmentUploads } from "./state/composer-attachment-up
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
-import { requireNativeModule } from "expo";
+import { requireNativeModule, requireOptionalNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
@@ -29,6 +29,10 @@ import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  subscribeReadNotifications,
+  type ThreadNotifications,
+} from "@t3tools/client-runtime/state/thread-visits";
 import { environmentCatalog } from "./connection/catalog";
 import { AccountSheetHost } from "./features/layout/account-presentation";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
@@ -270,6 +274,14 @@ function installForegroundReturns(): () => void {
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
+  subscribeReadNotifications({
+    registry: appAtomRegistry,
+    foregroundReturnsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    native: requireOptionalNativeModule<ThreadNotifications>(
+      Platform.OS === "android" ? "T3AgentNotifications" : "T3NativeControls",
+    ),
+  }),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.threadShellAtom,

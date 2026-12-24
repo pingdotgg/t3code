@@ -18,6 +18,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import { type ThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
+
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
 
 vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
@@ -78,6 +80,9 @@ describe("layer", () => {
     visibilityState = "visible";
     focused = true;
     vi.stubGlobal("window", {
+      get document() {
+        return document;
+      },
       addEventListener: windowTarget.addEventListener.bind(windowTarget),
       removeEventListener: windowTarget.removeEventListener.bind(windowTarget),
       localStorage: { getItem: () => "client", setItem: () => undefined },
@@ -93,6 +98,7 @@ describe("layer", () => {
   });
 
   afterEach(() => {
+    useThreadPopoutStore.setState({ popouts: [], workingKey: null });
     vi.unstubAllGlobals();
   });
 
@@ -250,6 +256,26 @@ describe("layer", () => {
           expect(currentAt - previousAt).toBeLessThan(reports[index - 1]!.ttlMs!);
         }
 
+        let childFocused = true;
+        const child = Object.assign(new EventTarget(), {
+          document: Object.assign(new EventTarget(), {
+            visibilityState: "visible",
+            hasFocus: () => childFocused,
+          }),
+        });
+        const popout = { key: "child", window: child } as unknown as ThreadPopout;
+        useThreadPopoutStore.setState({ popouts: [popout], workingKey: popout.key });
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).toMatchObject({
+          visible: true,
+          focused: true,
+          recentlyInteracted: true,
+        });
+
+        childFocused = false;
+        child.dispatchEvent(new Event("blur"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).toMatchObject({ visible: false, focused: false });
         const countBeforeVisible = reports.length;
         visibilityState = "visible";
         focused = true;

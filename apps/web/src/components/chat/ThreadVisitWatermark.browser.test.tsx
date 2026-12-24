@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,6 +10,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 
 const mocks = vi.hoisted(() => ({
   visitRun: vi.fn(),
+  childThreadInputsAtom: vi.fn(),
 }));
 
 const shellKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -20,6 +22,7 @@ vi.mock(import("../../state/threads"), async (original) => {
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       threadShellAtom: ((ref: ScopedThreadRef) => shellAtom(shellKey(ref))) as never,
+      childThreadInputsAtom: mocks.childThreadInputsAtom,
     },
     threadEnvironment: {
       ...actual.threadEnvironment,
@@ -36,11 +39,12 @@ const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(At
 const NOW = Date.parse("2026-01-04T00:00:00.000Z");
 const ENVIRONMENT = EnvironmentId.make("environment-visit-watermark");
 
-function setShell(ref: ScopedThreadRef, updatedAt: string) {
+function setShell(ref: ScopedThreadRef, updatedAt: string, pendingSubagentRequest?: "approval") {
   appAtomRegistry.set(shellAtom(shellKey(ref)), {
     environmentId: ref.environmentId,
     id: ref.threadId,
     updatedAt,
+    pendingSubagentRequest,
     lastVisitedAt: "2026-01-01T00:00:00.000Z",
     latestRun: null,
   });
@@ -52,7 +56,7 @@ function visitedThreadIds() {
   );
 }
 
-it("does not mark a run that finishes in a background window as seen", async () => {
+it("does not mark a run that finishes in a background or idle window as seen", async () => {
   mocks.visitRun.mockReset();
   mocks.visitRun.mockReturnValue(Effect.void);
   const threadC: ScopedThreadRef = { environmentId: ENVIRONMENT, threadId: ThreadId.make("c") };
@@ -65,6 +69,7 @@ it("does not mark a run that finishes in a background window as seen", async () 
     .mockImplementation(() => visibility);
   using _timers = fakeTimers();
   vi.setSystemTime(NOW);
+  window.dispatchEvent(new Event("focus"));
 
   await using _screen = await render(
     <AppAtomRegistryProvider>
@@ -97,4 +102,34 @@ it("does not mark a run that finishes in a background window as seen", async () 
   window.dispatchEvent(new Event("focus"));
 
   expect(visitedThreadIds()).toEqual(["c", "c"]);
+
+  vi.advanceTimersByTime(121_000);
+  setShell(threadC, "2026-01-04T00:00:00.000Z");
+  expect(visitedThreadIds()).toEqual(["c", "c"]);
+  window.dispatchEvent(new Event("pointermove"));
+  expect(visitedThreadIds()).toEqual(["c", "c", "c"]);
+
+  const child = { environmentId: ENVIRONMENT, threadId: ThreadId.make("child") };
+  const approvalAt = "2026-01-04T00:00:01.000Z";
+  setShell(child, approvalAt);
+  mocks.childThreadInputsAtom.mockReturnValue(
+    Atom.make([{ environmentId: ENVIRONMENT, id: child.threadId }]),
+  );
+  setShell(threadC, "2026-01-04T00:00:00.000Z", "approval");
+  expect(mocks.visitRun.mock.calls.at(-1)?.[1].input).toEqual({
+    threadId: "c",
+    visitedAt: approvalAt,
+  });
+
+  const questionAt = "2026-01-04T00:00:02.000Z";
+  appAtomRegistry.set(shellAtom(shellKey(threadC)), {
+    environmentId: ENVIRONMENT,
+    id: threadC.threadId,
+    updatedAt: questionAt,
+    lastVisitedAt: approvalAt,
+    hasPendingApprovals: true,
+    source: { pendingRuntimeRequest: { createdAt: DateTime.makeUnsafe(approvalAt) } },
+    pendingUserInputAt: questionAt,
+  });
+  expect(mocks.visitRun.mock.calls.at(-1)?.[1].input.visitedAt).toBe(questionAt);
 });

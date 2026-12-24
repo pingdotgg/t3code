@@ -42,6 +42,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import { BackgroundPolicy } from "../background/BackgroundPolicy.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
   AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
@@ -451,6 +452,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
 }
 
 export interface AgentAwarenessSource {
+  readonly desktopActive: Effect.Effect<boolean>;
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
     "getAgentAwarenessSnapshot" | "streamReactorEvents"
@@ -462,6 +464,7 @@ export interface AgentAwarenessSource {
 export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
   threads,
   projects,
+  desktopActive,
 }: AgentAwarenessSource) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -471,6 +474,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const catchUpIdle = yield* Latch.make(true);
+  const pendingAlerts = new Map<ThreadId, RelayAgentActivityState>();
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
@@ -611,6 +615,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitByThread.clear();
+    pendingAlerts.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
@@ -673,6 +678,11 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
 
+    // Read only this thread; full shell reads would make each activity event scale with all threads.
+    const threadShell = yield* readAwarenessThread(threadId);
+    const visitedAt = threadShell?.lastVisitedAt?.epochMilliseconds;
+    const pending = pendingAlerts.get(threadId);
+
     const publishState = Effect.fn("relay.agent_activity.publish")(function* (input: {
       readonly projectId: string | null;
       readonly state: RelayAgentActivityState | null;
@@ -682,11 +692,27 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         cachedRelayClient = yield* makeRelayClient(relayConfig);
       }
       const relayClient = cachedRelayClient;
+      let state = input.state;
+      if (
+        state !== null &&
+        state.alertDisposition !== "read" &&
+        (isWaitingPhase(state.phase) || state.phase === "completed" || state.phase === "failed")
+      ) {
+        if (
+          (visitedAt !== undefined && visitedAt >= Date.parse(state.updatedAt)) ||
+          (pending !== undefined && pending.updatedAt > state.updatedAt) ||
+          (yield* desktopActive)
+        ) {
+          state = { ...state, alertDisposition: "silent" };
+        } else {
+          pendingAlerts.set(threadId, state);
+        }
+      }
       const proof = yield* makePublishProof({
         relayIssuer: relayConfig.issuer,
         environmentId,
         threadId,
-        state: input.state,
+        state,
         jti: yield* random.uuidV4(),
       }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
@@ -706,7 +732,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             threadId,
           },
           payload: {
-            state: input.state,
+            state,
             proof,
           },
         })
@@ -720,8 +746,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       });
     });
 
-    // Read only this thread; full shell reads would make each activity event scale with all threads.
-    const threadShell = yield* readAwarenessThread(threadId);
+    if (pending && visitedAt !== undefined && visitedAt >= Date.parse(pending.updatedAt)) {
+      yield* publishState({
+        projectId: threadShell?.projectId ?? null,
+        state: { ...pending, alertDisposition: "read" },
+        reason: "read",
+      }).pipe(withRelayClientTracing);
+      pendingAlerts.delete(threadId);
+    }
+    if (!threadShell) pendingAlerts.delete(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
@@ -1244,6 +1277,16 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
+          if (event.type === "thread.visit-recorded" || event.type === "thread.visited") {
+            const pending = pendingAlerts.get(threadId);
+            if (
+              pending === undefined ||
+              !event.payload.lastVisitedAt ||
+              event.payload.lastVisitedAt.epochMilliseconds < Date.parse(pending.updatedAt)
+            )
+              return Effect.void;
+            return enqueueThreadPublish(threadId);
+          }
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }
@@ -1271,7 +1314,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  return yield* makeWithSource({ threads, projects });
+  const background = yield* BackgroundPolicy;
+  const desktopActive = background.snapshot.pipe(
+    Effect.map(({ leases }) =>
+      leases.some(
+        (lease) =>
+          (lease.clientKind === "desktop-renderer" || lease.clientKind === "web") &&
+          lease.visible &&
+          lease.focused &&
+          lease.recentlyInteracted,
+      ),
+    ),
+  );
+  return yield* makeWithSource({ threads, projects, desktopActive });
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

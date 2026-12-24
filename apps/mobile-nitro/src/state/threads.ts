@@ -10,6 +10,12 @@ import {
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
+import {
+  createThreadVisitTracker,
+  createThreadVisitShellAtom,
+  subscribeReadNotifications,
+} from "@t3tools/client-runtime/state/thread-visits";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -42,7 +48,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
-import { randomUUID } from "../platform/native.ts";
+import { randomUUID, t3Platform } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -461,21 +467,24 @@ export function sendMessage(
   });
 }
 
-/** Marks the thread seen so its row stops showing an unseen completion. */
-export function visitThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.visit,
-    {
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), opened: true },
-    },
-    { reportFailure: false },
-  );
-}
+export const threadVisitTracker = createThreadVisitTracker({
+  threadOpens: appThreadOpens,
+  threadShellAtom: createThreadVisitShellAtom(environmentThreadShells),
+  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+  visit: threadEnvironment.visit,
+  viewingAtom: Atom.make((get) => {
+    get.addFinalizer(onAppStateChange((state) => get.setSelf(state === "active")));
+    return currentAppState() === "active";
+  }),
+});
+
+export const installReadNotifications = () =>
+  subscribeReadNotifications({
+    registry: appAtomRegistry,
+    foregroundReturnsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    native: t3Platform(),
+  });
 
 /**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while

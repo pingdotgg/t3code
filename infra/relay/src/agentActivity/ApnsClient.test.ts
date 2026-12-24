@@ -117,9 +117,16 @@ describe("ApnsClient", () => {
           environmentId: "env",
           threadId: "thread",
           deepLink: "/threads/env/thread",
+          updatedAt: state.updatedAt,
         },
       });
-
+      const receipt = { environmentId: "env", threadId: "thread", readThrough: state.updatedAt };
+      const read = apns.makePushNotificationRequest({ token: "push-token", notification: receipt });
+      expect(read.priority).toBe("5");
+      expect(read.payload).toEqual({
+        aps: { "content-available": 1 },
+        body: receipt,
+      });
       expect(request.priority).toBe("10");
       expect(request.payload).toEqual({
         aps: {
@@ -134,6 +141,7 @@ describe("ApnsClient", () => {
           environmentId: "env",
           threadId: "thread",
           deepLink: "/threads/env/thread",
+          updatedAt: state.updatedAt,
         },
       });
     }).pipe(Effect.provide(layerTest)),

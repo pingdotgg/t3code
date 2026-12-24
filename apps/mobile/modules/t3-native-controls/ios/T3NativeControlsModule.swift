@@ -60,6 +60,14 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    AsyncFunction("deliveredNotificationGroups") { () async -> [String] in
+      await T3ReadNotifications.deliveredGroups()
+    }
+
+    Function("dismissReadNotifications") { (environmentId: String, threadId: String, readThrough: Double) in
+      T3ReadNotifications.dismiss(environmentId: environmentId, threadId: threadId, readThrough: readThrough)
+    }
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

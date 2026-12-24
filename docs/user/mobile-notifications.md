@@ -16,5 +16,6 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 
 ## Notes
 
-- Ordinary alerts are muted while the mobile app is in the foreground, though viewing a thread on another device does not silence your phone.
+- While you use a focused T3 Code desktop or web window, mobile alerts stay quiet. New alerts resume when you switch away or after two minutes without input. Live progress still updates.
+- Reading a thread on one device clears its older alerts on your other devices. If your phone misses the background update, it checks again when you open T3 Code.
 - Force-stopping T3 Code in Android system Settings pauses push delivery until you reopen the app.

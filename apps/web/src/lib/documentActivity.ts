@@ -87,3 +87,57 @@ export function subscribeDocumentReturn(listener: () => void): () => void {
     document.removeEventListener("visibilitychange", handleVisibilityChange);
   };
 }
+
+export const RECENT_INTERACTION_WINDOW_MS = 120_000;
+
+function trackInteraction(view: Window) {
+  const listeners = new Set<() => void>();
+  let lastInput = Date.now();
+  const checkIdle = () => {
+    const remaining = lastInput + RECENT_INTERACTION_WINDOW_MS - Date.now();
+    if (remaining > 0) {
+      timer = setTimeout(checkIdle, remaining);
+      return;
+    }
+    timer = undefined;
+    for (const listener of listeners) listener();
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+    checkIdle,
+    RECENT_INTERACTION_WINDOW_MS,
+  );
+  const recordInput = (event: Event) => {
+    lastInput = Date.now();
+    if (timer !== undefined && event.type !== "focus") return;
+    clearTimeout(timer);
+    timer = setTimeout(checkIdle, RECENT_INTERACTION_WINDOW_MS);
+    for (const listener of listeners) listener();
+  };
+  const events = ["focus", "pointermove", "pointerdown", "keydown", "wheel", "touchstart"];
+  for (const event of events) view.addEventListener(event, recordInput, { passive: true });
+  return {
+    listeners,
+    recent: () => timer !== undefined,
+    stop: () => {
+      clearTimeout(timer);
+      for (const event of events) view.removeEventListener(event, recordInput);
+    },
+  };
+}
+
+const interactions = new WeakMap<Window, ReturnType<typeof trackInteraction>>();
+
+export function recentlyInteracted(view: Window): boolean {
+  return interactions.get(view)?.recent() ?? true;
+}
+
+export function subscribeRecentInteraction(view: Window, listener: () => void): () => void {
+  const state = interactions.get(view) ?? trackInteraction(view);
+  interactions.set(view, state);
+  state.listeners.add(listener);
+  return () => {
+    if (!state.listeners.delete(listener) || state.listeners.size > 0) return;
+    state.stop();
+    interactions.delete(view);
+  };
+}

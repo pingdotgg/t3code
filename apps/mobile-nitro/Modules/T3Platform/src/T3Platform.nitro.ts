@@ -195,6 +195,9 @@ export declare class T3Platform extends HybridObject {
   /** Registers with APNs; resolves the device token as hex, or rejects with APNs' error. */
   registerForPushNotifications(): Promise<string>;
 
+  deliveredNotificationGroups(): Promise<string[]>;
+  dismissReadNotifications(environmentId: string, threadId: string, readThrough: number): void;
+
   /**
    * Calls `listener` with the JSON of each opened notification's `body` (the relay's
    * `{ environmentId, threadId, deepLink }`), starting with the tap that launched the app.

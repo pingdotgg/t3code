@@ -332,6 +332,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppEvents.shared.setForegroundSuppressedDeepLink(deepLink)
   }
 
+  func deliveredNotificationGroups() throws -> any Promise<[String]> {
+    return .async { await T3ReadNotifications.deliveredGroups() }
+  }
+
+  func dismissReadNotifications(environmentId: String, threadId: String, readThrough: Double) throws {
+    T3ReadNotifications.dismiss(environmentId: environmentId, threadId: threadId, readThrough: readThrough)
+  }
+
   func setAccelerometerListener(
     listener: (any Callback<(Double, Double, Double, Double), Void>)?
   ) throws {
