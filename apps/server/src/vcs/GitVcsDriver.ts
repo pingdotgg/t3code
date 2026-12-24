@@ -2431,6 +2431,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         );
 
+        let captureIncomplete = false;
         const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
           execute({
             operation,
@@ -2477,7 +2478,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             Effect.catchIf(
               (error) =>
                 ignoreErrors && error._tag === "VcsProcessExitError" && error.exitCode === 1,
-              () => Effect.void,
+              () =>
+                Effect.sync(() => {
+                  captureIncomplete = true;
+                }),
             ),
           );
         const headMoves = yield* Fiber.join(moves);
@@ -2496,6 +2500,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 if (previousTree !== undefined) {
                   return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
                 }
+                captureIncomplete = true;
                 // Git cannot stage uncommitted embedded repos; scan for them only after staging fails.
                 const untracked = yield* execute({
                   operation,
@@ -2792,7 +2797,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
           args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
         });
-        rememberCapturedRefTree(input.cwd, input.checkpointRef, treeOid);
+        if (captureIncomplete) {
+          forgetCapturedRefTree(input.cwd, input.checkpointRef);
+        } else {
+          rememberCapturedRefTree(input.cwd, input.checkpointRef, treeOid);
+        }
         if (captureIndex !== undefined && keptIndex) {
           yield* captureIndexes.save({
             ...captureIndex,
@@ -2886,7 +2895,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (decoded.includes("\uFFFD")) return undefined;
       if (GITIGNORE_OR_ATTRIBUTES_PATH.test(decoded)) return undefined;
       if (decoded.endsWith("/")) {
-        dirs.push(decoded.slice(0, -1));
+        const dir = decoded.slice(0, -1);
+        // `git clean -dn -- .` in an empty nested workspace emits `./`; removing cwd needs full fallback.
+        if (dir === "" || dir === "." || dir === ".." || dir.startsWith("../")) {
+          return undefined;
+        }
+        dirs.push(dir);
       }
     }
     return dirs;
@@ -2941,8 +2955,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     for (const entryPath of toRestore) {
       if (deleteAncestors.has(entryPath)) return true;
     }
-    for (const relDir of cleanDryRunDirs) {
-      if (restoreSet.has(`${prefix}${relDir}`)) return true;
+    const cleanDirPaths = cleanDryRunDirs.map((relDir) => `${prefix}${relDir}`);
+    for (const relDir of cleanDirPaths) {
+      if (restoreSet.has(relDir)) return true;
+    }
+    for (const ancestor of collectAncestors(cleanDirPaths)) {
+      if (restoreSet.has(ancestor)) return true;
     }
     return false;
   };
@@ -3366,14 +3384,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         prepared.cleanDryRunDirs !== undefined &&
         input.currentCheckpointRef !== undefined
       ) {
+        // Require an exact capture recorded by this driver; recovery captures using
+        // `--ignore-errors` can omit unreadable workspace edits and must fall back.
         const currentTree =
-          capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef)) ??
-          (yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: ["rev-parse", "--verify", "--quiet", `${input.currentCheckpointRef}^{tree}`],
-            allowNonZeroExit: true,
-          }).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : ""))));
+          capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef)) ?? "";
 
         let targeted:
           | {
@@ -3489,12 +3503,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   fileSystem.remove(path.join(realTopLevel, entryPath), { force: true }).pipe(
                     Effect.mapError(
                       (cause) =>
-                        new VcsProcessExitError({
+                        new VcsCheckpointStorageError({
                           operation,
-                          command: "git clean",
                           cwd: input.cwd,
-                          exitCode: 1,
-                          detail: `Could not remove restored workspace file: ${cause.message}`,
+                          stage: "restore",
+                          path: entryPath,
+                          cause,
                         }),
                     ),
                   ),
@@ -3520,8 +3534,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 }
               }
             }
+            const cwdPrefix = `${realCwd}${path.sep}`;
             for (const relDir of cleanDirs) {
-              yield* removeEmptyDirs(path.join(realCwd, relDir));
+              const targetDir = path.resolve(realCwd, relDir);
+              if (targetDir !== realCwd && targetDir.startsWith(cwdPrefix)) {
+                yield* removeEmptyDirs(targetDir);
+              }
             }
           }
           if (toRestore.length > 0) {

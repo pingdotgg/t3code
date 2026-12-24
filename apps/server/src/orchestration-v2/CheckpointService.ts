@@ -983,6 +983,29 @@ export const layer: Layer.Layer<
         );
         const realPath = (cwd: string) =>
           fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+        const targetRealPaths = yield* Effect.forEach(
+          input.targets,
+          (target) => realPath(target.scope.cwd),
+          { concurrency: REPOSITORY_SCOPE_CONCURRENCY },
+        );
+        // Git restores and deletes populated submodules recursively without acquiring their locks,
+        // so serialize when any target sits inside (or equals) another target.
+        let hasOverlappingTargets = false;
+        for (let i = 0; i < targetRealPaths.length && !hasOverlappingTargets; i++) {
+          const left = targetRealPaths[i]!;
+          for (let j = i + 1; j < targetRealPaths.length; j++) {
+            const right = targetRealPaths[j]!;
+            if (
+              left === right ||
+              isWithinRoot(path, left, right) ||
+              isWithinRoot(path, right, left)
+            ) {
+              hasOverlappingTargets = true;
+              break;
+            }
+          }
+        }
+        const restoreConcurrency = hasOverlappingTargets ? 1 : REPOSITORY_SCOPE_CONCURRENCY;
         const snapshots: Array<
           Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead"> & {
             readonly putIndexBack: Effect.Effect<void>;
@@ -997,16 +1020,17 @@ export const layer: Layer.Layer<
         const unrecovered = new Set<string>();
         yield* Effect.forEach(
           input.targets,
-          (target) =>
+          (target, index) =>
             withWorkspaceLock(
               target.scope.cwd,
               Effect.gen(function* () {
                 // Git restores populated submodules recursively, even without a separate target.
+                const targetRealPath = targetRealPaths[index]!;
                 const readers = Array.from(preparations, ([cwd]) => cwd);
                 for (const cwd of readers) {
                   if (
                     cwd === target.scope.cwd ||
-                    isWithinRoot(path, yield* realPath(cwd), yield* realPath(target.scope.cwd))
+                    isWithinRoot(path, yield* realPath(cwd), targetRealPath)
                   ) {
                     yield* FiberMap.remove(preparations, cwd);
                   }
@@ -1065,7 +1089,7 @@ export const layer: Layer.Layer<
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
               }),
             ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
-          { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+          { concurrency: restoreConcurrency, discard: true },
         ).pipe(
           Effect.onError(() =>
             Effect.forEach(
@@ -1128,7 +1152,7 @@ export const layer: Layer.Layer<
                       checkpointRefs: [checkpointRef],
                     }),
                   ).pipe(Effect.ignore),
-                { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+                { concurrency: restoreConcurrency, discard: true },
               );
             }),
           ),

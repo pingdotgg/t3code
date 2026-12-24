@@ -2728,6 +2728,60 @@ it.effect(
       const lockedError = yield* prepareAndRestore.pipe(Effect.flip);
       assert.strictEqual(lockedError._tag, "VcsProcessExitError");
       yield* fileSystem.remove(lockPath, { force: true });
+
+      // 5. Unreadable modified file forces `--ignore-errors` recovery capture, which must fall back.
+      const platform = yield* HostProcess.Platform;
+      if (platform !== "win32" && process.getuid?.() !== 0) {
+        const swapPath = path.join(cwd, "swap");
+        yield* fileSystem.writeFileString(swapPath, "unreadable-edit\n");
+        yield* fileSystem.chmod(swapPath, 0o000);
+        yield* prepareAndRestore.pipe(
+          Effect.ensuring(fileSystem.chmod(swapPath, 0o644).pipe(Effect.ignore)),
+        );
+        assert.strictEqual(yield* fileSystem.readFileString(swapPath), "file-version\n");
+      }
+
+      // 6. Empty nested workspace where `git clean -dn -- .` emits `Would remove ./` must stay intact.
+      const nestedCwd = path.join(cwd, "nested-empty");
+      yield* fileSystem.makeDirectory(nestedCwd, { recursive: true });
+      const nestedTargetRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/fb-nested/ordinal/0",
+      );
+      const nestedPreRewindRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/fb-nested/pre-rewind",
+      );
+      yield* fileSystem.writeFileString(path.join(nestedCwd, "inside.txt"), "keep\n");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd: nestedCwd,
+        checkpointRef: nestedTargetRef,
+      });
+      yield* fileSystem.remove(path.join(nestedCwd, "inside.txt"));
+      const { prepared: nestedPrepared } = yield* Effect.all(
+        {
+          captured: driver.checkpoints.captureCheckpoint({
+            cwd: nestedCwd,
+            checkpointRef: nestedPreRewindRef,
+          }),
+          prepared: driver.checkpoints.prepareRestore!({
+            cwd: nestedCwd,
+            checkpointRef: nestedTargetRef,
+          }),
+        },
+        { concurrency: "unbounded" },
+      );
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd: nestedCwd,
+          checkpointRef: nestedTargetRef,
+          fallbackToHead: false,
+          currentCheckpointRef: nestedPreRewindRef,
+          ...(nestedPrepared === undefined ? {} : { prepared: nestedPrepared }),
+        }),
+      );
+      assert.strictEqual(
+        yield* fileSystem.readFileString(path.join(nestedCwd, "inside.txt")),
+        "keep\n",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
