@@ -806,9 +806,9 @@ jobs:
         with:
           sparse-checkout: |
             /package.json
+            /.pnpmfile.cjs
             /pnpm-lock.yaml
             /pnpm-workspace.yaml
-            /tsconfig.json
             /tsconfig.base.json
             /vite.config.ts
             /patches/
