@@ -29,9 +29,9 @@ class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
   // Expo keeps its fetch client private. Found by type, because release builds rename the field.
-  private val fetchClient by lazy {
+  private fun fetchClient(): OkHttpClient? {
     val fetch = appContext.registry.getModule("ExpoFetchModule")
-    fetch?.javaClass?.declaredFields.orEmpty()
+    return fetch?.javaClass?.declaredFields.orEmpty()
       .filter { Lazy::class.java.isAssignableFrom(it.type) }
       .map { it.apply { isAccessible = true }.get(fetch) as Lazy<*> }
       .firstNotNullOfOrNull { if (it.isInitialized()) it.value as? OkHttpClient else null }
@@ -55,7 +55,11 @@ class T3NativeControlsModule : Module() {
       DateFormat.is24HourFormat(context)
     }
 
-    Function("dropIdleFetchConnections") { fetchClient?.connectionPool?.evictAll() }
+    // Best effort: a failure here must not fail the request that follows.
+    Function("dropIdleFetchConnections") {
+      runCatching { fetchClient()?.connectionPool?.evictAll() }
+      Unit
+    }
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
