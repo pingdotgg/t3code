@@ -602,47 +602,44 @@ const namesFile = (name: string) =>
 
 /** Whether a segment with a `/` after it is a folder such as `C#`, not a file and its anchor. */
 function isHashFolder(segment: string): boolean {
-  const name = segment.slice(0, segment.indexOf("#"));
+  const name = safeDecodeURIComponent(segment.slice(0, segment.indexOf("#")));
   return name.length > 0 && !namesFile(name) && !POSITION_SUFFIX_PATTERN.test(name);
 }
 
 /**
- * Keeps a folder such as `C#` in the path. Only a link that ends in a file name and would open the
- * cut-off path instead (`src/C`) counts, so `a.md#x/y` and `docs/page#/route` keep their anchor.
+ * Escapes the `#` of folders such as `C#`, so the path goes on after them. Null unless it then ends
+ * in a file name, so `a.md#x/y` and `docs/page#/route` keep their anchor.
  */
-function splitFileLinkSearchAndHash(destination: string): {
-  readonly path: string;
-  readonly hash: string;
-} {
-  const cut = splitMarkdownLinkSearchAndHash(destination);
-  if (cut.hash === "") return cut;
-  const value = destination.replace(/%5c/gi, "\\");
-  const segments = value.split("?", 1)[0]!.split(PATH_SEPARATOR_PATTERN);
-  const last = segments.length - 1;
-  const isAnchored = (segment: string, index: number) =>
-    segment.includes("#") && (index === last || !isHashFolder(segment));
-  const anchored = segments.findIndex(isAnchored);
-  const file = anchored < 0 ? last : anchored;
-  const fileName = segments[file]!.split("#", 1)[0]!.replace(POSITION_SUFFIX_PATTERN, "");
+function escapeHashFolders(href: string): string | null {
+  // Each segment keeps its separator.
+  const segments = href.split("?", 1)[0]!.split(/(?<=[\\/]|%5c)/i);
+  const file = segments.findIndex(
+    (segment, index) =>
+      index === segments.length - 1 || (segment.includes("#") && !isHashFolder(segment)),
+  );
+  const folders = segments.slice(0, file).join("");
+  const fileName = safeDecodeURIComponent(segments[file]!.split("#", 1)[0]!).replace(
+    POSITION_SUFFIX_PATTERN,
+    "",
+  );
   if (
-    !segments.slice(0, file).some((segment) => segment.includes("#")) ||
+    !folders.includes("#") ||
     !namesFile(fileName) ||
     VERSION_SUFFIX_PATTERN.test(fileName) ||
-    looksLikeHostname(segments[0]!, true) ||
-    parseMarkdownFileLink(cut.path) === null
+    looksLikeHostname(segments[0]!.replace(/(?:[\\/]|%5c)$/i, ""), true)
   ) {
-    return cut;
+    return null;
   }
-  const fileStart = segments.slice(0, file).join("/").length + 1;
-  const { path, hash } = splitMarkdownLinkSearchAndHash(value.slice(fileStart));
-  return { path: value.slice(0, fileStart) + path, hash };
+  const escaped = folders.replaceAll("#", "%23") + href.slice(folders.length);
+  // A stray `%` keeps the path from decoding, which would leave the `%23` in it.
+  return safeDecodeURIComponent(escaped) === escaped ? null : escaped;
 }
 
 export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | null {
   const prefix = /^sandbox:/i.exec(href);
   if (!prefix) return null;
 
-  const source = splitFileLinkSearchAndHash(href.slice(prefix[0].length));
+  const source = splitMarkdownLinkSearchAndHash(href.slice(prefix[0].length));
   const path = safeDecodeURIComponent(source.path);
   // A sandbox URI names a local file on the thread host, never a network share.
   if (
@@ -667,6 +664,12 @@ const STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX =
   /^[\u200B-\u200D\u2060\uFEFF]+(?=\/(?![\\/])|[A-Za-z]:[\\/])/;
 
 export function parseMarkdownFileLink(href: string): FilePathPosition | null {
+  const link = parseFileLinkToFirstHash(href);
+  const escaped = link && escapeHashFolders(normalizeMarkdownLinkDestination(href));
+  return escaped ? (parseFileLinkToFirstHash(escaped) ?? link) : link;
+}
+
+function parseFileLinkToFirstHash(href: string): FilePathPosition | null {
   const normalized = normalizeMarkdownLinkDestination(href);
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
     return null;
@@ -678,9 +681,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const fileUrl = normalized.toLowerCase().startsWith("file:")
     ? parseFileUrlHref(normalized)
     : null;
-  const source = splitFileLinkSearchAndHash(
-    fileUrl ? `${fileUrl.path}${fileUrl.hash}` : normalized,
-  );
+  const source = fileUrl ?? splitMarkdownLinkSearchAndHash(normalized);
   const path = stripSlashPrefixedWindowsDrive(
     safeDecodeURIComponent(trimAscii(source.path)).replace(
       STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX,
