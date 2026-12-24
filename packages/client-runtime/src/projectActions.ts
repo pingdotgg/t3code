@@ -548,8 +548,9 @@ export function createProjectActionStore(input: {
   const commands: ProjectActionCommands = {
     ...input.commands,
     updateSettings: async (environmentId, patch) => {
-      const result = await input.commands.updateSettings(environmentId, patch);
+      // Read before the write: settings pushed while it runs are newer than its answer.
       const before = registry.get(input.serverConfigsAtom).get(environmentId)?.settings;
+      const result = await input.commands.updateSettings(environmentId, patch);
       if (result._tag === "Success" && before !== undefined) {
         written.set(environmentId, { before, after: result.value });
       }
@@ -580,8 +581,17 @@ export function createProjectActionStore(input: {
       if (registry.get(savingAtom)) return null;
       registry.set(savingAtom, true);
       try {
+        const targets = targetsOf(members, registry.get(input.serverConfigsAtom));
+        // A machine can go away while a question about the change is open.
+        if (targets.length < members.length) {
+          return AsyncResult.failure(
+            Cause.fail(
+              translatableError(msg("Connect every machine with this project to change this.")),
+            ),
+          );
+        }
         return await write({
-          targets: targetsOf(members, registry.get(input.serverConfigsAtom)),
+          targets,
           projects: registry.get(input.projectsAtom),
           commands,
         });
@@ -592,13 +602,16 @@ export function createProjectActionStore(input: {
   };
 }
 
-/** Whether another device changed a saved action since its draft began, in another way than `next`. */
+/** Whether another device changed the action in any checkout since its draft began, other than to `next`. */
 export function projectActionChangedSince(
   base: ProjectActionInput,
-  script: ProjectScript,
+  row: ProjectActionRow,
   next: ProjectActionInput,
 ): boolean {
   const content = (action: ProjectActionInput) => JSON.stringify(buildProjectScript("", action));
-  const current = content(projectActionInput(script));
-  return current !== content(base) && current !== content(next);
+  const expected = [content(base), content(next)];
+  return row.targets.some((target) => {
+    const script = targetScripts(target).find((entry) => entry.id === row.script.id);
+    return script !== undefined && !expected.includes(content(projectActionInput(script)));
+  });
 }
