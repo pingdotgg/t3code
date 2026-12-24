@@ -36,7 +36,6 @@ export function formatWorkspaceRelativePath(
       ? normalizedWorkspaceRoot.toLowerCase()
       : normalizedWorkspaceRoot;
     const workspaceWithSeparator = `${workspaceForCompare}/`;
-    const workspaceLabelWithSeparator = `${windows ? workspaceLabel.toLowerCase() : workspaceLabel}/`;
 
     if (pathForCompare === workspaceForCompare) {
       displayPath = workspaceLabel;
@@ -44,10 +43,7 @@ export function formatWorkspaceRelativePath(
       const relativeSuffix = normalizedPath.slice(normalizedWorkspaceRoot.length + 1);
       displayPath = `${workspaceLabel}/${relativeSuffix}`;
     } else if (!isHostPath(normalizedPath)) {
-      const relativePath = stripRelativePrefixes(normalizedPath);
-      displayPath = pathForCompare.startsWith(workspaceLabelWithSeparator)
-        ? normalizedPath
-        : `${workspaceLabel}/${relativePath}`;
+      displayPath = `${workspaceLabel}/${stripRelativePrefixes(normalizedPath)}`;
     }
   }
 

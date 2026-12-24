@@ -94,7 +94,7 @@ describe("FileSearchResults", () => {
     );
     expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
   });
-  it("shows original paths only for files whose labels collide", async () => {
+  it("labels a root file apart from one in a folder named like the project", async () => {
     await using screen = await render(
       <FileSearchResults
         pattern={undefined}
@@ -104,8 +104,8 @@ describe("FileSearchResults", () => {
       { router: false },
     );
     expect(Array.from(screen.container.querySelectorAll("li"), (li) => li.textContent)).toEqual([
-      "config.py",
       "demo/config.py",
+      "demo/demo/config.py",
       "demo/a.ts",
     ]);
   });
