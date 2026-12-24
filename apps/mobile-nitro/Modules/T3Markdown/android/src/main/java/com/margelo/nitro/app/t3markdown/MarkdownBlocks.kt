@@ -364,11 +364,14 @@ internal open class BlockScrollView(context: Context) : HorizontalScrollView(con
   private var startX = 0f
   private var startY = 0f
   private var deciding = false
+  private var yieldedToParent = false
 
   // The timeline otherwise intercepts the first diagonal move before the child sees it.
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (yieldedToParent && event.actionMasked != MotionEvent.ACTION_DOWN) return true
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
+        yieldedToParent = false
         startX = event.x
         startY = event.y
         deciding = canScrollHorizontally(-1) || canScrollHorizontally(1)
@@ -379,7 +382,16 @@ internal open class BlockScrollView(context: Context) : HorizontalScrollView(con
         val dy = abs(event.y - startY)
         if (max(dx, dy) > slop) {
           deciding = false
-          if (dy > dx) parent?.requestDisallowInterceptTouchEvent(false)
+          if (dy > dx) {
+            // HorizontalScrollView checks dx alone and would block the parent again on this move.
+            yieldedToParent = true
+            val cancel = MotionEvent.obtain(event)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            parent?.requestDisallowInterceptTouchEvent(false)
+            return true
+          }
         }
       }
       MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> deciding = false
