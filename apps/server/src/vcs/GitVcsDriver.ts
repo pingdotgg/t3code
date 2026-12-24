@@ -67,6 +67,7 @@ import {
   indexHasAdditionalEntries,
   indexHasFlaggedEntries,
 } from "./gitIndexStat.ts";
+import { releaseIndexLock } from "./gitIndexLock.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
@@ -3281,7 +3282,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const putBack = Effect.acquireUseRelease(
           fileSystem.writeFileString(lock, "", { flag: "wx" }),
           () => fileSystem.rename(copy, index),
-          () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
+          () => releaseIndexLock(lock),
         ).pipe(
           Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
         );
