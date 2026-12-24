@@ -245,6 +245,7 @@ it.effect("registers the device tools and returns the screenshot as image conten
 
 it.effect("rejects unavailable agent access before booting or opening a device", () => {
   const layerUnavailable = Layer.mock(DeviceService.DeviceService)({
+    state: Effect.succeed(state),
     list: Effect.succeed(state),
     agentReadinessIfSupported: () =>
       Effect.fail(
