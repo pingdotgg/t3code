@@ -392,6 +392,94 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("leaves out the sessions T3 Code's own threads ran", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        // Claude writes entrypoint right before cwd, after a message that may be large, but does
+        // not document the order. Older transcripts carry no entrypoint.
+        const session = (
+          sessionId: string,
+          entrypoint: string | null,
+          request: string,
+          cwdFirst: boolean,
+        ) => {
+          const origin = entrypoint === null ? {} : { entrypoint };
+          const message = { role: "user", content: request };
+          return `${JSON.stringify({
+            type: "user",
+            ...(cwdFirst ? { cwd: workspace, message } : { message }),
+            ...origin,
+            cwd: workspace,
+            sessionId,
+          })}\n${JSON.stringify({
+            type: "assistant",
+            message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+            ...origin,
+            cwd: workspace,
+            sessionId,
+          })}\n`;
+        };
+        // Past the native-parse record size, so the streaming reader decides these.
+        const longRequest = "x".repeat(8 * 1024);
+        const fileSystem = yield* FileSystem.FileSystem;
+        // Imported before T3 Code's own sessions were left out, or the user's own.
+        const imports: Array<AgentSessionImportSource> = [];
+        for (const [index, [sessionId, entrypoint, request, cwdFirst = false]] of (
+          [
+            ["own", "cli", "Fix the project"],
+            ["own-long", "cli", longRequest],
+            ["older", null, "Fix the project"],
+            ["t3-short", "t3-code", "Sweep the hero section"],
+            ["t3-long", "t3-code", longRequest],
+            ["t3-cwd-first", "t3-code", longRequest, true],
+          ] as ReadonlyArray<readonly [string, string | null, string, boolean?]>
+        ).entries()) {
+          const filePath = path.join(claudeHomePath, "projects", "-slug", `${sessionId}.jsonl`);
+          yield* writeTranscript({
+            filePath,
+            contents: session(sessionId, entrypoint, request, cwdFirst),
+            mtimeMs: nowMs - (index + 1) * 60 * 60 * 1000,
+          });
+          const stats = yield* fileSystem.stat(filePath);
+          imports.push(
+            decodeImportSource({
+              provider: "claudeAgent",
+              providerInstanceId: "claudeAgent",
+              providerSessionId: sessionId,
+              filePath,
+              size: Number(stats.size),
+              mtimeMs: Option.getOrNull(Option.map(stats.mtime, (date) => date.getTime())),
+              device: Number(stats.dev),
+              inode: Option.getOrNull(Option.map(stats.ino, String)),
+              birthtimeMs: Option.getOrNull(Option.map(stats.birthtime, (date) => date.getTime())),
+            }),
+          );
+        }
+
+        const input = { claudeHomePath, codexHomePath };
+        for (const sources of [[], imports]) {
+          const { candidates } = yield* runScan({
+            ...input,
+            importedTranscripts: { cwd: workspace, sources },
+          });
+          expect(candidates.map(({ path, threadCount }) => ({ path, threadCount }))).toEqual([
+            { path: workspace, threadCount: 3 },
+          ]);
+        }
+        const threads = yield* runRecentThreads({ ...input, workspaceRoot: workspace });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual([
+          "own",
+          "own-long",
+          "older",
+        ]);
+      }),
+    );
+
     it.effect("merges the same cwd seen by both agents and flags imported projects", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
