@@ -102,6 +102,15 @@ export const ThreadPullRequestWatch = Schema.Struct({
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
+  /**
+   * Edits of remarks the agent already has, not yet told. One is told as an edit once a read finds
+   * it unchanged, so a comment rewritten in place wakes the agent for its final text only.
+   */
+  heldEdits: Schema.optional(
+    Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, editedAt: IsoDateTime })),
+  ),
+  /** Remarks last read as a progress notice. Their next text is news at once, not a held edit. */
+  unreportedRemarks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Failed pre-merge checks last reported from a CodeRabbit comment, which it repeats on edits. */
   reportedPreMergeFailures: Schema.optional(
     Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),

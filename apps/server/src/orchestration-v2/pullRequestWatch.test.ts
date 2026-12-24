@@ -845,7 +845,7 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  it("reports edits after the watermark once and counts them toward the wake limit", () => {
+  it("holds an edit until a read finds it unchanged and counts it toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({
       headSha: "aaaaaaaaaa",
@@ -854,16 +854,37 @@ describe("evaluatePullRequestWatch", () => {
     });
     assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [old]).changes, []);
     const edited = { ...old, editedAt: "2026-10-02T12:06:00Z" };
-    const report = evaluatePullRequestWatch(watching, detail(), [edited]);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
-    assert.equal(report.next.remarksThrough, edited.editedAt);
-    assert.deepEqual(report.next.remarkIds, [old.id]);
+    const held = evaluatePullRequestWatch(watching, detail(), [edited]);
+    assert.deepEqual(held.changes, []);
+    assert.equal(held.next.remarksThrough, edited.editedAt);
+    assert.deepEqual(held.next.remarkIds, [old.id]);
+    assert.deepEqual(held.next.heldEdits, [{ id: old.id, editedAt: edited.editedAt }]);
+    // A read without the comment, as a scan from the watermark is, keeps the edit held.
+    assert.deepEqual(
+      evaluatePullRequestWatch(held.next, detail(), noRemarks).next.heldEdits,
+      held.next.heldEdits,
+    );
+    const report = evaluatePullRequestWatch(held.next, detail(), [edited]);
+    assert.deepEqual(report.changes, [{ kind: "edited-remarks", remarks: [edited] }]);
+    assert.isUndefined(report.next.heldEdits);
     assert.isTrue(report.exhausted);
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited]).changes, []);
-    const late = { ...edited, id: "late" };
+    const late = { ...old, id: "late", createdAt: edited.editedAt };
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited, late]).changes, [
       { kind: "remarks", remarks: [late] },
     ]);
+    // An edit first read long after it was made has stopped changing, and other news carries one.
+    const minutesLater = Date.parse(edited.editedAt) + 5 * 60_000;
+    assert.deepEqual(evaluate(watching, detail(), [edited], minutesLater).changes, [
+      { kind: "edited-remarks", remarks: [edited] },
+    ]);
+    const posted = remark("reviewer", "2026-10-02T12:05:00Z");
+    const both = evaluatePullRequestWatch(watching, detail(), [edited, posted]);
+    assert.deepEqual(both.changes, [
+      { kind: "remarks", remarks: [posted] },
+      { kind: "edited-remarks", remarks: [edited] },
+    ]);
+    assert.isUndefined(both.next.heldEdits);
   });
 
   // regression: #30342 a bot that kept rewriting one status comment woke the agent on every edit
@@ -966,14 +987,18 @@ describe("evaluatePullRequestWatch", () => {
     const docs = "Failed checks (1 warning)\n| Docstring Coverage |";
     const title = "Failed checks (1 warning)\n| Title check |";
     let watching = watch();
-    const wakes = [
-      docs,
-      limit + docs,
-      limit + title,
-      limit + title,
-      "All passed",
-      limit + title,
-    ].map((body, minute) => {
+    // The last notice is an edit of a summary already told, so it waits for an unchanged read.
+    const wakes = (
+      [
+        [docs, 0],
+        [limit + docs, 1],
+        [limit + title, 2],
+        [limit + title, 3],
+        ["All passed", 4],
+        [limit + title, 5],
+        [limit + title, 5],
+      ] as const
+    ).map(([body, minute]) => {
       const report = evaluatePullRequestWatch(watching, detail(), [
         {
           ...remark("coderabbitai[bot]", "2026-10-02T12:05:00Z", body),
@@ -985,7 +1010,7 @@ describe("evaluatePullRequestWatch", () => {
       watching = report.next;
       return report.changes.length;
     });
-    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 1]);
+    assert.deepEqual(wakes, [1, 0, 1, 0, 1, 0, 1]);
   });
 
   it("keeps other replies and outcomes actionable beside CodeRabbit progress and limit notices", () => {

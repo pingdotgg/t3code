@@ -275,6 +275,9 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.awaitingApproval ?? []).join("\n") === (right.awaitingApproval ?? []).join("\n") &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    (left.heldEdits ?? []).map((edit) => `${edit.id} ${edit.editedAt}`).join("\n") ===
+      (right.heldEdits ?? []).map((edit) => `${edit.id} ${edit.editedAt}`).join("\n") &&
+    (left.unreportedRemarks ?? []).join("\n") === (right.unreportedRemarks ?? []).join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
     left.conflicting === right.conflicting &&
@@ -822,8 +825,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (next && pending?.seen.has(cursor)) {
         pending = undefined;
       } else if (pending) {
+        // A held edit is older than the watermark and still has to be read to be told.
         const since = Math.min(
-          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
+          ...group.targets.flatMap(({ watch }) => [
+            Date.parse(watch.remarksThrough),
+            ...(watch.heldEdits ?? []).map((edit) => Date.parse(edit.editedAt)),
+          ]),
         );
         for (const comment of page.comments) {
           if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
@@ -909,7 +916,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             headSha: report.next.headSha,
             report,
           }),
-          includesRemarks: report.changes.some((change) => change.kind === "remarks"),
+          includesRemarks: report.changes.some(
+            (change) => change.kind === "remarks" || change.kind === "edited-remarks",
+          ),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
         return hold(
