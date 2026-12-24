@@ -8156,6 +8156,42 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // Claude Code drops a reply holding only thinking when it loads the session, so it cannot resume there.
+  it.effect("a turn stopped after post-tool thinking rolls back to its tool result", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const toolResultUuid = "00000000-0000-4000-8000-000000034753";
+      yield* h.startTurn("Run the command, then think.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({ id: "toolu_34753", name: "Bash", input: { command: "echo hi" } }),
+        F.toolResult({ toolUseId: "toolu_34753", content: "hi" }, { uuid: toolResultUuid }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.assistantText("", {
+          content: [{ type: "thinking", thinking: "Next step.", signature: "signature" }],
+        }),
+      );
+      const active = yield* h.harness.awaitEventOf("provider_turn.updated");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: active.providerTurn.id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      const turn = h.lastProviderTurn();
+      const rolledBack = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-thinking-only"),
+          appRunOrdinal: 1,
+          providerTurn: turn,
+        },
+        providerThreadTurns: [turn, { ...turn, id: ProviderTurnId.make("next"), ordinal: 2 }],
+      });
+      assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "uses only main-thread assistant uuids for rollback cursors, supports /compact rewind, and bounds forks",
     () =>
