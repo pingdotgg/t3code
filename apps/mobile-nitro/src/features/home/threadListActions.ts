@@ -580,15 +580,15 @@ export async function pinThread(input: Thread, restoreOrderKey?: string | null) 
   return true;
 }
 
-export async function confirmUnpinThread(input: Thread) {
+export async function unpinThread(input: Thread) {
   const thread = liveThread(input);
   if (!checkPermission(thread, m(msg("Could not unpin thread")))) return false;
   if (readPreferences().confirmThreadUnpin && !(await confirm(unpinConfirmation([thread], m))))
     return false;
-  return unpinThread(thread);
+  return unpinNow(thread);
 }
 
-async function unpinThread(input: Thread) {
+async function unpinNow(input: Thread) {
   const thread = liveThread(input);
   const title = m(msg("Could not unpin thread"));
   if (!checkPermission(thread, title)) return false;
@@ -802,7 +802,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
     appAtomRegistry.set(threadDropBusyAtom, true);
     const moved =
-      (!lifecycle.unpin || (await unpinThread(thread))) &&
+      (!lifecycle.unpin || (await unpinNow(thread))) &&
       (!lifecycle.unsettle || (await unsettleThread(thread))) &&
       (!lifecycle.unsnooze || (await unsnoozeThread(thread)));
     appAtomRegistry.set(threadDropBusyAtom, false);
@@ -884,7 +884,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
           return false;
         }
       } else {
-        if (lifecycle.unpin && !(await unpinThread(thread))) return false;
+        if (lifecycle.unpin && !(await unpinNow(thread))) return false;
         if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
         if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
       }
