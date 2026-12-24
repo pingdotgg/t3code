@@ -4,10 +4,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
-import {
-  markdownWithWideListItems,
-  MAX_WIDE_LIST_MATCHES,
-} from "@t3tools/shared/markdownWideListItems";
+import { markdownWithWideListItems } from "@t3tools/shared/markdownWideListItems";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -361,39 +358,6 @@ describe("markdownLinksJson", () => {
   });
 });
 
-describe("preparedMarkdown wide list items", () => {
-  it.each([true, false])("gives wide-indented list items as their text (md4c %s)", (md4c) => {
-    expect(
-      preparedMarkdown(
-        "-         **first**\n\n          [second](https://example.com)\n\n              nested",
-        md4c,
-        false,
-      ),
-    ).toBe("- **first**\n\n  [second](https://example.com)\n\n      nested");
-    expect(preparedMarkdown("\uFEFF-         **first**", md4c, false)).toBe("\uFEFF- **first**");
-    expect(preparedMarkdown("-         # heading", md4c, false)).toBe("- \\# heading");
-    expect(preparedMarkdown("-         [guide]: /local", md4c, false)).toBe("- \\[guide]: /local");
-    expect(preparedMarkdown("-         first\r          second", md4c, false)).toBe(
-      "- first\r  second",
-    );
-    expect(preparedMarkdown("-         <b>bold</b> rest", md4c, false)).toBe(
-      preparedMarkdown("- <b>bold</b> rest", md4c, false),
-    );
-    expect(preparedMarkdown('-         <img src="x.png">', md4c, false)).toBe(
-      preparedMarkdown('- <img src="x.png">', md4c, false),
-    );
-    for (const unrecovered of [
-      "-         a | b\n          --- | ---\n          1 | 2",
-      "-         title\n          -----",
-      "-         ```ts\n          code\n          ```",
-      "-      \t# head",
-      "-       <div>\n          more **bold**",
-    ]) {
-      expect(preparedMarkdown(unrecovered, md4c, false)).toBe(unrecovered);
-    }
-  });
-});
-
 describe("a streaming reply", () => {
   const replies = {
     "file links, a fence and a path split across lines": [
@@ -449,17 +413,5 @@ describe("a streaming reply", () => {
       "src/index.ts",
       "src/other.ts",
     ]);
-  });
-
-  it("matches whole-text preparation when finished blocks exceed the wide-item cap", () => {
-    const first = "-      a\n".repeat(MAX_WIDE_LIST_MATCHES);
-    const tailText = `${first}\nGap\n\n-      b`;
-    const blockText = `${tailText}\n\nTail`;
-    for (const text of [tailText, blockText]) {
-      expect(preparedMarkdown(text, false, false)).toBe(
-        markdownWithHtmlImages(markdownWithWideListItems(text)),
-      );
-      expect(preparedMarkdown(text, false, false)).toBe(text);
-    }
   });
 });

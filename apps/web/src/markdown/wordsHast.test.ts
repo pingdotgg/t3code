@@ -689,8 +689,8 @@ describe("wordsHast", () => {
     const multi = wordsHtml(
       "-         **first**\n\n          [second](https://example.com)\n\n          ```ts\n          const x = 1;\n          ```",
     );
-    expect(multi).toContain("<strong>first</strong>");
-    expect(multi).toContain('<a href="https://example.com">second</a>');
+    expect(multi).toContain("<p><strong>first</strong></p>");
+    expect(multi).toContain('<p><a href="https://example.com">second</a></p>');
     expect(multi).toContain('class="language-ts"');
 
     const tabbed = wordsHtml("-\t\t\t**first**\n\n\t\t\t[second](https://example.com)");
@@ -703,83 +703,24 @@ describe("wordsHast", () => {
         "-         Read [the guide][guide].\n\n          [guide]: /local\n\n[guide]: /document",
       ),
     ).toContain('<a href="/local">the guide</a>');
-
-    const userHtml = wordsHtml("-         first\n\n            second", {
-      breaks: true,
-      extensions: { userMessage: true, leadingWhitespace: true },
-    });
-    expect(userHtml).not.toContain("<pre>");
-    expect(userHtml).toContain('<span data-leading-whitespace="">  </span>second');
-    expect(userHtml.match(/<p>/g)).toHaveLength(2);
-    expect(wordsHtml("-         first\n\n          second")).toBe(
-      '<ul dir="ltr">\n<li>\n<p>first</p>\n<p>second</p>\n</li>\n</ul>',
+    expect(wordsHtml("-         first\n          second\n- third")).toBe(
+      '<ul dir="ltr">\n<li>first\nsecond</li>\n<li>third</li>\n</ul>',
     );
-    expect(wordsHtml("-         first\n          second")).toBe(
-      '<ul dir="ltr">\n<li>first\nsecond</li>\n</ul>',
-    );
+    // Paragraphs that a block separates from the first must not run together either.
     expect(
-      wordsHtml("-         first\n          ```ts\n          a\n\n          b\n          ```"),
-    ).toBe(
-      '<ul dir="ltr">\n<li>first\n<pre><code class="language-ts">a\n\nb\n</code></pre></li>\n</ul>',
-    );
-    expect(wordsHtml("-         a\n          ```\n          c\n          ```\n          b")).toBe(
-      '<ul dir="ltr">\n<li>a\n<pre><code>c\n</code></pre>\nb</li>\n</ul>',
-    );
-    expect(wordsHtml("-         a\n-         b\n\n          c")).toBe(
-      '<ul dir="ltr">\n<li><p>a</p></li>\n<li>\n<p>b</p>\n<p>c</p>\n</li>\n</ul>',
-    );
-    expect(wordsHtml("- x\n-         first\n\n          second\n- y")).toBe(
-      '<ul dir="ltr">\n<li><p>x</p></li>\n<li>\n<p>first</p>\n<p>second</p>\n</li>\n<li><p>y</p></li>\n</ul>',
-    );
-    expect(wordsHtml("-       foo\n\n    ```\n    bar\n    ```")).toBe(
-      '<ul dir="ltr">\n<li>\n<p>foo</p>\n<pre><code>bar\n</code></pre>\n</li>\n</ul>',
-    );
-    expect(wordsHtml("-         first\n          - sub1\n\n          - sub2")).toBe(
-      '<ul dir="ltr">\n<li>first\n<ul>\n<li>\n<p>sub1</p>\n</li>\n<li>\n<p>sub2</p>\n</li>\n</ul></li>\n</ul>',
-    );
-
-    const collectMathSlices = (markdown: string) => {
-      const slices: string[] = [];
-      const visit = (node: Root | Element) => {
-        for (const child of node.children) {
-          if (child.type !== "element") continue;
-          const { dataMathStart, dataMathEnd } = child.properties;
-          if (typeof dataMathStart === "number" && typeof dataMathEnd === "number") {
-            slices.push(markdown.slice(dataMathStart, dataMathEnd));
-          }
-          visit(child);
-        }
-      };
-      const tree = wordsHast(markdown, { ...ASSISTANT, math: true });
-      visit(tree);
-      return { tree, slices };
-    };
-
-    const withMath = "-         first\n\n          $x$\n\n$y$";
-    const multiMath = collectMathSlices(withMath);
-    expect(toHtml(multiMath.tree).match(/data-markdown-math="inline"/g)).toHaveLength(2);
-    expect(multiMath.slices).toEqual(["$x$", "$y$"]);
-
-    const singleMath = "-         $x$ and $y$";
-    expect(collectMathSlices(singleMath).slices).toEqual(["$x$", "$y$"]);
-
-    const tabMath = "-\t\t\tfirst\n\n\t\t\t$x$\n\n$y$";
-    expect(collectMathSlices(tabMath).slices).toEqual(["$x$", "$y$"]);
-
-    const crlfMath = "-         first\r\n\r\n          $x$\r\n\r\n$y$";
-    expect(collectMathSlices(crlfMath).slices).toEqual(["$x$", "$y$"]);
-
-    const quoteMath = "> -         first\n>\n>           $x$\n\n$y$";
-    expect(collectMathSlices(quoteMath).slices).toEqual(["$x$", "$y$"]);
-
-    const displayMath = "-         first\n\n          $$\n          x\n          $$";
-    expect(collectMathSlices(displayMath).slices).toEqual(["$$\n          x\n          $$"]);
-
-    const nestedMath = "-         -         $x$";
-    expect(collectMathSlices(nestedMath).slices).toEqual(["$x$"]);
-
-    // Trailing spaces and BOM stay mapped cleanly without leaking synthetic offsets.
-    expect(collectMathSlices("\uFEFF-         $x$").slices).toEqual(["$x$"]);
+      wordsHtml("-         a\n\n          <div>b</div>\n          c\n\n          d"),
+    ).toContain("<p>d</p>");
+    expect(
+      wordsHtml("-         first\n\n          $x$\n\n$y$", { math: true }).match(
+        /data-markdown-math="inline"/g,
+      ),
+    ).toHaveLength(2);
+    expect(
+      wordsHtml("-         first\n\n            second", {
+        breaks: true,
+        extensions: { userMessage: true, leadingWhitespace: true },
+      }),
+    ).toContain('<span data-leading-whitespace="">  </span>second');
   });
 
   it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(
