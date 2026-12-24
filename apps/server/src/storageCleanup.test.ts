@@ -3040,7 +3040,9 @@ describe("storage cleanup reports and local file policies", () => {
         yield* command(remote, ["init", "--bare", "-b", "main"]);
         yield* command(repo, ["remote", "add", "origin", remote]);
         yield* command(repo, ["push", "origin", "main"]);
-        yield* command(repo, ["remote", "set-head", "origin", "main"]);
+        // The remote's default was renamed after this clone last read it.
+        yield* command(repo, ["push", "origin", "main:old-default"]);
+        yield* command(repo, ["remote", "set-head", "origin", "old-default"]);
         const threads = [];
         for (const [index, branch] of [
           "t3/read-only",
@@ -3049,6 +3051,7 @@ describe("storage cleanup reports and local file policies", () => {
           "t3/ahead-of-pushed",
           "t3/shared",
           "personal",
+          "t3/on-old-default",
         ].entries()) {
           const worktreePath = `${worktree}-${index}`;
           yield* command(repo, ["worktree", "add", "-b", branch, worktreePath, "main"]);
@@ -3071,6 +3074,8 @@ describe("storage cleanup reports and local file policies", () => {
         yield* command(repo, ["push", "origin", "t3/ahead-of-pushed"]);
         yield* commit(3);
         yield* command(repo, ["push", "origin", "t3/ahead-of-pushed:main"]);
+        yield* commit(6);
+        yield* command(repo, ["push", "origin", "t3/on-old-default:old-default"]);
         // Only this checkout's own `main` holds the work, so `git branch -d` would delete it.
         yield* commit(2);
         yield* command(repo, ["merge", "--ff-only", "t3/merged-unpushed"]);
@@ -3087,6 +3092,7 @@ describe("storage cleanup reports and local file policies", () => {
           "personal",
           "t3/ahead-of-pushed",
           "t3/merged-unpushed",
+          "t3/on-old-default",
           "t3/shared",
           "t3/unmerged",
         ]);

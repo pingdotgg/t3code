@@ -11864,10 +11864,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const deleteLocalBranch: GitVcsDriver.GitVcsDriver["Service"]["deleteLocalBranch"] = Effect.fn(
     "deleteLocalBranch",
   )(function* (input) {
+    const upstream = `branch.${input.refName}`;
     yield* executeGit(
       "GitVcsDriver.deleteLocalBranch",
       input.cwd,
-      ["branch", input.force === true ? "-D" : "-d", "--", input.refName],
+      [
+        ...(input.mergedInto === undefined
+          ? []
+          : [
+              "-c",
+              `${upstream}.remote=${input.mergedInto.remoteName}`,
+              "-c",
+              `${upstream}.merge=refs/heads/${input.mergedInto.remoteBranch}`,
+            ]),
+        "branch",
+        input.force === true ? "-D" : "-d",
+        "--",
+        input.refName,
+      ],
       {
         timeoutMs: 10_000,
         fallbackErrorDetail: "git branch delete failed",
