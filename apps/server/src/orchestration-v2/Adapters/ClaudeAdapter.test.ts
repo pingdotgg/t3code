@@ -5524,6 +5524,19 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       readOnly: false,
     },
     {
+      case: "a deny wildcard that starts before the server name",
+      rules: [{ behavior: "deny", rule: "*__probe_*" }],
+      called: false,
+      readOnly: false,
+    },
+    {
+      case: "a whole-server deny rule for a server name that starts with a symbol",
+      server: "@probe/server",
+      rules: [{ behavior: "deny", rule: "mcp___probe_server" }],
+      called: false,
+      readOnly: false,
+    },
+    {
       case: "a managed-disabled deny/ask rule",
       rules: [
         { behavior: "deny", rule: "mcp__probe_server__refresh_weather", notInEffect: true },
@@ -5540,10 +5553,12 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     },
   ] as const)("applies Claude's permission rules to MCP app calls with $case", (row) =>
     Effect.gen(function* () {
+      const server = "server" in row ? row.server : PROBE_SERVER_STATUS.name;
       const { h, mcpRequests } = yield* runMcpAppTurn({
         mcpServerStatus: Effect.succeed([
           {
             ...PROBE_SERVER_STATUS,
+            name: server,
             config: { type: "http", url: "https://probe.example.com/mcp" },
             tools: [PROBE_SERVER_STATUS.tools[1]!],
           },
@@ -5556,7 +5571,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             : Effect.succeed(row.rules),
       });
       const mcpApps = h.runtime.mcpApps!;
-      const target = { providerThread: h.providerThread, server: PROBE_SERVER_STATUS.name };
+      const target = { providerThread: h.providerThread, server };
       const [listed] = yield* mcpApps.listTools(target);
       assert.deepEqual(
         listed?.annotations,

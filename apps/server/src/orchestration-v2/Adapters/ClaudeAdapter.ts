@@ -1132,21 +1132,42 @@ function withoutForgedMcpApp(output: ClaudeNativeToolOutput): ClaudeNativeToolOu
     : { type: "structured_tool_use_result", value: { result: value } };
 }
 
-/** Matches the part of a rule from its last `__`; a rule without one there is about a whole server. */
-function claudeRuleMayCoverToolPart(ruleName: string, tool: string): boolean {
-  const toolPartAt = ruleName.lastIndexOf("__");
-  if (toolPartAt === -1 || ruleName.slice(0, toolPartAt) === "mcp") return true;
-  const toolPart = `__${claudeMcpToolNamePart(tool)}`;
-  // Not a regex: a `.*` per `*` backtracks exponentially on a near miss.
-  const segments = ruleName.slice(toolPartAt).split("*");
-  const last = segments.pop() ?? "";
-  let from = 0;
-  for (const segment of segments) {
-    const at = toolPart.indexOf(segment, from);
+/** Not a regex: a `.*` per `*` backtracks exponentially on a near miss. */
+function matchesClaudeWildcard(pattern: string, value: string): boolean {
+  const [first = "", ...rest] = pattern.split("*");
+  const last = rest.pop();
+  if (last === undefined) return pattern === value;
+  if (!value.startsWith(first)) return false;
+  let from = first.length;
+  for (const segment of rest) {
+    const at = value.indexOf(segment, from);
     if (at === -1) return false;
     from = at + segment.length;
   }
-  return toolPart.length - last.length >= from && toolPart.endsWith(last);
+  return value.length - last.length >= from && value.endsWith(last);
+}
+
+/**
+ * The patterns a tool's `__<tool>` part must match for this rule to cover it on a server whose name is
+ * unknown but holds no `__`. A `*` in the rule's server part may also reach into the tool part.
+ */
+function claudeRuleToolPatterns(
+  rule: string,
+  otherServers: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  if (!rule.startsWith("mcp__")) {
+    const wildcardAt = rule.indexOf("*");
+    return wildcardAt !== -1 && "mcp__".startsWith(rule.slice(0, wildcardAt)) ? ["*"] : [];
+  }
+  const name = rule.slice("mcp__".length);
+  const toolAt = name.indexOf("__");
+  const server = toolAt === -1 ? name : name.slice(0, toolAt);
+  const wildcardAt = server.lastIndexOf("*");
+  if (wildcardAt === -1) {
+    if (otherServers.has(server)) return [];
+    return [toolAt === -1 ? "*" : name.slice(toolAt)];
+  }
+  return [name.slice(wildcardAt), ...(toolAt === -1 ? [] : [name.slice(toolAt)])];
 }
 
 /**
@@ -1160,25 +1181,33 @@ function claudeRulesMayCoverMcpTool(input: {
   readonly statuses: ReadonlyArray<ClaudeMcpServerStatus>;
   readonly server: string;
 }): (tool: string) => boolean {
+  const serverPart = (name: string) => claudeMcpToolPrefix(name).slice("mcp__".length, -2);
   const config = input.statuses.find((status) => status.name === input.server)?.config;
-  // The alias another server could be named after: `mcp_example_com`, from the URL's host.
+  // Another server's name can equal an alias: this server's URL host (`mcp_example_com`), or one ending in a hash.
   const hostAlias =
     config !== undefined && "url" in config && URL.canParse(config.url)
-      ? claudeMcpToolPrefix(new URL(config.url).hostname)
+      ? serverPart(new URL(config.url).hostname.replace(/\.$/, ""))
       : undefined;
-  const otherServers = input.statuses
-    .filter((status) => status.name !== input.server)
-    .map((status) => claudeMcpToolPrefix(status.name))
-    .filter((prefix) => prefix !== hostAlias);
-  const ruleNames = input.rules
+  const otherServers = new Set(
+    input.statuses
+      .filter((status) => config !== undefined && status.name !== input.server)
+      .map((status) => serverPart(status.name))
+      .filter((name) => name !== hostAlias && !/-a?[0-9a-f]{8,}$/.test(name)),
+  );
+  const prefix = claudeMcpToolPrefix(input.server);
+  const rules = input.rules
     .filter((entry) => input.behaviors.includes(entry.behavior) && entry.notInEffect !== true)
     .map((entry) => entry.rule.split("(", 1)[0] ?? entry.rule)
-    .filter(
-      (name) =>
-        (name.startsWith("mcp__") || name.includes("*")) &&
-        !otherServers.some((prefix) => `${name}__`.startsWith(prefix)),
+    .map((name) => ({ name, toolPatterns: claudeRuleToolPatterns(name, otherServers) }));
+  return (tool) => {
+    const toolPart = `__${claudeMcpToolNamePart(tool)}`;
+    return rules.some(
+      ({ name, toolPatterns }) =>
+        `${name}__` === prefix ||
+        matchesClaudeWildcard(name, claudeMcpToolName(input.server, tool)) ||
+        toolPatterns.some((pattern) => matchesClaudeWildcard(pattern, toolPart)),
     );
-  return (tool) => ruleNames.some((name) => claudeRuleMayCoverToolPart(name, tool));
+  };
 }
 
 /**
