@@ -486,7 +486,7 @@ export function makeAntigravityAcpAdapterFlavor(
           Effect.catchTags({
             AcpRequestError: (error) =>
               error.code === -32602
-                ? Effect.logDebug("Antigravity rejected the catalog thinking level", {
+                ? Effect.logWarning("Antigravity rejected the catalog thinking level", {
                     model,
                     level,
                   })
