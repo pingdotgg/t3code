@@ -660,12 +660,45 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Large snapshots take seconds; use the reader worker instead of blocking the event loop.
-  const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
-    const snapshot = yield* projections.getShellSnapshot().pipe(NodeSqliteClient.readOnly);
+  // Each shell costs several row reads, so only these threads and the parents their settlement
+  // and pull requests can come from are loaded.
+  const readThreads = Effect.fn("StorageCleanup.readThreads")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) {
+    const threads: OrchestrationV2ThreadShell[] = [];
+    const requested = new Set(threadIds);
+    let pending = threadIds;
+    while (pending.length > 0) {
+      const snapshot = yield* projections.getShellSnapshot({ threadIds: pending });
+      const loaded = [...snapshot.threads, ...snapshot.archivedThreads];
+      const parents: ThreadId[] = [];
+      for (const thread of loaded) {
+        threads.push(thread);
+        const { parentThreadId, relationshipToParent } = thread.lineage;
+        if (
+          relationshipToParent !== "subagent" ||
+          parentThreadId === null ||
+          requested.has(parentThreadId)
+        )
+          continue;
+        requested.add(parentThreadId);
+        parents.push(parentThreadId);
+      }
+      pending = parents;
+    }
     const projects = yield* projectStore.listShells();
-    return { projects, threads: [...snapshot.threads, ...snapshot.archivedThreads] };
+    return { projects, threads };
   });
+
+  const folderExists = (target: string) =>
+    fs.exists(target).pipe(
+      // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
+      Effect.catchIf(
+        (error) =>
+          error.cause instanceof Error && "code" in error.cause && error.cause.code === "ENOTDIR",
+        () => Effect.succeed(false),
+      ),
+    );
 
   const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
     worktreePaths: ReadonlyArray<string>,
@@ -1697,7 +1730,40 @@ const make = Effect.gen(function* () {
                 ),
               ),
     );
-    const snapshot = yield* readThreads();
+    // Most stored paths outlive their folder, and a missing folder needs no decision. A missing path
+    // still counts when it lies inside a folder that exists, which its thread then shares.
+    const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+    const existingFolders = new Set<string>();
+    for (const stored of new Set(
+      [...bindings, ...deletedThreads].map((thread) => thread.worktreePath!),
+    )) {
+      if (isWslSharePath(stored)) continue;
+      const worktreePath = path.resolve(stored);
+      const key = yield* canonical(worktreePath);
+      yield* Effect.gen(function* () {
+        const folder = (yield* taskFolders.find(worktreePath))?.root ?? worktreePath;
+        if (!(yield* folderExists(folder))) return;
+        existingFolders
+          .add(key)
+          .add(pathKey(folder))
+          .add(yield* canonical(folder));
+        // A folder that cannot be checked still gets its entry in the report below.
+      }).pipe(Effect.catch(() => Effect.sync(() => existingFolders.add(key))));
+    }
+    const inExistingFolder = (key: string) => {
+      let current = key;
+      while (!existingFolders.has(current)) {
+        const parent = path.dirname(current);
+        if (parent === current) return false;
+        current = parent;
+      }
+      return true;
+    };
+    const snapshot = yield* readThreads(
+      yield* Effect.filter(bindings, (binding) =>
+        Effect.map(canonical(binding.worktreePath), inExistingFolder),
+      ).pipe(Effect.map((existing) => existing.map((binding) => binding.threadId))),
+    );
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
     const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
@@ -1852,16 +1918,7 @@ const make = Effect.gen(function* () {
         const guardedPath = taskFolder?.root ?? worktreePath;
         const guardedPaths =
           taskFolder === null ? worktreePaths : [guardedPath, yield* canonical(guardedPath)];
-        const exists = yield* fs.exists(guardedPath).pipe(
-          // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
-          Effect.catchIf(
-            (error) =>
-              error.cause instanceof Error &&
-              "code" in error.cause &&
-              error.cause.code === "ENOTDIR",
-            () => Effect.succeed(false),
-          ),
-        );
+        const exists = yield* folderExists(guardedPath);
         // Threads bound to another checkout or a subdirectory inside the removed folder share it.
         const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
           Effect.filter(keys, (key) =>
