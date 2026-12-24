@@ -1,6 +1,6 @@
 {
   "50b334d6f70f8d11": "Originalaudio",
-  "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
+  "907e5f97dd2796bf": "Hänge Audio an, wenn das Modell es unterstützt. Bei Bedarf kann der gewählte Transkriptionsdienst helfen, Thread und Branch zu benennen.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
   "20bcb51b72f81d18": "Trotzdem laden",

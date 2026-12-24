@@ -13,10 +13,13 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -492,6 +495,59 @@ describe("ThreadTitleRegenerationService", () => {
           assert.equal(fork.thread.title, "Generated title");
         }).pipe(Effect.provide(harness.layer));
       }),
+  );
+
+  it.effect("keeps the title a transcript gave when a fast first reply replaces its request", () =>
+    Effect.gen(function* () {
+      const generating = yield* Deferred.make<void>();
+      const replied = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        generateTitle: () =>
+          Deferred.succeed(generating, undefined).pipe(
+            Effect.andThen(Deferred.await(replied)),
+            Effect.as({ title: "Fix discount codes", fromSpeech: true }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const command = "command:title:spoken";
+        const threadId = yield* createThread({ command, thread: "thread:title:spoken" });
+        yield* dispatchUserMessage({
+          command: `${command}:message`,
+          threadId,
+          text: "Voice",
+        });
+        const initial = yield* titleRegeneration
+          .execute({
+            threadId,
+            requestId: yield* armRegeneration({ command: `${command}:1`, threadId }),
+            kind: { type: "initial", messageId: MessageId.make(`${command}:message:message`) },
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(generating);
+        const requestId = yield* armRegeneration({ command: `${command}:2`, threadId });
+        yield* Deferred.succeed(replied, undefined);
+        yield* Fiber.join(initial);
+        const retitle = titleRegeneration.execute({
+          threadId,
+          requestId,
+          kind: { type: "regenerate", afterVoice: true },
+        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          CREATE TRIGGER fail_title_save BEFORE INSERT ON orchestration_events
+          BEGIN SELECT RAISE(ABORT, 'disk full'); END
+        `;
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(retitle)));
+        yield* sql`DROP TRIGGER fail_title_save`;
+        yield* retitle;
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.equal(thread.title, "Fix discount codes");
+        assert.isNotOk(thread.titleRegeneration);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("clears the marker and keeps the title when generation fails", () =>

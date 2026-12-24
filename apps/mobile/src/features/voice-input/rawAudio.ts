@@ -71,6 +71,7 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    return { name: attachment.name, sizeBytes: attachment.sizeBytes };
   } catch (error) {
     if (isComposerFileValidationError(error)) {
       throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });

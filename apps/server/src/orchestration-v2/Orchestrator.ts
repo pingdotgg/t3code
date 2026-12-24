@@ -930,7 +930,7 @@ function pendingThreadTitleGenerationEffect(
   threadId: ThreadId,
   kind:
     | { readonly type: "initial"; readonly messageId: MessageId }
-    | { readonly type: "regenerate" },
+    | { readonly type: "regenerate"; readonly afterVoice?: true },
 ): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${commandId}:thread-title.generate`,
@@ -4220,9 +4220,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
-    if (run.status !== "completed" || run.ordinal !== 1) return;
+    if (run.ordinal !== 1) return;
     const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
-    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
+    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, {
+      type: "regenerate",
+      afterVoice: true,
+    });
     if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
     const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
       messageIds: [run.userMessageId],
@@ -4230,8 +4233,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message = messages[0];
     if (
       message === undefined ||
-      message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
+      !message.attachments.some((attachment) => voiceMessageDuration(attachment) !== null)
     )
       return;
     // The composer puts an inline chip for each recording in the text; only those count as empty.
@@ -4247,12 +4249,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
     ).trim();
     if (
+      run.status !== "completed" ||
+      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null) ||
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
       // false: title generation settled the seed; a pending request: one is on its way.
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
-      return;
+      // The thread is not waiting for this request, so it only drops the title kept from speech.
+      return yield* writeSystemEvents([], [effect]);
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
       [

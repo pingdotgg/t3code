@@ -4193,7 +4193,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
         assert.deepEqual(Option.getOrUndefined(effect)?.request, {
           type: "thread-title.generate",
-          kind: { type: "regenerate" },
+          kind: { type: "regenerate", afterVoice: true },
         });
       }),
   );

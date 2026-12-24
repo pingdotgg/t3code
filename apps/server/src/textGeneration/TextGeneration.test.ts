@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { AuthSessionId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -9,6 +9,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Deferred from "effect/Deferred";
@@ -32,6 +33,41 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import * as VoiceNaming from "./VoiceNaming.ts";
+
+it.effect(
+  "shares one first-message transcription between branch and title in the sending session",
+  () =>
+    Effect.gen(function* () {
+      const naming = yield* VoiceNaming.VoiceNaming;
+      const session = AuthSessionId.make("sending-device");
+      const voiceNaming = { threadId: ThreadId.make("thread"), messageId: MessageId.make("first") };
+      const branch = { message: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, voiceNaming };
+      expect(yield* naming.enrich(branch)).toBe(branch.message);
+      yield* naming.offer(voiceNaming, session);
+      const waiting = yield* naming.enrich(branch).pipe(Effect.forkChild);
+      expect(yield* naming.exchange(voiceNaming, AuthSessionId.make("other-device"))).toBe(false);
+      expect(yield* naming.exchange(voiceNaming, session)).toBe(true);
+      expect(yield* naming.exchange(voiceNaming, session)).toBe(false);
+      expect(
+        yield* naming.exchange({ ...voiceNaming, transcript: "save coupon codes" }, session),
+      ).toBe(true);
+      expect(yield* Fiber.join(waiting)).toBe("save coupon codes");
+      expect(yield* naming.enrich({ message: "check checkout", voiceNaming })).toBe(
+        "check checkout\n\nsave coupon codes",
+      );
+      expect(yield* naming.enrich({ message: "", voiceNaming })).toBe("save coupon codes");
+
+      const failed = { ...voiceNaming, messageId: MessageId.make("failed") };
+      yield* naming.offer(failed, session);
+      const fallback = yield* naming
+        .enrich({ message: "keep this", voiceNaming: failed })
+        .pipe(Effect.forkChild);
+      expect(yield* naming.exchange(failed, session)).toBe(true);
+      expect(yield* naming.exchange({ ...failed, transcript: "" }, session)).toBe(true);
+      expect(yield* Fiber.join(fallback)).toBe("keep this");
+    }).pipe(Effect.provide(VoiceNaming.layer)),
+);
 
 const makeStaticSnapshot = (snapshot: ServerProvider): ManagedServerProvider => ({
   resolveMaintenance: () =>
@@ -53,11 +89,12 @@ const makeTestOrchestrationAdapter = (instanceId: ProviderInstanceId, driver: Pr
 const makeRecordingTextGeneration = (
   calls: ModelSelection[],
   replyJson: string,
-  options: { readonly investigatesCheckout?: boolean } = {},
+  options: { readonly investigatesCheckout?: boolean; readonly prompts?: string[] } = {},
 ) => {
   const runner: TextGenerationOperations.Runner = (request) =>
     Effect.sync(() => {
       calls.push(request.modelSelection);
+      options.prompts?.push(request.prompt);
     }).pipe(Effect.andThen(TextGenerationOperations.decodeJsonReply(request, "Test", replyJson)));
   return TextGenerationOperations.fromRunner(
     "Test",
@@ -120,6 +157,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const prompts: string[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -131,7 +169,18 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         auth: { status: "authenticated" },
         version: null,
         checkedAt: "1970-01-01T00:00:00Z",
-        models: [],
+        models:
+          instanceId === primary
+            ? [
+                {
+                  slug: selection.model,
+                  name: selection.model,
+                  isCustom: false,
+                  capabilities: null,
+                  supportsAudioInput: true,
+                },
+              ]
+            : [],
         slashCommands: [],
         skills: [],
         ...(primaryState === "pending" && instanceId === primary
@@ -177,6 +226,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         textGeneration: makeRecordingTextGeneration(
           calls,
           JSON.stringify({ title: "Generated title" }),
+          { prompts },
         ),
       };
     });
@@ -196,9 +246,13 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }
         : {}),
     });
-    const service = yield* TextGeneration.make.pipe(
+    const { service, naming } = yield* Effect.all({
+      service: TextGeneration.make,
+      naming: VoiceNaming.VoiceNaming,
+    }).pipe(
       Effect.provide(
         Layer.mergeAll(
+          VoiceNaming.layer,
           layerProviderInstanceRegistry(instances),
           TextGenerators.layer.pipe(
             Layer.provide(
@@ -215,10 +269,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
+    const session = AuthSessionId.make("sending-device");
+    const voiceNaming = { threadId: ThreadId.make("thread"), messageId: MessageId.make("first") };
+    const transcript = "save coupon codes";
+    yield* naming.offer(voiceNaming, session);
+    yield* naming.exchange(voiceNaming, session).pipe(
+      Effect.andThen(() => naming.exchange({ ...voiceNaming, transcript }, session)),
+      Effect.forkChild,
+    );
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",
-        message: "hello",
+        message: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        voiceNaming,
         linkedContext: "",
         modelSelection:
           primaryState === "disabled, thread default model cannot generate text"
@@ -232,7 +295,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual([]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    expect(generated).toEqual(Exit.succeed({ title: "Generated title", fromSpeech: true }));
+    expect(prompts).toEqual([expect.stringContaining(transcript)]);
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
         ? selection
@@ -301,6 +365,7 @@ it.effect.each(["openrouter", "opencode"] as const)(
         TextGeneration.make.pipe(
           Effect.provide(
             Layer.mergeAll(
+              VoiceNaming.layer,
               layerProviderInstanceRegistry(instances),
               TextGenerators.layer.pipe(
                 Layer.provide(
@@ -398,6 +463,7 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
             Layer.provide(NodeServices.layer),
             Layer.provide(NodeCrypto.layer),
           ),
+          VoiceNaming.layer,
           layerEmptySourceControlRegistry,
           Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, gate),
         ).pipe(Layer.provideMerge(ServerSettings.layerTest({}))),

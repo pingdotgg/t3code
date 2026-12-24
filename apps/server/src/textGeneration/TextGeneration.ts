@@ -20,6 +20,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import * as VoiceNaming from "./VoiceNaming.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
@@ -74,6 +75,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const voiceNaming = yield* VoiceNaming.VoiceNaming;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -206,9 +208,12 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection) =>
-          Deferred.succeed(admitted, undefined).pipe(
-            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
-          ),
+          Effect.gen(function* () {
+            // Even when chat accepts audio, naming runners only receive the recording's metadata.
+            const message = yield* voiceNaming.enrich(input);
+            yield* Deferred.succeed(admitted, undefined);
+            return yield* service.generateBranchName({ ...input, message, modelSelection });
+          }),
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
@@ -245,11 +250,14 @@ export const make = Effect.gen(function* () {
                   sourceControl,
                 ),
               ));
-            return yield* textGeneration.generateThreadTitle({
+            const message = yield* voiceNaming.enrich(input);
+            const result = yield* textGeneration.generateThreadTitle({
               ...input,
+              message,
               linkedContext,
               modelSelection,
             });
+            return message === input.message ? result : { ...result, fromSpeech: true };
           }),
       );
     }),
@@ -257,5 +265,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TextGeneration, make).pipe(
-  Layer.provideMerge(TextGenerators.layer),
+  Layer.provideMerge(Layer.merge(TextGenerators.layer, VoiceNaming.layer)),
 );

@@ -47,6 +47,32 @@ it.each([false, true])(
   },
 );
 
+it("releases the Android speech slot before dictation interrupts background naming", async () => {
+  vi.resetAllMocks();
+  mocks.checkAvailability.mockResolvedValue(true);
+  mocks.prepare.mockResolvedValue({ locale: "en-US", mode: 0 });
+  const transcriber = (await getLocalVoiceTranscriber())!;
+  const options = { signal: new AbortController().signal, background: true };
+  const prepared = await transcriber.prepare(options);
+  const pending = Promise.withResolvers<string>();
+  mocks.transcribe.mockReturnValueOnce(pending.promise);
+  const naming = prepared.transcribe("file:///voice.wav", options).catch(() => "");
+  let busy = true;
+  mocks.cancel.mockImplementationOnce(async (id) => {
+    expect(id).toBe(mocks.transcribe.mock.calls[0]?.[0]);
+    pending.reject(new Error("cancelled"));
+    await pending.promise.catch(() => {});
+    busy = false;
+  });
+  mocks.prepare.mockImplementationOnce(async () => {
+    if (busy) throw Object.assign(new Error("Speech is busy"), { code: "busy" });
+    return { locale: "en-US", mode: 0 };
+  });
+  const dictation = await transcriber.prepare({ signal: new AbortController().signal });
+  expect(dictation.locale).toBe("en-US");
+  expect(await naming).toBe("");
+});
+
 it.each([
   ["preparation", "storage", /disk|storage|space/i],
   ["transcription", "storage", /disk|storage|space/i],

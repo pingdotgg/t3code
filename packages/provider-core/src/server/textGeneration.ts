@@ -2,6 +2,7 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { VoiceNamingMessage } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import type * as Duration from "effect/Duration";
@@ -51,6 +52,7 @@ export interface BranchNameGenerationInput {
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
+  voiceNaming?: VoiceNamingMessage;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
@@ -66,6 +68,7 @@ export interface ThreadTitleGenerationInput {
   linkedContext?: string | undefined;
   cwd: string;
   message: string;
+  voiceNaming?: VoiceNamingMessage;
   projectTitle?: string | undefined;
   previousTitle?: string | undefined;
   forkSource?: ThreadTitleForkSource | undefined;
@@ -78,6 +81,8 @@ export interface ThreadTitleGenerationInput {
 export interface ThreadTitleGenerationResult {
   title: string;
   needsRefinement?: boolean | undefined;
+  /** The title model read what a voice message says, not only its metadata. */
+  fromSpeech?: boolean | undefined;
 }
 
 export interface ReviewGuideStackLayer {
