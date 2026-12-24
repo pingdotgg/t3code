@@ -8,7 +8,13 @@ import { reportAtomCommandResult, settlePromise } from "../state/runtime.ts";
 export interface CloudAccountSource {
   readonly addListener: (
     listener: (resources: {
-      readonly client?: { readonly id?: string | null | undefined } | null | undefined;
+      readonly client?:
+        | {
+            readonly id?: string | null | undefined;
+            readonly signedInSessions?: ReadonlyArray<unknown> | undefined;
+          }
+        | null
+        | undefined;
       readonly user?: { readonly id: string } | null | undefined;
     }) => void,
   ) => () => void;
@@ -24,6 +30,42 @@ const PLACEHOLDER_CLIENT_IDS = new Set(["client_init", "client_DUMMY_ID"]);
 const isClientFromClerkApi = (
   client: { readonly id?: string | null | undefined } | null | undefined,
 ) => Boolean(client?.id) && !PLACEHOLDER_CLIENT_IDS.has(client?.id ?? "");
+
+interface LateLoadingClerk {
+  readonly session?: object | null | undefined;
+  readonly client?:
+    | {
+        readonly id?: string | null | undefined;
+        readonly lastActiveSessionId: string | null;
+        readonly signedInSessions: ReadonlyArray<{
+          readonly id: string;
+          readonly user: { readonly id: string };
+        }>;
+      }
+    | undefined;
+  readonly __internal_reloadInitialResources: () => Promise<void>;
+  readonly setActive: (input: { readonly session: string }) => Promise<void>;
+}
+
+/**
+ * Launched offline, clerk-js finishes loading signed out and never asks its API
+ * again, so a saved sign-in stays hidden until the page reloads. Loading again
+ * brings the client back, but clerk-js selects a session only on the first load.
+ */
+export async function restoreClerkSignIn(
+  clerk: LateLoadingClerk,
+  onRestore: (accountId: string) => void,
+): Promise<void> {
+  const answeredSignedOut = clerk.client?.id && clerk.client.signedInSessions.length === 0;
+  if (clerk.session || answeredSignedOut) return;
+  await clerk.__internal_reloadInitialResources();
+  const sessions = clerk.client?.signedInSessions ?? [];
+  const session =
+    sessions.find(({ id }) => id === clerk.client?.lastActiveSessionId) ?? sessions[0];
+  if (!session || clerk.session) return;
+  onRestore(session.user.id);
+  await clerk.setActive({ session: session.id });
+}
 
 interface CloudAccountSignIn {
   readonly _tag: "SignIn";
@@ -218,10 +260,11 @@ export function createCloudAccountService<S extends CloudAccountSource>(
           const next = resources.user?.id ?? null;
           // An unreachable Clerk API at launch looks signed out; stay unobserved
           // until Clerk confirms it, so saved environments survive offline starts.
+          // A client that loads later emits before one of its sessions is selected.
           if (
             next === null &&
             state._tag === "Unobserved" &&
-            !isClientFromClerkApi(resources.client)
+            (!isClientFromClerkApi(resources.client) || resources.client?.signedInSessions?.length)
           ) {
             return;
           }
