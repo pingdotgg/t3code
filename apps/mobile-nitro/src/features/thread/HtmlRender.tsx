@@ -1,4 +1,5 @@
 import {
+  HTML_RENDER_CITE_HEIGHT,
   htmlRenderCitation,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
@@ -28,6 +29,7 @@ import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/as
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
@@ -95,6 +97,7 @@ function HtmlRenderFrame(props: {
   const m = useMessages();
   const colors = useTheme();
   const [selected, setSelected] = useState("");
+  const { top } = useSafeArea("top");
   const [citeTop, setCiteTop] = useState(8);
   const container = useRef<ViewRef>(null);
   const root = useRootContext();
@@ -176,7 +179,14 @@ function HtmlRenderFrame(props: {
       />
       {props.onCite && selected ? (
         <Pressable
-          layout={{ position: "absolute", top: citeTop, right: 12, padding: 10 }}
+          layout={{
+            position: "absolute",
+            top: props.nested ? citeTop : top + 8,
+            right: 12,
+            padding: 10,
+            minHeight: HTML_RENDER_CITE_HEIGHT,
+            justifyContent: "center",
+          }}
           style={{ background: colors.card, cornerRadius: 10 }}
           onPress={() => {
             if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {

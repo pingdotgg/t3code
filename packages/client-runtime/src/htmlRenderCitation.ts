@@ -23,7 +23,7 @@ export function htmlRenderCitation(
 // The system's own selection menu sits against the selection, above it where there is room.
 const SYSTEM_MENU_GAP = 64;
 const HANDLE_GAP = 24;
-const CITE_HEIGHT = 40;
+export const HTML_RENDER_CITE_HEIGHT = 44;
 
 /**
  * Where Cite goes inside an inline page that can be several screens tall: beside the part of the
@@ -38,15 +38,16 @@ export function htmlRenderCiteTop(input: {
   const { selection, frame, screen } = input;
   const offset = frame.top - screen.top;
   const min = Math.max(screen.height * 0.15, offset);
-  const max = Math.min(screen.height * 0.8, offset + frame.height) - CITE_HEIGHT;
+  const max = Math.min(screen.height * 0.8, offset + frame.height) - HTML_RENDER_CITE_HEIGHT;
   const top = Math.max(0, offset + selection.top);
   const bottom = Math.min(screen.height, offset + selection.bottom);
   const below = bottom + SYSTEM_MENU_GAP;
-  const above = top - SYSTEM_MENU_GAP - CITE_HEIGHT;
+  const above = top - SYSTEM_MENU_GAP - HTML_RENDER_CITE_HEIGHT;
   const clear = [below, above].find((y) => y >= min && y <= max);
   const systemMenuAbove = top >= screen.height * 0.25;
-  const y = clear ?? (systemMenuAbove ? bottom + HANDLE_GAP : top - HANDLE_GAP - CITE_HEIGHT);
+  const y =
+    clear ?? (systemMenuAbove ? bottom + HANDLE_GAP : top - HANDLE_GAP - HTML_RENDER_CITE_HEIGHT);
   const onScreen = Math.max(min, Math.min(y, max));
   // A short page at the screen's edge has no such spot; inside the page Cite can still be tapped.
-  return Math.max(0, Math.min(onScreen - offset, frame.height - CITE_HEIGHT));
+  return Math.max(0, Math.min(onScreen - offset, frame.height - HTML_RENDER_CITE_HEIGHT));
 }

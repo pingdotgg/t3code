@@ -1,5 +1,8 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
-import { htmlRenderCiteTop } from "@t3tools/client-runtime/html-render-citation";
+import {
+  HTML_RENDER_CITE_HEIGHT,
+  htmlRenderCiteTop,
+} from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -27,6 +30,7 @@ import {
 } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -119,6 +123,7 @@ export function HtmlRenderWebView(props: {
   const gt = useGT();
   const locale = useFormattingLocale();
   const [selected, setSelected] = useState("");
+  const barOverlap = useBarOverlap();
   const [citeTop, setCiteTop] = useState(8);
   const container = useRef<ViewInstance>(null);
   const theme = useHtmlRenderTheme();
@@ -239,8 +244,11 @@ export function HtmlRenderWebView(props: {
       {props.onCite && selected ? (
         <Pressable
           accessibilityRole="button"
-          className="absolute right-3 rounded-lg bg-card px-4 py-2"
-          style={{ top: citeTop }}
+          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          style={{
+            top: props.nested ? citeTop : barOverlap + 8,
+            minHeight: HTML_RENDER_CITE_HEIGHT,
+          }}
           onPress={() => {
             if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
               Dialog.alert(

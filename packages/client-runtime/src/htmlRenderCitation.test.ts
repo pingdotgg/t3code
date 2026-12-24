@@ -12,7 +12,7 @@ it.each([
   const top = frame.top + htmlRenderCiteTop({ selection, screen, frame });
   expect(top).toBeGreaterThan(130);
   expect(top).toBeLessThan(700);
-  const gapAbove = frame.top + selection.top - (top + 40);
+  const gapAbove = frame.top + selection.top - (top + 44);
   const gapBelow = top - (frame.top + selection.bottom);
   expect(Math.max(gapAbove, gapBelow)).toBeGreaterThanOrEqual(24);
 });
@@ -32,5 +32,5 @@ it.each([100, 760])("keeps Cite inside a short page at the screen's edge (%i)", 
     frame: { top: frameTop, height: 80 },
   });
   expect(top).toBeGreaterThanOrEqual(0);
-  expect(top).toBeLessThanOrEqual(40);
+  expect(top).toBeLessThanOrEqual(36);
 });
