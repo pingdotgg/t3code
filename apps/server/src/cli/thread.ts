@@ -422,9 +422,8 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
-const listSuperprojectWorkingTree = Effect.fn("cli.thread.listSuperprojectWorkingTree")(function* (
-  directory: string,
-) {
+/** The checkout whose submodule contains `directory`, if any. */
+const findSuperproject = Effect.fn("cli.thread.findSuperproject")(function* (directory: string) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const env = unsetInheritedRepositoryEnv(process.env, yield* HostProcess.Platform);
   const result = yield* processRunner
@@ -436,7 +435,7 @@ const listSuperprojectWorkingTree = Effect.fn("cli.thread.listSuperprojectWorkin
     })
     .pipe(Effect.option);
   if (Option.isNone(result) || result.value.code !== 0) return undefined;
-  const superproject = result.value.stdout.trim();
+  const superproject = result.value.stdout.replace(/\r?\n$/, "");
   return superproject === "" ? undefined : superproject;
 });
 
@@ -444,10 +443,9 @@ const PROJECT_ID_PATTERN =
   /^(?:[a-z][a-z0-9-]*:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * A project id, or a path inside a project's folder (deepest project wins).
- * A path inside a git worktree resolves as the same path in the repository's
- * other checkouts. An explicitly tracked folder resolves to its project when
- * neither a registered root nor a linked checkout already matches.
+ * A project id, or a path matched against, in order: registered roots, the same path in the
+ * repository's (or, for a submodule, the superproject's) other checkouts, explicitly tracked
+ * folders, and tracked folders in those other checkouts. The deepest match wins at each step.
  */
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
@@ -568,123 +566,66 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   }
   if (containingMatch?.absent) return containingMatch.project;
 
-  const findTrackedFolder = Effect.fnUntraced(function* () {
-    const depths = yield* Effect.forEach(projects, (project) =>
-      Effect.gen(function* () {
-        const trackedRoots = yield* Effect.forEach(
-          (project.trackedFolders ?? []).filter((folder) => folder.discovered !== true),
-          (folder) => realPath(folder.path),
-        );
-        const depth = trackedRoots.reduce(
-          (longest, root) =>
-            contains(root, checkoutTarget) ? Math.max(longest, root.length) : longest,
-          0,
-        );
-        return { project, depth };
-      }),
-    );
-    const deepest = Math.max(0, ...depths.map(({ depth }) => depth));
-    if (deepest === 0) return undefined;
-    const [match, ...others] = depths
-      .filter(({ depth }) => depth === deepest)
-      .map(({ project }) => project);
-    if (match === undefined) return yield* projectNotFound();
-    if (others.length > 0) {
-      const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
-      return yield* new ThreadUsageError({
-        detail: `'${identifier}' is in a folder tracked by several projects: ${names.join(", ")}. Pass a project id instead.`,
-      });
-    }
-    return match;
+  const deepest = (
+    matches: ReadonlyArray<{ project: (typeof projects)[number]; root: string }>,
+  ) => {
+    const depth = Math.max(0, ...matches.map(({ root }) => root.length));
+    return matches.filter(({ root }) => root.length === depth).map(({ project }) => project);
+  };
+  const onlyProject = Effect.fnUntraced(function* (matches: typeof projects, location: string) {
+    const [match, ...others] = new Map(matches.map((project) => [project.id, project])).values();
+    if (match === undefined || others.length === 0) return match;
+    const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
+    return yield* new ThreadUsageError({
+      detail: `'${identifier}' is in a ${location} by several projects: ${names.join(", ")}. Pass a project id instead.`,
+    });
   });
 
-  let listed = yield* listGitCheckouts(gitDirectory).pipe(
-    Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
-    Effect.provide(ProcessRunner.layer),
-  );
-  let ownCheckout = listed
-    .filter((checkout) => contains(checkout, checkoutTarget))
-    .toSorted((left, right) => right.length - left.length)[0];
-  while (ownCheckout === undefined) {
-    const superproject = yield* listSuperprojectWorkingTree(gitDirectory).pipe(
-      Effect.provide(ProcessRunner.layer),
-    );
-    if (superproject === undefined) break;
-    const parentDirectory = yield* realPath(superproject);
-    if (parentDirectory === gitDirectory) break;
-    gitDirectory = parentDirectory;
-    listed = yield* listGitCheckouts(gitDirectory).pipe(
-      Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
-      Effect.provide(ProcessRunner.layer),
-    );
-    ownCheckout = listed
+  const listCheckouts = (directory: string) =>
+    listGitCheckouts(directory).pipe(Effect.flatMap((paths) => Effect.forEach(paths, realPath)));
+  const findOwnCheckout = (checkouts: ReadonlyArray<string>) =>
+    checkouts
       .filter((checkout) => contains(checkout, checkoutTarget))
       .toSorted((left, right) => right.length - left.length)[0];
-  }
-  if (ownCheckout === undefined) {
-    const directTracked = yield* findTrackedFolder();
-    return directTracked === undefined ? yield* projectNotFound() : directTracked;
-  }
+  const linkedTargets = yield* Effect.gen(function* () {
+    let checkouts = yield* listCheckouts(gitDirectory);
+    let ownCheckout = findOwnCheckout(checkouts);
+    // Git lists a submodule by its git directory instead of its checkout, so
+    // only the superproject knows which other checkouts hold the same path.
+    while (ownCheckout === undefined && checkouts.length > 0) {
+      const superproject = yield* findSuperproject(gitDirectory);
+      if (superproject === undefined) break;
+      gitDirectory = yield* realPath(superproject);
+      checkouts = yield* listCheckouts(gitDirectory);
+      ownCheckout = findOwnCheckout(checkouts);
+    }
+    if (ownCheckout === undefined) return [];
+    const relative = path.relative(ownCheckout, checkoutTarget);
+    return checkouts
+      .filter((checkout) => checkout !== ownCheckout)
+      .map((checkout) => path.join(checkout, relative));
+  }).pipe(Effect.provide(ProcessRunner.layer));
+
+  const linkedProject = yield* onlyProject(
+    linkedTargets.flatMap((linked) => deepest(containingRoots(linked))),
+    "git worktree shared",
+  );
+  if (linkedProject !== undefined) return linkedProject;
+
   const trackedRoots = yield* Effect.forEach(
     projects.flatMap((project) =>
       (project.trackedFolders ?? [])
         .filter((folder) => folder.discovered !== true)
-        .map((folder) => ({ project, path: folder.path })),
+        .map((folder) => ({ project, folder })),
     ),
-    ({ project, path: trackedPath }) =>
-      Effect.map(realPath(trackedPath), (root) => ({ project, root })),
+    ({ project, folder }) => Effect.map(realPath(folder.path), (root) => ({ project, root })),
   );
-  const relative = path.relative(ownCheckout, checkoutTarget);
-  const linkedRegistered = new Map<ProjectId, (typeof projects)[number]>();
-  for (const checkout of listed) {
-    if (checkout === ownCheckout) continue;
-    const checkoutMatches = containingRoots(path.join(checkout, relative));
-    const deepestLength = checkoutMatches[0]?.root.length;
-    for (const { project, root } of checkoutMatches) {
-      if (root.length !== deepestLength) break;
-      linkedRegistered.set(project.id, project);
-    }
-  }
-  const [match, ...others] = linkedRegistered.values();
-  if (match !== undefined && others.length === 0) return match;
-  if (others.length > 0) {
-    const names = [
-      ...(match === undefined ? [] : [`${match.title} (${match.id})`]),
-      ...others.map((project) => `${project.title} (${project.id})`),
-    ];
-    return yield* new ThreadUsageError({
-      detail: `'${identifier}' is in a git worktree shared by several projects: ${names.join(", ")}. Pass a project id instead.`,
-    });
-  }
-
-  const directTracked = yield* findTrackedFolder();
-  if (directTracked !== undefined) return directTracked;
-
-  const linkedTracked = new Map<ProjectId, (typeof projects)[number]>();
-  for (const checkout of listed) {
-    if (checkout === ownCheckout) continue;
-    const checkoutMatches = trackedRoots.filter(({ root }) =>
-      contains(root, path.join(checkout, relative)),
-    );
-    const deepestLength = checkoutMatches
-      .map(({ root }) => root.length)
-      .reduce((deepest, length) => Math.max(deepest, length), 0);
-    for (const { project, root } of checkoutMatches) {
-      if (root.length !== deepestLength) continue;
-      linkedTracked.set(project.id, project);
-    }
-  }
-  const [trackedMatch, ...trackedOthers] = linkedTracked.values();
-  if (trackedMatch === undefined) return yield* projectNotFound();
-  if (trackedOthers.length > 0) {
-    const names = [trackedMatch, ...trackedOthers].map(
-      (project) => `${project.title} (${project.id})`,
-    );
-    return yield* new ThreadUsageError({
-      detail: `'${identifier}' is in a git worktree shared by several projects: ${names.join(", ")}. Pass a project id instead.`,
-    });
-  }
-  return trackedMatch;
+  const trackedAt = (candidate: string) =>
+    deepest(trackedRoots.filter(({ root }) => contains(root, candidate)));
+  const trackedProject =
+    (yield* onlyProject(trackedAt(checkoutTarget), "folder tracked")) ??
+    (yield* onlyProject(linkedTargets.flatMap(trackedAt), "git worktree shared"));
+  return trackedProject ?? (yield* projectNotFound());
 });
 
 /** Every item on a timeline view, oldest first. */
