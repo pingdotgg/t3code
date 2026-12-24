@@ -123,7 +123,7 @@ export const ResizeHandle = <M>(
     .class(
       "absolute z-20 bg-transparent transition-colors hover:bg-ring/40 focus-visible:bg-ring/60 focus-visible:outline-none",
       options.edge === "left"
-        ? "inset-y-0 -left-0.5 w-1 cursor-col-resize"
+        ? "inset-y-0 -left-1 w-2 cursor-col-resize"
         : "inset-x-0 -top-0.5 h-1 cursor-row-resize",
     )
     .on(
