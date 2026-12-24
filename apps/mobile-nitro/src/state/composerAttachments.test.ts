@@ -19,6 +19,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
   readDraftAttachments,
@@ -53,6 +54,7 @@ vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
+    writeCacheFileBytes: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -186,6 +188,29 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
     "pasted-text-2.txt",
   ]);
+});
+
+it("references a raw voice recording inline in the draft text", async () => {
+  const { environmentId } = environment("voice", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "voice-draft";
+  setComposerDraftText(key, "text 1");
+  await addVoiceRecording({
+    key,
+    environmentId,
+    path: "/recording.wav",
+    driver: "codex",
+    durationMillis: 1_000,
+    capabilities: undefined,
+    selectableModels: [],
+    decode: async () => new ArrayBuffer(32_000),
+    signal: new AbortController().signal,
+    maxBytes: 1_000_000,
+    existingCount: 0,
+  });
+  expect(readDraftAttachments(key)).toHaveLength(1);
+  expect(readComposerDraft(key).text).toMatch(/\]\(t3-context:\/\/v1\/file\/[^)]+\)/);
 });
 
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {

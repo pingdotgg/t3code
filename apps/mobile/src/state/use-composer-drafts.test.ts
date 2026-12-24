@@ -176,6 +176,10 @@ vi.mock("../lib/attachmentUpload", () => ({
   releasePendingAttachmentUploads: composerAttachmentCleanupMocks.releaseUploads,
 }));
 
+vi.mock("../features/voice-input/voiceDestination", () => ({
+  decodeRecording: async () => new Uint8Array(32_000),
+}));
+
 vi.mock("../features/sharing/incoming-share-storage", () => ({
   loadIncomingShareDrafts: incomingShareStorageMocks.load,
 }));
@@ -642,6 +646,27 @@ describe("mobile composer drafts", () => {
       expect(draft.attachments).toEqual([file]);
     },
   );
+
+  it("places a raw voice recording at the cursor between the surrounding text", async () => {
+    const { attachVoiceRecording } = await import("../features/voice-input/rawAudio");
+    const key = "environment-1:voice-position";
+    setComposerDraftText(key, "before after");
+    rememberComposerDraftSelection(key, "before after", { start: 7, end: 7 });
+    await attachVoiceRecording({
+      draftKey: key,
+      uri: "file:///recording.wav",
+      driver: "codex",
+      selectableModels: [],
+      capabilities: undefined,
+      durationMillis: 1_000,
+      signal: new AbortController().signal,
+      maxBytes: 1_000_000,
+      readExistingCount: () => 0,
+    });
+    const draft = getComposerDraftSnapshot(key);
+    expect(draft.attachments).toHaveLength(1);
+    expect(draft.text).toMatch(/^before \[[^\]]+\]\(t3-context:\/\/v1\/file\/[^)]+\) after$/);
+  });
 
   describe("image chips without prompt text", () => {
     const image = {
