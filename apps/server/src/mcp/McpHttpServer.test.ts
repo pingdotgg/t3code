@@ -1,19 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DeviceId,
-  EnvironmentId,
-  EventId,
-  OrchestratorMcpFailure,
-  PreviewTabId,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceId } from "@t3tools/contracts/device";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -28,9 +22,16 @@ import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { TestClock } from "effect/testing";
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -46,6 +47,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -67,6 +69,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -134,13 +137,18 @@ const makeLayerPullRequestsSupport = (
       }),
     ),
   ).pipe(Layer.provide(layerPullRequests));
+  const layerGitManager = GitManager.layer.pipe(Layer.provide(layerPullRequestsOverride));
   return Layer.mergeAll(
     layerPullRequestsOverride,
     PullRequestReviewGuideService.layer.pipe(
       Layer.provide(PullRequestReviewGuides.layer),
       Layer.provide(layerPullRequestsOverride),
     ),
-    GitManager.layer.pipe(Layer.provide(layerPullRequestsOverride)),
+    layerGitManager,
+    PullRequestSyncReactor.layer.pipe(
+      Layer.provide(layerGitManager),
+      Layer.provide(layerPullRequestsOverride),
+    ),
     WorkspaceFolders.layer,
   ).pipe(Layer.provideMerge(layerSupport));
 };
@@ -591,6 +599,21 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
       },
     });
     expect(calls[1]).toEqual(calls[0]);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect.each([
+  { name: "object", encode: (target: unknown) => target },
+  { name: "JSON text", encode: (target: unknown) => JSON.stringify(target) },
+])("rejects unknown delegate target keys: $name", ({ encode }) => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const target = encode({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" });
+    const error = yield* Effect.flip(callTool("delegate_task", { task: "Inspect", target }));
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(error.message).toContain('Unknown argument "target.modelName"');
+    expect(error.message).toContain("target.model,");
+    expect(calls).toEqual([]);
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -1148,7 +1171,7 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     Layer.provideMerge(layerEnvironment),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-auth-header-test-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -1444,19 +1467,20 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
-      expect(yield* found).toEqual([]);
-      for (const token of [agentToken, "cliToken"]) {
-        expect(yield* listed(token)).toEqual([]);
-        // `t3 feedback` turns exactly this answer into the Labs message.
-        expect(yield* report(token)).toMatchObject({
-          error: { code: -32602, message: "Tool 't3_feedback' not found" },
-        });
-      }
-
-      yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
+      expect((yield* settings.getSettings).agentFeedback.mode).toBe("on-request");
       expect(yield* found).toEqual(expect.arrayContaining(["t3_feedback"]));
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["t3_feedback"]);
+      }
+
+      yield* settings.updateSettings({ agentFeedback: { mode: "off" } });
+      expect(yield* found).toEqual([]);
+      for (const token of [agentToken, "cliToken"]) {
+        expect(yield* listed(token)).toEqual([]);
+        // `t3 feedback` turns exactly this answer into the feedback-off message.
+        expect(yield* report(token)).toMatchObject({
+          error: { code: -32602, message: "Tool 't3_feedback' not found" },
+        });
       }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -1800,6 +1824,39 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("tool_search for pull_request finds the tools that create and merge one", () =>
+  Effect.gen(function* () {
+    // Registration order in PullRequestsToolkit.
+    const registered = [
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "list_thread_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "write_pull_request_guides",
+      "read_pull_request_guide",
+      "pull_request_read",
+      "pull_request_list",
+      "pull_request_create",
+      "pull_request_update",
+      "pull_request_respond",
+      "pull_request_review",
+      "pull_request_merge",
+    ].map((name) => ({ name, description: name, inputSchema: { type: "object" } }));
+    const exposure = McpToolExposure.make(
+      () => registered,
+      () => Effect.void,
+    );
+    const found = yield* exposure.search("session", "pull_request", { mode: "deferred-proxy" });
+    expect(found.tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
+    );
+    expect(found.notice).toContain("6 omitted");
+  }),
+);
+
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2100,6 +2157,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
+      const withToolSummary = yield* proxying.call("tool_call", {
+        name: "delegate_task",
+        arguments: {},
+        toolSummary: "Delegate a child task",
+      });
+      expect(withToolSummary.result?.structuredContent).toEqual({ ok: true });
+      const unknownToolCallArg = yield* proxying.call("tool_call", {
+        name: "schedule_task",
+        args: {},
+      });
+      expect(unknownToolCallArg.error?.message).toContain('Unknown argument "args"');
+      expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",

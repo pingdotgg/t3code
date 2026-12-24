@@ -1,13 +1,14 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
   RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -164,7 +165,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   // Read after the waits above so a switch flipped meanwhile is what gets sent.
   const currentPrefs = readPreferences();
-  const notifyOnCompletion = currentPrefs.notificationsOnlyWhenNeeded !== true;
+  const alertKinds = resolveThreadAlertKinds(currentPrefs.notificationsOnlyWhenNeeded);
   const collapseNotificationsByWorkspace = currentPrefs.collapseNotificationsByWorkspace === true;
   const retractHandledNotifications = currentPrefs.retractHandledNotifications === true;
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
@@ -181,10 +182,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         preferences: {
           liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
           notificationsEnabled: permission === "granted",
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnCompletion,
-          notifyOnFailure: true,
+          ...alertKinds,
           collapseNotificationsByWorkspace,
           retractHandledNotifications,
         },
@@ -202,10 +200,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
         preferences: {
           liveActivitiesEnabled,
           notificationsEnabled: permission === "granted",
-          notifyOnApproval: true,
-          notifyOnInput: true,
-          notifyOnCompletion,
-          notifyOnFailure: true,
+          ...alertKinds,
           collapseNotificationsByWorkspace,
           retractHandledNotifications,
         },

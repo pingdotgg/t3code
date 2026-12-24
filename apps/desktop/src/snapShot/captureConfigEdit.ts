@@ -73,21 +73,28 @@ function hyprlandBinds(source: string, lua: boolean) {
   let start = 0;
   for (const line of source.split(/(?<=\n)/)) {
     const legacy =
-      !lua &&
-      /^\s*bind[a-z]*\s*=\s*([^,]*),\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(
-        line.trimEnd(),
-      );
+      !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
     const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
     const global =
       modern &&
       /^\s*hl\.dsp\.global\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
-    if (legacy)
+    if (legacy) {
+      // The d flag inserts a description field before the dispatcher.
+      const fields = legacy[4]!.split(",");
+      const dispatcher = legacy[1]!.includes("d") ? 1 : 0;
       bindings.push({
         start,
         end: start + line.length,
-        keys: `${legacy[1]!.trim().replace(/\s+/g, "+")}+${legacy[2]!.trim()}`,
-        action: legacy[3]!.trim() === "global" ? legacy[4]!.trim() : "",
+        keys: `${legacy[2]!.trim().replace(/\s+/g, "+")}+${legacy[3]!.trim()}`,
+        action:
+          fields[dispatcher]?.trim() === "global"
+            ? fields
+                .slice(dispatcher + 1)
+                .join(",")
+                .trim()
+            : "",
       });
+    }
     if (modern)
       bindings.push({
         start,
