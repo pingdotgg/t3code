@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -308,24 +309,128 @@ describe("Spec: Run Execution", () => {
     );
   });
 
-  it.effect("refuses a runtime mode change that would detach a session mid-turn", () => {
-    const fixedMode = Story.make({
-      name: "run-execution-fixed-runtime-mode",
-      providers: {
-        codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+  describe("runtime mode changes during a turn", () => {
+    const fixedMode = (name: string, hasBackgroundWork = () => false) =>
+      Story.make({
+        name,
+        providers: {
+          claudeAgent: {
+            driver: "claudeAgent",
+            capabilities: {
+              sessions: {
+                supportsRuntimeModeSwitchInSession: false,
+                supportsMultipleProviderThreadsPerSession: false,
+              },
+            },
+            hasPendingBackgroundWork: Effect.sync(hasBackgroundWork),
+          },
+        },
+      });
+    const modes = (threadId: ThreadId, current: string, pending: string | null) =>
+      Story.projection(threadId, ({ thread }) => {
+        assert.equal(thread.runtimeMode, current);
+        assert.equal(thread.pendingRuntimeMode ?? null, pending);
+      });
+    const startedModes = (threadId: ThreadId, expected: ReadonlyArray<string | undefined>) =>
+      Story.projection(threadId, ({ attempts }) =>
+        assert.deepEqual(
+          attempts.map((attempt) => attempt.startedModes?.runtimeMode),
+          expected,
+        ),
+      );
+    const detached = (threadId: ThreadId, expected: boolean) =>
+      Story.events(threadId, (events) =>
+        assert.equal(
+          events.some((event) => event.type === "provider-session.detached"),
+          expected,
+        ),
+      );
+
+    it.effect.each(["completed", "failed", "interrupted"] as const)(
+      "applies a stricter mode before the queued follow-up when the turn ends %s",
+      (ending) => {
+        const t1 = Thread.ref(`pending-mode-${ending}`);
+        return fixedMode(`pending-mode-${ending}`, () => true)(
+          Story.runningTurn(t1, "long answer"),
+          Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+          Story.when(Thread.queue(t1, "follow-up")),
+          modes(t1, "full-access", "approval-required"),
+          detached(t1, false),
+          ...(ending === "completed"
+            ? [Story.emit(Provider.turnCompleted(t1))]
+            : ending === "failed"
+              ? [Story.emit(Provider.turnFailed(t1, { message: "The provider stopped." }))]
+              : [Story.when(Thread.interrupt(t1)), ...Story.turnInterrupts(t1)]),
+          modes(t1, "approval-required", null),
+          detached(t1, true),
+          ...(ending === "completed" ? [] : [Story.when(Thread.resumeQueue(t1))]),
+          Story.turnStarts(t1, /follow-up/),
+          startedModes(t1, ["full-access", "approval-required"]),
+          Story.emit(Provider.turnCompleted(t1)),
+        );
       },
-    });
-    const t1 = Thread.ref("runtime-mode-mid-turn");
-    return fixedMode(
-      Story.runningTurn(t1, "long answer"),
-      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
-      Story.rejected(
-        "OrchestratorDispatchError",
-        /Stop the current turn to change the runtime mode/,
-      ),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["completed"]),
     );
+
+    it.effect("keeps a looser mode pending until background work ends", () => {
+      let busy = false;
+      const t1 = Thread.ref("pending-looser-mode");
+      return fixedMode("pending-looser-mode", () => busy)(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.send(t1, "start a watcher")),
+        Story.turnStarts(t1, /watcher/),
+        Story.projection(t1, () => {
+          busy = true;
+        }),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.emit(Provider.turnCompleted(t1)),
+        modes(t1, "approval-required", "full-access"),
+        Story.when(Thread.send(t1, "still watching")),
+        Story.turnStarts(t1, /still watching/),
+        Story.projection(t1, () => {
+          busy = false;
+        }),
+        Story.emit(Provider.turnCompleted(t1)),
+        modes(t1, "full-access", null),
+        startedModes(t1, ["approval-required", "approval-required"]),
+        detached(t1, true),
+      );
+    });
+
+    it.effect("clears the pending mode when the user picks the running mode again", () => {
+      const t1 = Thread.ref("pending-mode-cleared");
+      return fixedMode("pending-mode-cleared")(
+        Story.runningTurn(t1, "long answer"),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        modes(t1, "full-access", null),
+        Story.emit(Provider.turnCompleted(t1)),
+        modes(t1, "full-access", null),
+        detached(t1, false),
+      );
+    });
+
+    it.effect("keeps the running mode when a steer restarts the turn", () => {
+      const restarting = Story.make({
+        name: "pending-mode-restart",
+        providers: {
+          codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+        },
+      });
+      const t1 = Thread.ref("pending-mode-restart");
+      return restarting(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.when(Thread.send(t1, "long answer")),
+        Story.turnStarts(t1, /long answer/),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.when(Thread.restart(t1, "other way")),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, /other way/),
+        startedModes(t1, ["approval-required", "approval-required"]),
+        modes(t1, "approval-required", "full-access"),
+      );
+    });
   });
 
   describe("paragraph streaming", () => {

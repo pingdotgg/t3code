@@ -42,7 +42,10 @@ import {
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/models";
+import {
+  nextRuntimeMode,
+  type ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -228,6 +231,7 @@ import {
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
+import { PendingRuntimeModeNotice } from "./PendingRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -2136,10 +2140,13 @@ function ThreadDetailBody(
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
+                    {props.selectedThread.pendingRuntimeMode == null ? null : (
+                      <PendingRuntimeModeNotice mode={props.selectedThread.pendingRuntimeMode} />
+                    )}
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
                         threadKey={selectedThreadKey}
-                        threadRuntimeMode={props.selectedThread.runtimeMode}
+                        threadRuntimeMode={nextRuntimeMode(props.selectedThread)}
                         supportedRuntimeModes={
                           props.serverConfig?.providers.find(
                             (provider) =>

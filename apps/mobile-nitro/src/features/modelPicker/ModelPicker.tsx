@@ -1,3 +1,4 @@
+import { nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import {
@@ -146,9 +147,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
     options,
     selection,
     current,
+    pendingRuntimeMode: shell?.pendingRuntimeMode ?? null,
     runtimeMode:
       settings.runtimeMode ??
-      shell?.runtimeMode ??
+      (shell ? nextRuntimeMode(shell) : undefined) ??
       (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }

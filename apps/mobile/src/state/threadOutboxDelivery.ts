@@ -14,6 +14,7 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
@@ -924,7 +925,7 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(queuedMessage, runtimeModeDenial);
     }
 
-    if (settings.runtimeMode !== thread.runtimeMode) {
+    if (settings.runtimeMode !== nextRuntimeMode(thread)) {
       if (!hasAccess()) return;
       const runtimeResult = yield* deliveryCommand(threadEnvironment.setRuntimeMode, {
         environmentId: queuedMessage.environmentId,

@@ -75,6 +75,7 @@ import {
   deriveProactiveSubagentsKey,
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
+import { nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -107,6 +108,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
+import { pendingRuntimeModeBannerItem } from "./chat/runtimeModeConfig";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
@@ -1218,7 +1220,7 @@ export default function ChatView(props: ChatViewProps) {
     .settings.defaultRuntimeMode;
   const runtimeMode =
     composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
+    (serverThread ? nextRuntimeMode(serverThread) : undefined) ??
     defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
@@ -2566,7 +2568,7 @@ export default function ChatView(props: ChatViewProps) {
       }
     }
 
-    if (input.runtimeMode !== serverThread.runtimeMode) {
+    if (input.runtimeMode !== nextRuntimeMode(serverThread)) {
       result = mapAtomCommandResult(
         await setThreadRuntimeMode({
           environmentId,
@@ -3256,6 +3258,11 @@ export default function ChatView(props: ChatViewProps) {
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
         : [];
+    const pendingRuntimeMode = serverThread?.pendingRuntimeMode;
+    const pendingRuntimeModeItems =
+      pendingRuntimeMode == null
+        ? []
+        : [pendingRuntimeModeBannerItem(pendingRuntimeMode, messages)];
     const heldSendItems = composerSendHeld
       ? [
           heldComposerSendBannerItem(
@@ -3273,6 +3280,7 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...freshSessionItems,
+        ...pendingRuntimeModeItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
         ...handoffItems,
@@ -3286,6 +3294,7 @@ export default function ChatView(props: ChatViewProps) {
       ...usageLimitsItems,
       ...projectCloneItems,
       ...freshSessionItems,
+      ...pendingRuntimeModeItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
       ...handoffItems,

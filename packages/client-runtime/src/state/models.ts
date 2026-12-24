@@ -215,6 +215,7 @@ export interface EnvironmentThreadShell {
   readonly providerInstanceId: ProviderInstanceId;
   readonly modelSelection: OrchestrationV2ThreadShell["modelSelection"];
   readonly runtimeMode: OrchestrationV2ThreadShell["runtimeMode"];
+  readonly pendingRuntimeMode?: OrchestrationV2ThreadShell["pendingRuntimeMode"];
   readonly interactionMode: OrchestrationV2ThreadShell["interactionMode"];
   readonly branch: string | null;
   readonly worktreePath: string | null;
@@ -397,6 +398,7 @@ export function presentThreadShell(
     providerInstanceId: thread.providerInstanceId,
     modelSelection: thread.modelSelection,
     runtimeMode: thread.runtimeMode,
+    pendingRuntimeMode: thread.pendingRuntimeMode ?? null,
     interactionMode: thread.interactionMode,
     branch: thread.branch,
     worktreePath: thread.worktreePath,
@@ -481,6 +483,10 @@ export function scopeThreadShell(
 }
 
 const THREAD_PROVIDER_STACK_LIMIT = 3;
+
+export const nextRuntimeMode = (
+  thread: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "pendingRuntimeMode">,
+) => thread.pendingRuntimeMode ?? thread.runtimeMode;
 
 export function resolveThreadProviderStack(
   thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,

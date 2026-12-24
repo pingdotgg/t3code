@@ -51,6 +51,7 @@ import {
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  nextRuntimeMode,
   resolveThreadWorkingStartedAt,
   type ThreadStructure,
   type ThreadStructureVisibleTurnItem,
@@ -401,7 +402,8 @@ export function useThreadComposerState(input: {
     [handoffSelection, providers, freshContext],
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
-  const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
+  const runtimeMode =
+    threadDraftSettings.runtimeMode ?? (selectedThread ? nextRuntimeMode(selectedThread) : null);
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
@@ -832,7 +834,7 @@ export function useThreadComposerState(input: {
               ),
             },
             {
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+              runtimeMode: draft.runtimeMode ?? nextRuntimeMode(thread),
               modelSelection,
             },
           );
@@ -999,7 +1001,7 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
-      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      runtimeMode: draft.runtimeMode ?? nextRuntimeMode(thread),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
@@ -1104,7 +1106,7 @@ export function useThreadComposerState(input: {
       restoreToDraft: false,
       attachments: [],
       modelSelection,
-      runtimeMode: thread.runtimeMode,
+      runtimeMode: nextRuntimeMode(thread),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
     });

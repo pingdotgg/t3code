@@ -3060,6 +3060,73 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
+  const applyPendingRuntimeMode = Effect.fn("Orchestrator.applyPendingRuntimeMode")(function* (
+    threadId: ThreadId,
+  ) {
+    const thread = yield* findThread(threadId);
+    const runtimeMode = thread?.pendingRuntimeMode;
+    if (thread === null || runtimeMode == null || thread.deletedAt !== null) return;
+    const { runs, providerThreads } = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "providerThreads"],
+      {
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+        omitSettledSubagentRecords: true,
+      },
+    );
+    if (runs.some(isActiveRun)) return;
+    const context = yield* projectionStore.getThreadProviderContext(threadId);
+    const sessions = context.providerSessions.filter(
+      (session) =>
+        !session.capabilities.sessions.supportsRuntimeModeSwitchInSession &&
+        session.status !== "stopped" &&
+        session.status !== "error",
+    );
+    if (isRuntimeModeAbove(runtimeMode, thread.runtimeMode)) {
+      for (const session of sessions) {
+        if (yield* sessionHasBackgroundWork(session, providerThreads)) return;
+      }
+    }
+    const now = yield* DateTime.now;
+    const commandId = yield* idAllocator.allocate.command({
+      fixtureName: "runtime-mode",
+      commandName: "apply-pending",
+    });
+    yield* writeSystemEvents(
+      [
+        {
+          type: "thread.runtime-mode-updated",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, runtimeMode, pendingRuntimeMode: null, updatedAt: now },
+        },
+        ...sessions.map((session) => ({
+          type: "provider-session.detached" as const,
+          threadId,
+          driver: session.driver,
+          providerInstanceId: session.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            providerSessionId: session.id,
+            detachedAt: now,
+            reason: "Runtime mode changed.",
+          },
+        })),
+      ],
+      sessions.map((session) => ({
+        id: `effect:${commandId}:provider-session.detach:${session.id}`,
+        commandId,
+        threadId,
+        request: {
+          type: "provider-session.detach" as const,
+          providerSessionId: session.id,
+          detail: "Runtime mode changed.",
+        },
+      })),
+    );
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -4082,7 +4149,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A second pass starts the first run exempt from the provider failure hold.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
+    applyPendingRuntimeMode(args[0]).pipe(
+      Effect.andThen(startNextQueuedRunOnce(...args)),
       Effect.flatMap((runLeftUnheld) =>
         runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
       ),
@@ -6000,6 +6068,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerSwitchPlan = plan;
     }
 
+    let runtimeModeWaits = false;
+    if (command.type === "thread.runtime-mode.set" && command.runtimeMode !== thread.runtimeMode) {
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["starting", "running"],
+      });
+      runtimeModeWaits =
+        command.runtimeMode === thread.pendingRuntimeMode ||
+        runs.some(
+          (run) =>
+            (run.status === "starting" || run.status === "running") &&
+            providerContext?.providerSessions.find(
+              (session) => session.providerInstanceId === run.providerInstanceId,
+            )?.capabilities.sessions.supportsRuntimeModeSwitchInSession !== true,
+        );
+    }
+
     // Archive and settle stop idle background work; serialized commands prevent starts racing detach.
     // Settlement rejects active or blocked runs.
     const detachSessionIds = new Set(
@@ -6008,11 +6092,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : workspaceSessionsDetach
           ? (providerContext?.providerSessions ?? []).map((session) => session.id)
           : command.type === "thread.runtime-mode.set"
-            ? (providerContext?.providerSessions ?? [])
-                .filter(
-                  (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
-                )
-                .map((session) => session.id)
+            ? runtimeModeWaits || command.runtimeMode === thread.runtimeMode
+              ? []
+              : (providerContext?.providerSessions ?? [])
+                  .filter(
+                    (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
+                  )
+                  .map((session) => session.id)
             : toolOverridesChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
@@ -6030,32 +6116,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
-      const activeTurnBlocks =
-        command.type === "thread.runtime-mode.set"
-          ? "change the runtime mode"
-          : command.type === "thread.metadata.update" &&
-              command.expectedWorktreePath === undefined &&
-              command.continuation === undefined
-            ? "switch worktrees"
-            : undefined;
-      // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
-        activeTurnBlocks !== undefined &&
+        command.type === "thread.metadata.update" &&
+        command.expectedWorktreePath === undefined &&
+        command.continuation === undefined &&
         (yield* loadProjectionForCommand(command, ["runs"], {
           runStatuses: ["starting", "running"],
-        })).runs.some(
-          (run) =>
-            (run.status === "starting" || run.status === "running") &&
-            (command.type !== "thread.runtime-mode.set" ||
-              liveSessions.some(
-                (session) => session.providerInstanceId === run.providerInstanceId,
-              )),
-        )
+        })).runs.some((run) => run.status === "starting" || run.status === "running")
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to ${activeTurnBlocks}.`,
+          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
         });
       }
       // The provider context holds only the active and target provider threads; a session kept
@@ -6828,7 +6900,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }
             : thread;
         case "thread.runtime-mode.set":
-          return { ...thread, runtimeMode: command.runtimeMode, updatedAt: now };
+          return {
+            ...thread,
+            ...(runtimeModeWaits
+              ? { pendingRuntimeMode: command.runtimeMode }
+              : { runtimeMode: command.runtimeMode, pendingRuntimeMode: null }),
+            updatedAt: now,
+          };
         case "thread.interaction-mode.set":
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
@@ -19958,7 +20036,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const shell = yield* projectionStore
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-      if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
+      if (shell !== null) {
+        yield* refuseAboveDispatchModeLimit(command, threadId, shell);
+        if (command.type === "message.dispatch" && shell.pendingRuntimeMode != null) {
+          yield* refuseAboveDispatchModeLimit(command, threadId, {
+            ...shell,
+            runtimeMode: shell.pendingRuntimeMode,
+          });
+        }
+      }
+    }
+    if (command.type === "message.dispatch") {
+      yield* mapDispatchError(command)(applyPendingRuntimeMode(command.threadId));
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.

@@ -1,3 +1,4 @@
+import { nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import { type M, msg } from "gt-react-native";
 import {
   clampFileAttachmentUploadBytes,
@@ -124,6 +125,7 @@ export interface QueuedThreadMessage {
 export interface ThreadSettingsSnapshot {
   readonly modelSelection: ModelSelectionType;
   readonly runtimeMode: RuntimeModeType;
+  readonly pendingRuntimeMode?: RuntimeModeType | null | undefined;
   readonly interactionMode: ProviderInteractionModeType;
 }
 
@@ -157,7 +159,7 @@ export function resolveQueuedThreadSettings(
             provider.models.find((model) => model.slug === selection.model)?.capabilities,
           )
         : withImplicitFastModeSelection(selection, providers),
-    runtimeMode: message.runtimeMode ?? thread.runtimeMode,
+    runtimeMode: message.runtimeMode ?? nextRuntimeMode(thread),
     interactionMode: resolveProviderInteractionMode(
       provider,
       message.interactionMode ?? thread.interactionMode,

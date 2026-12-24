@@ -7,6 +7,8 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
 import { mSource, msg, type Msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
+import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { createElement } from "react";
 import {
   type LucideIcon,
   LockIcon,
@@ -43,6 +45,20 @@ export const runtimeModeConfig: Record<
 };
 
 export const runtimeModeOptions = Object.keys(runtimeModeConfig) as RuntimeMode[];
+
+export function pendingRuntimeModeBannerItem(
+  mode: RuntimeMode,
+  resolve: MessageResolver = mSource,
+): ComposerBannerStackItem {
+  const { icon, label } = runtimeModeConfig[mode];
+  return {
+    id: "pending-runtime-mode",
+    variant: "info",
+    icon: createElement(icon),
+    title: resolve(label),
+    description: resolve(msg("Applies from the next turn")),
+  };
+}
 
 /** The modes a provider supports (all when it reports none) and the mode a thread really runs in. */
 export function resolveCompatibleRuntimeMode(

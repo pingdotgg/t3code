@@ -4,6 +4,7 @@ import type {
   SetThreadRuntimeModeInput,
   StartThreadTurnInput,
 } from "../operations/index.ts";
+import { nextRuntimeMode } from "./models.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -20,6 +21,7 @@ export async function resumeThread<E>(input: {
     readonly environmentId: EnvironmentId;
     readonly id: ThreadId;
     readonly runtimeMode: RuntimeMode;
+    readonly pendingRuntimeMode?: RuntimeMode | null | undefined;
     readonly interactionMode: ProviderInteractionMode;
   };
   readonly resumableRunId: RunId | null;
@@ -39,7 +41,7 @@ export async function resumeThread<E>(input: {
   // The server holds the queue behind a stopped or usage-limited run until that run is continued.
   if (input.resumableRunId !== null) {
     // A turn on an existing thread runs with the thread's saved modes, not the turn's.
-    if (runtimeMode !== thread.runtimeMode) {
+    if (runtimeMode !== nextRuntimeMode(thread)) {
       const saved = await input.setRuntimeMode({
         environmentId,
         input: { threadId: thread.id, runtimeMode, createdAt },

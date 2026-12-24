@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import { nextRuntimeMode, type ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
@@ -197,11 +197,12 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       environmentId: ref.environmentId,
       id: ref.threadId,
       runtimeMode: projection.thread.runtimeMode,
+      pendingRuntimeMode: projection.thread.pendingRuntimeMode,
       interactionMode: projection.thread.interactionMode,
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: projection.thread.runtimeMode,
+    runtimeMode: nextRuntimeMode(projection.thread),
     interactionMode: projection.thread.interactionMode,
     modelSelection,
     messageId: MessageId.make(randomUUID()),

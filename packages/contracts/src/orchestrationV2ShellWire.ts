@@ -60,6 +60,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   providerInstanceId: "derived",
   modelSelection: "keep",
   runtimeMode: { default: "full-access" },
+  pendingRuntimeMode: "null",
   interactionMode: { default: "default" },
   branch: "null",
   worktreePath: "null",

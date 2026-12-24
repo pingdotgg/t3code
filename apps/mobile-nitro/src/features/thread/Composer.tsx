@@ -88,7 +88,12 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
-import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
+import {
+  openModelPicker,
+  RUNTIME_MODE_CHOICES,
+  useModelSummary,
+  useThreadPicks,
+} from "../modelPicker/ModelPicker.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -1973,6 +1978,16 @@ export const Composer = memo(function Composer(props: {
           onDismiss={() => setFreshSessionPending(composerKey, false)}
         />
       ) : null}
+      {picks.pendingRuntimeMode === null ? null : (
+        <ComposerNotice
+          icon="clock"
+          text={m(
+            RUNTIME_MODE_CHOICES.find((choice) => choice.mode === picks.pendingRuntimeMode)
+              ?.label ?? picks.pendingRuntimeMode,
+          )}
+          detail={m(msg("Applies from the next turn"))}
+        />
+      )}
       {usageOpenedAt === null ? null : (
         <ComposerUsageLimits
           threadRef={props.threadRef}

@@ -121,9 +121,10 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
-import type {
-  ThreadStructure,
-  ThreadStructureVisibleTurnItem,
+import {
+  nextRuntimeMode,
+  type ThreadStructure,
+  type ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
@@ -939,7 +940,7 @@ function ThreadRouteContent(
     ? {
         ...selectedThread,
         modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
-        runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
+        runtimeMode: composer.runtimeMode ?? nextRuntimeMode(selectedThread),
         interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
       }
     : null;
@@ -1154,7 +1155,7 @@ function ThreadRouteContent(
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
-      runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
+      runtimeMode: composer.runtimeMode ?? nextRuntimeMode(selectedThread),
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
       modelSelection: composer.modelSelection,
       messageId: MessageId.make(uuidv4()),
