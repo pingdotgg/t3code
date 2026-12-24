@@ -2853,17 +2853,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
     cause: unknown,
-    queuedRunId?: RunId,
+    queuedRunId: RunId,
   ) {
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "nodes", "attempts", "providerThreads", "turnItems", "messages"],
       { turnItemTypes: ["user_message"], messageRoles: ["user"] },
     );
-    const queuedRun =
-      queuedRunId === undefined
-        ? nextQueuedRun(projection)
-        : projection.runs.find((run) => run.id === queuedRunId && run.status === "queued");
+    const queuedRun = projection.runs.find(
+      (run) => run.id === queuedRunId && run.status === "queued",
+    );
     if (queuedRun === undefined) return;
     // A steer that fell back to the queue keeps its user item, hidden while the
     // run is queued. Republish it before the failure so clients whose bounded
@@ -4121,7 +4120,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effect.pipe(
         Effect.catch((cause) =>
           Ref.get(picked).pipe(
-            Effect.flatMap((queuedRunId) => failQueuedRunStart(threadId, cause, queuedRunId)),
+            Effect.flatMap((queuedRunId) =>
+              queuedRunId === undefined
+                ? Effect.logWarning("Queued start failed before picking a run", { threadId, cause })
+                : failQueuedRunStart(threadId, cause, queuedRunId),
+            ),
           ),
         ),
       ),
