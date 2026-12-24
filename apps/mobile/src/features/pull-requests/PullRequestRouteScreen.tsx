@@ -664,7 +664,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       activity: listRef("activity"),
     };
   });
+  const linkKey = `${params.navigationUrl}:${params.navigationId ?? 0}`;
+  const followedLink = useRef<string | null>(null);
   const selectSection = (next: typeof section) => {
+    // A tab picked while a link waits for the pull request wins over it.
+    followedLink.current = linkKey;
     if (next === section) return;
     const from = shown(requestedSection.current);
     const current =
@@ -682,8 +686,10 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     setSection(next);
   };
   const followLink = useEffectEvent(() => {
-    // While the pull request loads, Overview stands in for the Artifacts tab.
     const target = parsePullRequestAnchor(params.navigationUrl, !pr || !!artifacts);
+    // Only the loaded pull request says whether it has an Artifacts tab.
+    if (followedLink.current === linkKey || (target?.kind === "artifacts" && !pr)) return;
+    followedLink.current = linkKey;
     if (target?.kind === "diff" || target?.kind === "code") {
       const commit = pullRequestLinkCommit(params.navigationUrl);
       navigation.navigate("PullRequestFile", {
@@ -698,7 +704,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       selectSection("activity");
       activity.showCommits();
     } else if (target?.kind === "artifacts") {
-      if (chosenSection !== "artifacts") selectSection("artifacts");
+      selectSection("artifacts");
     } else if (target?.kind === "checks" || target?.kind === "summary") {
       selectSection("overview");
       // Checks and the description head Overview, which a reused screen may have scrolled past.
@@ -710,7 +716,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     // oxlint-disable-next-line react/set-state-in-effect -- URL navigation selects the PR section and makes its target visible
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked URL is a fresh navigation request
-  }, [params.navigationUrl, params.navigationId]);
+  }, [linkKey, !pr]);
 
   const activityTargetIndex = activityContent.rows.findIndex(
     (row) => row.key === activityContent.targetKey,

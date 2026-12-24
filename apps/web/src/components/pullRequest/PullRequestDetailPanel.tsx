@@ -607,7 +607,8 @@ export function PullRequestDetailPanel({
   };
   const followLink = useEffectEvent(() => {
     if (revealUrl === undefined || artifactsLinkPending) return;
-    const next = linkedTab(parsePullRequestAnchor(revealUrl, !!artifactsUrl));
+    const target = parsePullRequestAnchor(revealUrl, !!artifactsUrl);
+    const next = linkedTab(target);
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
@@ -615,11 +616,7 @@ export function PullRequestDetailPanel({
     }
     selectTab(next);
     // These name a tab, not a place in it.
-    if (
-      revealAnchor?.kind === "code" ||
-      revealAnchor?.kind === "commits" ||
-      revealAnchor?.kind === "artifacts"
-    )
+    if (target?.kind === "code" || target?.kind === "commits" || target?.kind === "artifacts")
       settleReveal(revealUrl);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clicked link lives in the panel store and selects its tab even when the panel is already mounted
