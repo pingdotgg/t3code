@@ -34,6 +34,21 @@ export function composerShortcutEmpty(state: ComposerShortcutState): boolean {
   );
 }
 
+/** Mobile's Return key choice; `send-single-line` sends until the draft has a line break. */
+export type ComposerEnterBehavior = "send" | "send-single-line" | "newline";
+
+/** What Return does for this draft, as the native editors take it. */
+export function composerReturnAction(
+  behavior: ComposerEnterBehavior,
+  prompt: string,
+): "send" | "newline" {
+  return behavior === "send-single-line"
+    ? composerRequiresModifier("mod-enter-multiline", prompt)
+      ? "newline"
+      : "send"
+    : behavior;
+}
+
 /** Enter alone does not send this prompt. */
 export function composerRequiresModifier(
   sendShortcut: ClientSettings["sendShortcut"] | undefined,

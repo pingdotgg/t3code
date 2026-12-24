@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { composerReturnAction } from "@t3tools/client-runtime/composer-shortcut-context";
 import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
 import {
   pastedSecretReferenceFiles,
@@ -23,6 +24,7 @@ import {
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
+import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import {
   appendComposerDraftAttachments,
   composerContextImportsAtom,
@@ -287,7 +289,10 @@ export function ComposerEditor({
         key={hidden ? "hidden" : "visible"}
         {...props}
         models={models}
-        enterBehavior={props.enterBehavior ?? preferredEnterBehavior}
+        enterBehavior={composerReturnAction(
+          props.enterBehavior ?? preferredEnterBehavior ?? DEFAULT_COMPOSER_ENTER_BEHAVIOR,
+          props.value,
+        )}
         onChangeText={changeText}
         readResetGeneration={readResetGeneration}
         readOnly={props.readOnly || importing}

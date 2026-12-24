@@ -1,5 +1,5 @@
 import { Platform } from "nitro-ui-core";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
@@ -7,6 +7,7 @@ import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
@@ -641,5 +642,45 @@ export function ValueRow(props: {
     content
   ) : (
     <Pressable onPress={props.onPress}>{content}</Pressable>
+  );
+}
+
+/** One choice as a row with its value; the menu explains each option in its second line. */
+export function ChoiceMenuRow<Id extends string>(props: {
+  readonly label: string;
+  readonly options: ReadonlyArray<{
+    readonly id: Id;
+    readonly title: string | Msg;
+    readonly description: string | Msg;
+  }>;
+  readonly selected: Id;
+  readonly disabled?: boolean;
+  readonly onSelect: (id: Id) => void;
+}) {
+  const m = useMessages();
+  const value = props.options.find(({ id }) => id === props.selected);
+  return (
+    <ValueRow
+      label={props.label}
+      value={value === undefined ? "" : m(value.title)}
+      chevron="down"
+      disabled={props.disabled === true}
+      menu={
+        <MenuOverlay
+          accessibilityTitle={props.label}
+          items={props.options.map((option) => ({
+            id: option.id,
+            title: m(option.title),
+            subtitle: m(option.description),
+            group: "",
+            on: option.id === props.selected,
+          }))}
+          onSelect={(chosen) => {
+            const option = props.options.find(({ id }) => id === chosen);
+            if (option) props.onSelect(option.id);
+          }}
+        />
+      }
+    />
   );
 }
