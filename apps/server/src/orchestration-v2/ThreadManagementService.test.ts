@@ -367,9 +367,9 @@ it.effect.each([
   }).pipe(Effect.provide(layer));
 });
 
-it.effect(
-  "waitForThread waits past an ended run for delegated work, not for an independent queued message",
-  () => {
+it.effect.each([false, true])(
+  "waitForThread holds an ended run for its own delegated work (untilStarted: %s)",
+  (untilStarted) => {
     const projectId = ProjectId.make("project:thread-management:wait");
     const parentId = ThreadId.make("thread:thread-management:wait-parent");
     const layer = makeLayer();
@@ -457,6 +457,7 @@ it.effect(
           threadId: parentId,
           runId: firstRun.id,
           untilDelegatedWorkSettled: true,
+          untilStarted,
           timeoutMs: 60_000,
         })
         .pipe(Effect.forkChild);

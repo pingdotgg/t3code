@@ -4463,6 +4463,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
+          ...(scope.waitForStart ? { untilStarted: true } : {}),
           timeoutMs,
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
