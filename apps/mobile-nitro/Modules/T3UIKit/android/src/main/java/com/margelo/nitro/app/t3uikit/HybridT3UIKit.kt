@@ -1638,7 +1638,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       return true
     }
 
-    /** Ctrl+[ and Ctrl+\ are control characters in a focused terminal; Meta keeps the shortcut there. */
+    /** Ctrl+[ and Ctrl+\ are control characters in a focused terminal, not app shortcuts. */
     private fun isTerminalControlKey(event: KeyEvent): Boolean {
       if (event.keyCode != KeyEvent.KEYCODE_LEFT_BRACKET && event.keyCode != KeyEvent.KEYCODE_BACKSLASH) return false
       if (!event.hasModifiers(KeyEvent.META_CTRL_ON)) return false

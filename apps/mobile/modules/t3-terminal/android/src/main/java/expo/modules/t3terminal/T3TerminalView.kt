@@ -27,6 +27,13 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   // Newer Android can request autofill even with importantForAutofill=no.
   // Reporting no autofill type keeps terminal input out of credential autofill.
   private val inputView = object : EditText(context) {
+    // Keyboard apps can take Ctrl+Space to switch languages before a key listener sees it.
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+      val ctrlSpace = keyCode == KeyEvent.KEYCODE_SPACE && event.isCtrlPressed
+      if (ctrlSpace && !readOnly && navigationKeys.onKey(this, keyCode, event)) return true
+      return super.onKeyPreIme(keyCode, event)
+    }
+
     override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
@@ -36,6 +43,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
         }
       }
   }
+  private val navigationKeys = TerminalNavigationKeyListener { onInput(mapOf("data" to it)) }
   private val onInput by EventDispatcher()
   private val onResize by EventDispatcher()
   private val onCapture by EventDispatcher()
@@ -294,7 +302,6 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
         onInput(mapOf("data" to "\r"))
       },
     )
-    val navigationKeys = TerminalNavigationKeyListener { onInput(mapOf("data" to it)) }
     inputView.setOnKeyListener { _, keyCode, event ->
       if (readOnly) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true
