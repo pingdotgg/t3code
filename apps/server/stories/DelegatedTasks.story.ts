@@ -425,6 +425,45 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect(
+    "a usage-limited child tells its parent which instance is limited and until when",
+    () => {
+      const parent = Thread.ref("limit-detail-parent");
+      const child = Thread.ref("limit-detail-child");
+      let resetAt = "";
+      let instanceId = "";
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "Claude API rate limit reached. Try again later.",
+            class: "usage_limit",
+            code: "api_error_429",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.turnStarts(parent, /rate limit reached/),
+        Story.projection(child, (childProjection) => {
+          const error = childProjection.turnItems.find((item) => item.type === "error");
+          if (error?.type !== "error" || error.failure.resetAt == null) {
+            throw new Error("expected the child to record when its usage limit resets");
+          }
+          resetAt = error.failure.resetAt;
+          instanceId = childProjection.runs[0]!.providerInstanceId;
+        }),
+        Story.projection(parent, (p) => {
+          const wake = p.messages.find((message) => message.delegatedCompletion !== undefined);
+          assert.isDefined(wake);
+          assert.include(wake.text, instanceId);
+          assert.include(wake.text, resetAt);
+        }),
+      );
+    },
+  );
+
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");
     const child = Thread.ref("terminal-retry-child");
