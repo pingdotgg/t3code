@@ -91,21 +91,26 @@ class T3KeyboardCommandsView(
 
   private fun handleKeyEvent(event: KeyEvent): Boolean {
     jumpModifier.onKeyEvent(event)
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
-    val key = keyName(event) ?: return false
-    val mod = event.isCtrlPressed || event.isMetaPressed
-    if (recording) {
-      onRecordKey(
-        mapOf(
-          "key" to key,
-          "mod" to mod,
-          "ctrl" to false,
-          "shift" to event.isShiftPressed,
-          "alt" to event.isAltPressed,
-        )
+    val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+    val key = (if (pressed) keyName(event) else null) ?: return false
+    if (recording) recordKey(key, event) else return runShortcut(key, event)
+    return true
+  }
+
+  private fun recordKey(key: String, event: KeyEvent) {
+    onRecordKey(
+      mapOf(
+        "key" to key,
+        "mod" to (event.isCtrlPressed || event.isMetaPressed),
+        "ctrl" to false,
+        "shift" to event.isShiftPressed,
+        "alt" to event.isAltPressed
       )
-      return true
-    }
+    )
+  }
+
+  private fun runShortcut(key: String, event: KeyEvent): Boolean {
+    val mod = event.isCtrlPressed || event.isMetaPressed
     val shortcut = shortcuts.firstOrNull {
       it.key == key && (it.mod || it.ctrl) == mod && it.shift == event.isShiftPressed &&
         it.alt == event.isAltPressed
