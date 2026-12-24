@@ -40,7 +40,6 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
-  resolveThreadRequest,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -415,11 +414,10 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      // A side chat's requests notify through its parent, but its own blocked tool calls don't.
+      // A side chat's requests notify through its parent.
       const needsAttention =
         status === "failed" ||
         status === "limited" ||
-        (status === "action" && resolveThreadRequest(thread) === null) ||
         (!sideChat &&
           (status === "input" ||
             status === "action" ||
@@ -473,9 +471,11 @@ export function startThreadNotifications(
       previous: new Map(),
       reconnecting: false,
       unsubscribe: () => {},
-      gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
+      gate: createThreadNotificationGate<ThreadId>((threadId, gateKind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
+        // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
+        const kind = state.raw.latestRunPermissionDenied === true ? "input" : gateKind;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);

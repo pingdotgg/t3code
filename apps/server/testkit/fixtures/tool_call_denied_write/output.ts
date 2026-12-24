@@ -43,8 +43,4 @@ export function assertToolCallDeniedWriteOutput(
   const writes = projection.turnItems.filter((item) => item.type === "file_change");
   assert.lengthOf(writes, 1);
   assert.equal(writes[0]?.status, "failed");
-
-  // Claude also lists the user's own decline in the result's permission_denials.
-  assert.isUndefined(projection.runs[0]?.permissionDenied);
-  assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
 }

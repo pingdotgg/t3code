@@ -22,7 +22,6 @@ export interface BackgroundThreadSnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
-  readonly permissionDenied?: boolean;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
@@ -94,7 +93,7 @@ export function nextBackgroundThreadAnnouncement(
   const announcements: string[] = [];
   for (const thread of threads) {
     const before = previous.get(thread.key);
-    const outcome = runOutcomeText(thread.runStatus, resolve, thread.permissionDenied);
+    const outcome = runOutcomeText(thread.runStatus, resolve);
     const settled = outcome !== null || thread.runStatus === "rolled_back";
     memory.set(thread.key, {
       request: thread.request,

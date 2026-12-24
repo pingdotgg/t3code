@@ -6,7 +6,7 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
-import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadRunSummary } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -527,31 +527,27 @@ export function isThreadWokeUnseen(input: {
  * failure, since the shell's updatedAt also moves on renames. A failed run without a
  * completion time, from older data, is dated by its start.
  */
-export function hasUnseenRunFailure(thread: UnseenRunInput): boolean {
-  return thread.latestRun?.status === "failed" && hasUnseenRunEnd(thread);
-}
-
-/** The provider blocked tool calls in the latest run, and the user has not opened it since. */
-export function hasUnseenPermissionDenial(
-  thread: UnseenRunInput & {
-    readonly source?:
-      | Pick<EnvironmentThreadShell["source"], "latestRunPermissionDenied">
-      | undefined;
+export function hasUnseenRunFailure(
+  thread: Pick<EnvironmentThreadShell, "latestRun"> & {
+    readonly lastVisitedAt?: string | null | undefined;
   },
 ): boolean {
-  return thread.source?.latestRunPermissionDenied === true && hasUnseenRunEnd(thread);
+  const run = thread.latestRun;
+  if (run?.status !== "failed") return false;
+  if (!thread.lastVisitedAt) return true;
+  const failedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
+  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+  if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
+  return failedAtMs > lastVisitedAtMs;
 }
 
-type UnseenRunInput = Pick<EnvironmentThreadShell, "latestRun"> & {
+/** The latest run ended on tool calls the provider blocked, and the user has not opened it since. */
+export function hasUnseenPermissionDenial(thread: {
+  readonly latestRun: Pick<ThreadRunSummary, "completedAt"> | null;
   readonly lastVisitedAt?: string | null | undefined;
-};
-
-function hasUnseenRunEnd(thread: UnseenRunInput): boolean {
-  const run = thread.latestRun;
-  if (run === null) return false;
-  if (!thread.lastVisitedAt) return true;
-  const endedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
-  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
-  if (Number.isNaN(endedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
-  return endedAtMs > lastVisitedAtMs;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "latestRunPermissionDenied"> | undefined;
+}): boolean {
+  if (thread.source?.latestRunPermissionDenied !== true) return false;
+  const endedAtMs = Date.parse(thread.latestRun?.completedAt ?? "");
+  return !(Date.parse(thread.lastVisitedAt ?? "") >= endedAtMs);
 }

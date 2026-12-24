@@ -40,9 +40,6 @@ describe("nextThreadAnnouncement", () => {
     expect(
       speak([idle(firstRun, "completed"), busy(), busy(), idle(secondRun, "completed")]),
     ).toEqual(["Working", "Done"]);
-    expect(speak([busy(), { ...idle(secondRun, "completed"), permissionDenied: true }])).toEqual([
-      "Needs your input",
-    ]);
   });
 
   it("stays silent when a thread opens mid-turn or after one", () => {

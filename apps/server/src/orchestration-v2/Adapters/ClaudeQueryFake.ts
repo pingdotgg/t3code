@@ -223,7 +223,6 @@ export const ClaudeSdkFrames = {
       readonly userMessageUuid?: string;
       readonly localCommand?: string;
       readonly totalCostUsd?: number;
-      readonly permissionDenials?: SDKResultMessage["permission_denials"];
     } = {},
   ): SDKMessage =>
     asFrame({
@@ -238,7 +237,7 @@ export const ClaudeSdkFrames = {
       total_cost_usd: o.totalCostUsd ?? 0,
       usage: o.usage ?? DEFAULT_USAGE,
       modelUsage: o.modelUsage ?? {},
-      permission_denials: o.permissionDenials ?? [],
+      permission_denials: [],
       uuid: o.uuid ?? nextFrameUuid(),
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
       origin: o.origin,
@@ -388,6 +387,25 @@ export const ClaudeSdkFrames = {
       prevent_continuation: o.preventContinuation,
       uuid: o.uuid ?? nextFrameUuid(),
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
+    }),
+
+  permissionDenied: (
+    toolName: string,
+    toolUseId: string,
+    reason: string,
+    agentId?: string,
+  ): SDKMessage =>
+    asFrame({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: toolName,
+      tool_use_id: toolUseId,
+      agent_id: agentId,
+      decision_reason_type: "classifier",
+      decision_reason: reason,
+      message: `Permission for this action was denied. Reason: ${reason}`,
+      uuid: nextFrameUuid(),
+      session_id: DEFAULT_SESSION_ID,
     }),
 
   commandLifecycle: (

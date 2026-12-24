@@ -47,7 +47,6 @@ export function useThreadStatusAnnouncements({
   } | null>(null);
   const runId = run?.runId ?? null;
   const runStatus = run?.status ?? null;
-  const permissionDenied = run?.permissionDenied === true;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speaks committed status changes through the platform screen reader
   useEffect(() => {
@@ -63,10 +62,7 @@ export function useThreadStatusAnnouncements({
       shellRequestId,
       shellPendingUserInput,
       working,
-      run:
-        runId === null || runStatus === null
-          ? null
-          : { runId, status: runStatus, permissionDenied },
+      run: runId === null || runStatus === null ? null : { runId, status: runStatus },
     });
     const next = nextThreadAnnouncement(previous?.announcement ?? null, activity.snapshot, m);
     memoryRef.current = { threadKey: activeKey, activity, announcement: next.memory };
@@ -89,6 +85,5 @@ export function useThreadStatusAnnouncements({
     working,
     runId,
     runStatus,
-    permissionDenied,
   ]);
 }

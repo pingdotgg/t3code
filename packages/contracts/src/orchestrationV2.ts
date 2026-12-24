@@ -1018,7 +1018,7 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
-  /** The provider blocked tool calls in this run without asking the user. */
+  /** The run ended on tool calls the provider blocked without asking the user. */
   permissionDenied: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
@@ -2847,7 +2847,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   /** The latest run is a completed scheduled task run with no reply. Absent from older servers. */
   latestRunQuiet: Schema.optional(Schema.Boolean),
-  /** The latest run completed with tool calls the provider blocked itself. Absent from older servers. */
+  /** The latest run ended on tool calls the provider blocked itself. Absent from older servers. */
   latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),

@@ -555,20 +555,44 @@ describe("v2 thread shell lists", () => {
     expect(resolveThreadListStatus(done)).toBe("ready");
   });
 
+  // regression: #18386
   it("needs the user after the provider blocked tool calls, until they open the thread", () => {
-    const denied = presentThreadShell(environmentId, {
+    const shell = {
       ...v2ThreadShell,
-      status: "completed",
+      status: "completed" as const,
       latestRunId: RunId.make("denied-run"),
       latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
       latestRunPermissionDenied: true,
-    });
-    expect(resolveThreadListStatus(denied)).toBe("action");
-    const row = (lastVisitedAt: string | null) =>
-      resolveThreadListRowStatus({ ...denied, lastVisitedAt });
-    expect(row(null)).toBe("action");
-    expect(row("2026-12-07T11:00:00.000Z")).toBe("action");
-    expect(row("2026-12-07T12:00:00.000Z")).toBe("ready");
+    };
+    const row = (
+      thread: Parameters<typeof resolveThreadListRowStatus>[0],
+      visited: string | null,
+    ) => resolveThreadListRowStatus({ ...thread, lastVisitedAt: visited });
+
+    // Neither background work nor a delegate on another machine hides it in Working.
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const pendingBackgroundTasks = [{ taskId: "build", kind: "subagent" as const }];
+    for (const thread of [shell, { ...shell, pendingBackgroundTasks }]) {
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [thread] });
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [
+          {
+            ...v2ThreadShell,
+            id: ThreadId.make("remote-child"),
+            status: "running",
+            latestRunId: RunId.make("remote-run"),
+            activityRunStatus: "running",
+            delegatedFrom: { environmentId, threadId: shell.id, title: "Parent" },
+          },
+        ],
+      });
+      const denied = registry.get(threads.threadShellAtom({ environmentId, threadId: shell.id }))!;
+      expect(isThreadWorking(denied)).toBe(false);
+      expect(row(denied, null)).toBe("action");
+      expect(row(denied, "2026-12-07T11:00:00.000Z")).toBe("action");
+      expect(row(denied, "2026-12-07T12:00:00.000Z")).toBe("ready");
+    }
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {

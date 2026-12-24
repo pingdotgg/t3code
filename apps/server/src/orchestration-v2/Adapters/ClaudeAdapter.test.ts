@@ -2069,137 +2069,85 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  const permissionDenial = (tool_name: string, tool_use_id: string) => ({
-    tool_name,
-    tool_use_id,
-    tool_input: {},
-  });
-  const systemNotices = (h: ClaudeHarness) =>
-    h.harness
-      .eventsOf("turn_item.updated")
-      .flatMap(({ turnItem }) => (turnItem.type === "system_notice" ? [turnItem.message] : []));
-
   // regression: #18386
-  it.effect("reports a tool call Auto mode blocked and keeps background work running", () =>
+  it.effect("asks for the user only while a call Claude Code blocked still stands", () =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
-      yield* h.startTurn("Deploy it.");
-      const reason =
-        "Permission for this action was denied by the Claude Code auto mode classifier. Reason: Deploys to production. If you have other tasks that don't depend on this action, continue working on those.";
-      for (const frame of [
-        F.assistantToolUse({ id: "workflow-call", name: "Workflow", input: { script: "a.js" } }),
-        F.taskStarted({
-          taskId: "workflow-task",
-          toolUseId: "workflow-call",
-          description: "Run the workflow",
-          taskType: "local_workflow",
-          workflowName: "checks",
-        }),
+      const block = [
         F.assistantToolUse({ id: "deploy", name: "Bash", input: { command: "deploy" } }),
-        F.toolResult(
-          { toolUseId: "deploy", content: reason, isError: true },
-          { toolUseResult: `Error: ${reason}` },
-        ),
-      ]) {
-        yield* h.claude.emitAndWait(frame);
-      }
-      yield* h.claude.emitAndWait(
-        F.result({
-          permissionDenials: [permissionDenial("Bash", "deploy"), permissionDenial("Edit", "edit")],
-        }),
-      );
-
-      const terminal = yield* h.awaitTerminal(1);
-      assert.equal(terminal.status, "completed");
-      assert.isTrue(terminal.status === "completed" && terminal.permissionDenied === true);
-      assert.deepEqual(systemNotices(h), [
-        "Claude Code blocked Bash: Deploys to production.\nClaude Code blocked Edit: no reason was given.",
-      ]);
-
-      const workflowUpdates = () =>
-        h.harness
-          .eventsOf("subagent.updated")
-          .filter((e) => e.subagent.nativeTaskRef?.nativeId === "workflow-task");
-      assert.equal(workflowUpdates().at(-1)?.subagent.status, "running");
-      yield* h.claude.emitAndWait(
-        F.taskNotification({
-          taskId: "workflow-task",
-          toolUseId: "workflow-call",
-          status: "completed",
-          summary: "Workflow finished.",
-        }),
-      );
-      yield* h.awaitContinuation(1);
-      yield* h.startWakeTurn();
-      yield* h.harness.awaitMatchingEvent(
-        () => workflowUpdates().at(-1)?.subagent.status === "completed",
-        "workflow completion",
-      );
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("completes normally when T3 made every denial Claude lists", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
-      yield* h.startTurn("Plan it.");
-      const decision = yield* h.claude
-        .requestToolPermission({
-          toolName: "Bash",
-          toolInput: { command: "deploy" },
-          toolUseID: "declined",
-        })
-        .pipe(Effect.forkScoped);
-      const request = yield* h.harness.awaitRequest();
-      yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "decline" });
-      assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
-      const plan = yield* h.claude.requestToolPermission({
-        toolName: "ExitPlanMode",
-        toolInput: { plan: "# Plan" },
-        toolUseID: "plan",
+        F.permissionDenied("Bash", "deploy", "Deploys to production"),
+        F.toolResult({ toolUseId: "deploy", content: "Denied.", isError: true }),
+      ];
+      const call = (name: string, input: Record<string, unknown>, isError = false) => [
+        F.assistantToolUse({ id: "next", name, input }),
+        F.toolResult({ toolUseId: "next", content: "Result.", isError }),
+      ];
+      const outcome = Effect.fnUntraced(function* (h: ClaudeHarness, terminals = 1) {
+        const terminal = yield* h.awaitTerminal(terminals);
+        const notices = new Map(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .flatMap(({ turnItem }) =>
+              turnItem.type === "system_notice" ? [[turnItem.id, turnItem.level]] : [],
+            ),
+        );
+        const asks = terminal.status === "completed" && terminal.permissionDenied === true;
+        return `${asks ? "asks" : "done"}: ${[...notices.values()].join(", ")}`;
       });
-      assert.equal(plan?.behavior, "deny");
-      yield* h.claude.emitAndWait(
-        F.result({
-          permissionDenials: [
-            permissionDenial("Bash", "declined"),
-            permissionDenial("ExitPlanMode", "plan"),
-          ],
+
+      const send = "mcp__t3-code__send_to_user";
+      for (const [next, expected] of [
+        // Telling the user about the block is not a way past it.
+        [call(send, { message: "Blocked." }), "asks: warning"],
+        // T3 declines every plan Claude presents, but the plan is a result.
+        [call("ExitPlanMode", { plan: "# Plan" }, true), "done: info"],
+      ] as const) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Deploy it.");
+            yield* h.claude.emitAll([...block, ...next, F.result()]);
+            assert.equal(yield* outcome(h), expected);
+          }),
+        );
+      }
+
+      // The user's own steer answers the blocks before it, not one after it.
+      for (const blockedAgain of [false, true]) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            const turn = yield* h.startTurn("Deploy it.");
+            for (const frame of block) yield* h.claude.emitAndWait(frame);
+            yield* h.steerTurn(turn, "Skip the deploy.");
+            yield* h.claude.emitAll([
+              ...(blockedAgain ? block : [F.commandLifecycle(h.claude.promptUuid(1), "started")]),
+              F.result({ userMessageUuid: h.claude.promptUuid(1) }),
+            ]);
+            assert.equal(yield* outcome(h), blockedAgain ? "asks: warning" : "done: info");
+          }),
+        );
+      }
+
+      // A background agent and a wake can both be blocked while no run is attached.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Run the build in the background.");
+          yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+          yield* h.awaitTerminal(1);
+          yield* h.claude.emitAndWait(F.permissionDenied("Bash", "agent-deploy", "No", "agent"));
+          const notice = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "system_notice",
+          );
+          assert.isTrue(notice.sessionScoped);
+          yield* h.claude.emitAll([wakeNotification, wakeTurnInit, ...block]);
+          yield* h.awaitContinuation(1);
+          yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+          yield* h.claude.emitAll([wakeAssistant, wakeResult]);
+          assert.equal(yield* outcome(h, 2), "asks: info, warning");
         }),
       );
-
-      const terminal = yield* h.awaitTerminal(1);
-      assert.equal(terminal.status, "completed");
-      assert.notProperty(terminal, "permissionDenied");
-      assert.isEmpty(systemNotices(h));
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("reports tool calls blocked before a steer took over the turn", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto" } });
-      const turn = yield* h.startTurn("Deploy it.");
-      yield* h.steerTurn(turn, "Then test it.");
-      yield* h.claude.emitAndWait(
-        F.result({
-          terminalReason: "aborted_tools",
-          permissionDenials: [permissionDenial("Bash", "aborted")],
-        }),
-      );
-      yield* h.steerTurn(turn, "Then lint it.");
-      yield* h.claude.emitAndWait(
-        F.result({
-          userMessageUuid: h.claude.promptUuid(1),
-          permissionDenials: [permissionDenial("Edit", "held")],
-        }),
-      );
-      assert.isEmpty(systemNotices(h));
-      yield* h.claude.emitAndWait(F.result({ userMessageUuid: h.claude.promptUuid(2) }));
-
-      const terminal = yield* h.awaitTerminal(1);
-      assert.isTrue(terminal.status === "completed" && terminal.permissionDenied === true);
-      assert.deepEqual(systemNotices(h), [
-        "Claude Code blocked Bash: no reason was given.\nClaude Code blocked Edit: no reason was given.",
-      ]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

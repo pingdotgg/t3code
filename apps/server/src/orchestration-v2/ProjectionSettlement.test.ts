@@ -409,6 +409,15 @@ it.effect("sql: blocked tool calls hold settlement until the user opens the thre
       true,
       true,
     ]);
+    // A delegated thread's outcome goes to its parent, so nobody has to open it.
+    const blocked = candidates.find((thread) => thread.id === denied)!;
+    const lineage = { ...blocked.lineage, relationshipToParent: "subagent" as const };
+    assert.isTrue(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        { ...blocked, lineage },
+        DateTime.toEpochMillis(now),
+      ),
+    );
 
     const { threads } = yield* store.getShellSnapshot({ location: "active" });
     for (const [threadId, runId, permissionDenied] of [

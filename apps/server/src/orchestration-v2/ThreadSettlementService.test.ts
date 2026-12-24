@@ -15,10 +15,7 @@ function at(offsetMs: number): DateTime.Utc {
 }
 
 type SettlementShell = OrchestrationV2ThreadShell &
-  Pick<
-    ProjectionStore.ProjectionSettlementCandidate,
-    "latestResumingMessageAt" | "hasUnseenPermissionDenial"
-  >;
+  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestResumingMessageAt">;
 
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
   return {
@@ -99,15 +96,6 @@ function persistedLink(
 }
 
 describe("isAutoSettlementCandidate", () => {
-  it("holds a thread with blocked tool calls unless its outcome goes to a parent", () => {
-    const denied = shell({ status: "completed", hasUnseenPermissionDenial: true });
-    const lineage = { ...denied.lineage, relationshipToParent: "subagent" as const };
-    expect(ThreadSettlementService.isAutoSettlementCandidate(denied, NOW_MS)).toBe(false);
-    expect(ThreadSettlementService.isAutoSettlementCandidate({ ...denied, lineage }, NOW_MS)).toBe(
-      true,
-    );
-  });
-
   it("settles a thread whose only background work is a command left running", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(
