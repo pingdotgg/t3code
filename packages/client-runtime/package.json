@@ -335,7 +335,8 @@
     "./device-sources": "./src/device-sources/index.ts",
     "./project-folders": "./src/projectFolders.ts",
     "./project-import": "./src/projectImport.ts",
-    "./state/agent-sessions": "./src/state/agentSessions.ts"
+    "./state/agent-sessions": "./src/state/agentSessions.ts",
+    "./text-generators": "./src/textGenerators.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

@@ -13177,5 +13177,8 @@
   "030280ef1549ae49": "user@hôte ou alias",
   "d0752907c2421fc5": "Fichier d’identité",
   "0105a7d56f6a9d6f": "Facultatif",
-  "7af89ea0e564f87a": "Port"
+  "7af89ea0e564f87a": "Port",
+  "a4ac071959ee3a5d": "Saisissez une adresse http:// ou https://.",
+  "1793f7e5eb11a599": "Saisissez la clé API.",
+  "2440f2872d96a896": "Ce générateur de texte n’existe plus."
 }

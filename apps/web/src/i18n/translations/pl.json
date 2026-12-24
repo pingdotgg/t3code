@@ -13922,5 +13922,8 @@
   "030280ef1549ae49": "user@host lub alias",
   "d0752907c2421fc5": "Plik tożsamości",
   "0105a7d56f6a9d6f": "Opcjonalne",
-  "7af89ea0e564f87a": "Port"
+  "7af89ea0e564f87a": "Port",
+  "a4ac071959ee3a5d": "Wpisz adres http:// lub https://.",
+  "1793f7e5eb11a599": "Wpisz klucz API.",
+  "2440f2872d96a896": "Ten generator tekstu już nie istnieje."
 }

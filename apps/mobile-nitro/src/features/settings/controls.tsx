@@ -86,7 +86,7 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
 
 function RowBody(props: {
   readonly icon?: string;
-  /** Drawn where an icon would be. */
+  /** Drawn in the icon column for a mark that is no symbol, such as a logo. */
   readonly leading?: ReactNode;
   readonly title: string;
   readonly description?: string;

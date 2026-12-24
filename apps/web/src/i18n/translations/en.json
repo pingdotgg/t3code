@@ -12584,5 +12584,8 @@
   "030280ef1549ae49": "user@host or alias",
   "d0752907c2421fc5": "Identity file",
   "0105a7d56f6a9d6f": "Optional",
-  "7af89ea0e564f87a": "Port"
+  "7af89ea0e564f87a": "Port",
+  "a4ac071959ee3a5d": "Enter an http:// or https:// address.",
+  "1793f7e5eb11a599": "Enter the API key.",
+  "2440f2872d96a896": "This text generator no longer exists."
 }

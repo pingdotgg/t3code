@@ -66,6 +66,7 @@ import { ProblemRow } from "./ProblemRow.tsx";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
+import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
 import { UsageSourcesSection } from "./UsageSourceScreens.tsx";
 
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
@@ -157,6 +158,9 @@ export function ProvidersScreen() {
         )}
         {online.length === 0 || projectSelected ? null : (
           <UsageSourcesSection key="usage" environments={environments} online={online} />
+        )}
+        {online.length === 0 || projectSelected ? null : (
+          <TextGeneratorsSection key="generators" environments={environments} online={online} />
         )}
         {projectSelected ? null : <ProvidersAdvancedSection key="advanced" online={online} />}
       </SettingsPage>

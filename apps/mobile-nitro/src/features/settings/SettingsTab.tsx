@@ -38,6 +38,7 @@ import { DiffsScreen } from "./DiffsScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { TextGeneratorFormScreen, TextGeneratorScreen } from "./TextGeneratorScreens.tsx";
 import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { LinkEnvironmentScreen } from "./LinkEnvironmentScreen.tsx";
 import { ThemeEditorScreen } from "./ThemeEditorScreen.tsx";
@@ -338,6 +339,16 @@ export function SettingsTab() {
         name="ProviderVariable"
         component={ProviderVariableScreen}
         options={{ title: m(msg("Environment variable")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGenerator"
+        component={TextGeneratorScreen}
+        options={{ title: m(msg("Text generator")) }}
+      />
+      <SettingsStack.Screen
+        name="TextGeneratorForm"
+        component={TextGeneratorFormScreen}
+        options={{ title: m(msg("Text generator")) }}
       />
       <SettingsStack.Screen
         name="UsageSource"

@@ -13372,5 +13372,8 @@
   "030280ef1549ae49": "user@host oder Alias",
   "d0752907c2421fc5": "Identitätsdatei",
   "0105a7d56f6a9d6f": "Optional",
-  "7af89ea0e564f87a": "Port"
+  "7af89ea0e564f87a": "Port",
+  "a4ac071959ee3a5d": "Gib eine Adresse mit http:// oder https:// ein.",
+  "1793f7e5eb11a599": "Gib den API-Schlüssel ein.",
+  "2440f2872d96a896": "Dieser Textgenerator existiert nicht mehr."
 }

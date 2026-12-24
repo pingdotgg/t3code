@@ -13078,5 +13078,8 @@
   "030280ef1549ae49": "usuário@host ou alias",
   "d0752907c2421fc5": "Arquivo de identidade",
   "0105a7d56f6a9d6f": "Opcional",
-  "7af89ea0e564f87a": "Porta"
+  "7af89ea0e564f87a": "Porta",
+  "a4ac071959ee3a5d": "Digite um endereço http:// ou https://.",
+  "1793f7e5eb11a599": "Digite a chave de API.",
+  "2440f2872d96a896": "Este gerador de texto não existe mais."
 }
