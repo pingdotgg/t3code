@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,6 +20,7 @@ import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
 import pierrePullRequestIcon from "./ui/icons/pierre/pull-request.svg";
 import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
 import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
+import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -55,13 +56,14 @@ import {
 import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
-import { beginNewChat } from "./state/newChat.ts";
+import { beginNewChat, restoreUnsentNewChats } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
-import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
+import { installIdleThreadPages } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
-import { startThreadOutbox } from "./state/threadOutbox.ts";
-import { t3Platform } from "./platform/native.ts";
+import { installMovedThreadDrafts } from "./state/threadRun.ts";
+import { onAppStateChange } from "./platform/deviceSignals.ts";
+import { flushComposerDrafts } from "./state/composerDrafts.ts";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -164,13 +166,25 @@ export function App() {
   // Restore unsent threads once navigation mounts.
   useEffect(() => {
     installAppLinks();
-    void startThreadOutbox();
+    void restoreUnsentNewChats();
+    // iOS can suspend the app before a debounced draft save runs.
+    const stopDraftFlush = onAppStateChange((state) => {
+      if (state === "active") void restoreUnsentNewChats();
+      else void flushComposerDrafts();
+    });
     const stopShortcuts = installAppShortcuts();
     const stopIntents = installAppIntents();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopAgentRowLayout = installAgentThreadRowLayout();
+    const stopMovedThreadDrafts = installMovedThreadDrafts();
+    const stopIdleThreadPages = installIdleThreadPages();
+    const stopStoreUpdateChecks = installStoreUpdateChecks();
     return () => {
+      stopMovedThreadDrafts();
+      stopIdleThreadPages();
+      stopStoreUpdateChecks();
+      stopDraftFlush();
       stopAgentRowLayout();
       stopShortcuts();
       stopIntents();
@@ -206,7 +220,6 @@ export function App() {
 
 function NativeChromeSync() {
   const theme = useTheme();
-  const navPreference = useAtomValue(preferencesAtom, (prefs) => prefs.androidNavigationStyle);
   const { uiFonts } = useAppearanceTypography();
   const hasConnections = useAtomValue(
     workspaceConnections.environmentsAtom,
@@ -214,12 +227,9 @@ function NativeChromeSync() {
   );
   useEffect(() => {
     try {
-      const manufacturer = t3Platform().deviceManufacturer();
-      const style = resolveAndroidNavigationStyle(navPreference, manufacturer);
       setAndroidNavigationStyle(
         buildAndroidChromeConfigJson({
           theme,
-          style,
           hasConnections,
           uiFont: uiFonts.regular,
           uiFontMedium: uiFonts.medium,
@@ -228,7 +238,7 @@ function NativeChromeSync() {
     } catch {
       // Non-fatal on stub runtimes.
     }
-  }, [theme, navPreference, hasConnections, uiFonts]);
+  }, [theme, hasConnections, uiFonts]);
   return null;
 }
 
@@ -274,7 +284,7 @@ function TabsScreen() {
 
   return (
     <>
-      <NativeChromeSync />
+      {Platform.OS === "android" ? <NativeChromeSync /> : null}
       <Tabs.Navigator key={visibleTabsKey} initialRouteName={initialRouteName}>
         {visibleTabs.map((tab) => {
           switch (tab) {

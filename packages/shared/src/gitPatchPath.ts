@@ -60,7 +60,8 @@ function unescapeBody(body: string): string {
   let literal = "";
   const flush = () => {
     if (literal.length === 0) return;
-    bytes.push(...utf8.encode(literal));
+    if (/[^\x00-\x7f]/.test(literal)) bytes.push(...utf8.encode(literal));
+    else for (let index = 0; index < literal.length; index++) bytes.push(literal.charCodeAt(index));
     literal = "";
   };
   let at = 0;

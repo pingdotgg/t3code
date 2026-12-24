@@ -13,6 +13,7 @@ import { format } from "vite-plus/fmt";
 const ASR_FAMILIES = new Set([
   "parakeet",
   "cohere_asr",
+  "cohere_v2",
   "canary",
   "qwen3_asr",
   "moss",
@@ -27,7 +28,7 @@ const ASR_FAMILIES = new Set([
   "gigaam",
   "granite_speech",
   "granite_speech_nar",
-  "granite5_ctc",
+  "granite_speech5_ctc",
   "medasr",
 ]);
 
