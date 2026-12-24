@@ -17,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "./runtime.ts";
 
-type PickedThread = Pick<EnvironmentThreadShell, "title" | "runtime" | "runtimeMode">;
+type PickedThread = Pick<EnvironmentThreadShell, "title" | "handoff" | "runtime" | "runtimeMode">;
 
 interface ThreadPick {
   /** The thread's last save, this pick's or an earlier one's, until the server answers it. */
@@ -129,6 +129,7 @@ export function applyRuntimeModePick(input: {
       const kept =
         input.sentWithNextMessage &&
         !changedElsewhere &&
+        thread?.handoff?.state !== "departed" &&
         !isRuntimeModeAbove(pick, thread?.runtimeMode ?? expectedRuntimeMode);
       tell(
         "error",

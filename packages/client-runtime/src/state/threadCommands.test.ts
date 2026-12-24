@@ -895,6 +895,7 @@ describe("a permission pick on an existing thread", () => {
   type Listed = Atom.Type<ReturnType<Picked["shellStateAtom"]>>;
   const at = (status: "idle" | "running", runtimeMode: RuntimeMode): Shown => ({
     title: "Fix sign-in",
+    handoff: null,
     runtimeMode,
     runtime: {
       status,

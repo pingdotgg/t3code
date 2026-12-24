@@ -5602,6 +5602,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
       });
     }
+    // Until the import is sent, a stricter mode is taken and stops the move.
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      (thread.handoff?.state !== "departing" || thread.handoff.confirmingImport)
+    ) {
+      yield* refuseMovedThread(command, thread.handoff);
+    }
     if (
       command.type === "thread.runtime-mode.set" &&
       command.expectedRuntimeMode !== undefined &&
