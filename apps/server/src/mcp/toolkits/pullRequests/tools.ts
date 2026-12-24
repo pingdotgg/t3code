@@ -650,7 +650,11 @@ export const ReadPullRequestResult = Schema.Struct({
     description: "unresolvedThreads is a lower bound.",
   }),
   body: Schema.optional(Schema.String),
-  checkRuns: Schema.optional(Schema.Array(PullRequestCheck)),
+  checkRuns: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ ...PullRequestCheck.fields, description: Schema.optional(Schema.String) }),
+    ),
+  ),
   passedAndSkippedRunsCursor: Schema.optional(Schema.String).annotate({
     description: "Set when checkRuns leaves out passed, skipped and neutral runs. Lists every run.",
   }),

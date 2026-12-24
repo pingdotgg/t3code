@@ -875,7 +875,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       mergeCapabilities: { merge: true, squash: true, rebase: true },
       checks: [
         { name: "CI", status: "success", description: null, url: null },
-        { name: "Lint", status: "failure", description: null, url: null },
+        { name: "Lint", status: "failure", description: "2 errors", url: null },
         { name: "E2E", status: "cancelled", description: null, url: null },
         { name: "Deploy", status: "pending", description: null, url: null },
         {
@@ -1038,7 +1038,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const all = yield* harness.call("pull_request_read", {
           cursor: open.passedAndSkippedRunsCursor!,
         });
-        expect(all.checkRuns).toEqual(detail.checks);
+        expect(all.checkRuns).toHaveLength(detail.checks.length);
+        expect(all.checkRuns?.slice(0, 2)).toEqual([
+          { name: "CI", status: "success", url: null },
+          { name: "Lint", status: "failure", description: "2 errors", url: null },
+        ]);
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
         expect(pages).toEqual([]);

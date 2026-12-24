@@ -1632,7 +1632,6 @@ export const t3Default = (
                 check.state === "action-required"
               ? check.state
               : "success",
-        description: null,
         url: null,
       }));
       const comments = (Array.isArray(world?.comments) ? world.comments : []).filter(isRecord);

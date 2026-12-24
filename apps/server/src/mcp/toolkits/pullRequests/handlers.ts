@@ -1032,7 +1032,9 @@ const make = Effect.gen(function* () {
       ...(wants("body") ? { body: detail.body } : {}),
       ...(wants("checks")
         ? {
-            checkRuns,
+            checkRuns: checkRuns.map(({ description, ...check }) =>
+              description === null ? check : { ...check, description },
+            ),
             ...(checkRuns.length === detail.checks.length
               ? {}
               : { passedAndSkippedRunsCursor: readCursors.encode({ checks: "all" }) }),
