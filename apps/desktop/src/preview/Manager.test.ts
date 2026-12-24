@@ -697,6 +697,7 @@ describe("PreviewManager", () => {
                 setCaptureDrawn: () => {},
                 loadFailed: () => {},
                 humanStartedDownload: () => true,
+                personTookPage: () => {},
                 agentLedPage: () => false,
                 placeDownload: (_source, item, copy) => {
                   if (copy) copies.push(copy(item.getSavePath(), item.getFilename()));
