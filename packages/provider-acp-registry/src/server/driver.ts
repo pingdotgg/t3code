@@ -695,21 +695,43 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const host = yield* ProviderHost.ProviderHost;
     // Agents may index their cwd, and the server's own directory is often the whole home folder.
     const backgroundCwd = path.join(host.paths.stateDir, "acp-registry", "background-cwd");
+    // Local arguments may name files relative to the server's directory, as in `node ./agent.js`.
+    // A bare word such as `acp` stays literal even when a file has that name.
+    const anchorFileArgument = Effect.fn("AcpRegistryDriver.anchorFileArgument")(function* (
+      argument: string,
+    ) {
+      const valueStart = argument.startsWith("-") ? argument.indexOf("=") + 1 : 0;
+      const value = argument.slice(valueStart);
+      const looksLikePath = /[\\/]/u.test(value) || path.extname(value) !== "";
+      if (!looksLikePath || path.isAbsolute(value)) return argument;
+      // Joined without normalizing so symlink/.. segments keep filesystem semantics.
+      const anchored = `${host.paths.cwd}${path.sep}${value}`;
+      const exists = yield* fileSystem.exists(anchored).pipe(Effect.orElseSucceed(() => false));
+      return exists ? `${argument.slice(0, valueStart)}${anchored}` : argument;
+    });
     const backgroundCatalog = AcpRegistrySupport.AcpRegistryCatalog.of({
       ...catalog,
       resolve: Effect.fn("AcpRegistryDriver.resolveInBackground")(
         function* (settings, cwd, environment) {
-          yield* fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AcpRegistrySupport.AcpRegistryError({
-                  reason: "probe_failed",
-                  detail: "Could not create the working directory for ACP agent checks.",
-                  cause,
-                }),
-            ),
+          const [resolved] = yield* Effect.all(
+            [
+              catalog.resolve(settings, cwd, environment),
+              fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AcpRegistrySupport.AcpRegistryError({
+                      reason: "probe_failed",
+                      detail: "Could not create the working directory for ACP agent checks.",
+                      cause,
+                    }),
+                ),
+              ),
+            ],
+            { concurrency: "unbounded" },
           );
-          return yield* catalog.resolve(settings, cwd, environment);
+          if (resolved.distribution !== "local") return resolved;
+          const args = yield* Effect.forEach(resolved.spawn.args, anchorFileArgument);
+          return { ...resolved, spawn: { ...resolved.spawn, args } };
         },
       ),
     });

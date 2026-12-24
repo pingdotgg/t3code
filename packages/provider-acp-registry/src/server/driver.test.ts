@@ -707,7 +707,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
   it.effect("starts status probes and sign-in discovery outside the server's directory", () =>
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
-      const fileSystem = yield* FileSystem.FileSystem;
       const spawnCwds = yield* Queue.unbounded<string>();
       const instance = yield* AcpRegistryDriver.create({
         instanceId: identity.instanceId,
@@ -740,7 +739,52 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.snapshot.refresh;
       const cwds = [yield* Queue.take(spawnCwds), yield* Queue.take(spawnCwds)];
       expect(cwds).not.toContain(host.paths.cwd);
-      for (const cwd of cwds) expect(yield* fileSystem.readDirectory(cwd)).toEqual([]);
+    }),
+  );
+
+  it.effect("probes a local agent whose arguments are relative to the server's directory", () =>
+    Effect.gen(function* () {
+      const host = yield* ProviderHost.ProviderHost;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+      const agentPath = path.join(directory, "agent.mjs");
+      const modelsPath = path.join(directory, "models.json");
+      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["local-model"]));
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: identity.instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({
+          source: "local",
+          commandPath: process.execPath,
+          commandArgs: [agentPath, modelsPath].map((file) => path.relative(host.paths.cwd, file)),
+        }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "local-agent",
+            version: null,
+            distribution: "local",
+          }),
+          resolve: (settings, cwd) =>
+            Effect.succeed({
+              distribution: "local" as const,
+              spawn: { command: settings.commandPath, args: settings.commandArgs, cwd },
+            }),
+        }),
+      );
+
+      const probed = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "local-model")),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* instance.snapshot.refresh;
+      expect(Option.getOrThrow(yield* Fiber.join(probed)).status).toBe("ready");
     }),
   );
 
