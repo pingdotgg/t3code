@@ -23,11 +23,8 @@ export const threadRowPermissionsAtom = createThreadRowPermissionsAtom({
 });
 
 export const unpinBlockedGroupIdsAtom = createUnpinBlockedGroupIdsAtom({
-  blockedEnvironmentIdsAtom: Atom.make((get) => {
-    const { pinningEnvironmentIds } = get(threadListEnvironmentsAtom);
-    return Array.from(get(threadRowPermissionsAtom)).flatMap(([id, { canOperateThread }]) =>
-      canOperateThread && pinningEnvironmentIds.has(id) ? [] : [id],
-    );
-  }),
+  permissionsAtom: threadRowPermissionsAtom,
+  canOperate: (permissions) => permissions.canOperateThread,
+  listEnvironmentsAtom: threadListEnvironmentsAtom,
   environmentThreadsAtom: environmentThreadShells.environmentThreadsAtom,
 });

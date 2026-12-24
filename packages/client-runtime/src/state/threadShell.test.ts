@@ -135,7 +135,16 @@ describe("v2 thread shell lists", () => {
     setRemote({ ...pin, tags: ["private"] });
     const read: EnvironmentId[] = [];
     const blockedGroupIdsAtom = createUnpinBlockedGroupIdsAtom({
-      blockedEnvironmentIdsAtom: Atom.make([remoteEnvironmentId]),
+      permissionsAtom: Atom.make(
+        new Map([
+          [environmentId, true],
+          [remoteEnvironmentId, false],
+        ]),
+      ),
+      canOperate: (allowed) => allowed,
+      listEnvironmentsAtom: Atom.make({
+        pinningEnvironmentIds: new Set([environmentId, remoteEnvironmentId]),
+      }),
       environmentThreadsAtom: (id) => {
         read.push(id);
         return threads.environmentThreadsAtom(id);

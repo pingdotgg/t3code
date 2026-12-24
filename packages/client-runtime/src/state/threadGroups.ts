@@ -108,8 +108,13 @@ export function threadGroupPinTargets<T extends Pinnable>(
  * Groups with a pinned thread on a machine where this connection cannot unpin it, also when the
  * list hides that thread. Only those machines' threads are read, so updates elsewhere cost nothing.
  */
-export function createUnpinBlockedGroupIdsAtom(input: {
-  readonly blockedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+export function createUnpinBlockedGroupIdsAtom<Permissions>(input: {
+  /** Every enabled machine's permissions, in the client's own shape. */
+  readonly permissionsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, Permissions>>;
+  readonly canOperate: (permissions: Permissions) => boolean;
+  readonly listEnvironmentsAtom: Atom.Atom<{
+    readonly pinningEnvironmentIds: ReadonlySet<EnvironmentId>;
+  }>;
   /** Unfiltered, as the threads Unpin group acts on are. */
   readonly environmentThreadsAtom: (
     environmentId: EnvironmentId,
@@ -117,7 +122,9 @@ export function createUnpinBlockedGroupIdsAtom(input: {
 }) {
   return Atom.make((get): ReadonlySet<string> => {
     const groupIds = new Set<string>();
-    for (const environmentId of get(input.blockedEnvironmentIdsAtom)) {
+    const { pinningEnvironmentIds } = get(input.listEnvironmentsAtom);
+    for (const [environmentId, permissions] of get(input.permissionsAtom)) {
+      if (input.canOperate(permissions) && pinningEnvironmentIds.has(environmentId)) continue;
       for (const { archivedAt, group, pinnedAt } of get(
         input.environmentThreadsAtom(environmentId),
       )) {
