@@ -115,8 +115,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     editor.setHintTextColor(Color.GRAY)
     editor.setPadding(0, 0, 0, 0)
     editor.filters = arrayOf(
-      InputFilter { _, _, _, dest, start, end ->
-        if (editor.readOnly && !applyingNativeValue) dest.subSequence(start, end) else null
+      InputFilter { source, from, to, dest, start, end ->
+        when {
+          applyingNativeValue -> null
+          editor.readOnly -> dest.subSequence(start, end)
+          // Expand the space in the IME edit so Android places the caret after the entire offer.
+          dest.isEmpty() && editor.placeholderHint.isNotEmpty() && to - from == 1 &&
+            (source[from] == ' ' || source[from] == '\u3000') -> editor.placeholder
+          else -> null
+        }
       }
     )
     editor.selectionListener = { start, end ->
