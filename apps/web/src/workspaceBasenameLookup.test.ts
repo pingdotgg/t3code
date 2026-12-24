@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
@@ -144,21 +145,6 @@ describe("agentWorkingDirectories", () => {
     expect(directories("cd -", "cd -- -")).toEqual([]);
   });
 
-  // regression: #63956 a path the agent cited from a checkout it only read through `git -C`
-  it("lists the folder git -C runs in, but not a subcommand's own -C", () => {
-    expect(
-      directories(
-        "git -C /work/repo-a log --stat",
-        `/bin/zsh -lc "git --no-pager -c color.ui=never -C '/work/my repo' show"`,
-        "cd /work/repo-b && git -C ~/repo-c diff",
-        "git log -C /work/copies && git grep -C 3 word /work/searched",
-        "git -C /work/base -C child status",
-        "cd /work/tree && git -C /work/base --work-tree=/work/tree diff",
-        "git --work-tree /work/tree -C /work/base diff",
-      ),
-    ).toEqual(["/work/tree", "/home/user/repo-c", "/work/repo-b", "/work/my repo", "/work/repo-a"]);
-  });
-
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(
@@ -175,6 +161,41 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+});
+
+// regression: #63956 a path the agent cited from a checkout it only read through `git -C`
+describe("agentGitDirectories", () => {
+  const read = (...commands: ReadonlyArray<string>) => {
+    const items = [...commands, "the reply"].map((input, index) => ({
+      sourceThreadId: "thread",
+      sourceItemId: `item-${index}`,
+      item: { type: "command_execution", input },
+    }));
+    const reply = { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` };
+    const visited = agentWorkingDirectories(items, reply, "/home/user/project");
+    return { visited, git: agentGitDirectories(items, reply, "/home/user/project", visited) };
+  };
+
+  it("lists the folder git -C reads, but not a subcommand's own -C", () => {
+    expect(
+      read(
+        "git -C /work/repo-a log --stat",
+        `/bin/zsh -lc "git --no-pager -c color.ui=never -C '/work/my repo' show"`,
+        "git log -C /work/copies && git grep -C 3 word /work/searched",
+        "git -C /work/base -C child status",
+        "git -C /work/base --work-tree=/work/tree diff",
+        "git --work-tree /work/tree -C /work/base diff",
+      ).git,
+    ).toEqual(["/work/my repo", "/work/repo-a"]);
+  });
+
+  it("keeps git -C folders apart from the folders the shell was in", () => {
+    expect(
+      read(
+        "cd /work/a && git -C /work/b rev-parse HEAD && git -C /work/a/ log && cat package.json",
+      ),
+    ).toEqual({ visited: ["/work/a"], git: ["/work/b"] });
   });
 });
 

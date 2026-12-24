@@ -235,23 +235,20 @@ const CD_OPTION = /^-[LPe@]+$/;
 // Git's own options that take the next word. After the subcommand, `-C` means something else.
 const GIT_OPTION_WITH_VALUE = /^(?:-c|--(?:git-dir|work-tree|namespace|config-env|attr-source))$/;
 
-/**
- * The folders the `cd` and `git -C` commands in `script` name, in order, through
- * `sh -c "<script>"`.
- */
-function directoryOperands(script: string): Array<string> {
+/** The folders the `cd` or `git -C` commands in `script` name, in order, through `sh -c "<script>"`. */
+function directoryOperands(script: string, command: "cd" | "git"): Array<string> {
   const operands: Array<string> = [];
   let words: Array<string> = [];
   let wordOpen = false;
   const endCommand = () => {
     const [name = "", ...rest] = words;
-    if (name === "cd") {
+    if (name === "cd" && command === "cd") {
       let index = 0;
       while (index < rest.length && CD_OPTION.test(rest[index]!)) index++;
       if (rest[index] === "--") index++;
       const operand = rest[index];
       if (operand !== "-") operands.push(operand ?? "~");
-    } else if (name === "git") {
+    } else if (name === "git" && command === "git") {
       // Each `-C` starts from the one before it, so only the last can name where git ran.
       // With `--work-tree`, git reads files from there instead.
       let operand: string | undefined;
@@ -270,7 +267,7 @@ function directoryOperands(script: string): Array<string> {
       const flag = options.findIndex((word) => /^-[a-np-zA-NP-Z]*c[a-np-zA-NP-Z]*$/.test(word));
       const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
-        operands.push(...directoryOperands(inner.slice(1, -1)));
+        operands.push(...directoryOperands(inner.slice(1, -1), command));
       }
     }
     words = [];
@@ -314,18 +311,18 @@ interface TimelineItemSource {
   readonly sourceItemId: string;
 }
 
-/**
- * The folders the commands above `reply` in a thread's timeline ran in, the latest first.
- * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
- * Rows below the reply, a fork's own commands under an inherited one included, came after it.
- */
-export function agentWorkingDirectories(
-  items: ReadonlyArray<
-    TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
-  >,
+type CommandTimeline = ReadonlyArray<
+  TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
+>;
+
+function commandDirectories(
+  command: "cd" | "git",
+  items: CommandTimeline,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  exclude: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
+  const excluded = new Set(exclude.map(directoryKey));
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
     (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
@@ -333,13 +330,39 @@ export function agentWorkingDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
-    for (const operand of directoryOperands(item.input).reverse()) {
+    for (const operand of directoryOperands(item.input, command).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
-      if (directory !== null) directories.add(directory);
+      if (directory !== null && !excluded.has(directoryKey(directory))) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }
   }
   return [...directories];
+}
+
+/**
+ * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
+ * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
+ * Rows below the reply, a fork's own commands under an inherited one included, came after it.
+ */
+export function agentWorkingDirectories(
+  items: CommandTimeline,
+  reply: TimelineItemSource,
+  workspaceRoot: string,
+): ReadonlyArray<string> {
+  return commandDirectories("cd", items, reply, workspaceRoot, []);
+}
+
+/**
+ * The folders the commands above `reply` only pointed `git -C` at, the latest first, leaving out
+ * the workspace and `visited`. The shell never moved there, so look in them after every other group.
+ */
+export function agentGitDirectories(
+  items: CommandTimeline,
+  reply: TimelineItemSource,
+  workspaceRoot: string,
+  visited: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return commandDirectories("git", items, reply, workspaceRoot, [workspaceRoot, ...visited]);
 }
 
 // Separators past a folder name repeat the folder; a root keeps its own.
