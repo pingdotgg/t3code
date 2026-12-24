@@ -1082,6 +1082,88 @@ describe("ThreadSettlementServiceV2 worker", () => {
     }),
   );
 
+  it.effect.each([
+    // A cached close before a reopen and merge must not bypass the merge setting.
+    { lookup: "stale close", autoSettleOnMerge: false, settles: [] },
+    { lookup: "merge", autoSettleOnMerge: true, settles: ["missing-time", "owner", "stack"] },
+  ] as const)(
+    "a shared branch lookup settles only threads that linked the PR before merge ($lookup)",
+    ({ lookup, autoSettleOnMerge, settles }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const hoursAgo = (hours: number) =>
+          DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(NOW), { hours }));
+        const mergedAt = hoursAgo(2);
+        const saved = persistedLink("merged", DateTime.makeUnsafe("2026-08-20T00:00:00.000Z"));
+        const link = {
+          ...saved,
+          source: "agent" as const,
+          snapshot: { ...saved.snapshot!, mergedAt },
+        };
+        const openLink = {
+          ...persistedLink(null, DateTime.makeUnsafe("2026-08-20T00:00:00.000Z")),
+          number: 43,
+          url: "https://example.test/owner/repository/pull/43",
+        };
+        const thread = (id: string, overrides: Partial<SettlementShell> = {}) =>
+          makeThread(id, { branch: "feature", ...overrides });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            thread("unlinked"),
+            thread("owner", { pullRequests: [link] }),
+            thread("missing-time", {
+              pullRequests: [{ ...link, snapshot: { ...link.snapshot, mergedAt: null } }],
+            }),
+            thread("late", { pullRequests: [{ ...link, linkedAt: NOW }] }),
+            thread("other", {
+              pullRequests: [
+                {
+                  ...link,
+                  repository: "other/repository",
+                  url: "https://example.test/other/repository/pull/42",
+                },
+              ],
+            }),
+            thread("unfinished", { pullRequests: [link, openLink] }),
+            thread("stack", {
+              pullRequests: [
+                link,
+                {
+                  ...openLink,
+                  source: "stack",
+                  snapshot: {
+                    ...link.snapshot,
+                    headBranch: "next",
+                    baseBranch: "feature",
+                    mergedAt: NOW,
+                  },
+                },
+              ],
+            }),
+          ]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleOnMerge: autoSettleOnMerge,
+            sidebarAutoSettleAfterDays: 30,
+            sidebarAutoSettleKeepPullRequests: true,
+          },
+          branchPullRequest: () =>
+            Effect.succeed(
+              lookup === "merge"
+                ? { ...makeBranchPullRequest("merged"), mergedAt }
+                : { ...makeBranchPullRequest("closed"), closedAt: hoursAgo(3) },
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          expect(
+            (yield* Ref.get(fixture.commands)).map((command) => command.threadId).toSorted(),
+          ).toEqual(settles);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
   it.effect("does not auto-settle a thread whose terminal has an active subprocess", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
