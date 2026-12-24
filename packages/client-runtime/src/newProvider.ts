@@ -28,13 +28,13 @@ import {
   toggleFormEnvironment,
 } from "./environmentForm.ts";
 import { type EnvironmentWriteOutcome, writeToEnvironments } from "./environmentMatrix.ts";
+import type { ArgumentRow } from "./argumentRows.ts";
 import { providerClients } from "./providerClients.ts";
 import {
   applyProviderDraft,
   EMPTY_PROVIDER_DRAFT,
   hasProviderDraft,
   providerDraftProblems,
-  type ProviderArgumentRow,
   type ProviderInstanceDraft,
   type ProviderTextId,
   withProviderDraftArguments,
@@ -778,7 +778,7 @@ export const applyNewProviderInstance = (
 export const updateNewProviderArguments = (
   form: NewProviderForm,
   instance: ProviderInstanceConfig,
-  rows: ReadonlyArray<ProviderArgumentRow>,
+  rows: ReadonlyArray<ArgumentRow>,
 ): NewProviderForm =>
   updateEntry(form, ({ texts }) => ({ texts: withProviderDraftArguments(texts, instance, rows) }));
 
