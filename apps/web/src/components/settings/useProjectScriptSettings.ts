@@ -21,8 +21,8 @@ import { useRef, useState } from "react";
 
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { saveEnvironmentSettings } from "./useScopedSettings";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
 

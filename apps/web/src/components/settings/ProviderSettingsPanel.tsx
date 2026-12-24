@@ -56,6 +56,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
@@ -73,10 +74,12 @@ import {
   useToggleEnvironmentModelFavorite,
 } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useRunScopedPlan } from "./useScopedSettings";
 import { ensureLocalApi } from "../../localApi";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { cn } from "../../lib/utils";
 import {
+  readEnvironment,
   useEnvironments,
   usePrimaryEnvironmentId,
   type EnvironmentPresentation,
@@ -559,6 +562,7 @@ export function EnvironmentProviderSettings({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
+  const runScopedPlan = useRunScopedPlan();
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
   const toggleModelFavorite = useToggleEnvironmentModelFavorite(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
@@ -788,14 +792,21 @@ export function EnvironmentProviderSettings({
 
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings({
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
+      const environment = readEnvironment(environmentId);
+      runScopedPlan(environment === null ? [] : [environment], (current) =>
+        planEnvironmentPatches(
+          current,
+          (_id, latest) => ({
+            projectSettingsOverrides: buildProviderInstanceOverridePatch(
+              latest,
+              projectIds,
+              instanceId,
+              next,
+            ),
+          }),
+          resolveNow,
         ),
-      });
+      );
     },
   );
 
