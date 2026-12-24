@@ -285,7 +285,14 @@ export function derivePendingBackgroundWork(input: {
     ) ??
     false;
   if (hasActiveRun) {
-    return [];
+    // The foreground hides ordinary background work, but a sign-in can block it.
+    return input.providerThreads.flatMap((thread) =>
+      input.activeProviderThreadId == null || thread.id === input.activeProviderThreadId
+        ? (thread.pendingBackgroundTasks ?? []).filter(
+            (task) => task.awaited && task.needsUserAction,
+          )
+        : [],
+    );
   }
   // A rewind leaves the thread's pull request watches in place.
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {

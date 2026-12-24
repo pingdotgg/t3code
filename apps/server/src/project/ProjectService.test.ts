@@ -6,9 +6,25 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
+import {
+  makeNode,
+  makeThread,
+  nodeUpdatedEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
@@ -24,6 +40,8 @@ import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ProjectOverview from "./ProjectOverview.ts";
+import { projectMutationOperation } from "./ProjectMutation.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -280,6 +298,361 @@ it.effect("a retry finishes saving project actions after a settings write failur
       ),
     ),
   ),
+);
+
+it.effect(
+  "links only a live project conversation and persists and clears its coordinator policy",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.make;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const projectId = ProjectId.make("project:coordinator");
+      const threadId = ThreadId.make("thread:coordinator");
+      const coordinator = { threadId, tokenThreshold: 50000, rolloverOnCacheExpiry: true };
+      const cmd = (suffix: string) => CommandId.make(`command:coordinator:${suffix}`);
+      yield* service.create({
+        commandId: cmd("create"),
+        projectId,
+        title: "Coordinator",
+        workspaceRoot: "/w",
+      });
+      const missing = yield* service
+        .update({ projectId, commandId: cmd("invalid"), coordinator })
+        .pipe(Effect.flip);
+      assert.equal(missing._tag, "ProjectInvalidError");
+      const now = yield* DateTime.now;
+      const other = ThreadId.make("thread:other");
+      yield* store.apply(threadCreatedEvent("event:other", makeThread(other, now)));
+      const foreign = yield* service
+        .update({
+          projectId,
+          commandId: cmd("foreign"),
+          coordinator: { ...coordinator, threadId: other },
+        })
+        .pipe(Effect.flip);
+      assert.equal(foreign._tag, "ProjectInvalidError");
+      const remote = ThreadId.make("thread:linked");
+      yield* store.apply(
+        threadCreatedEvent(
+          "event:linked",
+          makeThread(remote, now, {
+            projectId,
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("origin"),
+              threadId: other,
+              title: "Origin",
+            },
+          }),
+        ),
+      );
+      const linked = yield* service
+        .update({
+          projectId,
+          commandId: cmd("linked"),
+          coordinator: { ...coordinator, threadId: remote },
+        })
+        .pipe(Effect.flip);
+      assert.equal(linked._tag, "ProjectInvalidError");
+      const adopted = ThreadId.make("thread:adopted");
+      yield* store.apply(
+        threadCreatedEvent(
+          "event:adopted",
+          makeThread(adopted, now, {
+            projectId,
+            linkOrigin: { sessionId: "peer", label: "Laptop", adopted: true },
+          }),
+        ),
+      );
+      const rejected = yield* service
+        .update({
+          projectId,
+          commandId: cmd("adopted"),
+          coordinator: { ...coordinator, threadId: adopted },
+        })
+        .pipe(Effect.flip);
+      assert.equal(rejected._tag, "ProjectInvalidError");
+      assert.isNull(Option.getOrThrow(yield* service.getShell(projectId)).coordinator);
+      yield* store.apply(
+        threadCreatedEvent("event:coordinator", makeThread(threadId, now, { projectId })),
+      );
+      yield* service.update({ projectId, commandId: cmd("link"), coordinator });
+      yield* service.update({ projectId, commandId: cmd("rename"), title: "New title" });
+      assert.deepEqual(
+        Option.getOrThrow(yield* service.getShell(projectId)).coordinator,
+        coordinator,
+      );
+      yield* service.update({ projectId, commandId: cmd("unlink"), coordinator: null });
+      assert.isNull(Option.getOrThrow(yield* service.getShell(projectId)).coordinator);
+      const sink = yield* EventSink.EventSinkV2;
+      const original = makeThread(threadId, now, { projectId });
+      for (const [type, changes] of [
+        ["thread.archived", { archivedAt: now }],
+        ["thread.metadata-updated", { projectId: ProjectId.make("another") }],
+        ["thread.deleted", { deletedAt: now }],
+      ] as const) {
+        yield* service.update({ projectId, commandId: cmd(type), coordinator });
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(type),
+              type,
+              threadId,
+              occurredAt: now,
+              payload: { ...original, ...changes },
+            },
+          ],
+        });
+        assert.isNull(Option.getOrThrow(yield* service.getShell(projectId)).coordinator);
+        if (type !== "thread.deleted") {
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("restore-" + type),
+                type: type === "thread.archived" ? "thread.unarchived" : "thread.metadata-updated",
+                threadId,
+                occurredAt: now,
+                payload: original,
+              },
+            ],
+          });
+          assert.isNull(Option.getOrThrow(yield* service.getShell(projectId)).coordinator);
+        }
+      }
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect(
+  "persists independent overview links, isolates coordinators and rejects stale or foreign changes",
+  () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.make;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const projectId = ProjectId.make("project:workers");
+      const now = yield* DateTime.now;
+      const a = ThreadId.make("manager-A");
+      const b = ThreadId.make("manager-B");
+      const first = ThreadId.make("first");
+      const second = ThreadId.make("second");
+      const foreign = ThreadId.make("foreign");
+      const cmd = (id: string) => CommandId.make("worker:" + id);
+      yield* projects.create({
+        projectId,
+        commandId: cmd("create"),
+        title: "Workers",
+        workspaceRoot: "/w",
+      });
+      for (const id of [a, b, first, second, foreign]) {
+        yield* store.apply(
+          threadCreatedEvent(
+            "created:" + id,
+            makeThread(id, now, {
+              projectId: id === foreign ? ProjectId.make("other") : projectId,
+            }),
+          ),
+        );
+      }
+      const setCoordinator = (threadId: ThreadId, id: string) =>
+        projects.update({
+          commandId: cmd(id),
+          projectId,
+          coordinator: { threadId, tokenThreshold: 1000, rolloverOnCacheExpiry: false },
+        });
+      const setWorker = (
+        coordinatorId: ThreadId,
+        threadId: ThreadId,
+        linked: boolean,
+        id: string,
+      ) =>
+        projectMutationOperation(projects, {
+          type: "project.update",
+          projectId,
+          commandId: cmd(id),
+          worker: { coordinatorId, threadId, linked },
+        });
+      const ids = (id: ThreadId, candidates = false) =>
+        ProjectOverview.workers(store, projectId, id, { candidates }).pipe(
+          Effect.map(({ workers }) => workers.map((row) => row.threadId).sort()),
+        );
+      yield* setCoordinator(a, "a");
+      for (const id of [a, foreign]) {
+        assert.equal(
+          (yield* setWorker(a, id, true, "bad-" + id).pipe(Effect.flip))._tag,
+          "ProjectInvalidError",
+        );
+      }
+      yield* setWorker(a, first, true, "add-first");
+      yield* setWorker(a, second, true, "add-second");
+      yield* setWorker(a, first, true, "repeat");
+      assert.deepEqual(yield* ids(a), [first, second]);
+      assert.deepEqual(yield* ids(a, true), [b]);
+      const page = yield* ProjectOverview.workers(store, projectId, a, { limit: 1 });
+      const next = yield* ProjectOverview.workers(store, projectId, a, {
+        limit: 1,
+        cursor: page.nextCursor!,
+      });
+      assert.deepEqual([...page.workers, ...next.workers].map((row) => row.threadId).sort(), [
+        first,
+        second,
+      ]);
+      assert.isNull(next.nextCursor);
+
+      const hidden = next.workers[0]!.threadId;
+      const requestId = RuntimeRequestId.make("background-approval");
+      const node = makeNode(hidden, NodeId.make("approval"), now, {
+        kind: "approval_request",
+        status: "waiting",
+        completedAt: null,
+        runtimeRequestId: requestId,
+      });
+      yield* store.apply(nodeUpdatedEvent("approval-node", node));
+      yield* store.apply({
+        id: EventId.make("ask"),
+        type: "runtime-request.updated",
+        threadId: hidden,
+        occurredAt: now,
+        payload: {
+          id: requestId,
+          nodeId: node.id,
+          kind: "command",
+          status: "pending",
+          nativeRequestRef: null,
+          providerTurnId: null,
+          createdAt: now,
+          resolvedAt: null,
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("background"),
+          },
+        },
+      });
+      const waiting = yield* ProjectOverview.workers(store, projectId, a, { limit: 1 });
+      assert.equal(waiting.workers[0]?.threadId, hidden);
+      assert.equal(waiting.workers[0]?.state, "waiting");
+      const remaining = yield* ProjectOverview.workers(store, projectId, a, {
+        limit: 1,
+        cursor: waiting.nextCursor!,
+      });
+      assert.equal(remaining.workers[0]?.threadId, page.workers[0]?.threadId);
+      assert.isNull(remaining.nextCursor);
+      yield* setCoordinator(b, "b");
+      assert.deepEqual(yield* ids(b), []);
+      yield* setWorker(b, first, true, "b-first");
+      assert.equal(
+        (yield* setWorker(a, first, false, "stale").pipe(Effect.flip))._tag,
+        "ProjectInvalidError",
+      );
+      yield* setCoordinator(a, "back");
+      assert.deepEqual(yield* ids(a), [first, second]);
+      yield* setWorker(a, first, false, "remove");
+      assert.deepEqual(yield* ids(a), [second]);
+      assert.include(yield* ids(a, true), first);
+      assert.isNull((yield* store.findThread(first))?.deletedAt);
+      yield* setCoordinator(b, "back-b");
+      assert.deepEqual(yield* ids(b), [first]);
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("keeps a separately linked remote decision when its local delegator is unlinked", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.make;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const projectId = ProjectId.make("project:independent-remote");
+    const coordinatorId = ThreadId.make("lead");
+    const local = ThreadId.make("local");
+    const remote = ThreadId.make("remote");
+    const environmentId = EnvironmentId.make("box");
+    const now = yield* DateTime.now;
+    yield* projects.create({
+      commandId: CommandId.make("create"),
+      title: "Workers",
+      projectId,
+      workspaceRoot: "/workers",
+    });
+    for (const id of [coordinatorId, local]) {
+      yield* store.apply(threadCreatedEvent("create:" + id, makeThread(id, now, { projectId })));
+    }
+    yield* projects.update({
+      commandId: CommandId.make("coordinator"),
+      projectId,
+      coordinator: { threadId: coordinatorId, tokenThreshold: 7000, rolloverOnCacheExpiry: false },
+    });
+    const setLink = (id: string, threadId: ThreadId, linked: boolean) =>
+      projects.update({
+        commandId: CommandId.make(id),
+        projectId,
+        worker: {
+          coordinatorId,
+          threadId,
+          linked,
+          environmentId: threadId === remote ? environmentId : undefined,
+        },
+      });
+    const page = (candidates = false) =>
+      ProjectOverview.workers(store, projectId, coordinatorId, { candidates }).pipe(
+        Effect.map(({ workers }) => workers),
+      );
+    yield* setLink("add-local", local, true);
+    const taskId = NodeId.make("task:remote");
+    const action = "Sign in on the box";
+    yield* store.apply({
+      id: EventId.make("delegate"),
+      type: "subagent.updated",
+      threadId: local,
+      occurredAt: now,
+      payload: {
+        id: taskId,
+        threadId: local,
+        parentNodeId: NodeId.make("parent"),
+        runId: null,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        remoteChild: { environmentId, threadId: remote, label: "Box" },
+        pendingUserAction: action,
+        pendingUserActionOwner: { environmentId, threadId: remote },
+        prompt: "review",
+        title: "Review",
+        model: null,
+        status: "waiting",
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    });
+    assert.lengthOf(yield* page(), 2);
+    yield* setLink("remove-remote", remote, false);
+    assert.equal((yield* page(true))[0]?.threadId, remote);
+    yield* setLink("restore-remote", remote, true);
+    assert.lengthOf(yield* page(), 2);
+    yield* setLink("remove-local", local, false);
+    const remaining = yield* page();
+    assert.lengthOf(remaining, 1);
+    assert.deepInclude(remaining[0], {
+      threadId: remote,
+      environmentId,
+      taskId,
+      state: "waiting",
+      summary: action,
+      pendingUserActionOwner: { environmentId, threadId: remote },
+    });
+    assert.deepEqual(
+      (yield* page(true)).map((worker) => worker.threadId),
+      [local],
+    );
+    yield* setLink("hide-independent", remote, false);
+    assert.isEmpty(yield* page());
+    assert.sameMembers(
+      (yield* page(true)).map((worker) => worker.threadId),
+      [local, remote],
+    );
+    yield* setLink("restore-independent", remote, true);
+    assert.equal((yield* page())[0]?.summary, action);
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
 it.effect("preserves a concurrent MCP override when saving project settings", () =>

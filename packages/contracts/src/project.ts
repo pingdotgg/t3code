@@ -1,17 +1,22 @@
 import * as Schema from "effect/Schema";
+import { ProviderRequestKind } from "./providerPolicy.ts";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   CommandId,
+  EnvironmentId,
   ForwardCompatibleUnion,
   isUnknownUnionMember,
   IsoDateTime,
+  NodeId,
   NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
+  RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -178,6 +183,89 @@ export const ReceivedProjectIcon = ForwardCompatibleUnion(projectIconMembers, "k
   ),
 );
 
+export const ProjectCoordinator = Schema.Struct({
+  threadId: ThreadId,
+  tokenThreshold: PositiveInt,
+  rolloverOnCacheExpiry: Schema.Boolean,
+});
+export type ProjectCoordinator = typeof ProjectCoordinator.Type;
+
+export const PROJECT_MEMORY_LINES = 200;
+export const PROJECT_MEMORY_BYTES = 16 * 1024;
+export const PROJECT_NOTE_BYTES = 64 * 1024;
+export const ProjectMemoryRead = Schema.Struct({ projectId: ProjectId, name: NonBlankString });
+export const ProjectMemoryWrite = Schema.Struct({
+  ...ProjectMemoryRead.fields,
+  revision: Schema.NullOr(Schema.String),
+  content: Schema.String.check(Schema.isMaxLength(PROJECT_NOTE_BYTES)),
+});
+export const ProjectMemoryFile = Schema.Struct({
+  name: Schema.String,
+  content: Schema.String,
+  revision: Schema.NullOr(Schema.String),
+  truncated: Schema.Boolean,
+  storagePath: Schema.optional(Schema.String),
+  topics: Schema.Array(Schema.String),
+});
+export type ProjectMemoryFile = typeof ProjectMemoryFile.Type;
+export class ProjectContextError extends Schema.TaggedError<ProjectContextError>()(
+  "ProjectContextError",
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {}
+
+export const RemoteActionOwner = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
+});
+export type RemoteActionOwner = typeof RemoteActionOwner.Type;
+
+export const RemoteDecision = Schema.Struct({
+  environmentId: Schema.optional(EnvironmentId),
+  threadId: Schema.optional(ThreadId),
+  requestId: RuntimeRequestId,
+  // Older peers only sent user questions, without a kind or owning run.
+  kind: Schema.optional(Schema.Union([Schema.Literal("user_input"), ProviderRequestKind])),
+  runId: Schema.optional(RunId),
+  preview: Schema.String.check(Schema.isMaxLength(240)),
+});
+export type RemoteDecision = typeof RemoteDecision.Type;
+
+export const ProjectWorkerLink = Schema.Struct({
+  coordinatorId: ThreadId,
+  threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
+  linked: Schema.Boolean,
+});
+export type ProjectWorkerLink = typeof ProjectWorkerLink.Type;
+
+export const ProjectWorker = Schema.Struct({
+  taskId: Schema.optional(NodeId),
+  pendingDecision: Schema.optional(RemoteDecision),
+  pendingUserActionOwner: Schema.optional(RemoteActionOwner),
+  threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
+  title: Schema.String,
+  state: Schema.Literals(["working", "waiting", "failed", "review", "idle"]),
+  summary: Schema.String,
+  pullRequest: Schema.optional(Schema.String),
+});
+export type ProjectWorker = typeof ProjectWorker.Type;
+export const ProjectWorkerCursor = Schema.Struct({
+  waiting: Schema.optional(Schema.Boolean),
+  active: Schema.Boolean,
+  updatedAt: IsoDateTime,
+  taskId: NodeId,
+});
+export type ProjectWorkerCursor = typeof ProjectWorkerCursor.Type;
+export const ProjectWorkersQuery = Schema.Struct({
+  cursor: Schema.optional(ProjectWorkerCursor),
+  limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
+});
+export const ProjectWorkerPage = Schema.Struct({
+  workers: Schema.Array(ProjectWorker),
+  nextCursor: Schema.NullOr(ProjectWorkerCursor),
+});
+
 export const Project = Schema.Struct({
   id: ProjectId,
   title: TrimmedNonEmptyString,
@@ -189,6 +277,7 @@ export const Project = Schema.Struct({
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   // Opt-in because background sync performs network I/O and may move the checkout.
   autoPull: Schema.optional(Schema.Boolean),
+  coordinator: Schema.optional(Schema.NullOr(ProjectCoordinator)),
   scripts: Schema.Array(ProjectScript),
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
@@ -217,10 +306,12 @@ export const ProjectCreatePayload = Schema.Struct({
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
 export const ProjectUpdatePayload = Schema.Struct({
+  worker: Schema.optional(ProjectWorkerLink),
   title: Schema.optional(TrimmedNonEmptyString),
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   autoPull: Schema.optional(Schema.Boolean),
+  coordinator: Schema.optional(Schema.NullOr(ProjectCoordinator)),
   projectIcon: Schema.optional(Schema.NullOr(ProjectIconOverride)),
   faviconPath: Schema.optional(Schema.NullOr(NonBlankString)),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),

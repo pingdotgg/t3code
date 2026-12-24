@@ -82,6 +82,12 @@ const optionObjectMap = {
   additionalProperties: { anyOf: [{ type: "string" }, { type: "boolean" }] },
 };
 
+it("keeps peer snapshot framing out of the thread launch schema", () => {
+  const parent = advertisedOptions(ProjectToolkit.tools.t3_thread_launch, ["delegatedFrom"]);
+  expect(parent).toMatchObject({ required: ["environmentId", "threadId", "title"] });
+  expect(parent).not.toHaveProperty("properties.origin");
+});
+
 it("advertises target.options and modelSelection.options as an object map, not an array-or-object union", () => {
   const delegate = advertisedOptions(OrchestratorToolkit.tools.delegate_task, [
     "target",
@@ -147,5 +153,21 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
       model: { type: "string" },
     },
     required: ["model"],
+  });
+});
+
+it("advertises coordinator-scoped worker changes including remote identities", () => {
+  expect(advertisedJsonSchema(ProjectToolkit.tools.t3_project_update)).toMatchObject({
+    properties: {
+      worker: {
+        required: ["coordinatorId", "threadId", "linked"],
+        properties: {
+          coordinatorId: { type: "string" },
+          threadId: { type: "string" },
+          environmentId: { type: "string" },
+          linked: { type: "boolean" },
+        },
+      },
+    },
   });
 });

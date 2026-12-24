@@ -1,6 +1,9 @@
 import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import {
+  isListedThreadLineage,
+  isProjectCoordinatorCandidate,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type Project,
@@ -239,6 +242,7 @@ export const make = Effect.gen(function* () {
     defaultModelSelection: row.defaultModelSelection,
     defaultThreadEnvMode: row.defaultThreadEnvMode,
     autoPull: row.autoPull,
+    coordinator: row.coordinator,
     projectIcon: row.projectIcon,
     scripts: row.scripts,
     trackedFolders: row.trackedFolders,
@@ -710,6 +714,8 @@ export const make = Effect.gen(function* () {
           ? {}
           : { defaultModelSelection: input.defaultModelSelection }),
         ...(input.autoPull === undefined ? {} : { autoPull: input.autoPull }),
+        ...(input.coordinator === undefined ? {} : { coordinator: input.coordinator }),
+        ...(input.worker === undefined ? {} : { worker: input.worker }),
         ...(input.projectIcon === undefined ? {} : { projectIcon: input.projectIcon }),
         ...(input.faviconPath === undefined ? {} : { faviconPath: input.faviconPath }),
         ...(input.defaultThreadEnvMode === undefined
@@ -725,6 +731,56 @@ export const make = Effect.gen(function* () {
         command,
         Effect.fnUntraced(function* (current) {
           if (current === undefined || current.deletedAt !== null) return command;
+          if (input.worker) {
+            const worker = input.worker;
+            if (
+              input.coordinator !== undefined ||
+              worker.coordinatorId !== current.coordinator?.threadId
+            )
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail: "The coordinator changed. Reload the overview before editing workers.",
+              });
+            const matches = yield* threadProjections
+              .getProjectWorkerPage(input.projectId, worker.coordinatorId, {
+                target: worker,
+                limit: 1,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProjectOperationError({
+                      operation: "read-project",
+                      projectId: input.projectId,
+                      cause,
+                    }),
+                ),
+              );
+            if (!matches.length)
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail:
+                  "Choose another conversation in this project or an existing delegated worker.",
+              });
+          }
+          if (input.coordinator) {
+            const thread = yield* threadProjections.findThread(input.coordinator.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProjectOperationError({
+                    operation: "read-project",
+                    projectId: input.projectId,
+                    cause,
+                  }),
+              ),
+            );
+            if (!thread || !isProjectCoordinatorCandidate(thread, input.projectId)) {
+              return yield* new ProjectInvalidError({
+                projectId: input.projectId,
+                detail: "Choose an active local conversation in this project as coordinator.",
+              });
+            }
+          }
           if (input.expectedMissingWorkspaceRoot !== undefined) {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),

@@ -45,6 +45,8 @@ import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
+import { ProjectOverviewSection } from "./ProjectOverviewSection";
+import { overviewKey, supportsProjectCoordinator } from "@t3tools/client-runtime/state/projects";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
@@ -452,6 +454,14 @@ function ProjectOverviewContent(props: {
           );
         })}
       </SettingsSection>
+      {props.members.map((member) =>
+        supportsProjectCoordinator(
+          props.connectedTargets.find((target) => target.environmentId === member.environmentId)
+            ?.serverConfig,
+        ) ? (
+          <ProjectOverviewSection key={overviewKey(member)} member={member} />
+        ) : null,
+      )}
       {props.members.map((member) => {
         const environment = props.environments.find(
           (entry) => entry.environmentId === member.environmentId,

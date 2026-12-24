@@ -1,10 +1,11 @@
 import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
-import { IsoDateTime, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IsoDateTime, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ThreadEnvMode } from "@t3tools/contracts/environment";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   StoredProjectIcon,
+  ProjectCoordinator,
   ProjectScript,
   ProjectTrackedFolders,
 } from "@t3tools/contracts/project";
@@ -38,6 +39,7 @@ export const ProjectRow = Schema.Struct({
   defaultModelSelection: Schema.NullOr(ModelSelection),
   defaultThreadEnvMode: Schema.NullOr(ThreadEnvMode),
   autoPull: Schema.Boolean,
+  coordinator: Schema.optional(Schema.NullOr(ProjectCoordinator)),
   faviconPath: Schema.NullOr(Schema.String),
   projectIcon: Schema.NullOr(StoredProjectIcon),
   scripts: Schema.Array(ProjectScript),
@@ -55,6 +57,7 @@ const ProjectDbRow = Schema.Struct({
   defaultModelSelection: Schema.NullOr(Schema.fromJsonString(ModelSelection)),
   hasCustomTitle: Schema.BooleanFromBit,
   autoPull: Schema.BooleanFromBit,
+  coordinator: Schema.optional(Schema.NullOr(Schema.fromJsonString(ProjectCoordinator))),
   projectIcon: Schema.NullOr(Schema.fromJsonString(StoredProjectIcon)),
   scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
@@ -70,6 +73,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     defaultModelSelection: row.defaultModelSelection,
     defaultThreadEnvMode: row.defaultThreadEnvMode,
     autoPull: row.autoPull,
+    coordinator: row.coordinator,
     faviconPath: row.faviconPath,
     projectIcon: row.projectIcon,
     scripts: row.scripts,
@@ -86,6 +90,11 @@ export class ProjectStoreV2 extends Context.Service<
   {
     /** Call inside the commit transaction. */
     readonly apply: (event: ApplicationProjectEvent) => Effect.Effect<void, ProjectStoreV2Error>;
+    readonly isLinkedWorker: (
+      projectId: ProjectId,
+      coordinatorId: ThreadId,
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean, ProjectStoreV2Error>;
     readonly get: (
       projectId: ProjectId,
       options?: { readonly includeDeleted?: boolean },
@@ -132,6 +141,7 @@ export const make = Effect.gen(function* () {
         default_model_selection_json AS "defaultModelSelection",
         default_thread_env_mode AS "defaultThreadEnvMode",
         auto_pull AS "autoPull",
+        coordinator_json AS "coordinator",
         favicon_path AS "faviconPath",
         project_icon_json AS "projectIcon",
         scripts_json AS "scripts",
@@ -169,6 +179,7 @@ export const make = Effect.gen(function* () {
             default_model_selection_json,
             default_thread_env_mode,
             auto_pull,
+            coordinator_json,
             favicon_path,
             project_icon_json,
             scripts_json,
@@ -187,6 +198,7 @@ export const make = Effect.gen(function* () {
             ${encoded.defaultModelSelection},
             ${encoded.defaultThreadEnvMode},
             ${encoded.autoPull},
+            ${encoded.coordinator ?? null},
             ${encoded.faviconPath},
             ${encoded.projectIcon},
             ${encoded.scripts},
@@ -209,6 +221,7 @@ export const make = Effect.gen(function* () {
             default_model_selection_json = excluded.default_model_selection_json,
             default_thread_env_mode = excluded.default_thread_env_mode,
             auto_pull = excluded.auto_pull,
+            coordinator_json = excluded.coordinator_json,
             favicon_path = excluded.favicon_path,
             project_icon_json = excluded.project_icon_json,
             scripts_json = excluded.scripts_json,
@@ -298,6 +311,13 @@ export const make = Effect.gen(function* () {
         }).pipe(mapError("apply"));
       }
       const payload = event.payload;
+      if (payload.worker) {
+        const worker = payload.worker;
+        yield* sql`INSERT INTO projection_project_workers
+          (project_id, coordinator_id, environment_id, thread_id, linked)
+          VALUES (${payload.projectId}, ${worker.coordinatorId}, ${worker.environmentId ?? ""}, ${worker.threadId}, ${worker.linked ? 1 : 0})
+          ON CONFLICT DO UPDATE SET linked = excluded.linked`.pipe(mapError("apply"));
+      }
       yield* upsertRow({
         ...row,
         ...(payload.title === undefined ? {} : { title: payload.title, hasCustomTitle: true }),
@@ -309,6 +329,7 @@ export const make = Effect.gen(function* () {
           ? {}
           : { defaultThreadEnvMode: payload.defaultThreadEnvMode }),
         ...(payload.autoPull === undefined ? {} : { autoPull: payload.autoPull }),
+        ...(payload.coordinator === undefined ? {} : { coordinator: payload.coordinator }),
         ...(payload.faviconPath === undefined ? {} : { faviconPath: payload.faviconPath }),
         ...(payload.projectIcon === undefined ? {} : { projectIcon: payload.projectIcon }),
         ...(payload.scripts === undefined ? {} : { scripts: payload.scripts }),
@@ -322,6 +343,16 @@ export const make = Effect.gen(function* () {
 
   return ProjectStoreV2.of({
     apply,
+    isLinkedWorker: Effect.fn("ProjectStoreV2.isLinkedWorker")(
+      function* (projectId, coordinatorId, threadId) {
+        const rows = yield* sql`SELECT 1 FROM projection_project_workers
+        WHERE project_id = ${projectId} AND coordinator_id = ${coordinatorId}
+          AND environment_id = '' AND thread_id = ${threadId} AND linked = 1`.pipe(
+          mapError("isLinkedWorker"),
+        );
+        return rows.length > 0;
+      },
+    ),
     get,
     list,
     findActiveByWorkspaceRoot,

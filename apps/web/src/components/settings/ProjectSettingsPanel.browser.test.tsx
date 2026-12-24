@@ -9,7 +9,13 @@ import {
   type AuthEnvironmentScope,
   type AuthSessionState,
 } from "@t3tools/contracts/auth";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -21,6 +27,12 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import type {
+  ProjectMemoryFile,
+  ProjectMemoryWrite,
+  ProjectWorker,
+} from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -33,6 +45,7 @@ type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
+  hiddenCoordinator: false,
   update:
     vi.fn<
       (request: {
@@ -47,6 +60,11 @@ const state = vi.hoisted(() => ({
         input: DeleteProjectInput;
       }) => Promise<AsyncResult.Success<void>>
     >(),
+  write: vi.fn<(input: typeof ProjectMemoryWrite.Type) => Promise<ProjectMemoryFile>>(),
+  readMemory: vi.fn<() => ProjectMemoryFile>(),
+  openExternal: vi.fn(),
+  workers: [] as ProjectWorker[],
+  candidates: [] as ProjectWorker[],
   confirm: vi.fn<() => Promise<boolean>>(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
@@ -82,6 +100,14 @@ vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
   readThreadShells: () => [],
+  useDestinationThreadShells: (() =>
+    projectThreads().filter(
+      (thread) => !state.hiddenCoordinator || !thread.id.startsWith("coordinator-"),
+    )) as never,
+  useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
+    projectThreads().find(
+      (thread) => thread.environmentId === ref?.environmentId && thread.id === ref.threadId,
+    ) ?? null) as never,
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
@@ -103,14 +129,35 @@ vi.mock(import("~/state/projects"), async (original) => {
     ...actual,
     projectEnvironment: {
       ...actual.projectEnvironment,
-      update: "update",
+      update: {
+        run: (_registry: unknown, request: Parameters<typeof state.update>[0]) =>
+          Effect.promise(() => state.update(request)),
+      },
+      readMemory: { run: () => Effect.succeed(state.readMemory()) },
+      writeMemory: {
+        permissionAtom: () => canEdit,
+        run: (_registry: unknown, request: { input: typeof ProjectMemoryWrite.Type }) =>
+          Effect.promise(() => state.write(request.input)),
+      },
+      workers: {
+        run: (_registry: unknown, { input }: { input: { candidates?: boolean } }) =>
+          Effect.succeed({
+            workers: input.candidates ? state.candidates : state.workers,
+            nextCursor: null,
+          }),
+      },
       delete: "delete",
     } as unknown as typeof actual.projectEnvironment,
   };
 });
+vi.mock(import("../../state/linkedThreadView"), async (original) => ({
+  ...(await original()),
+  readLinkedThreadOpen: async () => "linked" as const,
+}));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
+  useAtomCommand: ((command: unknown) =>
+    command === "delete" ? state.delete : state.update) as never,
 }));
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -119,6 +166,7 @@ vi.mock(import("~/hooks/useSettings"), async (original) => ({
 }));
 vi.mock(import("~/localApi"), async (original) => ({
   ...(await original()),
+  ensureLocalApi: (() => ({ shell: { openExternal: state.openExternal } })) as never,
   readLocalApi: (() => ({ dialogs: { confirm: state.confirm } })) as never,
 }));
 vi.mock(import("~/lib/composerDraftUploads"), async (original) => ({
@@ -155,6 +203,15 @@ import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
+const canEdit = Atom.make(true);
+const memoryFile: ProjectMemoryFile = {
+  name: "MEMORY.md",
+  revision: "1",
+  content: "disk",
+  storagePath: "/srv/t3/state/project-memory/abcd/MEMORY.md",
+  truncated: false,
+  topics: [],
+};
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");
 const instanceId = ProviderInstanceId.make("codex");
@@ -165,7 +222,13 @@ const environments = [primaryId, remoteId].map((environmentId) => ({
   serverConfig: {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     settings: DEFAULT_SERVER_SETTINGS,
-    environment: { platform: { machine: "server" }, capabilities: { projectOrganization: true } },
+    environment: {
+      platform: { machine: "server" },
+      capabilities: {
+        projectOrganization: true,
+        ...(environmentId === primaryId ? { projectCoordinator: true } : {}),
+      },
+    },
   },
 }));
 const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
@@ -189,8 +252,31 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+function projectThreads() {
+  return state.projects.flatMap((project) =>
+    [`coordinator-${project.id}`, `duplicate-${project.id}-other`].map((id) => ({
+      id: ThreadId.make(id),
+      title: `Lead ${project.environmentId}`,
+      environmentId: project.environmentId,
+      projectId: project.id,
+      archivedAt: null,
+      deletedAt: null,
+      lineage: { relationshipToParent: null },
+    })),
+  );
+}
+
 function setup() {
   vi.clearAllMocks();
+  state.hiddenCoordinator = false;
+  state.workers = [];
+  state.candidates = [];
+  state.readMemory.mockReturnValue(memoryFile);
+  state.write.mockImplementation(async ({ content }) => ({
+    ...memoryFile,
+    content,
+    revision: "3",
+  }));
   state.sessions.clear();
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
@@ -345,6 +431,256 @@ async function expectProjectAccessDeniedToast(title: string) {
   );
   expect(state.toast).toHaveBeenCalledOnce();
 }
+
+describe("project overview", () => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true }).first();
+
+  it("shows coordinator and memory controls only on capable members of a mixed-version group", async () => {
+    setup();
+    await using _panel = await mountPanel();
+    await expect.element(page.getByRole("combobox", { name: "Project coordinator" })).toBeVisible();
+    expect(page.getByRole("combobox", { name: "Project coordinator" }).elements()).toHaveLength(1);
+    expect(page.getByRole("button", { name: "MEMORY.md" }).elements()).toHaveLength(1);
+  });
+
+  it("identifies the host and file for an oversized index and unlocks it after reload", async () => {
+    setup();
+    state.readMemory.mockReturnValueOnce({ ...memoryFile, truncated: true });
+    await using _panel = await mountPanel();
+    await userEvent.click(button("MEMORY.md"));
+    const editor = page.getByRole("textbox", { name: "MEMORY.md" });
+    await expect.element(editor).toHaveAttribute("readonly");
+    const warning = page.getByRole("status").filter({ hasText: "Shorten MEMORY.md" });
+    await expect.element(warning).toBeVisible();
+    const location = page.getByText("primary · " + memoryFile.storagePath, { exact: true });
+    await expect.element(location).toBeVisible();
+    await expect.element(button("Save")).toBeDisabled();
+    await userEvent.click(button("Reload"));
+    await expect.element(editor).not.toHaveAttribute("readonly");
+    expect(warning.elements()).toHaveLength(0);
+    await expect.element(location).toBeVisible();
+    await userEvent.fill(editor, "recovered");
+    await userEvent.click(button("Save"));
+    await expect.element(button("Reload")).toBeEnabled();
+    await expect.element(location).toBeVisible();
+    expect(state.write.mock.calls[0]?.[0]).toMatchObject({
+      name: "MEMORY.md",
+      content: "recovered",
+    });
+  });
+
+  it("links a coordinator, shows a worker transition and opens the linked worker before unlinking", async () => {
+    setup();
+    state.projects = state.projects.slice(0, 1);
+    const worker = {
+      taskId: NodeId.make("task:review"),
+      environmentId: remoteId,
+      threadId: ThreadId.make("worker"),
+      title: "Review work",
+    };
+    state.workers = [{ ...worker, state: "working", summary: "Reading files" }];
+    {
+      await using _panel = await mountPanel();
+      await userEvent.click(page.getByRole("combobox", { name: "Project coordinator" }));
+      await expect
+        .element(page.getByRole("option", { name: "ry-other · Lead primary" }))
+        .toBeVisible();
+      await userEvent.click(page.getByRole("option", { name: "-primary · Lead primary" }));
+      await userEvent.fill(
+        page.getByRole("spinbutton", { name: "Rollover threshold (tokens)" }),
+        "12345",
+      );
+      await userEvent.click(button("Save coordinator"));
+      await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+      expect(state.update.mock.calls[0]![0].input.coordinator).toEqual({
+        threadId: "coordinator-project-primary",
+        tokenThreshold: 12345,
+        rolloverOnCacheExpiry: false,
+      });
+    }
+    {
+      await using panel = await mountPanel();
+      await expect.element(page.getByRole("heading", { name: "Working · 1" })).toBeVisible();
+      await expect.element(page.getByText("Reading files")).toBeVisible();
+      await expect.element(page.getByText("remote / worker")).toBeVisible();
+      const pullRequest = "https://github.com/example/repo/pull/42";
+      state.workers = [{ ...worker, state: "waiting", summary: "Complete sign-in", pullRequest }];
+      await userEvent.click(button("Refresh"));
+      await expect.element(page.getByRole("heading", { name: "Waiting on you · 1" })).toBeVisible();
+      await expect.element(page.getByText("Complete sign-in")).toBeVisible();
+      await userEvent.click(button("Pull request"));
+      expect(state.openExternal).toHaveBeenCalledWith(pullRequest);
+      state.workers = [{ ...worker, state: "failed", summary: "Upload failed" }];
+      await userEvent.click(button("Refresh"));
+      await expect.element(page.getByRole("heading", { name: "Failed · 1" })).toBeVisible();
+      await userEvent.click(button("Review work"));
+      await vi.waitFor(() =>
+        expect(panel.router.state.location.pathname).toBe("/linked/primary/remote/worker"),
+      );
+    }
+    {
+      await using _panel = await mountPanel();
+      await userEvent.click(button("Unlink"));
+      await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
+      expect(state.update.mock.calls[1]![0].input.coordinator).toBeNull();
+    }
+  });
+
+  it("keeps the configured coordinator in the picker when its sidebar tag is hidden", async () => {
+    setup();
+    state.hiddenCoordinator = true;
+    state.projects = [
+      {
+        ...state.projects[0]!,
+        coordinator: {
+          threadId: ThreadId.make("coordinator-project-primary"),
+          tokenThreshold: 1000,
+          rolloverOnCacheExpiry: false,
+        },
+      },
+    ];
+    await using _panel = await mountPanel();
+    const picker = page.getByRole("combobox", { name: "Project coordinator" });
+    await expect.element(picker).toHaveTextContent("-primary · Lead primary");
+    await userEvent.click(picker);
+    await expect
+      .element(page.getByRole("option", { name: "-primary · Lead primary" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: "ry-other · Lead primary" }))
+      .toBeVisible();
+  });
+
+  it.each(["approval", "sign-in"])(
+    "shows the nested %s owner alongside the worker and opens that thread",
+    async (kind) => {
+      setup();
+      state.projects = [
+        {
+          ...state.projects[0]!,
+          coordinator: {
+            threadId: ThreadId.make("coordinator-project-primary"),
+            tokenThreshold: 1000,
+            rolloverOnCacheExpiry: false,
+          },
+        },
+      ];
+      state.workers = [
+        {
+          threadId: ThreadId.make("worker"),
+          environmentId: remoteId,
+          title: "Review work",
+          state: "waiting",
+          ...(kind === "approval"
+            ? {
+                summary: "Approve tests?",
+                pendingDecision: {
+                  threadId: ThreadId.make("nested"),
+                  requestId: RuntimeRequestId.make("request"),
+                  preview: "Approve tests?",
+                },
+              }
+            : {
+                summary: "Sign in on the box",
+                pendingUserActionOwner: { threadId: ThreadId.make("nested") },
+              }),
+        },
+      ];
+      await using panel = await mountPanel();
+      await expect.element(page.getByText("remote / worker → remote / nested")).toBeVisible();
+      await userEvent.click(button("Review work"));
+      await vi.waitFor(() =>
+        expect(panel.router.state.location.pathname).toBe("/linked/primary/remote/nested"),
+      );
+    },
+  );
+
+  it("links an existing thread and removes just that worker while keeping its coordinator", async () => {
+    setup();
+    const coordinator = {
+      threadId: ThreadId.make("coordinator-project-primary"),
+      tokenThreshold: 12345,
+      rolloverOnCacheExpiry: false,
+    };
+    const project = { ...state.projects[0]!, coordinator };
+    state.projects = [project];
+    const worker: ProjectWorker = {
+      threadId: ThreadId.make("existing"),
+      title: "Existing conversation",
+      state: "idle",
+      summary: "Ready",
+    };
+    state.candidates = [worker];
+    await using _panel = await mountPanel();
+    await userEvent.click(button("Link existing thread"));
+    await expect.element(button("Existing conversation")).toBeVisible();
+    state.workers = [worker];
+    state.candidates = [];
+    await userEvent.click(button("Link worker"));
+    await expect.element(button("Unlink worker")).toBeVisible();
+    const link = { coordinatorId: coordinator.threadId, threadId: worker.threadId, linked: true };
+    expect(state.update.mock.calls[0]?.[0]).toEqual({
+      environmentId: primaryId,
+      input: { projectId: project.id, worker: link },
+    });
+    await act(async () => appAtomRegistry.set(canEdit, false));
+    try {
+      await expect.element(button("Existing conversation")).toBeVisible();
+      expect(page.getByRole("button", { name: "Unlink worker" }).elements()).toHaveLength(0);
+      expect(page.getByRole("button", { name: "Link existing thread" }).elements()).toHaveLength(0);
+    } finally {
+      await act(async () => appAtomRegistry.set(canEdit, true));
+    }
+    state.workers = [];
+    state.candidates = [worker];
+    await userEvent.click(button("Unlink worker"));
+    await expect.element(page.getByRole("heading", { name: "Idle & Resolved · 0" })).toBeVisible();
+    expect(state.update.mock.calls[1]?.[0].input).toEqual({
+      projectId: project.id,
+      worker: { ...link, linked: false },
+    });
+    expect(state.delete).not.toHaveBeenCalled();
+    await userEvent.click(button("Link existing thread"));
+    await expect.element(button("Existing conversation")).toBeVisible();
+  });
+
+  it("keeps newer memory edits across navigation when an earlier save finishes", async () => {
+    setup();
+    state.projects = state.projects.slice(0, 1);
+    const response = deferred<ProjectMemoryFile>();
+    state.write.mockImplementationOnce(() => response.promise);
+    const editor = page.getByRole("textbox", { name: "MEMORY.md" });
+    {
+      await using _panel = await mountPanel();
+      await userEvent.click(button("MEMORY.md"));
+      await userEvent.fill(editor, "first draft");
+      await userEvent.click(button("Save"));
+      await vi.waitFor(() => expect(state.write).toHaveBeenCalledOnce());
+    }
+    {
+      await using _panel = await mountPanel();
+      await expect.element(editor).toHaveValue("first draft");
+      await userEvent.fill(editor, "newer draft");
+      await act(async () => {
+        response.resolve({ ...memoryFile, revision: "2", content: "first draft" });
+        await response.promise;
+      });
+      await expect.element(button("Save")).toBeEnabled();
+      await expect.element(editor).toHaveValue("newer draft");
+    }
+    {
+      await using _panel = await mountPanel();
+      await expect.element(editor).toHaveValue("newer draft");
+      await userEvent.click(button("Save"));
+      await vi.waitFor(() => expect(state.write).toHaveBeenCalledTimes(2));
+      expect(state.write.mock.calls[1]![0]).toMatchObject({
+        revision: "2",
+        content: "newer draft",
+      });
+      await expect.element(button("Reload")).toBeEnabled();
+    }
+  });
+});
 
 describe("project organization", () => {
   it("archives the checkout on every machine while one machine is picked", async () => {

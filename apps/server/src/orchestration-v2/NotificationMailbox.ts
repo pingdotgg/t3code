@@ -19,7 +19,7 @@ type PromptMessage =
   | OrchestrationV2ConversationMessage
   | Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
-function threadMessageReference(message: PromptMessage): string {
+export function threadMessageReference(message: PromptMessage): string {
   const read = {
     threadId: message.threadId,
     itemId:
@@ -53,6 +53,7 @@ export function withMessageReferences<Message extends PromptMessage>(
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
+    if (message.delegatedCompletion.concise) return message;
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
   if (!isThreadMessage(message, opensThread)) return message;

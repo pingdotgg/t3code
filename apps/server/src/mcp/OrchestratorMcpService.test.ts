@@ -3179,10 +3179,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const settings = yield* ServerSettings.ServerSettingsService;
+          const originatingProject = {
+            projectId: ProjectId.make("project:source"),
+            environmentId: EnvironmentId.make("source"),
+            snapshot: "ORIGIN_RULES",
+          };
+          const linkOrigin = { sessionId: "peer", label: "Laptop", access: "auto" as const };
           yield* orchestrator.dispatch({
             type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
+            createdBy: "agent",
+            creationSource: "mcp",
+            linkOrigin,
+            originatingProject,
+            delegatedFrom: {
+              threadId: ThreadId.make("thread:source"),
+              environmentId: originatingProject.environmentId,
+              title: "Coordinator",
+            },
             commandId: CommandId.make("parent:create"),
             threadId: parentThreadId,
             projectId,
@@ -3228,6 +3241,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
           assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
+          assert.deepEqual(before.thread.linkOrigin, linkOrigin);
+          assert.deepEqual(before.thread.originatingProject, originatingProject);
           assert.equal(before.messages.length, 1);
           const empty = yield* service.createThreads(scope, {
             ...request,

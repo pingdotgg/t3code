@@ -12,6 +12,8 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2DelegatedFrom,
+  OriginatingProject,
   OrchestrationV2LinkedSender,
   OrchestrationV2Notification,
   OrchestrationV2StoredEvent,
@@ -164,6 +166,7 @@ export const Thread = {
       readonly interactionMode?: ProviderInteractionMode;
       readonly branch?: string;
       readonly worktreePath?: string;
+      readonly delegation?: { parent: OrchestrationV2DelegatedFrom; project: OriginatingProject };
     } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -181,8 +184,15 @@ export const Thread = {
         interactionMode: options.interactionMode ?? "default",
         branch: options.branch ?? null,
         worktreePath: options.worktreePath ?? null,
-        createdBy: "user",
-        creationSource: "web",
+        ...(options.delegation
+          ? {
+              createdBy: "agent" as const,
+              creationSource: "mcp" as const,
+              linkOrigin: { sessionId: "peer", label: "Laptop" },
+              delegatedFrom: options.delegation.parent,
+              originatingProject: options.delegation.project,
+            }
+          : { createdBy: "user" as const, creationSource: "web" as const }),
       }),
   }),
 
@@ -507,6 +517,7 @@ export const Thread = {
     task: string,
     options: {
       readonly as?: ThreadId;
+      readonly title?: string;
       readonly completionWake?: "always" | "settled_only";
     } = {},
   ): CommandBuilder => {
@@ -529,6 +540,7 @@ export const Thread = {
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
           task,
+          ...(options.title === undefined ? {} : { title: options.title }),
           modelSelection: ctx.defaultModel,
           runtimeMode: "full-access" as const,
           interactionMode: "default" as const,

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   detectComposerTrigger,
   parseSideChatCommand,
+  quoteSlashCommands,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
 
@@ -22,6 +23,14 @@ function parsedLinkLabel(markdown: string): string | undefined {
   const children = link?.children ?? [];
   return children.length === 1 && children[0]?.type === "text" ? children[0].value : undefined;
 }
+
+it("quotes inline agent commands without rewriting absolute paths in the same report", () => {
+  const paths = "/workspace /README.md /src/a.ts /goal/file /teamwork.md /opt";
+  const report = paths + "\nGoals /goal and /swarm or /teamwork";
+  expect(quoteSlashCommands(report)).toBe(
+    paths + "\nGoals /\u2060goal and /\u2060swarm or /\u2060teamwork",
+  );
+});
 
 describe("detectComposerTrigger", () => {
   it.each(["\u3000"])("detects completion after Unicode space %j", (space) => {

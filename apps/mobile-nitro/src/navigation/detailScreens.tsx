@@ -44,6 +44,7 @@ import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx"
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
+import { CoordinatorOverviewScreen } from "../features/settings/ProjectOverviewSection.tsx";
 import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
 import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
@@ -264,6 +265,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitConfirm"
         component={GitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
+      />
+      <DetailStack.Screen
+        name="CoordinatorOverview"
+        component={CoordinatorOverviewScreen}
+        options={{ title: m(msg("Project overview")) }}
       />
       <DetailStack.Screen
         name="ThreadAgents"

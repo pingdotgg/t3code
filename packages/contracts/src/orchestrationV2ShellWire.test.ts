@@ -507,6 +507,7 @@ describe("compact shell wire codec", () => {
     });
     const active = makeFullThreadShell("thread:subagents-active", {
       runningSubagentCount: 3,
+      remoteTaskRevision: "active",
     });
     const snapshot: OrchestrationV2ShellHttpSnapshot = {
       schemaVersion: 1,
@@ -537,7 +538,7 @@ describe("compact shell wire codec", () => {
       sequence: 10,
       location: "active",
       threadId: active.id,
-      patch: { runningSubagentCount: 0 },
+      patch: { runningSubagentCount: 0, remoteTaskRevision: "waiting" },
     };
     expect(decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(patched))))).toEqual(
       patched,

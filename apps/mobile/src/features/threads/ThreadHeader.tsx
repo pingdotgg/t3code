@@ -1,3 +1,6 @@
+import { supportsProjectCoordinator } from "@t3tools/client-runtime/state/projects";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { useProject } from "../../state/entities";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -75,6 +78,25 @@ export function ThreadHeader(props: {
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
+  const navigation = useNavigation();
+  const project = useProject(
+    props.thread ? { environmentId, projectId: props.thread.projectId } : null,
+  );
+  if (
+    supportsProjectCoordinator(serverConfig) &&
+    project?.coordinator &&
+    project.coordinator.threadId === props.thread?.id
+  ) {
+    titleMenu.push({
+      id: "project-overview",
+      icon: "list.bullet",
+      title: gt`Project overview`,
+      onPress: () =>
+        navigation.dispatch(
+          StackActions.push("CoordinatorOverview", { environmentId, projectId: project.id }),
+        ),
+    });
+  }
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({
