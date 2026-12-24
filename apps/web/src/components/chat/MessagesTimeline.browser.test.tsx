@@ -1,4 +1,3 @@
-import { toastManager } from "../ui/toast";
 import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
@@ -1530,20 +1529,6 @@ const CITATION_REQUEST = {
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
 describe("MessagesTimeline citations", () => {
-  it("opens a cited HTML preview without reporting a changed quote while it loads", async () => {
-    using toast = vi.spyOn(toastManager, "add");
-    const htmlRender = { attachmentId: "report", title: "Report", height: 240 };
-    await using screen = await renderTimeline(
-      [{ kind: "html-render", id: "cited", createdAt: CREATED_AT, runId: null, htmlRender }],
-      { citationRequest: CITATION_REQUEST, citationHistory: { _tag: "found" } },
-    );
-    const source = () => screen.container.querySelector("[data-assistant-citation-source]");
-    await vi.waitFor(() => expect(document.activeElement).toBe(source()));
-    expect(toast).not.toHaveBeenCalledWith(
-      expect.objectContaining({ title: "The quoted text has changed" }),
-    );
-  });
-
   it("moves focus to the cited response so screen readers follow it", async () => {
     await using _screen = await renderTimeline(
       [

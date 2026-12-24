@@ -441,7 +441,6 @@ export function HtmlRenderTimelineRow({
   const active = use(ThreadFindTimelineContext)?.activeFindMatch?.entryId === row.id;
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
-
   const { threadRef } = ctx;
   const selectionAction = (action: typeof ctx.onCiteAssistantText) =>
     threadRef && action
@@ -459,6 +458,7 @@ export function HtmlRenderTimelineRow({
         {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
         request={ctx.citationRequest}
         listRef={ctx.listRef}
+        textInFrame
       >
         <HtmlRenderFrame
           onCite={selectionAction(ctx.onCiteAssistantText)}

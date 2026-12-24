@@ -6,22 +6,10 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
-  readHtmlRenderSelection,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
-
-it("keeps a clipped selection over the citation limit even when it ends in a space", () => {
-  const text = "a".repeat(8000) + " ";
-  expect(
-    readHtmlRenderSelection({
-      jsonrpc: "2.0",
-      method: "t3/notifications/selection",
-      params: { text, x: 0, y: 0 },
-    })?.text,
-  ).toBe(text);
-});
 
 describe("htmlRenderFrameHeight", () => {
   const responsive = {

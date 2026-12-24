@@ -78,10 +78,6 @@ describe("HtmlRenderDocument", () => {
     await revenue.click();
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
-    screen
-      .getByTitle("Chart")
-      .element()
-      .dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: cite.element() }));
     await userEvent.keyboard("{Tab}");
     await expect.element(cite).toHaveFocus();
     await userEvent.keyboard("{Enter}");

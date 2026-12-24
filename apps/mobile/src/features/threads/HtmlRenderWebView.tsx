@@ -22,6 +22,8 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -107,6 +109,7 @@ export function HtmlRenderWebView(props: {
   readonly onLoadError?: () => void;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const [selected, setSelected] = useState("");
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
@@ -210,11 +213,18 @@ export function HtmlRenderWebView(props: {
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
-      {props.onCite && selected && selected.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH ? (
+      {props.onCite && selected ? (
         <Pressable
           accessibilityRole="button"
           className="absolute right-3 top-2 rounded-lg bg-card px-4 py-2"
           onPress={() => {
+            if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              Dialog.alert(
+                gt`Quote is too long`,
+                gt`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(locale) }} characters to cite.`,
+              );
+              return;
+            }
             props.onCite?.(selected);
             setSelected("");
           }}

@@ -19,13 +19,14 @@ import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { currentFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
@@ -155,11 +156,20 @@ function HtmlRenderFrame(props: {
           if (next !== null) setOverflow(next);
         }}
       />
-      {props.onCite && selected && selected.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH ? (
+      {props.onCite && selected ? (
         <Pressable
           layout={{ position: "absolute", top: 8, right: 12, padding: 10 }}
           style={{ background: colors.card, cornerRadius: 10 }}
           onPress={() => {
+            if (selected.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+              alert(
+                m(msg("Quote is too long")),
+                m(
+                  msg`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(currentFormattingLocale()) }} characters to cite.`,
+                ),
+              );
+              return;
+            }
             if (props.onCite?.(selected)) setSelected("");
           }}
         >
