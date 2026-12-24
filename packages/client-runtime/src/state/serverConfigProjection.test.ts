@@ -374,6 +374,16 @@ describe("applyServerConfigProjection discoveryUpdated", () => {
     });
     expect(Option.getOrThrow(repeated).config).toBe(afterEndpoints);
 
+    const withBlockedScratch = applyServerConfigProjection(withEndpoints, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { scratchBlockingRepository: "/home/me" },
+    });
+    expect(Option.getOrThrow(withBlockedScratch).config).toEqual({
+      ...afterEndpoints,
+      scratchBlockingRepository: "/home/me",
+    });
+
     const withoutFileManager = applyServerConfigProjection(withEndpoints, {
       version: 1,
       type: "discoveryUpdated",

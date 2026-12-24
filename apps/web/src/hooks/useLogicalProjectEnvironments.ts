@@ -68,10 +68,12 @@ export function useLogicalProjectEnvironments(
       const scratchProject =
         environment.environmentId === activeProject.environmentId
           ? activeProject
-          : allProjects.find(
-              (p) =>
-                p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
-            );
+          : scratchRoot === null
+            ? null
+            : allProjects.find(
+                (p) =>
+                  p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
+              );
       pushEnvironment(environment.environmentId, scratchProject?.id ?? null, unavailableReason);
     }
   } else {

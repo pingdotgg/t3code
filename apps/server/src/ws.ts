@@ -495,28 +495,13 @@ const withLateConfigDiscovery = <E, R>(
   const lateScratch =
     config.scratchWorkspaceRoot === undefined && config.scratchBlockingRepository === undefined
       ? Stream.fromEffect(
-          scratch.settledScratchRoot.pipe(
-            Effect.flatMap(
-              (
-                root,
-              ): Effect.Effect<
-                Option.Option<
-                  Pick<ClientServerConfig, "scratchWorkspaceRoot" | "scratchBlockingRepository">
-                >
-              > =>
-                Option.isSome(root)
-                  ? Effect.succeedSome({ scratchWorkspaceRoot: root.value })
-                  : Effect.map(
-                      scratch.scratchBlockingRepository,
-                      Option.map((repository) => ({ scratchBlockingRepository: repository })),
-                    ),
-            ),
+          // In sequence: the repository is known once the root has settled.
+          Effect.zipWith(
+            scratch.settledScratchRoot,
+            scratch.scratchBlockingRepository,
+            (root, repository) => ({ type: "scratchResolved" as const, root, repository }),
           ),
-        ).pipe(
-          Stream.catchCause(() => Stream.empty),
-          Stream.filter(Option.isSome),
-          Stream.map((resolved) => ({ type: "scratchResolved" as const, scratch: resolved.value })),
-        )
+        ).pipe(Stream.catchCause(() => Stream.empty))
       : Stream.empty;
 
   return Stream.merge(
@@ -581,8 +566,17 @@ const withLateConfigDiscovery = <E, R>(
             ];
           }
           case "scratchResolved": {
-            const next = { ...current, ...event.scratch };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
+            if (Option.isSome(event.root)) {
+              const next = { ...current, scratchWorkspaceRoot: event.root.value };
+              return [next, [{ version: 1, type: "snapshot", config: next }]];
+            }
+            if (Option.isNone(event.repository)) return [current, []];
+            const reason = { scratchBlockingRepository: event.repository.value };
+            // Clients without deltas predate the reason, so it is not worth a snapshot to them.
+            return [
+              { ...current, ...reason },
+              discoveryDeltas ? [{ version: 1, type: "discoveryUpdated", payload: reason }] : [],
+            ];
           }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];

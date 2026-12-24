@@ -388,6 +388,9 @@ export function applyServerConfigProjection(
             ),
           };
         }
+        if (payload.scratchBlockingRepository !== undefined) {
+          next = { ...next, scratchBlockingRepository: payload.scratchBlockingRepository };
+        }
         return {
           config: reuseUnchanged(projection.config, next),
           latestEvent: event,

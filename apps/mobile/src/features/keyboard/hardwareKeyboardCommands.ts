@@ -106,11 +106,15 @@ export function parseActiveThreadPath(pathname: string): {
   }
 }
 
-export function nextEnvironmentId<T extends { readonly environmentId: string }>(
-  environments: ReadonlyArray<T>,
-  currentId: string | null,
-): T["environmentId"] | null {
-  if (environments.length < 2) return null;
-  const index = environments.findIndex((environment) => environment.environmentId === currentId);
-  return environments[(index + 1) % environments.length]?.environmentId ?? null;
+/** The machine after the current one, skipping those that cannot be picked. */
+export function nextEnvironmentId<
+  T extends { readonly environmentId: string; readonly unavailableReason: string | null },
+>(environments: ReadonlyArray<T>, currentId: string | null): T["environmentId"] | null {
+  const hosts = environments.filter(
+    (environment) =>
+      environment.unavailableReason === null || environment.environmentId === currentId,
+  );
+  if (hosts.length < 2) return null;
+  const index = hosts.findIndex((environment) => environment.environmentId === currentId);
+  return hosts[(index + 1) % hosts.length]?.environmentId ?? null;
 }

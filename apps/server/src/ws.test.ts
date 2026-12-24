@@ -1965,9 +1965,9 @@ it.effect.each([
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
-it.effect(
-  "subscribeServerConfig with discoveryDeltas emits compact discoveryUpdated events and delivers late scratch-root recovery",
-  () =>
+it.effect.each([{ blocked: false }, { blocked: true }])(
+  "subscribeServerConfig with discoveryDeltas emits compact discoveryUpdated events and delivers the late scratch answer (blocked: $blocked)",
+  ({ blocked }) =>
     Effect.gen(function* () {
       const finishEditors = yield* Deferred.make<void>();
       const finishRemote = yield* Deferred.make<void>();
@@ -2010,9 +2010,11 @@ it.effect(
         ),
         overrideService(ManagedProjectFolders.ManagedProjectFolders, {
           scratchRoot: Effect.succeedNone,
-          scratchBlockingRepository: Effect.succeedNone,
+          scratchBlockingRepository: Deferred.isDone(finishScratch).pipe(
+            Effect.map((done) => (done && blocked ? Option.some("/repo") : Option.none())),
+          ),
           settledScratchRoot: Deferred.await(finishScratch).pipe(
-            Effect.as(Option.some("/t3/scratch")),
+            Effect.as(blocked ? Option.none() : Option.some("/t3/scratch")),
           ),
           namedProjectsRoot: process.cwd(),
         }),
@@ -2091,10 +2093,18 @@ it.effect(
 
       yield* Deferred.succeed(finishScratch, undefined);
       const recovered = yield* Queue.take(responses);
-      if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
-      assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
-      assert.deepEqual(recovered.config.observability.telemetry, off);
-      assert.isFalse(recovered.config.observability.relayTracingAllowed);
+      if (blocked) {
+        assert.deepEqual(recovered, {
+          version: 1,
+          type: "discoveryUpdated",
+          payload: { scratchBlockingRepository: "/repo" },
+        });
+      } else {
+        if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
+        assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+        assert.deepEqual(recovered.config.observability.telemetry, off);
+        assert.isFalse(recovered.config.observability.relayTracingAllowed);
+      }
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
