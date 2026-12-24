@@ -45,7 +45,9 @@ export const install = (ctx: ServerContext, options: DiagnosticsOptions = {}) =>
     reports.push([cleanupReport]);
     return cleanupReport;
   });
-  return { cleanups };
+  // Client error reports, which the server takes without saying whether it kept them.
+  const clientErrors = answer(ctx.host, WS_METHODS.serverReportClientError, () => true);
+  return { cleanups, clientErrors };
 };
 
 const CLEANUP_AT = "2026-11-27T00:00:00.000Z";

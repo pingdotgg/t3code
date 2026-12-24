@@ -162,6 +162,24 @@ export const editorValue = Effect.map(TestHost.TestHost, (test) => {
   return (editor?.mount.args as { readonly value: string } | undefined)?.value ?? "";
 });
 
+/** The code block language the composer last handed its prompt editor to apply. */
+export const editorCodeLanguage = Effect.map(TestHost.TestHost, (test) => {
+  const editor = test.host.mounts().find((entry) => entry.mount.name === "t3/ComposerPromptEditor");
+  return (
+    (
+      editor?.mount.args as
+        | {
+            readonly codeLanguage: {
+              readonly seq: number;
+              readonly anchorId: string;
+              readonly language: string;
+            } | null;
+          }
+        | undefined
+    )?.codeLanguage ?? null
+  );
+});
+
 /** A machine this browser saved a connection to. */
 export const LAPTOP = EnvironmentId.make("laptop");
 

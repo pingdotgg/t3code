@@ -1,10 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import {
-  CODE_BLOCK_LANGUAGES,
-  codeLanguageEntry,
-  filterCodeLanguages,
-} from "./composer-code-languages";
+import { CODE_BLOCK_LANGUAGES, codeLanguageEntry, filterCodeLanguages } from "./codeLanguages.ts";
 
 it("ranks the language an alias names first when filtering the picker", () => {
   const firstIds = ["ts", "yml", "TXT"].map(

@@ -14,7 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { project, thread } from "../testkit/FakeServer.ts";
+import { CLEAN_MAIN_CHECKOUT, project, thread } from "../testkit/FakeServer.ts";
 import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 
@@ -561,3 +561,50 @@ it.effect("a machine that connects after the list opened is listed without Refre
     yield* play.expect(row(142)).toExist();
   }).pipe(Effect.provide(boxApp((host) => host.setDeferInitialConfig(connected))));
 });
+
+it.effect(
+  "a pull request based on a branch other than the checkout's default marks its base stacked, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const tooltip = Locator.attr("data-slot", "tooltip-popup");
+      const stackedIcon = HtmlLocator.role("img", { name: "Stacked pull request" });
+      const base = (branch: string) =>
+        HtmlLocator.role("button", { name: new RegExp(`^(Stacked pull request )?${branch}$`) });
+
+      // The bottom layer targets main, the checkout's default branch.
+      yield* play.click(row(142));
+      yield* play.fire(base("main"), "focus", { focusVisible: true });
+      yield* play.expect(tooltip).toHaveText("main");
+      yield* play.expect(stackedIcon).toBeAbsent();
+
+      // The top layer is based on the bottom layer's branch.
+      yield* play.click(row(138));
+      yield* play.expect(stackedIcon).toExist();
+      yield* play.fire(base("feat/effect-ui"), "focus", { focusVisible: true });
+      yield* play.expect(tooltip).toHaveText("Stacked on feat/effect-ui");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests",
+            primary: {
+              pullRequests: {
+                hosted: initialMemoryPullRequests().map((pr) =>
+                  pr.entry.number === 138
+                    ? {
+                        ...pr,
+                        entry: { ...pr.entry, baseBranch: "feat/effect-ui" },
+                        detail: { ...pr.detail, baseBranch: "feat/effect-ui" },
+                      }
+                    : pr,
+                ),
+              },
+              sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

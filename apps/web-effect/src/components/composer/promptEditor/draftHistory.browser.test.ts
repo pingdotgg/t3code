@@ -20,6 +20,7 @@ const stateFor = (draftKey: string, value: string): PromptEditorState => ({
   copyContext: { environmentId: EnvironmentId.make("env"), threadId: null, records: [] },
   appFormattingChords: [],
   secretPaste: { store: false, requestScope: null },
+  codeLanguage: null,
 });
 
 const undoKeys = navigator.platform.includes("Mac") ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}";

@@ -35,6 +35,8 @@ import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import * as UploadTransport from "./UploadTransport.ts";
 import * as AttachmentUploads from "./AttachmentUploads.ts";
 import * as BrowserProfileReporter from "./BrowserProfileReporter.ts";
+import * as ClientErrorReporter from "./ClientErrorReporter.ts";
+import * as ClientErrors from "./ClientErrors.ts";
 import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as DesktopHost from "./DesktopHost.ts";
 import * as DesktopShell from "./desktop/DesktopShell.ts";
@@ -61,6 +63,7 @@ const browserPlatform = Layer.mergeAll(
   UploadTransport.layerXhr,
   MediaReader.layerBrowser,
   SystemSpeech.layerBrowser,
+  ClientErrors.layerBrowser,
 );
 
 /**
@@ -87,6 +90,7 @@ export const layerOnPlatform = <A, E, R, P, PE, PR>(
     OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
     ReadAloud.layer.pipe(Layer.provide(settingsCore)),
     BrowserProfileReporter.layer.pipe(Layer.provide(settingsCore)),
+    ClientErrorReporter.layer.pipe(Layer.provide(settingsCore)),
     DeviceApi.layer,
     LinkedThreadsApi.layer,
     LinkedThreadViews.layer,

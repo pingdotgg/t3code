@@ -19,6 +19,7 @@ import {
   PullRequestReviewThread,
   PullRequestThreadComment,
 } from "@t3tools/contracts/pullRequest";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { msg } from "gt-i18n";
@@ -107,6 +108,8 @@ export interface PullRequestLoaded {
   readonly stackStale: boolean;
   /** The stack read failed: membership is unknown, so a single merge waits for a retry. */
   readonly stackFailed: boolean;
+  /** The base is not the checkout's default branch, so apps/web marks it stacked. */
+  readonly stackedBase: boolean;
 }
 
 /** A refresh signal's read: the detail, and the activity unless that read failed. */
@@ -212,6 +215,24 @@ export class GetPullRequestStack extends Query.Service<GetPullRequestStack>()(
   );
 }
 
+/** The checkout's default branch, which marks a base other than it as stacked. */
+export class GetDefaultBranchRefs extends Query.Service<GetDefaultBranchRefs>()(
+  "pullRequests/GetDefaultBranchRefs",
+  {
+    args: { environmentId: EnvironmentId, cwd: Schema.String },
+    success: VcsListRefsResult,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return (input) => api.defaultBranchRefs(input);
+    }),
+  );
+}
+
 /** The threads linked to the pull request; the panel lists none while it fails. */
 export class GetPullRequestLinkedThreads extends Query.Service<GetPullRequestLinkedThreads>()(
   "pullRequests/GetPullRequestLinkedThreads",
@@ -261,6 +282,7 @@ export const pullRequestDetailQueries = Layer.mergeAll(
   GetPullRequestActivity.layer,
   GetCachedPullRequestDetail.layer,
   GetPullRequestStack.layer,
+  GetDefaultBranchRefs.layer,
   GetPullRequestLinkedThreads.layer,
   GetReviewGuidesEnabled.layer,
 );

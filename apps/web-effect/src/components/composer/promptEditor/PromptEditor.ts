@@ -84,6 +84,9 @@ const PromptEditorArgs = {
    * under load a key press can arrive before the last edits do; the answer follows them all.
    */
   submitRequest: Schema.Number,
+  codeLanguage: Schema.NullOr(
+    Schema.Struct({ seq: Schema.Number, anchorId: Schema.String, language: Schema.String }),
+  ),
 };
 
 type Args = Schema.Struct.Type<typeof PromptEditorArgs>;
@@ -104,6 +107,7 @@ const stateOf = (args: Args): PromptEditorState => ({
   copyContext: args.copyContext,
   appFormattingChords: args.appFormattingChords,
   secretPaste: args.secretPaste,
+  codeLanguage: args.codeLanguage,
 });
 
 /**

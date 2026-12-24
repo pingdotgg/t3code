@@ -1029,7 +1029,7 @@ const LANGUAGE_EXTENSIONS: Readonly<Record<string, string>> = {
 let genericIconStyle: string | null | undefined;
 
 /** The language's Pierre icon, or null where Pierre only has the generic file icon. */
-function languageIconStyle(lang: string): string | null {
+export function languageIconStyle(lang: string): string | null {
   const name = lang === "dockerfile" ? "Dockerfile" : `file.${LANGUAGE_EXTENSIONS[lang] ?? lang}`;
   const style = fileTypeIconStyle(name);
   if (genericIconStyle === undefined) {

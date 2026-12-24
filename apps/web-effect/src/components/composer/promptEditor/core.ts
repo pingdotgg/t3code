@@ -88,6 +88,17 @@ import {
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import {
+  codeLanguageEntry,
+  codeLanguageLabel,
+  languageOfInfoString,
+  withInfoStringLanguage,
+} from "@t3tools/client-runtime/composer-editor/code-languages";
+import { msg } from "gt-i18n";
+import { ChevronDown, createElement } from "lucide";
+import { messagesFor } from "../../../i18n/messages.ts";
+import { languageIconStyle } from "../../../lib/wordsMarkdown.ts";
+import { fileTypeIconStyle } from "../../../ui/fileTypeIcon.ts";
 import { detectPastedSecrets } from "@t3tools/client-runtime/secret-request";
 import * as Redacted from "effect/Redacted";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
@@ -148,6 +159,12 @@ export interface PromptEditorState {
    * the thread whose open secret request a key pasted alone fills.
    */
   readonly secretPaste: { readonly store: boolean; readonly requestScope: string | null };
+  /** A language picked for a code block, by its header's anchor; applied once per `seq`. */
+  readonly codeLanguage: {
+    readonly seq: number;
+    readonly anchorId: string;
+    readonly language: string;
+  } | null;
 }
 
 export type PromptEditorEvent =
@@ -203,6 +220,8 @@ export type PromptEditorEvent =
   | { readonly _tag: "HoveredThread"; readonly contextId: string; readonly anchorId: string }
   | { readonly _tag: "LeftThread" }
   | { readonly _tag: "AnchoredCitation"; readonly start: number | null }
+  /** apps/web's code block language picker: its button, by id, and the block's language. */
+  | { readonly _tag: "PressedCodeLanguage"; readonly anchorId: string; readonly language: string }
   /** The answer to a send: the text to send, after every edit reported before it. */
   | {
       readonly _tag: "SubmitRequested";
@@ -612,38 +631,101 @@ const ComposerUndoGroupingExtension = Extension.create<
   },
 });
 
-/** The code block's frame: a header naming the language over the editable code. */
-const codeBlockView = ({ node }: NodeViewRendererProps): NodeView => {
-  const dom = document.createElement("div");
-  dom.className = "t3-chat-codeblock composer-codeblock";
-  const header = document.createElement("div");
-  header.className = "t3-chat-codeblock-header";
-  header.contentEditable = "false";
-  const language = document.createElement("span");
-  language.className = "t3-chat-codeblock-language";
-  header.append(language);
-  const pre = document.createElement("pre");
-  const code = document.createElement("code");
-  pre.append(code);
-  dom.append(header, pre);
-  const paint = (current: ProseMirrorNode) => {
-    const info = typeof current.attrs.language === "string" ? current.attrs.language : "";
-    language.textContent = info.trim().split(/\s+/)[0] || "text";
-  };
-  paint(node);
-  return {
-    dom,
-    contentDOM: code,
-    update: (next) => {
-      if (next.type !== node.type) return false;
-      paint(next);
-      return true;
-    },
-    ignoreMutation: (mutation) => !code.contains(mutation.target),
-  };
-};
+/** What a code block's language button needs from its editor. */
+interface CodeBlockContext {
+  readonly chips: ChipContext;
+  readonly emit: (event: PromptEditorEvent) => void;
+  readonly disabled: () => boolean;
+  /** Each code block's position, by its language button's id. */
+  readonly blocks: Map<string, () => number | undefined>;
+}
 
-function createExtensions(richText: boolean, context: ChipContext) {
+let codeBlockAnchors = 0;
+
+/**
+ * The code block's frame: apps/web's ComposerCodeBlockNodeView, a header whose button opens the
+ * language picker over the editable code.
+ */
+const codeBlockView =
+  (context: CodeBlockContext) =>
+  ({ node, getPos }: NodeViewRendererProps): NodeView => {
+    const dom = document.createElement("div");
+    dom.className = "t3-chat-codeblock composer-codeblock";
+    const header = document.createElement("div");
+    header.className = "t3-chat-codeblock-header";
+    header.contentEditable = "false";
+    const anchorId = `composer-code-language-${++codeBlockAnchors}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = anchorId;
+    button.className =
+      "-ml-1.5 inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64";
+    const icon = document.createElement("span");
+    icon.className = "inline-block shrink-0";
+    icon.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.className = "max-w-40 truncate";
+    const chevron = createElement(ChevronDown, {
+      "aria-hidden": "true",
+      width: "14",
+      height: "14",
+      class: "shrink-0 opacity-60",
+    });
+    button.append(icon, label, chevron);
+    header.append(button);
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    pre.append(code);
+    dom.append(header, pre);
+    let current = node;
+    const languageOf = () =>
+      languageOfInfoString(
+        typeof current.attrs.language === "string" ? current.attrs.language : "",
+      );
+    const paint = () => {
+      const m = messagesFor(context.chips.state().locale);
+      const language = languageOf();
+      const name = codeLanguageLabel(language, m);
+      label.textContent = name;
+      button.setAttribute("aria-label", m(msg`Code language: ${{ language: name }}`));
+      button.disabled = context.disabled();
+      icon.setAttribute(
+        "style",
+        (language ? languageIconStyle(codeLanguageEntry(language)?.id ?? language) : null) ??
+          fileTypeIconStyle("file.txt") ??
+          "",
+      );
+    };
+    // The editor keeps its selection while the button takes the press.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", () => {
+      if (!context.chips.isEditable()) return;
+      context.emit({ _tag: "PressedCodeLanguage", anchorId, language: languageOf() });
+    });
+    const view = { refresh: paint };
+    context.chips.views.add(view);
+    context.blocks.set(anchorId, () => (typeof getPos === "function" ? getPos() : undefined));
+    paint();
+    return {
+      dom,
+      contentDOM: code,
+      update: (next) => {
+        if (next.type !== node.type) return false;
+        current = next;
+        paint();
+        return true;
+      },
+      stopEvent: (event) =>
+        event.target instanceof globalThis.Node && header.contains(event.target),
+      ignoreMutation: (mutation) => !code.contains(mutation.target),
+      destroy: () => {
+        context.chips.views.delete(view);
+        context.blocks.delete(anchorId);
+      },
+    };
+  };
+
+function createExtensions(richText: boolean, context: ChipContext, codeBlocks: CodeBlockContext) {
   return [
     StarterKit.configure({
       blockquote: false,
@@ -682,7 +764,7 @@ function createExtensions(richText: boolean, context: ChipContext) {
           ComposerCodeExtension,
           ComposerCodeBlockExtension.extend({
             addNodeView() {
-              return codeBlockView;
+              return codeBlockView(codeBlocks);
             },
             // Tiptap's fence rule allows unserializable lists/quotes; use top-level Enter instead.
             addInputRules() {
@@ -872,6 +954,14 @@ export function createPromptEditor(
     isEditable: () => editor.isEditable,
     views: new Set(),
   };
+
+  const codeBlockContext: CodeBlockContext = {
+    chips: chipContext,
+    emit,
+    disabled: () => state.disabled,
+    blocks: new Map(),
+  };
+  let appliedCodeLanguage = initial.codeLanguage?.seq ?? 0;
 
   // Values this editor reported that the view has not shown back yet; older ones are stale.
   let reported: Array<PromptSnapshot> = [];
@@ -1091,7 +1181,7 @@ export function createPromptEditor(
 
   const editor: Editor = new Editor({
     element: host,
-    extensions: createExtensions(richText, chipContext),
+    extensions: createExtensions(richText, chipContext, codeBlockContext),
     content: docJson(initial.value),
     editable: !initial.disabled,
     // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
@@ -1619,6 +1709,28 @@ export function createPromptEditor(
     }
   };
 
+  /** apps/web's changeLanguage: rewrites the fence's language, then puts the caret after the code. */
+  const applyCodeLanguage = (change: PromptEditorState["codeLanguage"]) => {
+    if (change === null || change.seq <= appliedCodeLanguage) return;
+    appliedCodeLanguage = change.seq;
+    const pos = codeBlockContext.blocks.get(change.anchorId)?.();
+    const block = pos === undefined ? null : editor.state.doc.nodeAt(pos);
+    if (pos === undefined || block === null || block.type.spec.code !== true) return;
+    if (!editor.isEditable) return;
+    const info = typeof block.attrs.language === "string" ? block.attrs.language : "";
+    editor
+      .chain()
+      .command(({ tr }) => {
+        tr.setNodeMarkup(pos, undefined, {
+          ...block.attrs,
+          language: withInfoStringLanguage(info, change.language),
+        });
+        return true;
+      })
+      .focus(pos + 1 + block.content.size)
+      .run();
+  };
+
   const update = (next: PromptEditorState) => {
     const previous = state;
     state = next;
@@ -1648,7 +1760,10 @@ export function createPromptEditor(
       const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
       if (replacements.length > 0) replaceChips(replacements);
       for (const view of chipContext.views) view.refresh();
+    } else if (previous.disabled !== next.disabled) {
+      for (const view of chipContext.views) view.refresh();
     }
+    applyCodeLanguage(next.codeLanguage);
     markOpenCitation();
   };
 
