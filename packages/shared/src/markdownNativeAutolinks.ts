@@ -19,11 +19,9 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-// A danda takes that parse only after `*`, `_` or `~`, which may be emphasis it kept from closing.
-const REWRITES_TREE = new RegExp(`${SCRIPT_PUNCTUATION.source}|[*_~][।॥]`, "u");
-
 /** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
-export const needsOwnAutolinkParse = (markdown: string): boolean => REWRITES_TREE.test(markdown);
+export const needsOwnAutolinkParse = (markdown: string): boolean =>
+  SCRIPT_PUNCTUATION.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.

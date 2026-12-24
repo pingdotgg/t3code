@@ -62,12 +62,10 @@ export function isBareLink(link: Link, source: string): boolean {
 /** Source offsets of the marks that tokenized bare URLs run past. */
 function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
   if (node.type === "link") {
-    const index = scriptPunctuationIndex(node);
     const start = node.position?.start.offset;
-    if (index <= 0 || start === undefined || !isBareLink(node, source)) return [];
-    // Nothing follows a danda in its URL, so only emphasis it kept from closing takes a reparse.
-    const closesNothing = /[^*_~][।॥]/.test(source.slice(start + index - 1, start + index + 1));
-    return closesNothing ? [] : [start + index];
+    // A danda is not among these: nothing follows it in its URL, so the link is split in place.
+    const index = scriptPunctuationAfterAscii(bareUrlLabel(node) ?? "");
+    return index > 0 && start !== undefined && isBareLink(node, source) ? [start + index] : [];
   }
   return "children" in node && node.type !== "linkReference"
     ? (node.children as RootContent[]).flatMap((child) => scriptPunctuationOffsets(child, source))

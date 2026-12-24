@@ -1,6 +1,6 @@
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { COMPOSER_TRIGGER_BOUNDARY } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -48,12 +48,12 @@ export interface CollectComposerInlineTokensOptions {
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
-const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
+const SKILL_TRAILING_END = String.raw`\s|$|${COMPOSER_TRIGGER_BOUNDARY.source}`;
 export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
 // Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
 const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 // Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
-const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+const SKILL_MENTION_SOURCE = String.raw`((?:^|\s|${COMPOSER_TRIGGER_BOUNDARY.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
 // Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
 const SKILL_TOKEN_REGEX = new RegExp(
   `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
@@ -74,17 +74,17 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  `((?:^|\\s|${COMPOSER_TRIGGER_BOUNDARY.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
   "gu",
 );
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${COMPOSER_TRIGGER_BOUNDARY.source}))`,
   "uy",
 );
 const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
-// One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
+// One class, disjoint from COMPOSER_TRIGGER_BOUNDARY, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
-  `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
+  `^(?:[${FILE_LINK_TRAILING_CHARS}]|${COMPOSER_TRIGGER_BOUNDARY.source})*$`,
   "u",
 );
 const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/;
@@ -93,7 +93,7 @@ const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
 const MENTION_TRAILING_PUNCTUATION_REGEX = new RegExp(
-  `[${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source}`,
+  `[${MENTION_TRAILING_CHARS}]|${COMPOSER_TRIGGER_BOUNDARY.source}`,
   "u",
 );
 
@@ -272,7 +272,7 @@ export function composerMathRanges(
     if (
       from > 0 &&
       !/\s/.test(masked.charAt(from - 1)) &&
-      !SCRIPT_PUNCTUATION.test(masked.charAt(from - 1))
+      !COMPOSER_TRIGGER_BOUNDARY.test(masked.charAt(from - 1))
     ) {
       from = masked.indexOf("（", from);
     }

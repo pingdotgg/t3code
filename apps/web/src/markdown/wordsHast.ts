@@ -501,7 +501,7 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * writes its own `data-sourcepos` keeps none: Words' elements are those it also writes with raw
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
-function parse(markdown: string, options: RenderOptions, respelled = false): Root {
+function parse(markdown: string, options: RenderOptions): Root {
   const offsetOf = utf16Offsets(markdown);
   const render = (escapeHtml?: true) =>
     tokenize(
@@ -515,10 +515,6 @@ function parse(markdown: string, options: RenderOptions, respelled = false): Roo
       offsetOf,
     );
   const { root, positioned, hardBreaks } = render();
-  if (!respelled) {
-    const closed = closeEmphasisBeforeDandas(markdown, positioned, options);
-    if (closed) return closed;
-  }
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
   if (hardBreaks.length > 0 && markdown.includes("[!")) {
     if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
@@ -574,56 +570,6 @@ function parse(markdown: string, options: RenderOptions, respelled = false): Roo
     }
   }
   return root;
-}
-
-// Marks `autolinkBoundaries` ends a bare URL at, each as long as a danda in UTF-16 and UTF-8.
-const DANDA_STAND_INS = "。，；！？";
-
-/**
- * Words reads a sentence's danda into the bare URL before it, with any `**` that should have
- * closed around the URL (`**http://localhost:3000**।`). Only the parser can close that, so such
- * text renders again with a mark Words ends URLs at for each danda, then gets its dandas back.
- */
-function closeEmphasisBeforeDandas(
-  markdown: string,
-  positioned: readonly Element[],
-  options: RenderOptions,
-): Root | null {
-  const dandas: number[] = [];
-  for (const node of positioned) {
-    if (node.tagName !== "a") continue;
-    const label = node.children.length === 1 ? node.children[0] : undefined;
-    const start = node.position?.start.offset;
-    if (label?.type !== "text" || start === undefined) continue;
-    const at = trailingDandaIndex(label.value);
-    // Unicode before the danda keeps a stand-in in the URL too, so only an ASCII URL is respelled.
-    if (at < 0 || !/^[!-~]*[*_~]$/.test(label.value.slice(0, at))) continue;
-    if (!markdown.startsWith(label.value, start)) continue;
-    for (let index = at; index < label.value.length; index++) dandas.push(start + index);
-  }
-  if (dandas.length === 0) return null;
-  const standIn = [...DANDA_STAND_INS].find((mark) => !markdown.includes(mark));
-  if (standIn === undefined) return null;
-  let respelledMarkdown = "";
-  let cursor = 0;
-  for (const offset of dandas) {
-    respelledMarkdown += markdown.slice(cursor, offset) + standIn;
-    cursor = offset + 1;
-  }
-  respelledMarkdown += markdown.slice(cursor);
-  const root = parse(respelledMarkdown, options, true);
-  let restored = 0;
-  const restore = (children: Root["children"]) => {
-    for (const node of children) {
-      if (node.type === "text") {
-        node.value = node.value.replaceAll(standIn, () => markdown[dandas[restored++]!] ?? standIn);
-      } else if (node.type === "element") {
-        restore(node.children);
-      }
-    }
-  };
-  restore(root.children);
-  return restored === dandas.length ? root : null;
 }
 
 function verifyPositions(positioned: Element[], escaped: Element[]) {
@@ -1020,7 +966,9 @@ function endBareLinkBeforeDandas(anchor: Element, source: string): string | null
   const dandas = trailingDandaIndex(label.value);
   // Only a bare URL spans its own text: `<url>` and `[label](url)` keep what was written.
   if (dandas < 0 || source.slice(start, position.end.offset) !== label.value) return null;
-  const length = bareUrlEnd(label.value.slice(0, dandas));
+  const end = bareUrlEnd(label.value.slice(0, dandas));
+  // `_` and `~` stay in the URL, as `autolinkBoundaries` keeps them.
+  const length = end + (/^[_~]+/.exec(label.value.slice(end))?.[0].length ?? 0);
   const tail = label.value.slice(length);
   const href = String(anchor.properties.href);
   const written = [tail, encodeURI(tail)].find((end) => href.endsWith(end));
