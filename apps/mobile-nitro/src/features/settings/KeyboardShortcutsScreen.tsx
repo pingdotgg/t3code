@@ -13,10 +13,12 @@ import {
   setHardwareShortcut,
 } from "@t3tools/client-runtime/hardware-shortcuts";
 import { msg, type Msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 import { useEffect, useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -36,13 +38,16 @@ interface Recording {
   readonly problem: string | Msg | null;
 }
 
-const save = (hardwareShortcuts: HardwareShortcutOverrides) =>
-  void savePreferences({ hardwareShortcuts });
+const save = (change: (current: HardwareShortcutOverrides) => HardwareShortcutOverrides) =>
+  void savePreferences({ hardwareShortcuts: change(readPreferences().hardwareShortcuts) });
+
+const THREAD_SHORTCUTS = Platform.OS === "android" ? "Ctrl+1–9" : "⌘1–9";
 
 /** apps/mobile's Keyboard shortcuts page: finds, changes, adds, removes and resets shortcuts. */
 export function KeyboardShortcutsScreen() {
   const m = useMessages();
   const overrides = useAtomValue(preferencesAtom, (preferences) => preferences.hardwareShortcuts);
+  const focused = useIsFocused();
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<Recording | null>(null);
   const stopRecording = useRef<(() => void) | null>(null);
@@ -56,8 +61,15 @@ export function KeyboardShortcutsScreen() {
     stopRecording.current = null;
     setRecording(null);
   };
-  // Gives the app its shortcuts back when the page closes while recording.
-  useEffect(() => () => stopRecording.current?.(), []);
+  // Gives the app its shortcuts back when the page closes or another tab opens while recording.
+  useEffect(() => {
+    if (!focused) return;
+    return () => {
+      stopRecording.current?.();
+      stopRecording.current = null;
+      setRecording(null);
+    };
+  }, [focused]);
 
   const record = (command: HardwareShortcutCommand, replaces: string | null) => {
     stop();
@@ -72,15 +84,15 @@ export function KeyboardShortcutsScreen() {
       }
       stop();
       if ("keys" in result) {
-        const current = readPreferences().hardwareShortcuts;
-        save(setHardwareShortcut(current, command, result.keys, replaces));
+        save((current) => setHardwareShortcut(current, command, result.keys, replaces));
       }
     });
   };
   const run = (row: HardwareShortcutRow, action: HardwareShortcutAction) => {
     if (action.kind === "record") record(row.command, action.replaces);
-    else if (action.kind === "reset") save(resetHardwareShortcut(overrides, row.command));
-    else save(removeHardwareShortcut(overrides, row.command, action.keys));
+    else if (action.kind === "reset") {
+      save((current) => resetHardwareShortcut(current, row.command));
+    } else save((current) => removeHardwareShortcut(current, row.command, action.keys));
   };
   const resetAll = async () => {
     stop();
@@ -90,7 +102,7 @@ export function KeyboardShortcutsScreen() {
       confirmTitle: m(msg({ context: "verb, restores the defaults" })`Reset`),
       destructive: true,
     });
-    if (confirmed) save({});
+    if (confirmed) save(() => ({}));
   };
 
   const renderRow = (row: HardwareShortcutRow) => {
@@ -157,11 +169,13 @@ export function KeyboardShortcutsScreen() {
             <GroupedSection
               key={section.id}
               title={m(section.title)}
-              {...(index === sections.length - 1
-                ? {
-                    footer: m(msg("Tap a command, then press the keys on a connected keyboard.")),
-                  }
-                : {})}
+              {...(section.id === "threads"
+                ? { footer: m(msg`${{ keys: THREAD_SHORTCUTS }} always go to threads.`) }
+                : index === 0
+                  ? {
+                      footer: m(msg("Tap a command, then press the keys on a connected keyboard.")),
+                    }
+                  : {})}
             >
               {section.rows.map(renderRow)}
             </GroupedSection>

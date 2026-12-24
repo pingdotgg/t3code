@@ -167,8 +167,10 @@ export const screenReaderAnnouncementsAtom = Atom.make((get): ScreenReaderAnnoun
 });
 
 const NO_SHORTCUT_OVERRIDES: HardwareShortcutOverrides = {};
-export const hardwareShortcutsAtom = Atom.make((get): HardwareShortcutOverrides => {
+/** Null until the preferences are read: a shortcut the user removed must not run before that. */
+export const hardwareShortcutsAtom = Atom.make((get): HardwareShortcutOverrides | null => {
   const preferences = get(mobilePreferencesAtom);
+  if (AsyncResult.isInitial(preferences)) return null;
   return (
     (AsyncResult.isSuccess(preferences) && preferences.value.hardwareShortcuts) ||
     NO_SHORTCUT_OVERRIDES
@@ -176,7 +178,7 @@ export const hardwareShortcutsAtom = Atom.make((get): HardwareShortcutOverrides 
 }).pipe(
   // Every preference save reads them again; the native shortcuts are only rebuilt when they changed.
   Atom.withEquality(
-    (left: HardwareShortcutOverrides, right: HardwareShortcutOverrides) =>
+    (left: HardwareShortcutOverrides | null, right: HardwareShortcutOverrides | null) =>
       left === right || JSON.stringify(left) === JSON.stringify(right),
   ),
 );

@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { nativeHardwareShortcuts } from "@t3tools/client-runtime/hardware-shortcuts";
+import {
+  isTerminalControlKey,
+  nativeHardwareShortcuts,
+} from "@t3tools/client-runtime/hardware-shortcuts";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
+import { Platform } from "nitro-ui-core";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -187,11 +191,12 @@ export function HardwareKeyboardCommandProvider() {
     shortcutRecorder.isRecording,
   );
   const overrides = useAtomValue(preferencesAtom, (preferences) => preferences.hardwareShortcuts);
-  const shortcuts = useMemo(
-    () =>
-      recording ? [] : nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, m),
-    [recording, enabledCommands, overrides, m],
-  );
+  const inAndroidTerminal = Platform.OS === "android" && activeRoute.name === "ThreadTerminal";
+  const shortcuts = useMemo(() => {
+    if (recording) return [];
+    const all = nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, m);
+    return inAndroidTerminal ? all.filter((shortcut) => !isTerminalControlKey(shortcut)) : all;
+  }, [recording, enabledCommands, overrides, m, inAndroidTerminal]);
   useEffect(() => {
     setHardwareKeyboardCommands(shortcuts, (raw) => {
       onCommand(raw as HardwareKeyboardCommand);

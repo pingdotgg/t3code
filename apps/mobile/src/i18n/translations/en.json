@@ -8555,5 +8555,6 @@
   "d8efdfc4f024b4a9": "Detect microphones",
   "6ff97a4aee66a250": ["Audio goes through ", ["environment"]],
   "ba657e1f86ad7eaf": "Models, microphones, read aloud",
-  "8cf54cba8d579268": "Uses the first connected one. Swipe left on a named one to forget it."
+  "8cf54cba8d579268": "Uses the first connected one. Swipe left on a named one to forget it.",
+  "b05f5288ab0c24ea": [["keys"], " always go to threads."]
 }

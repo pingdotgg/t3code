@@ -9700,5 +9700,6 @@
   "d8efdfc4f024b4a9": "Wykryj mikrofony",
   "6ff97a4aee66a250": ["Dźwięk przechodzi przez ", ["environment"]],
   "ba657e1f86ad7eaf": "Modele, mikrofony, czytanie",
-  "8cf54cba8d579268": "Używa pierwszego podłączonego. Przesuń nazwany w lewo, aby go zapomnieć."
+  "8cf54cba8d579268": "Używa pierwszego podłączonego. Przesuń nazwany w lewo, aby go zapomnieć.",
+  "b05f5288ab0c24ea": [["keys"], " zawsze otwierają wątki."]
 }

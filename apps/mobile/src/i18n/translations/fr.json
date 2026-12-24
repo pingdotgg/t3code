@@ -9067,5 +9067,6 @@
   "d8efdfc4f024b4a9": "Détecter les micros",
   "6ff97a4aee66a250": ["L’audio passe par ", ["environment"]],
   "ba657e1f86ad7eaf": "Modèles, micros, lecture",
-  "8cf54cba8d579268": "Utilise le premier connecté. Balayez un micro nommé vers la gauche pour l’oublier."
+  "8cf54cba8d579268": "Utilise le premier connecté. Balayez un micro nommé vers la gauche pour l’oublier.",
+  "b05f5288ab0c24ea": [["keys"], " ouvrent toujours les fils."]
 }

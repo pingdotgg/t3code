@@ -9047,5 +9047,6 @@
   "d8efdfc4f024b4a9": "Detectar micrófonos",
   "6ff97a4aee66a250": ["El audio pasa por ", ["environment"]],
   "ba657e1f86ad7eaf": "Modelos, micrófonos, lectura",
-  "8cf54cba8d579268": "Usa el primero conectado. Desliza uno con nombre a la izquierda para olvidarlo."
+  "8cf54cba8d579268": "Usa el primero conectado. Desliza uno con nombre a la izquierda para olvidarlo.",
+  "b05f5288ab0c24ea": [["keys"], " siempre van a los hilos."]
 }

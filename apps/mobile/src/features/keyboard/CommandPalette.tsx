@@ -762,7 +762,7 @@ export function CommandPalette(props: {
     dismissFallback.current = setTimeout(handleDismissed, 400);
   }
 
-  const shortcutOverrides = useAtomValue(hardwareShortcutsAtom);
+  const shortcutOverrides = useAtomValue(hardwareShortcutsAtom) ?? {};
   const paletteShortcuts = nativeHardwareShortcuts(
     PALETTE_COMMANDS,
     shortcutOverrides,
