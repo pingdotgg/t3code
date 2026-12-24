@@ -6,6 +6,7 @@ import {
   type UsageAccessAgent,
   usageAccessAgents,
   type UsageAccessPrompt,
+  usageAccessPromptKey,
   usageAccessReadsLabel,
 } from "@t3tools/client-runtime/state/usage-access";
 import { msg } from "gt-i18n";
@@ -29,16 +30,22 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
   const m = useMessages();
   const theme = useTheme();
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  // By instance, so an agent stays declined when it is renamed meanwhile.
   const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);
-  const allowed = agents.filter(({ key }) => !declined.has(key));
+  const isDeclined = (agent: UsageAccessAgent) =>
+    agent.prompts.some((prompt) => declined.has(usageAccessPromptKey(prompt)));
+  const allowed = agents.filter((agent) => !isDeclined(agent));
 
-  const toggle = (key: string) =>
+  const setAllowed = (agent: UsageAccessAgent, allow: boolean) =>
     setDeclined((current) => {
       const next = new Set(current);
-      if (!next.delete(key)) next.add(key);
+      for (const key of agent.prompts.map(usageAccessPromptKey)) {
+        if (allow) next.delete(key);
+        else next.add(key);
+      }
       return next;
     });
   const answer = async (allowSelected: boolean) => {
@@ -75,9 +82,9 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
           <UsageAccessRow
             key={agent.key}
             agent={agent}
-            allowed={!declined.has(agent.key)}
+            allowed={!isDeclined(agent)}
             disabled={saving}
-            onToggle={() => toggle(agent.key)}
+            onToggle={() => setAllowed(agent, isDeclined(agent))}
           />
         ))}
       </GroupedSection>
