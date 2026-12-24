@@ -10,6 +10,10 @@ import {
 import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  plaintextStorageQuestion,
+  providerSignOutNote,
+} from "@t3tools/client-runtime/provider-sign-in";
+import {
   isProviderAuthActive,
   type ProviderAuthError,
   providerAuthErrorApplies,
@@ -434,11 +438,13 @@ export function ProviderAccount(props: {
     );
   };
   const signOut = async () => {
+    const warning = m(
+      msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
+    );
+    const note = providerSignOutNote(provider, props.environmentLabel);
     const choice = await showAlert(
       m(msg("Sign out?")),
-      m(
-        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
-      ),
+      note === null ? warning : `${warning}\n\n${m(note)}`,
       [
         { title: m(msg("Cancel")), style: "cancel" },
         { title: m(msg("Sign out")), style: "destructive" },
@@ -748,6 +754,28 @@ export function ProviderAccount(props: {
               title={m(msg("Connect"))}
               disabled={disabled}
               onPress={() => void send({ type: "credentials", values: fields }).then(clearFields)}
+            />,
+          ]
+        : null}
+      {interaction?.type === "plaintextStorage"
+        ? [
+            <TextBlock
+              key="question"
+              lines={[m(plaintextStorageQuestion(name, props.environmentLabel))]}
+            />,
+            <ActionRow
+              key="allow"
+              icon="doc.text"
+              title={m(msg("Save without encryption"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: true })}
+            />,
+            <ActionRow
+              key="decline"
+              icon="xmark"
+              title={m(msg("Don't save"))}
+              disabled={disabled}
+              onPress={() => void send({ type: "plaintextStorage", allow: false })}
             />,
           ]
         : null}
