@@ -160,8 +160,8 @@ import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
+  codexSoundDeliveryFailure,
   codexSoundResult,
-  codexSoundSaveFailure,
   codexSoundText,
   isCodexSoundTool,
   saveCodexSound,
@@ -5153,6 +5153,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nodeId,
             role: "assistant",
             text: item.text,
+            // The stored message owns the file for cleanup. The feed renders the turn item's embed.
             attachments: item.attachments ?? [],
             streaming: !completed,
             createdAt: startedAt,
@@ -5843,7 +5844,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : undefined;
               const artifacts = yield* buildDynamicToolArtifacts(
                 context,
-                typeof resource !== "string" && !audio ? codexSoundSaveFailure(item) : item,
+                typeof resource !== "string" && !audio
+                  ? codexSoundDeliveryFailure(item, "save")
+                  : item,
               );
               const turnItem =
                 reference === undefined || artifacts.turnItem.type !== "dynamic_tool"
@@ -5905,7 +5908,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const captures = (yield* Ref.get(pendingMcpCaptures)).get(nativeTurnId);
           if (captures === undefined) return;
           for (const { item, fiber } of captures.values()) {
-            const artifacts = yield* buildDynamicToolArtifacts(context, item);
+            const artifacts = yield* buildDynamicToolArtifacts(
+              context,
+              isCodexSoundTool(item) ? codexSoundDeliveryFailure(item, "turn-ended") : item,
+            );
             if (yield* takePendingMcpCapture(nativeTurnId, item.id, artifacts)) {
               yield* Fiber.interrupt(fiber);
             }

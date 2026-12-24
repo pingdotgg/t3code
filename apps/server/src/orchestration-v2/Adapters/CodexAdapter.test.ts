@@ -5992,6 +5992,9 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           "turn_item.updated",
           (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
         );
+        const reply = harness.turnItems().find((item) => item.type === "assistant_message");
+        assert.equal(reply?.text, message.text);
+        assert.isEmpty(reply?.attachments ?? []);
         assert.notInclude(JSON.stringify(harness.eventsOf("turn_item.updated")), "private");
         assert.deepEqual(urls, [url]);
       }).pipe(
@@ -6002,6 +6005,39 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("reports a pending Sound download interrupted before delivery", () =>
+    Effect.gen(function* () {
+      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario: "codex-sound-interrupted",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: soundWire.item,
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "interrupted" });
+            }),
+        },
+      });
+      const { terminal } = yield* thread.turn("Recover my clip.");
+      assert.equal(terminal.status, "interrupted");
+      const item = harness.turnItems().findLast((entry) => entry.type === "dynamic_tool");
+      assert.equal(item?.status, "failed");
+      assert.deepEqual(item?.output, {
+        error: "The turn ended before T3 Code could deliver the audio.",
+      });
+      assert.isEmpty(harness.eventsOf("message.updated"));
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, () => Promise.withResolvers<Response>().promise),
+      Effect.scoped,
+      Effect.provide(layerAdapterTest),
+    ),
   );
 
   it.effect("shows Sound errors and failed WAV downloads without exposing resource metadata", () =>

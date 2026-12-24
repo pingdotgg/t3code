@@ -43,11 +43,16 @@ const decodeClip = Schema.decodeUnknownOption(
 
 export type CodexSoundClip = Option.Option.Value<ReturnType<typeof decodeClip>>;
 
-export function codexSoundSaveFailure(item: McpItem): McpItem {
+export function codexSoundDeliveryFailure(item: McpItem, reason: "save" | "turn-ended"): McpItem {
   return {
     ...item,
     status: "failed",
-    error: { message: "T3 Code could not save the generated audio." },
+    error: {
+      message:
+        reason === "turn-ended"
+          ? "The turn ended before T3 Code could deliver the audio."
+          : "T3 Code could not save the generated audio.",
+    },
     result: null,
   };
 }
@@ -84,7 +89,7 @@ export function codexSoundResult(item: McpItem): { item: McpItem; resource?: Cod
     const clip = decodeClip(block);
     if (Option.isSome(clip)) return { item, resource: clip.value };
   }
-  return { item: hasWav ? codexSoundSaveFailure(item) : item };
+  return { item: hasWav ? codexSoundDeliveryFailure(item, "save") : item };
 }
 
 export const saveCodexSound = Effect.fn("CodexSound.save")(
