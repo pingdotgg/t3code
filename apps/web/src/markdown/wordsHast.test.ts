@@ -78,8 +78,8 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
-    "[a](C:\\work\\) and ([b](C:\\work\\)) and [c](<C:\\my work\\>) and [d](C:\\work\\)d.ts)",
-    '<p dir="ltr"><a href="file:///C:/work/">a</a> and (<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="file:///C:/work/">b</a>)</span> and <a href="file:///C:/my%20work/">c</a> and <a href="file:///C:/work/)d.ts">d</a></p>',
+    "[a](C:\\work\\) and ([b](C:\\work\\)) and [c](<C:\\my work\\>) and [d](C:\\work\\)d.ts) (->)",
+    '<p dir="ltr"><a href="file:///C:/work/">a</a> and (<span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="file:///C:/work/">b</a>)</span> and <a href="file:///C:/my%20work/">c</a> and <a href="file:///C:/work/)d.ts">d</a> (->)</p>',
   ],
   [
     "[a](C:\\work\\)\\_) and ([b](C:\\work\\)\\_)) and [c](C:\\work\\))",

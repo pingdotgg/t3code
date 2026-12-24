@@ -1176,13 +1176,17 @@ export function markdownLinkDestinationScanner(markdown: string) {
     const hrefStart = whitespaceEnd(start + 1);
     if (markdown[hrefStart] === "<") {
       const hrefEnd = angleEnd(hrefStart + 1);
+      const close = angleClose(hrefStart + 1);
+      if (
+        close !== hrefEnd &&
+        startsDrivePath(hrefStart + 1) &&
+        markdown.startsWith("\\>)", close - 1)
+      ) {
+        return { hrefStart: hrefStart + 1, hrefEnd: close, end: close + 2, folder: true };
+      }
       if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
         const end = angleTail(hrefEnd + 1);
         if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end, folder: false };
-      }
-      const close = angleClose(hrefStart + 1);
-      if (startsDrivePath(hrefStart + 1) && markdown.startsWith("\\>)", close - 1)) {
-        return { hrefStart: hrefStart + 1, hrefEnd: close, end: close + 2, folder: true };
       }
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
