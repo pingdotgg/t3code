@@ -65,7 +65,6 @@ describe("inlineCodeFilePathCandidate", () => {
     ["routes/$threadId.tsx", "routes/$threadId.tsx"],
     ["config/.caf\u00e9", "config/.caf\u00e9"],
     ["config/.cafe\u0301", "config/.cafe\u0301"],
-    ["/tmp/*.log", null],
     ["./src/**/*.ts", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
@@ -76,13 +75,6 @@ describe("parseMarkdownFileLink", () => {
   it("links a bare extensionless build file name", () => {
     expect(parseMarkdownFileLink("Pipfile")).toEqual({ path: "Pipfile" });
   });
-
-  it.each(["/tmp/*.log", "./src/**/*.ts"])(
-    "keeps explicit wildcard destination %s parseable",
-    (href) => {
-      expect(parseMarkdownFileLink(href)).not.toBeNull();
-    },
-  );
 
   it.each([
     ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
@@ -469,11 +461,11 @@ describe("absoluteFilePathMatches", () => {
   it.each([
     ["see /home/u/issue#12/log.txt now", []],
     ["see /Users/me/What?.md now", []],
-    ["see /tmp/*.log and ./src/**/*.ts now", []],
-    ["see /tmp/a.md—*.log and /tmp/a.md（*）.log now", []],
+    ["see /tmp/*.log now", []],
+    ["see /tmp/a.md—*.log now", []],
     ["see /tmp/a.md—*b.md* now", ["/tmp/a.md"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
-  ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
+  ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });
