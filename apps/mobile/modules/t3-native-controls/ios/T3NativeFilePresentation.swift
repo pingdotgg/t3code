@@ -57,7 +57,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   }
 
   /// Downloads the file before presenting so Quick Look can refuse a format the caller should share instead.
-  func present(url: URL, title: String, from presenter: UIViewController) {
+  func present(url: URL, title: String, webLink: Bool, from presenter: UIViewController) {
     spinnerDelay = Task { @MainActor [self] in
       try? await Task.sleep(nanoseconds: spinnerDelayNanoseconds)
       guard !Task.isCancelled else { return }
@@ -66,7 +66,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
     download = Task { @MainActor [self] in
       let result: Result<URL, Error>
       do {
-        result = .success(try await Self.prepareFile(url: url, title: title))
+        result = .success(try await Self.prepareFile(url: url, title: title, webLink: webLink))
       } catch {
         result = .failure(error)
       }
@@ -227,7 +227,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   }
 
   /// Copy original bytes so preview and sharing do not mutate a draft or workspace file.
-  nonisolated static func prepareFile(url: URL, title: String) async throws -> URL {
+  nonisolated static func prepareFile(url: URL, title: String, webLink: Bool = false) async throws -> URL {
     try Task.checkCancellation()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("t3-preview-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -248,8 +248,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
       } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" {
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
-      } else if ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? ""),
-        UTType(filenameExtension: originalExtension)?.conforms(to: .html) != true {
+      } else if webLink, ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? "") {
         // A link named like a file can serve a page about it (a forge's file view); JS opens the
         // link in the browser instead of handing the page to Quick Look under the file's extension.
         throw NSError(
