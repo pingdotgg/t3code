@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import { groupCheckoutLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -138,14 +139,15 @@ export function useNewChatContext(draft: NewChatDraft) {
       ),
     [allProjects, projectGroupingMode, m],
   );
-  const projectLabel =
-    project === null
-      ? null
-      : (scopes.find((scope) =>
-          scope.projectRefs.some(
-            (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
-          ),
-        )?.title ?? project.title);
+  const scope =
+    project &&
+    scopes.find((entry) =>
+      entry.projectRefs.some(
+        (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
+      ),
+    );
+  const projectLabel = scope?.title ?? project?.title ?? null;
+  const projectCheckoutLabel = scope ? groupCheckoutLabel(project, scope.projects) : null;
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
@@ -192,6 +194,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     fallbackProject,
     project,
     projectLabel,
+    projectCheckoutLabel,
     branchesResult,
     branchList,
     isGitRepo,

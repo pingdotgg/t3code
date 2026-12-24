@@ -6,7 +6,7 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts/environment";
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
-import { isUncPath } from "@t3tools/shared/path";
+import { fileDisplayName, isUncPath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -427,6 +427,37 @@ export function pickableProjectGroups<
 
 export function isPickableProjectMember(member: Pick<EnvironmentProject, "archivedAt">): boolean {
   return member.archivedAt == null;
+}
+
+/** The open checkouts a new thread can start in on `project`'s machine. Empty unless several. */
+export function groupCheckoutChoices(
+  project: Pick<EnvironmentProject, "environmentId">,
+  members: ReadonlyArray<EnvironmentProject>,
+) {
+  const choices = members.filter(
+    (member) => member.environmentId === project.environmentId && isPickableProjectMember(member),
+  );
+  return choices.length > 1 ? choices : [];
+}
+
+/** Repeated folder names fall back to the full path so the label still identifies the checkout. */
+export function checkoutLabel(
+  checkout: Pick<EnvironmentProject, "workspaceRoot">,
+  checkouts: ReadonlyArray<Pick<EnvironmentProject, "workspaceRoot">>,
+): string {
+  const name = fileDisplayName(checkout.workspaceRoot);
+  return checkouts.filter((other) => fileDisplayName(other.workspaceRoot) === name).length > 1
+    ? checkout.workspaceRoot
+    : name;
+}
+
+/** Names `project`'s folder. Null when its group has no other on the same machine. */
+export function groupCheckoutLabel(
+  project: Pick<EnvironmentProject, "environmentId" | "workspaceRoot">,
+  members: ReadonlyArray<EnvironmentProject>,
+): string | null {
+  const checkouts = groupCheckoutChoices(project, members);
+  return checkouts.length > 0 ? checkoutLabel(project, checkouts) : null;
 }
 
 function projectFreshnessTime(project: EnvironmentProject): number {

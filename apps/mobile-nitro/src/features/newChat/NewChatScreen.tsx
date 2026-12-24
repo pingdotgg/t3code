@@ -51,6 +51,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { middleEllipsis } from "../../ui/middleEllipsis.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -69,6 +70,7 @@ const HEADING_PROJECT_SLOT = "\uE000";
 // The hero sits a third of the way down the space above the composer, like apps/mobile; measured
 // against it, the composer's own top margin adds a little to the third.
 const HERO_RISE = 0.37;
+const CHECKOUT_MAX_CHARS = 40;
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -173,6 +175,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     fallbackProject,
     project,
     projectLabel,
+    projectCheckoutLabel,
   } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
@@ -370,7 +373,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
-  const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
+  const checkoutName =
+    projectCheckoutLabel === null ? null : middleEllipsis(projectCheckoutLabel, CHECKOUT_MAX_CHARS);
+  const contextProjectLabel = isScratchDraft
+    ? m(msg("No project"))
+    : (checkoutName ?? projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
   const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
@@ -616,6 +623,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 </Pressable>
                 <Text {...headingText}>{headingAfter}</Text>
               </View>
+              {checkoutName === null ? null : (
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Icon name="folder" size={13} color={theme.iconMuted} />
+                  <Text fontSize={14} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                    {checkoutName}
+                  </Text>
+                </View>
+              )}
             </View>
             {environmentControl}
           </View>

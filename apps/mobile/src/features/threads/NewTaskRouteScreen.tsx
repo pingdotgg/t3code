@@ -3,7 +3,9 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { Menu } from "../../components/ui/Menu";
 import { NavigationRow } from "../../components/ui/NavigationRow";
+import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -14,7 +16,9 @@ import {
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
+  groupCheckoutChoices,
   groupIconFallbacks,
+  isPickableProjectMember,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -23,10 +27,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { fileDisplayName } from "@t3tools/shared/path";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
@@ -170,17 +176,52 @@ function NewTaskHeader(props: {
   );
 }
 
+/** Opens the folders of a project row that stands for several on one machine. */
+function CheckoutMenu(props: {
+  readonly checkouts: ReadonlyArray<EnvironmentProject>;
+  /** Set when the project is also on another machine, whose folders are not in this menu. */
+  readonly machineLabel: string | undefined;
+  readonly selectedKey: string | null;
+  readonly onChoose: (project: EnvironmentProject) => void;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  if (props.checkouts.length === 0) return props.children;
+  const keyOf = (project: EnvironmentProject) =>
+    scopedProjectKey(project.environmentId, project.id);
+  return (
+    <Menu
+      title={gt`Choose folder`}
+      actions={props.checkouts.map((project) => ({
+        id: keyOf(project),
+        title: fileDisplayName(project.workspaceRoot),
+        subtitle: props.machineLabel
+          ? `${props.machineLabel} · ${project.workspaceRoot}`
+          : project.workspaceRoot,
+        state: keyOf(project) === props.selectedKey ? "on" : "off",
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        const picked = props.checkouts.find((project) => keyOf(project) === nativeEvent.event);
+        if (picked) props.onChoose(picked);
+      }}
+    >
+      {props.children}
+    </Menu>
+  );
+}
+
 export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
-  const { state: catalogState } = useWorkspaceState();
+  const { projectScopes, selectedEnvironmentId, selectedProjectKey, setProject } = useNewTaskFlow();
+  const { environments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const { smallIconSize } = useAndroidControlSizing();
   const { getShare, releaseShareReservation } = useIncomingShare();
   const routeShareId = Array.isArray(route.params?.incomingShareId)
     ? route.params.incomingShareId[0]
@@ -310,7 +351,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project));
+    void selectProject(project);
   }
 
   async function startScratch(): Promise<void> {
@@ -543,32 +584,57 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               }
             >
               {visibleScopes.map((scope, scopeIndex) => {
-                const hasMultipleProjects = scope.projects.length > 1;
+                const folderCount = scope.projects.filter(isPickableProjectMember).length;
                 const selectionTarget = getProjectScopeSelectionTarget(
                   scope,
                   selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
+                // On the machine a tap would open, so the menu never leads to one without a provider.
+                const checkouts =
+                  reservedDestinationProject === null
+                    ? groupCheckoutChoices(readNewThreadProject(selectionTarget), scope.projects)
+                    : [];
+                const machineLabel = scope.projects.some(
+                  (project) => project.environmentId !== checkouts[0]?.environmentId,
+                )
+                  ? environments.find(
+                      (environment) => environment.environmentId === checkouts[0]?.environmentId,
+                    )?.environmentLabel
+                  : undefined;
+                const subtitle =
+                  folderCount > 1
+                    ? gt`${plural(
+                        { count: folderCount },
+                        { other: part`${{ count: folderCount }} workspaces` },
+                      )}`
+                    : selectionTarget.workspaceRoot;
+                // A press of its own would let a screen reader pass the menu by.
+                const onPress =
+                  checkouts.length > 0
+                    ? undefined
+                    : () => chooseProject(readNewThreadProject(selectionTarget));
+                const withCheckouts = (row: ReactNode) => (
+                  <CheckoutMenu
+                    key={scope.key}
+                    checkouts={checkouts}
+                    machineLabel={machineLabel}
+                    selectedKey={selectedProjectKey}
+                    onChoose={chooseProject}
+                  >
+                    {row}
+                  </CheckoutMenu>
+                );
                 if (Platform.OS === "android") {
-                  return (
+                  return withCheckouts(
                     <NavigationRow
                       className="bg-grouped-card"
-                      key={scope.key}
                       title={scope.title}
-                      subtitle={
-                        hasMultipleProjects
-                          ? gt`${plural(
-                              { count: scope.projects.length },
-                              {
-                                other: part`${{ count: scope.projects.length }} workspaces`,
-                              },
-                            )}`
-                          : selectionTarget.workspaceRoot
-                      }
+                      subtitle={subtitle}
                       subtitleNumberOfLines={1}
                       subtitleEllipsizeMode="middle"
                       disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
+                      onPress={onPress}
                       leading={
                         <ProjectFavicon
                           environmentId={scope.representative.environmentId}
@@ -583,19 +649,25 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           )}
                         />
                       }
-                    />
+                      trailing={
+                        checkouts.length > 0 ? (
+                          <SymbolView
+                            name="chevron.down"
+                            size={smallIconSize}
+                            tintColorClassName="accent-chevron"
+                          />
+                        ) : undefined
+                      }
+                    />,
                   );
                 }
-                return (
-                  <View
-                    key={scope.key}
-                    className={cn(scopeIndex > 0 && "border-t border-border-subtle")}
-                  >
+                return withCheckouts(
+                  <View className={cn(scopeIndex > 0 && "border-t border-border-subtle")}>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={scope.title}
+                      accessibilityLabel={`${scope.title}, ${subtitle}`}
                       disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
+                      onPress={onPress}
                       className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
                     >
                       <View className="h-7 w-7 items-center justify-center">
@@ -621,24 +693,17 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           ellipsizeMode="middle"
                           numberOfLines={1}
                         >
-                          {hasMultipleProjects
-                            ? gt`${plural(
-                                { count: scope.projects.length },
-                                {
-                                  other: part`${{ count: scope.projects.length }} workspaces`,
-                                },
-                              )}`
-                            : selectionTarget.workspaceRoot}
+                          {subtitle}
                         </Text>
                       </View>
                       <SymbolView
-                        name="chevron.right"
+                        name={checkouts.length > 0 ? "chevron.down" : "chevron.right"}
                         size={14}
                         tintColorClassName="accent-chevron"
                         type="monochrome"
                       />
                     </Pressable>
-                  </View>
+                  </View>,
                 );
               })}
             </View>

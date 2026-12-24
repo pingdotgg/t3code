@@ -23,7 +23,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  groupCheckoutLabel,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommonActions,
@@ -183,17 +186,19 @@ export function NewTaskDraftScreen(props: {
     selectedProject !== null &&
     selectedProjectKey === scopedProjectKey(selectedProject.environmentId, selectedProject.id);
   useRememberThreadProject(hasExplicitProject ? selectedProject : null);
-  const selectedProjectLabel = (() => {
-    if (!selectedProject) return null;
-    const scope = projectScopes.find((candidate) =>
+  const selectedScope =
+    selectedProject &&
+    projectScopes.find((candidate) =>
       candidate.projectRefs.some(
         (ref) =>
           ref.environmentId === selectedProject.environmentId &&
           ref.projectId === selectedProject.id,
       ),
     );
-    return scope?.title ?? selectedProject.title;
-  })();
+  const selectedProjectLabel = selectedScope?.title ?? selectedProject?.title ?? null;
+  const selectedCheckoutLabel = selectedScope
+    ? groupCheckoutLabel(selectedProject, selectedScope.projects)
+    : null;
   const { onReconnectEnvironment } = useRemoteConnections();
   const environmentRuntime = useRemoteEnvironmentRuntime(selectedProject?.environmentId ?? null);
   const connectionState = environmentRuntime?.connectionState ?? "offline";
@@ -851,6 +856,23 @@ export function NewTaskDraftScreen(props: {
             {headingAfter}
           </Text>
         </View>
+        {selectedCheckoutLabel === null ? null : (
+          <View className="max-w-full flex-row items-center gap-1.5 pt-1.5">
+            <SymbolView
+              name="folder"
+              size={13}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+            <Text
+              className="shrink text-sm text-foreground-muted"
+              ellipsizeMode="middle"
+              numberOfLines={1}
+            >
+              {selectedCheckoutLabel}
+            </Text>
+          </View>
+        )}
       </View>
 
       {environmentControl}
@@ -896,7 +918,7 @@ export function NewTaskDraftScreen(props: {
 
   const contextProjectLabel = flow.isScratchDraft
     ? gt`No project`
-    : (selectedProjectLabel ?? selectedProject.title);
+    : (selectedCheckoutLabel ?? selectedProjectLabel ?? selectedProject.title);
   const contextControls = (
     <View className="flex-row items-center gap-1 px-2">
       <View className="min-w-0 shrink">
@@ -907,6 +929,7 @@ export function NewTaskDraftScreen(props: {
           disabled={isComposerInteractionLocked}
           icon="folder"
           label={contextProjectLabel}
+          labelEllipsizeMode="middle"
           maxWidth="100%"
           onPress={chooseProject}
         />

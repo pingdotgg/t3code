@@ -6,6 +6,7 @@ import {
   sortHomeProjectScopes,
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
+  groupCheckoutChoices,
   isPickableProjectMember,
   isRepositoryRootProject,
   pickableProjectGroups,
@@ -18,7 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { foldLatinDiacritics } from "@t3tools/shared/path";
+import { fileDisplayName, foldLatinDiacritics } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -36,6 +37,7 @@ import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { middleEllipsis } from "../../ui/middleEllipsis.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -76,6 +78,11 @@ function PickerRow(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly disabled?: boolean;
+  /** Opens on tap in place of `onPress`. */
+  readonly menu?: {
+    readonly items: ReadonlyArray<MenuItem>;
+    readonly onSelect: (id: string) => void;
+  };
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -115,9 +122,17 @@ function PickerRow(props: {
           {middleEllipsis(props.subtitle, SUBTITLE_MAX_CHARS)}
         </Text>
       </View>
-      <Icon name="chevron.right" size={12} color={theme.chevron} />
+      <Icon
+        name={props.menu === undefined ? "chevron.right" : "chevron.up.chevron.down"}
+        size={12}
+        color={theme.chevron}
+      />
+      {props.menu === undefined ? null : (
+        <MenuOverlay {...props.menu} accessibilityTitle={`${props.title}, ${props.subtitle}`} />
+      )}
     </View>
   );
+  if (props.menu !== undefined) return row;
   return props.disabled === true ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
 }
 
@@ -189,8 +204,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
-  const choose = (picked: EnvironmentProject) => {
-    const project = readNewThreadProject(picked);
+  const choose = (project: EnvironmentProject) => {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
@@ -308,9 +322,40 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           <GroupedSection key="projects">
             {visible.map((scope) => {
               const project = selectionTarget(scope, environmentId, connected);
+              const folderCount = scope.projects.filter(isPickableProjectMember).length;
+              // On the machine a tap would open, so the menu never leads to one without a provider.
+              const checkouts = groupCheckoutChoices(readNewThreadProject(project), scope.projects);
+              // Set when the project is also on another machine, whose folders are not in the menu.
+              const machineLabel = scope.projects.some(
+                (entry) => entry.environmentId !== checkouts[0]?.environmentId,
+              )
+                ? targets.find((entry) => entry.environmentId === checkouts[0]?.environmentId)
+                    ?.label
+                : undefined;
               return (
                 <PickerRow
                   key={scope.key}
+                  {...(checkouts.length === 0
+                    ? {}
+                    : {
+                        menu: {
+                          items: checkouts.map((checkout) => ({
+                            id: checkout.id,
+                            title: fileDisplayName(checkout.workspaceRoot),
+                            subtitle: machineLabel
+                              ? `${machineLabel} · ${checkout.workspaceRoot}`
+                              : checkout.workspaceRoot,
+                            group: "",
+                            on:
+                              checkout.id === context.project?.id &&
+                              checkout.environmentId === environmentId,
+                          })),
+                          onSelect: (id) => {
+                            const checkout = checkouts.find((entry) => entry.id === id);
+                            if (checkout) choose(checkout);
+                          },
+                        },
+                      })}
                   leading={
                     <ProjectFavicon
                       environmentId={scope.representative.environmentId}
@@ -323,16 +368,16 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                   }
                   title={scope.title}
                   subtitle={
-                    scope.projects.length > 1
+                    folderCount > 1
                       ? m(
                           msg`${plural(
-                            { count: scope.projects.length },
-                            { other: part`${{ count: scope.projects.length }} workspaces` },
+                            { count: folderCount },
+                            { other: part`${{ count: folderCount }} workspaces` },
                           )}`,
                         )
                       : project.workspaceRoot
                   }
-                  onPress={() => choose(project)}
+                  onPress={() => choose(readNewThreadProject(project))}
                 />
               );
             })}

@@ -1,4 +1,3 @@
-import { fileDisplayName } from "@t3tools/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
@@ -139,17 +138,6 @@ export function selectCheckoutAxis(
   return checkout
     ? { ...rest, machine: checkout.environmentId, checkout: checkout.physicalProjectKey }
     : rest;
-}
-
-/** Repeated folder names fall back to the full path so the closed menu still identifies the checkout. */
-export function settingsScopeCheckoutLabel(
-  checkout: ScopeCheckout,
-  checkouts: readonly ScopeCheckout[],
-) {
-  const name = fileDisplayName(checkout.workspaceRoot);
-  return checkouts.filter((other) => fileDisplayName(other.workspaceRoot) === name).length > 1
-    ? checkout.workspaceRoot
-    : name;
 }
 
 export function selectSingleEnvironmentScope(

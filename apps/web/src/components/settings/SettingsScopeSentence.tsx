@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { checkoutLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
@@ -54,7 +55,6 @@ import {
   selectEnvironmentAxis,
   selectProjectAxis,
   settingsScopeCheckoutChoices,
-  settingsScopeCheckoutLabel,
   settingsScopeEnvironmentAddress,
   settingsScopeEnvironmentLabel,
   settingsScopeEnvironmentLabels,
@@ -611,7 +611,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
       icon={<FolderIcon aria-hidden className="size-3.5 shrink-0" />}
       label={
         selected
-          ? settingsScopeCheckoutLabel(selected, checkouts)
+          ? checkoutLabel(selected, checkouts)
           : value.checkout
             ? gt`Unavailable checkout`
             : gt`All checkouts`
