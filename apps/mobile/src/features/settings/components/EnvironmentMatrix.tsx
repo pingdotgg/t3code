@@ -52,6 +52,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   /** False for a list right under another one with the same columns. */
   readonly labelledColumns?: boolean;
   readonly footer?: string | undefined;
+  /** With one environment, draws its state as in a column instead of writing it out. */
+  readonly marks?: boolean;
   readonly children?: ReactNode;
 }) {
   const m = useMessages();
@@ -96,7 +98,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               );
             }
             const note = props.note(row);
-            const count = matrixCount(row, environments);
+            const only = props.marks && environments.length === 1 ? environments[0] : undefined;
+            const count = only === undefined ? matrixCount(row, environments) : undefined;
             return (
               <MatrixListRow
                 key={row.key}
@@ -105,6 +108,15 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 note={note === null ? null : { tone: note.tone, text: m(note.text) }}
                 oneLine
                 {...(count === undefined ? {} : { value: m(count) })}
+                {...(only === undefined
+                  ? {}
+                  : {
+                      trailing: (
+                        <View className="min-h-11 w-10 items-center justify-center">
+                          <StateMark state={matrixState(row, only)} />
+                        </View>
+                      ),
+                    })}
                 accessibilityLabel={label}
                 chevron={onPress !== undefined}
                 onPress={onPress}
@@ -360,7 +372,15 @@ export function MatrixListRow(props: {
       ) : null}
     </View>
   );
-  if (onPress === undefined) return content;
+  if (onPress === undefined) {
+    return props.accessibilityLabel === undefined ? (
+      content
+    ) : (
+      <View accessible accessibilityLabel={props.accessibilityLabel}>
+        {content}
+      </View>
+    );
+  }
   return (
     <RowPressable
       accessibilityRole="button"
