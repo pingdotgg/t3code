@@ -5,7 +5,7 @@ import {
   RelayAgentAwarenessPreferences,
   type RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
-import * as Digest from "effect/crypto/Digest";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import type * as PlatformError from "effect/PlatformError";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +22,12 @@ import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
-import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
+import {
+  activityAlertId,
+  androidActivityData,
+  androidRecipientData,
+  fitFcmData,
+} from "./fcmPayloads.ts";
 import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
@@ -65,7 +70,7 @@ export function androidAlertForState(
   if (!shouldAlertForActivity({ ...state, preferences, nowMs })) return null;
   const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
   return {
-    alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
+    alert_id: activityAlertId(state),
     alert_group: JSON.stringify([state.environmentId, state.threadId]),
     alert_title: notification.title,
     alert_body: notification.body,
@@ -91,7 +96,7 @@ export function androidAlertForAggregate(input: {
   if (activities.length === 1) {
     const notification = notificationForActivity(first);
     return {
-      alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
+      alert_id: activityAlertId(first),
       alert_group: JSON.stringify([first.environmentId, first.threadId]),
       alert_title: notification.title,
       alert_body: notification.body,
@@ -100,10 +105,12 @@ export function androidAlertForAggregate(input: {
   }
   return {
     // Stable group IDs let the native handler deduplicate across jobs, retries, and row orders.
-    alert_id: JSON.stringify(
-      activities
-        .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
-        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    alert_id: hashTelemetryId(
+      JSON.stringify(
+        activities
+          .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+      ),
     ),
     alert_title: alert.title,
     alert_body: alert.body,
@@ -156,7 +163,6 @@ export class FcmDeliveries extends Context.Service<
 
 const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const crypto = yield* Digest.Digest;
   const sender = yield* FcmDeliveryQueueSender.FcmDeliveryQueueSender;
   const client = yield* FcmClient.FcmClient;
   const devices = yield* LiveActivities.LiveActivities;
@@ -310,14 +316,6 @@ const make = Effect.gen(function* () {
         ...androidActivityData(displayedAggregate),
         ...alert,
       };
-      if (alert) {
-        // Hash the full stable group identity to stay within the payload budget.
-        const digest = yield* crypto.digest(
-          Digest.sha256,
-          new TextEncoder().encode(alert.alert_id),
-        );
-        data.alert_id = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-      }
       const result = yield* client.send({
         token: job.token,
         packageName: target.bundle_id,

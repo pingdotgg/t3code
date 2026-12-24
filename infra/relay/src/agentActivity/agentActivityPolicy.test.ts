@@ -8,6 +8,7 @@ import {
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
+import { androidAlertForAggregate, androidAlertForState } from "./FcmDeliveries.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
 
 const state: RelayAgentActivityState = {
@@ -220,34 +221,62 @@ describe("shared agent activity policy", () => {
     ).toBeNull();
   });
 
-  it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
-    const longTitle = '🤖漢字"\\'.repeat(30);
-    const fiveRows = aggregate(
-      Array.from({ length: 5 }, (_, i) => ({
-        ...state,
-        threadId: ThreadId.make(`thread-${i}`),
-        threadTitle: longTitle,
-        projectTitle: longTitle,
-      })),
-    );
-    const data = fitFcmData({
-      ...androidActivityData(fiveRows),
-      t3_kind: "agent_activity",
-      device_id: "d".repeat(128),
-      user_id: "u".repeat(128),
-      updated_at: "1788780000000",
-      alert_id: "a".repeat(64),
-      alert_title: "5 agents finished",
-      alert_body: Array(5).fill(longTitle).join(", "),
-      alert_path: "/threads/env/thread",
+  it("gives an Android Done row the id of its own alert, and a later finish another id", () => {
+    const done = { ...state, threadId: ThreadId.make("done"), phase: "completed" as const };
+    const rerun = { ...done, updatedAt: "1970-01-01T00:00:01.000Z" };
+    const alertId = androidAlertForState(done, preferences, 0)!.alert_id;
+    const aggregateAlert = androidAlertForAggregate({
+      previousAggregate: { activities: [] },
+      nextAggregate: aggregate([state, done]),
+      preferences,
+      nowMs: 0,
     });
-    expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(3800);
-    expect(data.alert_path).toBe("/threads/env/thread");
-    expect(data.activity_path).toBe("/threads/env/thread");
-    expect(data.alert_id).toBe("a".repeat(64));
-    expect(data.activity_line_4).toContain("Working\t");
-    for (const value of Object.values(data)) {
-      expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
-    }
+    const data: Record<string, string> = androidActivityData(aggregate([state, done]));
+    const later: Record<string, string> = androidActivityData(aggregate([state, rerun]));
+    expect(data.activity_line_1).toBe("Done\tThread\tProject");
+    expect(data.activity_id_1).toBe(alertId);
+    expect(aggregateAlert?.alert_id).toBe(alertId);
+    expect(data).not.toHaveProperty("activity_id_0");
+    expect(later.activity_id_1).toMatch(/^[0-9a-f]{64}$/);
+    expect(later.activity_id_1).not.toBe(data.activity_id_1);
   });
+
+  it.each([
+    ["running", "Working"],
+    ["completed", "Done"],
+  ] as const)(
+    "fits five Unicode %s rows and a grouped alert in the FCM budget without corrupting text or routes",
+    (phase, status) => {
+      const longTitle = '🤖漢字"\\'.repeat(30);
+      const fiveRows = aggregate(
+        Array.from({ length: 5 }, (_, i) => ({
+          ...state,
+          phase,
+          threadId: ThreadId.make(`thread-${i}`),
+          threadTitle: longTitle,
+          projectTitle: longTitle,
+        })),
+      );
+      const data: Record<string, string> = fitFcmData({
+        ...androidActivityData(fiveRows),
+        t3_kind: "agent_activity",
+        device_id: "d".repeat(128),
+        user_id: "u".repeat(128),
+        updated_at: "1788780000000",
+        alert_id: "a".repeat(64),
+        alert_title: "5 agents finished",
+        alert_body: Array(5).fill(longTitle).join(", "),
+        alert_path: "/threads/env/thread",
+      });
+      expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(3800);
+      expect(data.alert_path).toBe("/threads/env/thread");
+      expect(data.activity_path).toBe("/threads/env/thread");
+      expect(data.alert_id).toBe("a".repeat(64));
+      expect(data.activity_line_4).toContain(`${status}\t`);
+      if (phase === "completed") expect(data.activity_id_4).toMatch(/^[0-9a-f]{64}$/);
+      for (const value of Object.values(data)) {
+        expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
+      }
+    },
+  );
 });

@@ -809,40 +809,59 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     "activity_line_0" to "Working\tBuild feature\tTest project",
     "activity_line_1" to "Working\tFix login\tTest project",
     "activity_line_2" to "Done\tTest thread\tTest project",
+    "activity_id_2" to alertId,
     "activity_phase" to "running",
     "activity_active_count" to "2",
   )
 
+  private fun Map<String, String>.quiet() = filterKeys { !it.startsWith("alert_") }
+
   @Test
   fun alertedThreadLeavesTheCardWhileOthersRun() {
     val finish = finishedBesideRunning("finish")
-    val quiet = finish.filterKeys { !it.startsWith("alert_") }
     AgentNotifications.receive(context, finish)
     assertEquals(2, manager.activeNotifications.size)
     assertEquals("Working Build feature\nWorking Fix login", cardText())
     // Later card updates repeat the Done row for up to 15 minutes.
-    AgentNotifications.receive(context, quiet)
+    AgentNotifications.receive(context, finish.quiet())
     assertEquals("Working Build feature\nWorking Fix login", cardText())
+  }
 
-    // The thread runs again and finishes without an alert, so its row is the only notice.
-    AgentNotifications.receive(
-      context,
-      quiet + ("activity_line_2" to "Working\tTest thread\tTest project")
-    )
-    AgentNotifications.receive(context, quiet)
+  @Test
+  fun anotherFinishWithTheSameTextStaysOnTheCard() {
+    // The thread ran again, or another thread has the same title and project.
+    val finish = finishedBesideRunning("finish")
+    AgentNotifications.receive(context, finish + ("activity_id_2" to "other"))
+    assertTrue(cardText().endsWith("Done Test thread"))
+    AgentNotifications.receive(context, finish.quiet())
+    assertEquals("Working Build feature\nWorking Fix login", cardText())
+    AgentNotifications.receive(context, finishedBesideRunning("next").quiet())
     assertTrue(cardText().endsWith("Done Test thread"))
   }
 
   @Test
-  fun unalertedOrAmbiguousDoneRowsStayOnTheCard() {
+  fun lateAlertRemovesOnlyItsOwnFinish() {
+    val now = System.currentTimeMillis()
     val finish = finishedBesideRunning("finish")
-    AgentNotifications.receive(context, finish.filterKeys { !it.startsWith("alert_") })
+    AgentNotifications.receive(context, finish.quiet() + ("updated_at" to "$now"))
+    AgentNotifications.receive(context, finish + ("updated_at" to "${now - 1000}"))
+    assertEquals(2, manager.activeNotifications.size)
+    AgentNotifications.receive(context, finish.quiet() + ("updated_at" to "${now + 1000}"))
+    assertEquals("Working Build feature\nWorking Fix login", cardText())
+  }
+
+  @Test
+  fun doneRowsWithoutTheirOwnAlertStayOnTheCard() {
+    val finish = finishedBesideRunning("finish")
+    AgentNotifications.receive(context, finish.quiet())
     assertTrue(cardText().endsWith("Done Test thread"))
-    AgentNotifications.receive(
-      context,
-      finish + ("activity_line_3" to "Done\tTest thread\tTest project")
-    )
-    assertTrue(cardText().endsWith("Done Test thread\nDone Test thread"))
+    // Older relays send no row ids.
+    AgentNotifications.receive(context, finish - "activity_id_2")
+    assertTrue(cardText().endsWith("Done Test thread"))
+    // The thread was open on screen, so its alert was not posted.
+    lifecycle.currentState = Lifecycle.State.RESUMED
+    AgentNotifications.receive(context, finishedBesideRunning("on-screen"))
+    assertTrue(cardText().endsWith("Done Test thread"))
   }
 
   @Test
@@ -857,14 +876,19 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
   fun finishedCardGoesOnceEveryThreadHasItsOwnAlert() {
     AgentNotifications.receive(context, finishedBesideRunning("first"))
     val last = finished("last", System.currentTimeMillis() + 900000) + mapOf(
+      "activity_id_0" to "first",
       "activity_line_1" to "Done\tBuild feature\tTest project",
+      "activity_id_1" to "last",
       "alert_group" to "environment/running",
       "alert_title" to "Build feature",
       "alert_path" to "/threads/environment/running",
     )
-    AgentNotifications.receive(context, last + ("activity_line_2" to "Done\tMuted\tTest project"))
+    AgentNotifications.receive(
+      context,
+      last + mapOf("activity_line_2" to "Done\tMuted\tTest project", "activity_id_2" to "muted")
+    )
     assertTrue(cardText().endsWith("Done Build feature\nDone Muted"))
-    AgentNotifications.receive(context, last.filterKeys { !it.startsWith("alert_") })
+    AgentNotifications.receive(context, last.quiet())
     assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
     assertEquals(2, manager.activeNotifications.size)
   }

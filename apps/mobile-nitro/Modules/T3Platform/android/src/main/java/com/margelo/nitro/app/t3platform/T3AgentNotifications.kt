@@ -139,6 +139,7 @@ object T3AgentNotifications {
       channels(context)
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
       val alerted = showAlert(context, prefs, scheme, data)
+      if (alerted) rememberPostedAlert(prefs, data)
       updateActivity(context, prefs, data, updatedAt, alerted)
     }
   }
@@ -260,12 +261,12 @@ object T3AgentNotifications {
     val terminal = singleTerminal(data)
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
     if (covered != null) coverTerminal(prefs, covered, updatedAt)
-    val shown = withoutAlertedRows(prefs, data, alerted)
     if (updatedAt < prefs.getLong("lastUpdate", 0)) {
       if (isCovered(prefs, prefs.getString("lastTerminal", null))) cancelActivity(context)
       return
     }
     prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal).apply()
+    val shown = withoutAlertedRows(prefs, data)
     val active = data["active"] == "true"
     val expiresAt = data["activity_expires_at"]?.toLongOrNull()
       ?: if (active) updatedAt + RUNNING_LIFETIME_MS else 0L
@@ -286,41 +287,30 @@ object T3AgentNotifications {
     }
   }
 
+  private fun postedAlerts(prefs: SharedPreferences) =
+    prefs.getString("postedAlerts", null)?.lines().orEmpty()
+
+  private fun rememberPostedAlert(prefs: SharedPreferences, data: Map<String, String>) {
+    val posted = postedAlerts(prefs).takeLast(63) + data["alert_id"].orEmpty()
+    prefs.edit().putString("postedAlerts", posted.joinToString("\n")).apply()
+  }
+
   /**
    * Leaves out Done rows whose own alert was posted, so a finish is not shown twice.
-   * Rows carry no thread id, so rows that look the same are all kept.
+   * Grouped alerts have their own id and older relays send no row ids, so those rows stay.
    */
   private fun withoutAlertedRows(
     prefs: SharedPreferences,
     data: Map<String, String>,
-    alerted: Boolean,
   ): Map<String, String> {
-    val lines = (0..4).mapNotNull { index ->
-      data["activity_line_$index"]?.let { "activity_line_$index" to it }
-    }.toMap()
-    val counts = lines.values.groupingBy { it }.eachCount()
-    val unfinished = lines.values.filterNot { it.startsWith("Done\t") }
-      .map { it.substringAfter('\t') }.toSet()
-    // A thread that runs again needs a new alert before its next Done row can be left out.
-    val remembered = prefs.getString("alertedRows", null)?.lines().orEmpty()
-      .filterNot { it.substringAfter('\t') in unfinished }
-    // Grouped alerts have no alert_group and do not name each thread's project.
-    val current = lines.values.firstOrNull { line ->
-      val parts = line.split('\t', limit = 3)
-      alerted && lines.size > 1 && data["alert_group"]?.isNotBlank() == true &&
-        parts.size == 3 && parts[0] == "Done" && counts[line] == 1 &&
-        parts[1] == singleLine(data["alert_title"]) &&
-        "Done: ${parts[2]}" == singleLine(data["alert_body"])
-    }
-    val rows = (remembered - listOfNotNull(current).toSet() + listOfNotNull(current)).takeLast(64)
-    prefs.edit().putString("alertedRows", rows.joinToString("\n")).apply()
-    val hidden = lines.filterValues { it in rows && counts[it] == 1 }.keys
+    val posted = postedAlerts(prefs)
+    val rows = (0..4).filter { "activity_line_$it" in data }
+    val hidden = rows.filter { index -> data["activity_id_$index"]?.let { it in posted } == true }
     // With nothing running, the card's link and phase belong to its first row, so a
     // finished card keeps every row until all of them have been alerted.
-    return if (data["active"] == "true" || hidden.size == lines.size) data - hidden else data
+    if (data["active"] != "true" && hidden.size < rows.size) return data
+    return data - hidden.map { "activity_line_$it" }.toSet()
   }
-
-  private fun singleLine(text: String?) = text.orEmpty().replace(Regex("\\s+"), " ").trim()
 
   private fun singleTerminal(data: Map<String, String>): String? {
     val phase = data["activity_phase"]

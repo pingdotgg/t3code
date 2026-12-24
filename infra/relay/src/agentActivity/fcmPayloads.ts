@@ -1,4 +1,7 @@
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
+import type {
+  RelayAgentActivityAggregateRow,
+  RelayAgentActivityAggregateState,
+} from "@t3tools/contracts/relay";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { activityPhasePriority, aggregateExpiresAt } from "./agentActivityAggregate.ts";
@@ -17,6 +20,15 @@ export function androidRecipientData(userId: string, deviceId: string, appVersio
     user_hash: hashTelemetryId(`${userId}:${deviceId}`),
     ...(readsHash ? {} : { user_id: userId }),
   };
+}
+
+/** Hashed to stay within the payload budget. A later run of the same thread gets another id. */
+export function activityAlertId(
+  row: Pick<RelayAgentActivityAggregateRow, "environmentId" | "threadId" | "phase" | "updatedAt">,
+) {
+  return hashTelemetryId(
+    JSON.stringify([row.environmentId, row.threadId, row.phase, row.updatedAt]),
+  );
 }
 
 export function androidActivityData(aggregate: RelayAgentActivityAggregateState | null) {
@@ -49,6 +61,13 @@ export function androidActivityData(aggregate: RelayAgentActivityAggregateState 
       ? `${hero.status}: ${clean(hero.threadTitle)} · ${clean(hero.projectTitle)}`
       : "",
     ...Object.fromEntries(lines.map((line, index) => [`activity_line_${index}`, line])),
+    // Equals the alert_id of this finish's own alert, so the device can tell that the alert
+    // already shows it.
+    ...Object.fromEntries(
+      rows.flatMap((row, index) =>
+        row.phase === "completed" ? [[`activity_id_${index}`, activityAlertId(row)]] : [],
+      ),
+    ),
     activity_path: rows[0]?.deepLink ?? "/",
     activity_expires_at: String(expiresAt),
   };
