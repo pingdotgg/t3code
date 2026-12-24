@@ -191,7 +191,7 @@ const makeStartingBrowserRecordingLifecycle = (): StartingBrowserRecordingLifecy
     cancelledBeforeGrantSignal,
     cancelBeforeGrant: () => {
       lifecycle.stopRequestedBeforeGrant = true;
-      if (lifecycle.queuedForGrant && !lifecycle.grantStarted && !lifecycle.cancelledBeforeGrant) {
+      if (!lifecycle.cancelledBeforeGrant) {
         lifecycle.cancelledBeforeGrant = true;
         signalCancellation();
       }
@@ -607,7 +607,13 @@ export async function startBrowserRecording(
         throw cause;
       }
       try {
-        recording.stream = await captureTabMediaStreamWithTimeout(tabId, capture.capturePromise);
+        recording.stream = await Promise.race([
+          captureTabMediaStreamWithTimeout(tabId, capture.capturePromise),
+          startingLifecycle.cancelledBeforeGrantSignal.then(() => {
+            capture.cancel();
+            throw new BrowserRecordingStartCancelledError({ tabId });
+          }),
+        ]);
         return recording.stream;
       } catch (cause) {
         const cleanupCause = await cleanupFailedRecordingStart(bridge, recording);

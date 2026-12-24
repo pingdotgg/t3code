@@ -198,4 +198,45 @@ describe("browser recording", () => {
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
     expect(save).toHaveBeenCalledTimes(2);
   });
+
+  it("cancels a recording stopped before display capture starts", async () => {
+    const starting = startBrowserRecording("early-stop-tab");
+    const stopping = stopBrowserRecording("early-stop-tab");
+
+    await expect(stopping).resolves.toBeNull();
+    await expect(starting).rejects.toThrow();
+    expect(startScreencast).not.toHaveBeenCalled();
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+  });
+
+  it("stops a display stream that arrives after startup cancellation", async () => {
+    const lateCapture = Promise.withResolvers<MediaStream>();
+    const trackStop = vi.fn();
+    getDisplayMedia.mockReturnValueOnce(lateCapture.promise);
+
+    const starting = startBrowserRecording("late-capture-tab");
+    const startingRejected = starting.then(
+      () => false,
+      () => true,
+    );
+    await vi.waitFor(() => expect(startScreencast).toHaveBeenCalledOnce());
+    const stopping = stopBrowserRecording("late-capture-tab");
+    let stopSettled = false;
+    void stopping.then(() => {
+      stopSettled = true;
+    });
+    await vi.waitFor(() => expect(stopSettled).toBe(true), { timeout: 100 });
+    await expect(stopping).resolves.toBeNull();
+    await expect(startingRejected).resolves.toBe(true);
+    lateCapture.resolve({
+      getVideoTracks: () => [],
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream);
+
+    await vi.waitFor(() => expect(trackStop).toHaveBeenCalledOnce());
+    expect(stopScreencast).toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
 });
