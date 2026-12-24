@@ -23,7 +23,10 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { applyRuntimeModePick } from "@t3tools/client-runtime/state/runtime-mode-pick";
+import {
+  applyRuntimeModePick,
+  steersPastRuntimeModeRefusal,
+} from "@t3tools/client-runtime/state/runtime-mode-pick";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -491,7 +494,11 @@ export function sendMessage(
             runtimeMode: settings.runtimeMode,
             waitForSession: input.onSent !== undefined,
           },
-        }).then((saved) => (saved._tag === "Success" ? deliver() : saved));
+        }).then((saved) =>
+          saved._tag === "Success" || steersPastRuntimeModeRefusal(dispatchMode, saved)
+            ? deliver()
+            : saved,
+        );
   return delivered.then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>

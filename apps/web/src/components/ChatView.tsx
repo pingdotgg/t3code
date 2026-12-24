@@ -210,6 +210,8 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { steersPastRuntimeModeRefusal } from "@t3tools/client-runtime/state/runtime-mode-pick";
+import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
@@ -2539,6 +2541,7 @@ export default function ChatView(props: ChatViewProps) {
     branch?: string;
     runtimeMode: RuntimeMode;
     interactionMode: ProviderInteractionMode;
+    dispatchMode?: ComposerDispatchMode;
   }): Promise<AtomCommandResult<void, unknown>> => {
     if (!serverThread) {
       return AsyncResult.success(undefined);
@@ -2578,6 +2581,9 @@ export default function ChatView(props: ChatViewProps) {
         }),
         () => undefined,
       );
+      if (steersPastRuntimeModeRefusal(input.dispatchMode, result)) {
+        result = AsyncResult.success(undefined);
+      }
       if (result._tag === "Failure") {
         return result;
       }

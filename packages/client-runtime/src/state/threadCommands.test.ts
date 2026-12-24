@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  RUNTIME_MODE_ACTIVE_TURN_REASON,
   RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
@@ -54,7 +55,7 @@ import {
   type ShellStreamEvent,
 } from "./shellReducer.ts";
 import type { AtomCommandResult } from "./runtime.ts";
-import { applyRuntimeModePick } from "./runtimeModePick.ts";
+import { applyRuntimeModePick, steersPastRuntimeModeRefusal } from "./runtimeModePick.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
@@ -1062,6 +1063,15 @@ describe("a permission pick on an existing thread", () => {
     await h.saves[2]!.reply(false, RUNTIME_MODE_CHANGED_ELSEWHERE_REASON);
     expect(h.descriptions.at(-1)).toBe(RUNTIME_MODE_CHANGED_ELSEWHERE_REASON);
     expect(h.composer.held).toBeNull();
+  });
+
+  // Any other message would start a run in the mode the picker no longer shows.
+  it("lets only a steer into the running turn go out after a refused save", () => {
+    const refused = (reason: string) => AsyncResult.failure(Cause.fail(new Error(reason)));
+    const activeTurn = refused(`Thread t has an active turn. ${RUNTIME_MODE_ACTIVE_TURN_REASON}`);
+    expect(steersPastRuntimeModeRefusal("steer", activeTurn)).toBe(true);
+    expect(steersPastRuntimeModeRefusal("queue", activeTurn)).toBe(false);
+    expect(steersPastRuntimeModeRefusal("steer", refused("Not allowed"))).toBe(false);
   });
 
   it("follows a save in flight, and only a stricter pick is then saved at once", async () => {
