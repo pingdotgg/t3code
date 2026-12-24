@@ -20,3 +20,8 @@ it("shortened names keep a Myanmar vowel sign with its letter, as apps/web (#528
     tail: "ရောင်းစာရင်း",
   });
 });
+
+it("shortened names keep Sinhala conjuncts and NFKC Thai am whole, as apps/web (#63578)", () => {
+  assert.deepStrictEqual(splitForMiddleTruncate("ශ්‍රී-ලංකා-ශ්‍රී", 2)?.tail, "ශ්‍රී");
+  assert.deepStrictEqual(splitForMiddleTruncate("ข้อมูล-ทำ-กํา", 1)?.tail, "กํา");
+});
