@@ -8,6 +8,7 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 const thread: PullRequestReviewThread = {
   id: "thread",
@@ -237,9 +238,13 @@ it("keeps a reply typed while the previous one was sending", async () => {
   await reply().fill("Second");
   await act(() => sends[0]?.(true));
   await expect.element(reply()).toHaveValue("Second");
+  // The review store is what survives a reload.
+  const savedReplies = () => Object.values(usePullRequestReviewStore.getState().commentBodies);
+  expect(savedReplies()).toEqual(["Second"]);
 
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await act(() => sends[1]?.(true));
   expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(savedReplies()).toEqual([]);
   await expect.element(reply()).not.toBeInTheDocument();
 });

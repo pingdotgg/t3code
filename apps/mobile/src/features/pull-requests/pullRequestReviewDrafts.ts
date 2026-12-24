@@ -22,13 +22,15 @@ export function reviewDraftReplacement(draft: ReviewDraft, headSha: string | nul
     : { resetOnReload: { replacingDraftId: undefined } };
 }
 
-export function pullRequestReviewKey(params: PullRequestParams) {
+/** With a discussion, the key of its unsent reply, which is that entry's `comment`. */
+export function pullRequestReviewKey(params: PullRequestParams, discussionId?: string) {
   return JSON.stringify([
     params.environmentId,
     params.projectId,
     params.host ?? "",
     params.repository,
     params.number,
+    ...(discussionId === undefined ? [] : [discussionId]),
   ]);
 }
 export const ReviewDraftDocument = Schema.Struct({
