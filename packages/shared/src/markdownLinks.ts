@@ -1320,6 +1320,12 @@ export function bareUrlEnd(text: string): number {
   return length;
 }
 
+/** What a composer trigger (`@`, `#`, a skill sigil) may follow without a space: script punctuation or a danda. */
+export const COMPOSER_TRIGGER_BOUNDARY = new RegExp(
+  `(?:${SCRIPT_PUNCTUATION.source}|[${DANDAS}])`,
+  "u",
+);
+
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
