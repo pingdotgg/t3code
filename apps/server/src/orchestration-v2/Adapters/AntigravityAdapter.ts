@@ -233,6 +233,8 @@ export function makeAntigravityAcpAdapterFlavor(
                 Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               ),
           }),
+          // A check still running must reach the turn before it ends.
+          Effect.tap(() => discardChecks.withPermit(Effect.void)),
         );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
@@ -240,6 +242,7 @@ export function makeAntigravityAcpAdapterFlavor(
       const replyGaps = makeAntigravityReplyGaps();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
+      const discardChecks = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
       let startupActivity: Deferred.Deferred<void> | undefined;
       let startupDone = false;
@@ -355,33 +358,42 @@ export function makeAntigravityAcpAdapterFlavor(
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
             const update = plans(repaired);
             const suspect = replyGaps.gapBefore(repaired);
-            const project = update === undefined ? Effect.void : handler(update);
-            return started.pipe(
+            const project = started.pipe(
               Effect.andThen(
-                updates.withPermit(
-                  suspect === undefined || profileDirectory === undefined
-                    ? project
-                    : antigravityReplyWasDiscarded(
-                        profileDirectory,
-                        notification.sessionId,
-                        suspect.step,
-                      ).pipe(
-                        Effect.flatMap((discarded) =>
-                          discarded
-                            ? handler({
-                                sessionId: notification.sessionId,
-                                update: {
-                                  sessionUpdate: "agent_message",
-                                  messageId: suspect.messageId,
-                                  content: [],
-                                },
-                              })
-                            : Effect.void,
-                        ),
-                        Effect.andThen(project),
-                      ),
-                ),
+                update === undefined ? Effect.void : updates.withPermit(handler(update)),
               ),
+            );
+            if (suspect === undefined || profileDirectory === undefined) return project;
+            const { sessionId } = notification;
+            const withdrawDiscarded = antigravityReplyWasDiscarded(
+              profileDirectory,
+              sessionId,
+              suspect.step,
+            ).pipe(
+              Effect.flatMap((discarded) =>
+                discarded
+                  ? updates.withPermit(
+                      handler({
+                        sessionId,
+                        update: {
+                          sessionUpdate: "agent_message",
+                          messageId: suspect.messageId,
+                          content: [],
+                        },
+                      }),
+                    )
+                  : Effect.void,
+              ),
+              Effect.ignore,
+            );
+            // The new output shows at once; the log is read behind it.
+            return project.pipe(
+              Effect.andThen(
+                discardChecks
+                  .withPermit(withdrawDiscarded)
+                  .pipe(Effect.forkIn(scope, { startImmediately: true })),
+              ),
+              Effect.asVoid,
             );
           });
         },

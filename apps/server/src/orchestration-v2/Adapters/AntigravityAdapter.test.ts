@@ -1462,6 +1462,49 @@ describe("AntigravityAdapter discarded response attempts", () => {
       assert.deepEqual([...replies.values()], ["cancelled:", "completed:Done."]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("adds no empty reply to the turn after one that ended on a silent retry", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-discarded-next-");
+      yield* profile.appendStep(14, 3, "Write the report.");
+      const usage = { sessionUpdate: "usage_update", used: 1, size: 2 } as const;
+      let prompts = 0;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("discardedNext.onPrompt")(function* (_p, _o, ctrl) {
+            prompts += 1;
+            if (prompts === 1) {
+              yield* ctrl.emitSessionUpdate(u.msg("Far too long.", "step-1"));
+              yield* profile.appendStep(15, 7, "Far too long.");
+              yield* ctrl.emitSessionUpdate(usage);
+              yield* profile.appendStep(17, 3, "A response attempt was discarded because");
+              yield* profile.appendStep(15, 3, "");
+              yield* ctrl.emitSessionUpdate(usage);
+              return END_TURN;
+            }
+            yield* profile.appendStep(14, 3, "And now?");
+            yield* ctrl.emitSessionUpdate(u.msg("Second answer.", "step-5"));
+            yield* profile.appendStep(15, 3, "Second answer.");
+            yield* ctrl.emitSessionUpdate(usage);
+            return END_TURN;
+          }),
+        },
+      });
+      const first = yield* agy.thread.startTurn("Write the report.");
+      yield* first.awaitTerminal();
+      const before = agy.harness.events().length;
+      const second = yield* agy.thread.startTurn("And now?");
+      yield* second.awaitTerminal();
+      const replies = new Map<string, string>();
+      for (const event of agy.harness.events().slice(before)) {
+        if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+          replies.set(event.turnItem.id, event.turnItem.text);
+        }
+      }
+      assert.deepEqual([...replies.values()], ["Second answer."]);
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter html_render pages", () => {

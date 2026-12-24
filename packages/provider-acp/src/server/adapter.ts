@@ -1991,8 +1991,6 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
-  // The agent replaced text it had sent with nothing.
-  withdrawn?: boolean;
 }
 
 interface ActiveTextStream {
@@ -4302,7 +4300,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // Clients hide an empty cancelled reply.
           const status = !completed
             ? "running"
-            : kind === "assistant" && segment.withdrawn === true && text.length === 0
+            : kind === "assistant" && text.length === 0
               ? "cancelled"
               : "completed";
           const now = yield* DateTime.now;
@@ -4754,15 +4752,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           text: string,
           messageId: string,
         ) {
+          const stream = textStreamFor(context, kind);
+          if (
+            kind === "assistant" &&
+            text.length === 0 &&
+            stream.current?.sourceMessageId !== messageId
+          ) {
+            // Withdraws an earlier reply without closing the open one; a reply this turn never
+            // showed has nothing to withdraw.
+            const closed = stream.closedNamedSegments.get(messageId);
+            if (closed === undefined) return;
+            closed.text = "";
+            yield* textEmissionPermit.withPermit(writeTextSegment(context, kind, closed, true));
+            return;
+          }
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
-          let segment = textStreamFor(context, kind).current;
+          let segment = stream.current;
           if (segment?.sourceMessageId !== messageId) {
             yield* closeTextStream(context, kind);
             segment = yield* openTextSegment(context, kind, messageId);
           }
-          if (text.length === 0 && segment.text.length > 0) segment.withdrawn = true;
           segment.text = text;
           yield* publishTextSegment(context, kind);
         });
