@@ -1,8 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import {
-  RUNTIME_MODE_ACTIVE_TURN_REASON,
-  RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
-} from "@t3tools/contracts/orchestrationV2";
+import { RUNTIME_MODE_CHANGED_ELSEWHERE_REASON } from "@t3tools/contracts/orchestrationV2";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -34,19 +31,6 @@ const picks = new Map<string, ThreadPick>();
 /** A run keeps its mode, and an older server ends it on a change. A held queue has no run. */
 const runtimeModeCanChange = ({ runtime }: PickedThread) =>
   !threadRuntimeIsActive(runtime) || (runtime?.status === "queued" && runtime.activeRunId === null);
-
-/**
- * Whether a send may go on though the save of its pick failed: a steer joins the running turn, whose
- * mode the server would not change. The composer keeps the pick for when the thread is idle.
- */
-export const steersPastRuntimeModeRefusal = (
-  dispatchMode: string | undefined,
-  saved: AtomCommandResult<unknown, unknown>,
-): boolean => {
-  if (dispatchMode !== "steer" || saved._tag !== "Failure") return false;
-  const error = squashAtomCommandFailure(saved);
-  return error instanceof Error && error.message.endsWith(RUNTIME_MODE_ACTIVE_TURN_REASON);
-};
 
 /**
  * Saves a composer's pick on its thread, so every later turn runs with it. One stricter than the

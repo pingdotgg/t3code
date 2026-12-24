@@ -2,7 +2,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { steersPastRuntimeModeRefusal } from "@t3tools/client-runtime/state/runtime-mode-pick";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -936,10 +935,7 @@ export function createThreadOutboxDelivery(): {
           createdAt: queuedMessage.createdAt,
         },
       });
-      if (
-        AsyncResult.isFailure(runtimeResult) &&
-        !steersPastRuntimeModeRefusal(queuedMessage.dispatchMode, runtimeResult)
-      ) {
+      if (AsyncResult.isFailure(runtimeResult)) {
         const m = yield* Effect.promise(() => getMessages());
         if (!hasAccess()) return;
         const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync", m);

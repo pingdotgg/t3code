@@ -751,7 +751,6 @@ export const IDLE_COMPACTION_TEXT = "/compact";
  */
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
-export const RUNTIME_MODE_ACTIVE_TURN_REASON = "Stop the current turn to change the runtime mode.";
 export const RUNTIME_MODE_CHANGED_ELSEWHERE_REASON =
   "This thread's permissions were changed elsewhere in the meantime.";
 
