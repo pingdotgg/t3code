@@ -1,14 +1,13 @@
+import { HomeWidgetId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HomeWidget,
   HomeWidgetContent,
+  HomeWidgetError,
   type HomeWidgetApplyEditsInput,
   type HomeWidgetApplyEditsResult,
   type HomeWidgetElement,
-  HomeWidgetError,
-  HomeWidgetId,
   type HomeWidgetListResult,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/homeWidget";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -53,7 +52,14 @@ const Row = Schema.Struct({
   updatedAt: Schema.String,
 });
 
+const ListRow = Schema.Struct({
+  ...Row.fields,
+  // Reads skip element types a newer server wrote; writes and phone edits keep `Row`.
+  elements: Schema.fromJsonString(HomeWidget.fields.elements),
+});
+
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+const decodeListRows = Schema.decodeUnknownEffect(Schema.Array(ListRow));
 const decodeSavedRow = Schema.decodeUnknownEffect(Schema.Tuple([Row]));
 const encodeElements = Schema.encodeEffect(
   Schema.fromJsonString(HomeWidgetContent.fields.elements),
@@ -136,7 +142,7 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
       Effect.mapError((cause) => fail("Could not read Home Screen widgets.", { cause })),
     );
-    const widgets = yield* decodeRows(rows).pipe(
+    const widgets = yield* decodeListRows(rows).pipe(
       Effect.mapError((cause) => fail("Stored Home Screen widgets are unreadable.", { cause })),
     );
     return { widgets: widgets.map(toWidget) };
