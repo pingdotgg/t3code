@@ -356,20 +356,31 @@ export const make = Effect.gen(function* () {
     // The deadline covers the body too: a site can send its headers and then stall.
     return yield* Effect.gen(function* () {
       const routeKey = `${site.origin}\n${site.email}\n${site.token}`;
-      const cachedBase = gatewayRoutes.get(routeKey);
-      let response = yield* executeRequest(cachedBase ?? site.origin);
-      if (response.status === 401 && cachedBase !== undefined) {
-        gatewayRoutes.delete(routeKey);
-      } else if (response.status === 401) {
-        const gateway = yield* gatewayBase(site.origin);
-        if (Option.isSome(gateway)) {
-          response = yield* executeRequest(gateway.value);
-          if (response.status >= 200 && response.status < 300) {
-            if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
-            gatewayRoutes.set(routeKey, gateway.value);
+      let base = gatewayRoutes.get(routeKey);
+      if (base === undefined) {
+        // The site answers some reads for a scoped token as it would an anonymous visitor, so
+        // only `myself`, which it never answers anonymously, says which route the token needs.
+        const whoami = (baseUrl: string) =>
+          httpClient
+            .execute(
+              HttpClientRequest.get(`${baseUrl}/rest/api/3/myself`).pipe(
+                HttpClientRequest.acceptJson,
+                HttpClientRequest.basicAuth(site.email, site.token),
+              ),
+            )
+            .pipe(Effect.mapError(unreachable));
+        base = site.origin;
+        if ((yield* whoami(site.origin)).status === 401) {
+          const gateway = yield* gatewayBase(site.origin);
+          if (Option.isSome(gateway) && (yield* whoami(gateway.value)).status !== 401) {
+            base = gateway.value;
           }
         }
+        if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
+        gatewayRoutes.set(routeKey, base);
       }
+      const response = yield* executeRequest(base);
+      if (response.status === 401) gatewayRoutes.delete(routeKey);
       if (response.status < 200 || response.status >= 300) {
         return yield* refusal(operation, response);
       }
