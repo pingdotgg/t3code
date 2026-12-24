@@ -5,7 +5,9 @@ import {
   type IssueCommentsPage,
   type IssueListEntry,
   type IssueListResult,
+  type ThreadIssueLink,
 } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,11 +17,14 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import * as Story from "../../testkit/story/Story.ts";
+import { makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -122,6 +127,120 @@ describe("createIssueCommentPager", () => {
       unmount();
       registry.dispose();
     }
+  });
+});
+
+describe("linked GitHub issues", () => {
+  it.live("a badge's newer answer updates an open panel, and only an open one", () => {
+    const host = Story.Host.define("env", {
+      label: "Env",
+      httpBaseUrl: "https://env.example.test",
+      capabilities: { repositoryIdentity: true, issues: true, gitHubIssueSummaries: true },
+    });
+    const requests: Array<string> = [];
+    let issue = entry({ key: "7" });
+    const detailOf = () => ({
+      ...issue,
+      body: "",
+      states: [],
+      comments: [],
+      commentsCursor: null,
+      events: [],
+      linkedPullRequests: [],
+      reactions: [],
+      viewer: null,
+      viewerPermissions: {
+        setState: true,
+        comment: true,
+        edit: true,
+        labels: true,
+        assignees: true,
+      },
+      writable: true,
+      capabilities: {
+        create: true,
+        edit: true,
+        comment: true,
+        labels: true,
+        assignees: true,
+        reactions: true,
+        templates: true,
+        linkedPullRequests: true,
+        events: true,
+        search: true,
+      },
+    });
+    return Story.make({ name: "linked-github-issue", hosts: [host] })(
+      Story.Host.configure(host, "serve one GitHub issue", (h) => {
+        h.setRpcHandler(WS_METHODS.issuesSummaries, ({ socket, request }) =>
+          Effect.sync(() => {
+            requests.push("summary");
+            socket.sendExitSuccess(request.id, [issue]);
+          }),
+        );
+        h.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
+          Effect.sync(() => {
+            const { refresh } = request.payload as { readonly refresh?: boolean };
+            requests.push(refresh ? "fresh detail" : "detail");
+            socket.sendExitSuccess(request.id, detailOf());
+          }),
+        );
+      }),
+      Story.Client.registerBearer(host),
+      Story.Client.awaitConnected(host),
+      Story.do("close the issue on GitHub under a badge, a row and a panel", (state) =>
+        Effect.gen(function* () {
+          const issues = createIssueEnvironmentAtoms(yield* makeAtomRuntime(state));
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+          const { environmentId } = host;
+          const input = {
+            projectId: issue.projectId,
+            tracker: issue.tracker,
+            host: issue.host,
+            scope: issue.scope,
+            key: issue.key,
+          };
+          const answered = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+            AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+          const edit = (updatedAt: string, category: "open" | "closed") => {
+            issue = { ...issue, updatedAt, state: { category, name: category } };
+          };
+          const badge = issues.summary({ environmentId, input }, "sidebar");
+          const panel = issues.detail({ environmentId, input });
+          registry.mount(badge);
+          yield* answered(badge);
+
+          // The row starts on the badge's answer and reads the detail alone.
+          const link = { ...issue, source: "manual", linkedAt: issue.createdAt } as ThreadIssueLink;
+          const row = issues.linked(environmentId, link, "summary", "sidebar-tooltip");
+          const closeRow = registry.mount(row);
+          expect(registry.get(row)).toMatchObject({ _tag: "Success", value: { key: "7" } });
+          const closePanel = registry.mount(panel);
+          yield* answered(panel);
+          expect(requests).toEqual(["summary", "detail"]);
+          closeRow();
+
+          edit("2026-10-02T00:00:00.000Z", "closed");
+          registry.refresh(badge);
+          yield* answered(badge);
+          expect(yield* answered(panel)).toMatchObject({ state: { category: "closed" } });
+          expect(requests).toEqual(["summary", "detail", "summary", "fresh detail"]);
+
+          closePanel();
+          for (const day of ["03", "04"]) {
+            edit(`2026-10-${day}T00:00:00.000Z`, "open");
+            registry.refresh(badge);
+            yield* answered(badge);
+          }
+          expect(requests.slice(4)).toEqual(["summary", "summary"]);
+          registry.mount(panel);
+          expect(yield* answered(panel)).toMatchObject({ state: { category: "open" } });
+          expect(requests.slice(6)).toEqual(["fresh detail"]);
+        }),
+      ),
+    );
   });
 });
 

@@ -295,6 +295,18 @@ const hasSummary = (tracker: IssueTrackerKind, mode: LinkedIssueMode = "summary"
 
 type IssueListRefreshMode = "manual" | "background";
 
+/** What a query last answered, without requesting it when nobody holds it or it went stale. */
+const peek = <A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  query: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+) =>
+  Option.getOrUndefined(
+    registry
+      .getNodes()
+      .get(query.initialValueTarget ?? query)
+      ?.valueOption() ?? Option.none(),
+  ) as AsyncResult.AsyncResult<A, E> | undefined;
+
 /**
  * Every read goes to a tracker API over the environment, so results are reused for a short while
  * and refreshed explicitly. Mutations run serially per environment: changes to one issue are
@@ -382,6 +394,21 @@ export function createIssueEnvironmentAtoms<R, E>(
   });
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
+    onAnswer: (target: IssueTarget, issue: IssueSummary | null, registry): Effect.Effect<void> =>
+      Effect.sync(() => {
+        if (issue === null) return;
+        // An open panel has no other way to learn what the badge just did. Without a reader
+        // the detail is only marked stale, so a badge on its own never fetches one.
+        const full = detail({
+          environmentId: target.environmentId,
+          input: detailRef(target.input),
+        });
+        const result = peek(registry, full);
+        const current = result && selectEnvironmentQueryData(result);
+        if (!current || result.waiting || current.updatedAt >= issue.updatedAt) return;
+        owe(registry, full);
+        registry.refresh(full);
+      }),
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -472,6 +499,23 @@ export function createIssueEnvironmentAtoms<R, E>(
     scope,
     key,
   });
+  /** A linked row reads the detail its panel opens on, and shows the badge's answer until then. */
+  const linkedRows = Atom.family((key: string) => {
+    const [environmentId, input, mountScope] = JSON.parse(key) as [
+      EnvironmentId,
+      IssueRef,
+      string | null,
+    ];
+    const full = detail({ environmentId, input }, mountScope ?? undefined);
+    const badge = summary({ environmentId, input });
+    return Atom.make((get) => {
+      const result = get(full);
+      if (selectEnvironmentQueryData(result) !== null) return result;
+      const held = peek(get.registry, badge);
+      const shown = held && selectEnvironmentQueryData(held);
+      return shown ? AsyncResult.success(shown, { waiting: true }) : result;
+    });
+  });
   const refreshDetail = (
     { environmentId, input }: IssueTarget,
     registry: AtomRegistry.AtomRegistry,
@@ -546,7 +590,10 @@ export function createIssueEnvironmentAtoms<R, E>(
       link: ThreadIssueLink,
       mode: LinkedIssueMode,
       mountScope?: string,
-    ) => queryForLink(link, mode)({ environmentId, input: detailRef(link) }, mountScope),
+    ) =>
+      link.tracker === "github" && mode === "summary"
+        ? linkedRows(JSON.stringify([environmentId, detailRef(link), mountScope ?? null]))
+        : queryForLink(link, mode)({ environmentId, input: detailRef(link) }, mountScope),
     sidebarState: (
       environmentId: EnvironmentId,
       links: ReadonlyArray<ThreadIssueLink>,

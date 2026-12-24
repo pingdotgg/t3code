@@ -690,12 +690,13 @@ describe("GitHubIssueTracker", () => {
       });
 
       expect((yield* scroll()).map(({ key }) => key)).toEqual(["40", "41", "42", "43"]);
-      expect(reads).toEqual([[40], [41, 42, 43]]);
+      // Nothing to read ahead yet, and no badge waits for another one's read.
+      expect(reads).toEqual([[40], [41], [42], [43]]);
       yield* scroll();
-      expect(reads).toHaveLength(2);
+      expect(reads).toHaveLength(4);
       yield* TestClock.adjust("30 seconds");
       yield* scroll();
-      expect(reads.slice(2)).toEqual([[40, 41, 42, 43]]);
+      expect(reads.slice(4)).toEqual([[40], [41, 42, 43]]);
 
       // Opening an issue brings its badge up to date without another read.
       yield* TestClock.adjust("20 seconds");
@@ -704,7 +705,7 @@ describe("GitHubIssueTracker", () => {
       expect((yield* Fiber.join(opened)).state.category).toBe("closed");
       const [badge] = yield* api.getIssueSummaries({ ...target, keys: ["42"] });
       expect(badge?.state.category).toBe("closed");
-      expect(reads).toHaveLength(3);
+      expect(reads).toHaveLength(6);
 
       // A write to an issue does not leave its badge on the shared answer.
       const commented = yield* Effect.forkChild(
@@ -715,7 +716,7 @@ describe("GitHubIssueTracker", () => {
       const after = yield* Effect.forkChild(api.getIssueSummaries({ ...target, keys: ["42"] }));
       yield* settle;
       yield* Fiber.join(after);
-      expect(reads.slice(3).flat()).toContain(42);
+      expect(reads.slice(6)).toContainEqual([42]);
     }),
   );
 

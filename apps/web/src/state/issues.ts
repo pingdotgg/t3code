@@ -7,7 +7,7 @@ import {
   type IssueListTarget,
   type MergedIssueList,
 } from "@t3tools/client-runtime/state/issues";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
@@ -31,20 +31,12 @@ function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) 
   });
 }
 
-const noIssueDetail = Atom.make(null);
-
 export function useLinkedIssueDetail(
   environmentId: EnvironmentId,
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
   const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
-  // The row shows the badge's summary; reading the detail too keeps its panel quick to open.
-  useAtomMount(
-    link?.tracker === "github" && mode === "summary"
-      ? issueEnvironment.linked(environmentId, link, "detail", mountScope)
-      : noIssueDetail,
-  );
   return useEnvironmentQueryData(
     link && mode ? issueEnvironment.linked(environmentId, link, mode, mountScope) : null,
   );
