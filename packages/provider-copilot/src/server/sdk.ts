@@ -4,14 +4,16 @@ import {
   type ProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 
 export const COPILOT_PROVIDER = ProviderDriverKind.make("githubCopilot");
 
@@ -187,6 +189,8 @@ export interface CopilotClientInput {
   readonly binaryPath: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string;
+  /** The thread whose session this is; probes and text generation have none. */
+  readonly threadId?: string;
 }
 
 export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("CopilotSdkError", {
@@ -441,6 +445,21 @@ const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Opti
 const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientInput) {
   const executable = yield* resolveCopilotExecutable(input.binaryPath, input.environment);
   const sdk = yield* Effect.promise(() => import("@microsoft/copilot-sdk"));
+  const agentScope = yield* AgentScope;
+  const scope = yield* Scope.Scope;
+  const { command, args, unit } = yield* agentScope.wrap({
+    command: executable,
+    args: [],
+    name: "copilot",
+    threadId: input.threadId,
+    env: input.environment,
+  });
+  const stopper = createScopeStopper(agentScope, unit);
+  // Finalizers run in reverse order: this reaps what the CLI left running once it has stopped.
+  yield* Effect.addFinalizer(() => stopper.stop());
+  const exited = yield* Deferred.make<void>();
+  yield* Effect.forkIn(Deferred.await(exited), scope);
+  const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const client = yield* Effect.acquireRelease(
     Effect.sync(
       () =>
@@ -448,14 +467,27 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
           mode: "coding-agent",
           // Without an explicit transport the SDK loads a native runtime into this process.
           runtime: sdk.RuntimeConnection.forSpawnedStdio({
-            path: executable,
+            path: command,
+            args: [...args],
             workingDirectory: input.cwd,
             env: runtimeEnvironment(input.environment),
+            onProcessSpawn: (child) => {
+              child.once("exit", (_code, signal) =>
+                Deferred.doneUnsafe(exited, stopper.stop(signal === "SIGKILL")),
+              );
+              if (child.pid === undefined) return;
+              runSync(
+                unit === undefined
+                  ? trackAgentProcess(agentScope, scope, child.pid, "copilot", input.threadId)
+                  : agentScope.hold(unit, child.pid),
+              );
+            },
           }),
         }),
     ),
     (client) =>
-      Effect.promise(() => client.stop()).pipe(
+      Effect.sync(stopper.beginTeardown).pipe(
+        Effect.andThen(Effect.promise(() => client.stop())),
         Effect.timeoutOrElse({
           duration: "5 seconds",
           orElse: () => Effect.promise(() => client.forceStop()),

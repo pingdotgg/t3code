@@ -24,6 +24,7 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -78,6 +79,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const host = yield* ProviderHost.ProviderHost;
+    const agentScope = yield* AgentScope;
     // Copilot scans its directory for skills; the server's own is $HOME on packaged desktop.
     const probeCwd = path.join(host.paths.providerStatusCacheDir, "copilot-status-probe");
     const processEnv = yield* copilotInstanceEnvironment(environment);
@@ -141,6 +143,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
         if (result.models !== undefined) models = result.models;
         return stampIdentity(result.provider);
       }),
+      Effect.provideService(AgentScope, agentScope),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -194,6 +197,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
               provider: snapshot.getSnapshot,
               workspace: discoverCopilotWorkspace(settings, processEnv, cwd).pipe(
                 Effect.timeout("20 seconds"),
+                Effect.provideService(AgentScope, agentScope),
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
                 Effect.mapError(
