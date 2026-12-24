@@ -255,33 +255,29 @@ it.effect(
     ),
 );
 
-const nth = (locator: Locator.Locator, index: number) =>
-  Locator.make(`switch ${index}`, (root) => Locator.all(root, locator).slice(index, index + 1));
-
 const stdio = (command: string) => ({
   enabled: true,
   transport: { type: "stdio" as const, command, args: [], env: [] },
 });
 
 it.effect(
-  "a Claude command server is set to start with every session, on T3's servers and an agent's not yet added (#59040)",
+  "a command server is set to start with every session from its dialog, and saves only when changed (#64068)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
-      const eager = HtmlLocator.role("switch", { name: "Start with every Claude session" });
-      // Only the stdio servers: T3's `files`, and Claude's `notes`; Codex's `shell` starts as Codex does.
-      yield* play.expect(Locator.text("Start with every Claude session")).toHaveCount(2);
-      yield* play.expect(eager).toHaveCount(2);
-      yield* play.click(nth(eager, 0));
-      yield* play.expect(nth(eager, 0)).toHaveAttribute("aria-checked", "true");
+      const eager = HtmlLocator.role("switch", { name: "Start with every session" });
+      // The switch is in the dialog now, not on the rows.
+      yield* play.expect(eager).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "Edit files" }));
+      yield* play.expect(eager).toHaveAttribute("aria-checked", "false");
+      yield* play.click(eager);
+      yield* play.click(dialogButton("Save"));
+      yield* play.expect(eager).toHaveCount(0);
       assert.deepStrictEqual(host.serverConfig.settings.eagerMcpServers, ["files"]);
-      yield* play.click(nth(eager, 1));
-      yield* play.expect(nth(eager, 1)).toHaveAttribute("aria-checked", "true");
-      assert.deepStrictEqual(host.serverConfig.settings.eagerMcpServers.toSorted(), [
-        "files",
-        "notes",
-      ]);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Edit files" }));
+      yield* play.expect(eager).toHaveAttribute("aria-checked", "true");
     }).pipe(
       Effect.provide(
         toolsApp({
@@ -291,35 +287,44 @@ it.effect(
               mcpServers: { [McpServerName.make("files")]: stdio("files-mcp") },
             },
           },
-          tools: {
-            agentServers: [
-              {
-                name: "notes",
-                transport: { type: "stdio", command: "notes-mcp", args: [], env: [] },
-                valuesToEnter: [],
-                dropped: [],
-                sources: [
-                  {
-                    agent: "Claude",
-                    driver: ProviderDriverKind.make("claudeAgent"),
-                    file: "~/.claude.json",
-                  },
-                ],
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a command server's arguments are a list of rows, and lines typed into one become a row each (#64285)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      yield* play.click(HtmlLocator.role("button", { name: "Edit files" }));
+      yield* play.expect(HtmlLocator.label("Argument 1")).toHaveValue("--root");
+      yield* play.click(HtmlLocator.role("button", { name: "Add argument" }));
+      yield* play.type(HtmlLocator.label("Argument 2"), "--watch\n\n/workspace");
+      yield* play.expect(HtmlLocator.label("Argument 3")).toHaveValue("/workspace");
+      yield* play.click(HtmlLocator.role("button", { name: "Remove argument 1" }));
+      yield* play.click(dialogButton("Save"));
+      yield* play.expect(HtmlLocator.label("Argument 1")).toHaveCount(0);
+      assert.deepStrictEqual(host.serverConfig.settings.mcpServers["files"]?.transport, {
+        type: "stdio",
+        command: "files-mcp",
+        args: ["--watch", "/workspace"],
+        env: [],
+      });
+    }).pipe(
+      Effect.provide(
+        toolsApp({
+          serverConfig: {
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                [McpServerName.make("files")]: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "files-mcp", args: ["--root"], env: [] },
+                },
               },
-              {
-                name: "shell",
-                transport: { type: "stdio", command: "shell-mcp", args: [], env: [] },
-                valuesToEnter: [],
-                dropped: [],
-                sources: [
-                  {
-                    agent: "Codex",
-                    driver: ProviderDriverKind.make("codex"),
-                    file: "~/.codex/config.toml",
-                  },
-                ],
-              },
-            ],
+            },
           },
         }),
       ),

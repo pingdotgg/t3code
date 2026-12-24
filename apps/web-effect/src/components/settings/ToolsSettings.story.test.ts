@@ -29,7 +29,7 @@ describe("ToolsSettings", () => {
         .keepPending("agents")
         .keepPending("grants")
         .send({ _tag: "PressedEdit", server: "tracker" });
-      assert.strictEqual(s.model.form?.kind, "edit");
+      assert.strictEqual(s.model.form?.mode.kind, "edit");
       s.loaded("settings", settingsWith([])).send({
         _tag: "NoticedEditedServerRemoved",
         name: "tracker",

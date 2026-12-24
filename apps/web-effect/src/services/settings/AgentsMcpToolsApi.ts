@@ -1,5 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { type CodexMcpToolApproval } from "@t3tools/contracts/settings";
+import {
+  type CodexMcpToolApproval,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { McpServerConfig, type AgentMcpServers } from "@t3tools/contracts/agentTools";
 import { type ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -43,7 +47,6 @@ export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpTool
       "mcpSignOut",
       "removeMcpServer",
       "setAgentMcpServerOff",
-      "setMcpServerEager",
       "revokeToolApprovals",
     ]),
     server: Schema.optional(Schema.String),
@@ -93,10 +96,15 @@ export interface AgentsMcpToolsApi {
   ) => Effect.Effect<McpGatewayServers, McpToolsError>;
   /** Servers the environment's agents load from their own configs. */
   readonly agentMcpServers: Effect.Effect<AgentMcpServers, McpToolsError>;
-  /** Saves a server under `name`, or removes it with null. */
+  /** The environment's settings now, which a save that signs out first checks again. */
+  readonly currentSettings: Effect.Effect<
+    ServerSettings,
+    AgentsConnectionError | AgentsSettingsUnavailableError
+  >;
+  /** Saves a patch that changes the server `name`, such as client-runtime's `saveMcpServerPatch`. */
   readonly saveMcpServer: (
     name: string,
-    config: McpServerConfig | null,
+    patch: ServerSettingsPatch,
   ) => Effect.Effect<void, McpToolsError>;
   /** The page to approve the sign-in on. */
   readonly mcpSignInStart: (
@@ -124,8 +132,6 @@ export interface AgentsMcpToolsApi {
   ) => Effect.Effect<void, McpToolsError>;
   /** Turns an agent's own server off for agents in T3 Code. */
   readonly setAgentMcpServerOff: (name: string, off: boolean) => Effect.Effect<void, McpToolsError>;
-  /** Starts a command server with every Claude session instead of on its first use. */
-  readonly setMcpServerEager: (name: string, eager: boolean) => Effect.Effect<void, McpToolsError>;
   /** Turns an agent's own server back on, on servers with or without per-server updates. */
   readonly turnAgentMcpServerOn: (name: string) => Effect.Effect<void, McpToolsError>;
   /** Forgets "Always allow in this project" answers for T3 Code's own tools. */
@@ -183,10 +189,11 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("agentMcpServers")),
       );
     }),
-    saveMcpServer: Effect.fn("SettingsAgentsApi.saveMcpServer")(function* (name, config) {
+    currentSettings: Effect.map(serverConfig.current, (config) => config.settings),
+    saveMcpServer: Effect.fn("SettingsAgentsApi.saveMcpServer")(function* (name, patch) {
       const client = yield* getClient;
       yield* serverConfig.saved(
-        client[WS_METHODS.serverUpdateSettings]({ patch: { mcpServers: { [name]: config } } }).pipe(
+        client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(
           Effect.mapError(fail("saveMcpServer", name)),
         ),
       );
@@ -240,14 +247,6 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
-    setMcpServerEager: Effect.fn("SettingsAgentsApi.setMcpServerEager")(function* (name, eager) {
-      const client = yield* getClient;
-      yield* serverConfig.saved(
-        client[WS_METHODS.serverUpdateSettings]({
-          patch: { setMcpServerEager: { name, eager } },
-        }).pipe(Effect.mapError(fail("setMcpServerEager", name))),
-      );
-    }),
     turnAgentMcpServerOn: Effect.fn("SettingsAgentsApi.turnAgentMcpServerOn")(function* (name) {
       const client = yield* getClient;
       const patch = agentMcpServerOnPatch(yield* Effect.option(serverConfig.current), name);

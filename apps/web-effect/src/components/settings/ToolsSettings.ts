@@ -17,20 +17,45 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts/settings";
 import {
+  AgentMcpServer,
   McpServerConfig,
   mcpServerTransportSummary,
   suggestMcpServerName,
-  type AgentMcpServer,
   type AgentMcpServers,
   type AgentMcpServerSource,
 } from "@t3tools/contracts/agentTools";
 import { type McpGatewayServer, type McpGatewayServers } from "@t3tools/contracts/provider";
+import {
+  draftProblem,
+  draftProblemCopy,
+  initialDraft,
+  keepsSavedValue,
+  newVariableDraft,
+  EVERY_AGENT_NOTE,
+  PROJECT_AGENTS_NOTE,
+  saveServerDraft,
+  siblingServers,
+  STARTUP_HINT,
+  STARTUP_LABEL,
+  takenServerNames,
+  type McpServerDraft,
+  type McpServerDraftProblem,
+  type McpVariableDraft,
+} from "@t3tools/client-runtime/mcp-server-form";
+import {
+  addsArgumentLines,
+  editArgumentRow,
+  newArgumentRow,
+} from "@t3tools/client-runtime/argument-rows";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import {
   formatAgentSourcesCompact,
   formatAgentSourcesDetail,
   isAgentMcpServerInT3,
   agentMcpServerList,
+  canSetMcpStartup,
+  GATEWAY_OFF_MESSAGES,
+  saveMcpServerPatch,
 } from "@t3tools/client-runtime/tools-settings";
 import { alwaysAllowedCount, T3_TOOLS_TITLE } from "@t3tools/client-runtime/state/shared-settings";
 import * as Effect from "effect/Effect";
@@ -38,6 +63,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Cause from "effect/Cause";
 import { Building, Check, Globe, Pencil, Plus, Terminal, Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -62,9 +88,8 @@ import {
   SegmentedControl,
   Select,
   Settings,
-  LinkButton,
   Spinner,
-  Textarea,
+  Switch,
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
@@ -73,16 +98,6 @@ import { CopyLink, McpSignIn, OpenPage } from "../thread/McpSignIn.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { projectScopeMembers } from "./DataProjectScope.ts";
 import { scopeProjectKey } from "./CoreScopeSentence.ts";
-import {
-  configOf,
-  draftOf,
-  draftProblem,
-  keepsSavedValue,
-  McpServerDraft,
-  newVariableDraft,
-  type McpServerDraftProblem,
-  type McpVariableDraft,
-} from "./mcpServerForm.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { FoldedCard } from "./DataUi.ts";
 import {
@@ -106,17 +121,54 @@ const ALL_AGENTS = "all";
 
 const OAuthField = Schema.Literals(["clientId", "clientSecret", "issuer", "tokenEndpoint"]);
 
-const Form = Schema.Struct({
-  kind: Schema.Literals(["add", "edit", "import"]),
-  /** The server being edited or imported, as its title names it. */
+/** client-runtime's McpServerFormMode, which web's dialog never opens as a copy. */
+const FormMode = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("add") }),
+  Schema.Struct({
+    kind: Schema.Literal("edit"),
+    name: Schema.String,
+    config: McpServerConfig,
+    projectId: Schema.optional(ProjectId),
+  }),
+  Schema.Struct({ kind: Schema.Literal("import"), name: Schema.String, server: AgentMcpServer }),
+]);
+type FormMode = typeof FormMode.Type;
+
+/** client-runtime's McpServerDraft, as a Schema so the Model can hold it. */
+const Draft = Schema.Struct({
   name: Schema.String,
-  /** The saved config of the server being edited, whose on/off switch carries over. */
-  previous: Schema.NullOr(McpServerConfig),
-  /** Settings an import leaves behind. */
-  dropped: Schema.Array(Schema.String),
-  /** An import is off only when every agent that names it has it switched off. */
-  importEnabled: Schema.optionalKey(Schema.Boolean),
-  draft: McpServerDraft,
+  kind: Schema.Literals(["stdio", "http"]),
+  command: Schema.String,
+  args: Schema.Array(Schema.Struct({ id: Schema.String, value: Schema.String })),
+  savedArgs: Schema.optionalKey(Schema.Array(Schema.String)),
+  eager: Schema.Boolean,
+  openedEager: Schema.optionalKey(Schema.Boolean),
+  url: Schema.String,
+  variables: Schema.Array(
+    Schema.Struct({
+      id: Schema.Number,
+      name: Schema.String,
+      value: Schema.String,
+      sensitive: Schema.Boolean,
+      savedAs: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  oauth: Schema.Struct({
+    manual: Schema.Boolean,
+    clientId: Schema.String,
+    clientSecret: Schema.String,
+    secretSaved: Schema.Boolean,
+    secretRequired: Schema.optionalKey(Schema.Boolean),
+    issuer: Schema.String,
+    tokenEndpoint: Schema.String,
+  }),
+});
+
+const Form = Schema.Struct({
+  mode: FormMode,
+  draft: Draft,
+  /** The argument row just added or pasted, which takes focus. */
+  focusArgument: Schema.NullOr(Schema.String),
   attempted: Schema.Boolean,
   saving: Schema.Boolean,
   failure: Schema.NullOr(Schema.String),
@@ -155,7 +207,12 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   PickedFormKind: { kind: Schema.Literals(["stdio", "http"]) },
   ChangedFormUrl: { value: Schema.String },
   ChangedFormCommand: { value: Schema.String },
-  ChangedFormArgs: { value: Schema.String },
+  ChangedArgument: { id: Schema.String, value: Schema.String },
+  /** Lines pasted into an argument, which become a row each. */
+  PastedArgumentLines: { id: Schema.String, text: Schema.String },
+  PressedAddArgument: {},
+  PressedRemoveArgument: { id: Schema.String },
+  ToggledFormEager: { eager: Schema.Boolean },
   PressedAddVariable: {},
   ChangedVariableName: { id: Schema.Number, value: Schema.String },
   ChangedVariableValue: { id: Schema.Number, value: Schema.String },
@@ -165,7 +222,8 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   ChangedOAuthField: { field: OAuthField, value: Schema.String },
   PressedSubmitForm: {},
   ClosedForm: {},
-  CompletedSaveForm: { error: Schema.NullOr(Schema.String) },
+  /** `removed` when the edited server went away while signing out, so nothing was saved. */
+  CompletedSaveForm: { error: Schema.NullOr(Schema.String), removed: Schema.Boolean },
   NoticedEditedServerRemoved: { name: Schema.String },
   CheckedSignInNext: { server: Schema.NullOr(Schema.String) },
   PressedSignIn: { server: Schema.String, projectId: Schema.NullOr(ProjectId) },
@@ -186,8 +244,6 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   /** A T3 server switched off, such as an import every agent had off, turned back on. */
   PressedTurnOnServer: { server: Schema.String },
   CompletedTurnOnAgentServer: { server: Schema.String, error: Schema.NullOr(Schema.String) },
-  ToggledServerEager: { server: Schema.String, eager: Schema.Boolean },
-  CompletedServerEager: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRemove: { server: Schema.String, source: RemoveSource },
   ClosedRemove: {},
   ConfirmedRemove: {},
@@ -205,9 +261,11 @@ type H = Html.H<Msg>;
 const errorText = (error: SettingsAgentsApi.SettingsAgentsError) =>
   SettingsAgentsApi.settingsAgentsErrorText(error);
 
+/** client-runtime's saveServerDraft, run against this environment. */
 class SaveServer extends Command.Service<SaveServer>()("settings/ToolsSettings/SaveServer", {
-  args: { name: Schema.String, config: McpServerConfig, signOutFirst: Schema.Boolean },
-  success: Schema.Void,
+  args: { mode: FormMode, draft: Draft, canSetStartup: Schema.Boolean },
+  /** False when the server was removed while signing out, so nothing was saved. */
+  success: Schema.Boolean,
   error: SettingsAgentsApi.SettingsAgentsError,
   mode: "queue",
   invalidates: () => [McpToolsTag],
@@ -215,13 +273,46 @@ class SaveServer extends Command.Service<SaveServer>()("settings/ToolsSettings/S
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      // T3's sign-in belongs to the server's address: a new one would strand the old grant, out
-      // of reach of Sign out and Remove, and moving back would revive it. So it goes first.
-      return ({ name, config, signOutFirst }) =>
-        Effect.andThen(
-          signOutFirst ? api.mcpSignOut(name) : Effect.void,
-          api.saveMcpServer(name, config),
-        );
+      const context = yield* Effect.context<never>();
+      return ({ mode, draft, canSetStartup }) =>
+        Effect.gen(function* () {
+          let failure: SettingsAgentsApi.SettingsAgentsError | undefined;
+          const settle = <A>(effect: Effect.Effect<A, SettingsAgentsApi.SettingsAgentsError>) =>
+            Effect.runPromiseExitWith(context)(
+              Effect.tapError(effect, (error) =>
+                Effect.sync(() => {
+                  failure = error;
+                }),
+              ),
+            ).then(AsyncResult.fromExit);
+          let latest: ServerSettings | null = yield* Effect.orElseSucceed(
+            api.currentSettings,
+            () => null,
+          );
+          const { result } = yield* Effect.promise(() =>
+            saveServerDraft(mode, draft, {
+              signOut: ({ server, removingFrom }) =>
+                settle(
+                  api.mcpSignOut(server, removingFrom).pipe(
+                    Effect.andThen(Effect.option(api.currentSettings)),
+                    Effect.map((settings) => {
+                      latest = Option.getOrElse(settings, () => latest);
+                    }),
+                  ),
+                ),
+              save: (patch) => settle(api.saveMcpServer(draft.name.trim(), patch)),
+              hasServer: (name) => Object.hasOwn(siblingServers(latest, mode), name),
+              canSetStartup,
+            }),
+          );
+          if (result === null) return false;
+          if (result._tag === "Failure") {
+            return yield* failure === undefined
+              ? Effect.die(Cause.squash(result.cause))
+              : Effect.fail(failure);
+          }
+          return true;
+        });
     }),
   );
 }
@@ -244,7 +335,7 @@ class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettin
         return Effect.andThen(
           source.http ? api.mcpSignOut(name, projectId) : Effect.void,
           projectId === null
-            ? api.saveMcpServer(name, null)
+            ? api.saveMcpServer(name, { mcpServers: { [name]: null } })
             : api.removeProjectMcpServer(name, projectId),
         );
       };
@@ -252,20 +343,18 @@ class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettin
   );
 }
 
-class SetServerEager extends Command.Service<SetServerEager>()(
-  "settings/ToolsSettings/SetServerEager",
-  {
-    args: { name: Schema.String, eager: Schema.Boolean },
-    success: Schema.Void,
-    error: SettingsAgentsApi.SettingsAgentsError,
-    mode: "queue",
-    invalidates: () => [McpToolsTag],
-  },
-) {
+class TurnOnServer extends Command.Service<TurnOnServer>()("settings/ToolsSettings/TurnOnServer", {
+  args: { name: Schema.String, config: McpServerConfig },
+  success: Schema.Void,
+  error: SettingsAgentsApi.SettingsAgentsError,
+  mode: "queue",
+  invalidates: () => [McpToolsTag],
+}) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ name, eager }) => api.setMcpServerEager(name, eager);
+      return ({ name, config }) =>
+        api.saveMcpServer(name, saveMcpServerPatch(name, config, undefined));
     }),
   );
 }
@@ -409,13 +498,40 @@ const updateVariable = (
         ),
       });
 
-const takenNames = (form: Form, configs: McpServerSettings["configs"]) =>
-  new Set(Object.keys(configs).filter((name) => form.kind !== "edit" || name !== form.name));
+/** The saved servers the form's belongs with: a project's own, or the environment's. */
+const formServers = (
+  mode: FormMode,
+  servers: McpServerSettings | null,
+  settings: ServerSettings | null,
+): Readonly<Record<string, McpServerConfig>> =>
+  mode.kind === "edit" && mode.projectId !== undefined
+    ? siblingServers(settings, mode)
+    : (servers?.configs ?? {});
+
+const takenNames = (form: Form, servers: Readonly<Record<string, McpServerConfig>>) =>
+  takenServerNames(form.mode, Object.keys(servers));
 
 // Another client or an agent can remove the server while this is open, and saving would add it
 // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
-const removedWhileEditing = (form: Form, configs: McpServerSettings["configs"]) =>
-  form.kind === "edit" && (form.removed || !Object.hasOwn(configs, form.name));
+const removedWhileEditing = (form: Form, servers: Readonly<Record<string, McpServerConfig>>) =>
+  form.mode.kind === "edit" && (form.removed || !Object.hasOwn(servers, form.mode.name));
+
+const openForm = (mode: FormMode, settings: ServerSettings | null): Form => ({
+  mode,
+  draft: initialDraft(mode, settings),
+  focusArgument: null,
+  attempted: false,
+  saving: false,
+  failure: null,
+  removed: false,
+});
+
+const updateArguments = (
+  form: Form | null,
+  args: McpServerDraft["args"],
+  focusArgument: string | null,
+): Form | null =>
+  form === null ? null : { ...form, focusArgument, draft: { ...form.draft, args } };
 
 const agentServerKey = (server: AgentMcpServer) =>
   `${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`;
@@ -654,28 +770,10 @@ const groupLabel = (group: McpServerGroup, m: M) => {
   }
 };
 
-const GatewayOffRow = (h: H, impact: "sign-in-and-use" | "sign-in" | "use", m: M) =>
-  h.div
-    .class(
-      "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 first:rounded-t-xl",
-    )
-    .children(
-      h.p
-        .class("min-w-0 text-xs text-muted-foreground")
-        .children(
-          impact === "sign-in"
-            ? m(msg("The MCP gateway is off, so you can't sign in here."))
-            : impact === "use"
-              ? m(msg("The MCP gateway is off, so agents don't use these sign-ins."))
-              : m(msg("The MCP gateway is off. Turn it on in Labs to use sign-ins here.")),
-        ),
-      LinkButton(h, {
-        href: "/settings/labs#mcp-gateway-beta",
-        external: false,
-        variant: "outline",
-        size: "sm",
-      }).children(m(msg("Open Labs"))),
-    );
+const GatewayOffRow = (h: H, impact: keyof typeof GATEWAY_OFF_MESSAGES, m: M) =>
+  h.p
+    .class("px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl")
+    .children(m(GATEWAY_OFF_MESSAGES[impact]));
 
 const ColumnHeader = (h: H, columns: ReadonlyArray<string>, rounded: boolean) =>
   h.div
@@ -688,39 +786,13 @@ const LoadingTitle = (h: H, text: string, m: M) =>
     .class("inline-flex items-center gap-2")
     .children(Spinner(h, { size: 14, tone: "muted", resolve: m }), text);
 
-function problemText(problem: McpServerDraftProblem, m: M) {
-  switch (problem.field) {
-    case "name":
-      return problem.reason === "taken"
-        ? m(msg("T3 Code already has a server with this name."))
-        : m(msg("Use lowercase letters, digits, - and _, starting with a letter."));
-    case "command":
-      return m(msg("Enter the command that starts the server."));
-    case "url":
-      return problem.reason === "missing"
-        ? m(msg("Enter the server's URL."))
-        : m(msg("Enter an http:// or https:// URL."));
-    case "clientId":
-      return m(msg("Enter the client ID you registered."));
-    case "issuer":
-    case "tokenEndpoint":
-      return m(msg("Enter an http:// or https:// URL."));
-    case "variable":
-      return problem.reason === "name"
-        ? m(msg("Give it a name without spaces."))
-        : problem.reason === "duplicate"
-          ? m(msg("This name is already used above."))
-          : m(msg("Enter a value, or remove it."));
-  }
-}
-
 const ProblemLine = (h: H, problem: McpServerDraftProblem | undefined, m: M) =>
   problem === undefined
     ? null
     : h.span
         .attr("role", "alert")
         .class("text-xs text-destructive-foreground")
-        .children(problemText(problem, m));
+        .children(m(draftProblemCopy(problem)));
 
 const Field = (
   h: H,
@@ -800,9 +872,71 @@ const VariableRow = (
     );
 };
 
-const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: M) => {
-  const { draft } = form;
-  const problem = form.attempted ? draftProblem(draft, takenNames(form, configs)) : undefined;
+/** apps/web ArgumentRows: one literal argument per row, where pasted lines become rows. */
+const ArgumentRowsField = (h: H, form: Form, m: M) =>
+  h.div.class("grid gap-2").children(
+    h.div.class("flex flex-wrap items-center justify-between gap-2").children(
+      h.span.class("grow basis-0 text-sm font-medium").children(m(msg("Arguments"))),
+      Button(h, {
+        type: "button",
+        size: "sm",
+        variant: "outline",
+        onPress: ToolsSettingsMessage.PressedAddArgument(),
+      }).children(LucideIcon(h, Plus, { size: 14 }), m(msg("Add argument"))),
+    ),
+    form.draft.args.length === 0
+      ? null
+      : h.div.class("min-w-0 space-y-2").children(
+          form.draft.args.map((row, index) =>
+            h.div
+              .key(row.id)
+              .class("flex min-w-0 items-center gap-1.5")
+              .children(
+                Input(h, {
+                  size: "sm",
+                  value: row.value,
+                  onUpdate: (value) => ToolsSettingsMessage.ChangedArgument({ id: row.id, value }),
+                })
+                  .class("font-mono")
+                  .attr("dir", "ltr")
+                  .attr("autocomplete", "off")
+                  .attr("spellcheck", "false")
+                  .attr("autofocus", row.id === form.focusArgument ? "" : undefined)
+                  .attr("aria-label", m(msg`Argument ${{ number: index + 1 }}`))
+                  .on(
+                    "paste",
+                    ({ text }) =>
+                      // A single line copied with its line break stays in its row.
+                      addsArgumentLines("", text.replace(/^[\r\n]+|[\r\n]+$/g, ""))
+                        ? ToolsSettingsMessage.PastedArgumentLines({ id: row.id, text })
+                        : undefined,
+                    { preventDefault: true },
+                  ),
+                Button(h, {
+                  type: "button",
+                  size: "icon-sm",
+                  variant: "ghost-destructive",
+                  onPress: ToolsSettingsMessage.PressedRemoveArgument({ id: row.id }),
+                })
+                  .attr("aria-label", m(msg`Remove argument ${{ number: index + 1 }}`))
+                  .children(LucideIcon(h, X, { size: 14 })),
+              ),
+          ),
+        ),
+    h.p
+      .class("text-xs text-muted-foreground")
+      .children(m(msg("One literal argument per row, in launch order."))),
+  );
+
+const FormDialog = (
+  h: H,
+  form: Form,
+  servers: Readonly<Record<string, McpServerConfig>>,
+  canSetStartup: boolean,
+  m: M,
+) => {
+  const { draft, mode } = form;
+  const problem = form.attempted ? draftProblem(draft, takenNames(form, servers)) : undefined;
   const at = (field: McpServerDraftProblem["field"]) =>
     problem?.field === field ? problem : undefined;
   const http = draft.kind === "http";
@@ -827,16 +961,20 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
         children: [
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
-              form.kind === "add"
+              mode.kind === "add"
                 ? m(msg("Add an MCP server"))
-                : form.kind === "edit"
-                  ? m(msg`Edit ${{ server: form.name }}`)
-                  : m(msg`Add ${{ server: form.name }} to T3 Code`),
+                : mode.kind === "edit"
+                  ? m(msg`Edit ${{ server: mode.name }}`)
+                  : m(msg`Add ${{ server: mode.name }} to T3 Code`),
             ),
             Dialog.Description(h, dialog).children(
-              form.kind === "import"
+              mode.kind === "import"
                 ? m(msg("Every agent gets it from T3 Code. The agent's own config stays as it is."))
-                : m(msg("Every agent in this environment gets it.")),
+                : m(
+                    mode.kind === "edit" && mode.projectId !== undefined
+                      ? PROJECT_AGENTS_NOTE
+                      : EVERY_AGENT_NOTE,
+                  ),
             ),
           ),
           Dialog.Panel(h).children(
@@ -854,7 +992,7 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                   at("name"),
                   Input(h, {
                     value: draft.name,
-                    disabled: form.kind === "edit",
+                    disabled: mode.kind === "edit",
                     invalid: problem?.field === "name",
                     onUpdate: (value) => ToolsSettingsMessage.ChangedFormName({ value }),
                   })
@@ -862,7 +1000,7 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                     .attr("spellcheck", "false"),
                   m,
                 ),
-                form.kind === "add"
+                mode.kind === "add"
                   ? SegmentedControl(h, {
                       key: "mcp-server-kind",
                       label: m(msg("How T3 Code reaches it")),
@@ -900,20 +1038,7 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                           .attr("placeholder", "npx"),
                         m,
                       ),
-                      Field(
-                        h,
-                        m(msg("Arguments, one per line")),
-                        undefined,
-                        Textarea(h)
-                          .attr("rows", "3")
-                          .attr("dir", "ltr")
-                          .attr("spellcheck", "false")
-                          .value(draft.args)
-                          .on("input", ({ value }) =>
-                            ToolsSettingsMessage.ChangedFormArgs({ value }),
-                          ),
-                        m,
-                      ),
+                      ArgumentRowsField(h, form, m),
                     ),
                 h.div.class("grid gap-2").children(
                   h.div.class("flex flex-wrap items-center justify-between gap-2").children(
@@ -949,6 +1074,23 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                       ),
                     ),
                 ),
+                http
+                  ? null
+                  : h.label.class("flex items-start justify-between gap-6 text-sm").children(
+                      h.span
+                        .class("grid gap-0.5")
+                        .children(
+                          h.span.class("font-medium").children(m(STARTUP_LABEL)),
+                          h.span.class("text-xs text-muted-foreground").children(m(STARTUP_HINT)),
+                        ),
+                      Switch(h, {
+                        checked: draft.eager,
+                        disabled: form.saving || !canSetStartup,
+                        label: m(STARTUP_LABEL),
+                        onCheckedChange: (eager) =>
+                          ToolsSettingsMessage.ToggledFormEager({ eager }),
+                      }),
+                    ),
                 http
                   ? h.div.class("grid gap-3").children(
                       h.div.class("flex flex-wrap items-center justify-between gap-2").children(
@@ -1004,7 +1146,7 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                             Field(
                               h,
                               m(msg("Client secret")),
-                              undefined,
+                              at("clientSecret"),
                               Input(h, {
                                 value: draft.oauth.clientSecret,
                                 onUpdate: (value) =>
@@ -1049,16 +1191,16 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                         : null,
                     )
                   : null,
-                form.kind === "import" && form.dropped.length > 0
+                mode.kind === "import" && mode.server.dropped.length > 0
                   ? h.p
                       .class("text-xs text-muted-foreground")
                       .children(
                         m(
-                          msg`T3 Code doesn't keep these settings: ${{ settings: form.dropped.join(", ") }}.`,
+                          msg`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
                         ),
                       )
                   : null,
-                removedWhileEditing(form, configs)
+                removedWhileEditing(form, servers)
                   ? h.p
                       .attr("role", "alert")
                       .class("text-sm text-destructive-foreground")
@@ -1078,11 +1220,11 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
             ),
             Button(h, {
               type: "submit",
-              disabled: form.saving || removedWhileEditing(form, configs),
+              disabled: form.saving || removedWhileEditing(form, servers),
             })
               .attr("form", "mcp-server-form")
               .attr("aria-busy", form.saving ? "true" : undefined)
-              .children(form.kind === "edit" ? m(msg("Save")) : m(msg("Add server"))),
+              .children(mode.kind === "edit" ? m(msg("Save")) : m(msg("Add server"))),
           ),
         ],
       }),
@@ -1306,16 +1448,19 @@ export const ToolsSettings = Html.component({
   .make({
     subscriptions: ({ model, queries }) => {
       const form = model.form;
-      const configs = Option.getOrNull(AsyncResult.value(queries.settings))?.configs;
+      const mode = form?.mode;
+      const servers = Option.getOrNull(AsyncResult.value(queries.settings));
+      const settings = Option.getOrNull(AsyncResult.value(queries.config))?.settings ?? null;
       return [
         form !== null &&
-          form.kind === "edit" &&
+          mode?.kind === "edit" &&
           !form.removed &&
-          configs !== undefined &&
-          !Object.hasOwn(configs, form.name) &&
+          servers !== null &&
+          (mode.projectId === undefined || settings !== null) &&
+          !Object.hasOwn(formServers(mode, servers, settings), mode.name) &&
           Subscription.make(
-            `edited-server-removed:${form.name}`,
-            Stream.succeed(ToolsSettingsMessage.NoticedEditedServerRemoved({ name: form.name })),
+            `edited-server-removed:${mode.projectId ?? ""}:${mode.name}`,
+            Stream.succeed(ToolsSettingsMessage.NoticedEditedServerRemoved({ name: mode.name })),
           ),
       ];
     },
@@ -1329,40 +1474,14 @@ export const ToolsSettings = Html.component({
       toolApprovalsOpen: false,
     }),
     update: {
-      PressedAddServer: ($) =>
-        $.evolve({
-          form: {
-            kind: "add",
-            name: "",
-            previous: null,
-            dropped: [],
-            draft: draftOf(""),
-            attempted: false,
-            saving: false,
-            failure: null,
-            removed: false,
-          },
-        }),
+      PressedAddServer: ($) => $.evolve({ form: openForm({ kind: "add" }, null) }),
       PressedImport: ($, { key }) => {
         const agents = Option.getOrNull(AsyncResult.value($.queries.agents));
         const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
         const server = agents?.servers.find((candidate) => agentServerKey(candidate) === key);
         if (server?.transport === undefined || settings === null) return $.model;
         const name = suggestMcpServerName(server.name, new Set(Object.keys(settings.configs)));
-        return $.evolve({
-          form: {
-            kind: "import",
-            name,
-            previous: null,
-            dropped: server.dropped,
-            importEnabled: server.sources.some((source) => source.disabled !== true),
-            draft: draftOf(name, server.transport),
-            attempted: false,
-            saving: false,
-            failure: null,
-            removed: false,
-          },
-        });
+        return $.evolve({ form: openForm({ kind: "import", name, server }, null) });
       },
       ChangedFormName: ($, { value }) =>
         $.evolve({ form: (form) => updateDraft(form, { name: value }) }),
@@ -1371,15 +1490,52 @@ export const ToolsSettings = Html.component({
         $.evolve({ form: (form) => updateDraft(form, { url: value }) }),
       ChangedFormCommand: ($, { value }) =>
         $.evolve({ form: (form) => updateDraft(form, { command: value }) }),
-      ChangedFormArgs: ($, { value }) =>
-        $.evolve({ form: (form) => updateDraft(form, { args: value }) }),
+      ChangedArgument: ($, { id, value }) =>
+        $.evolve({
+          form: (form) => {
+            if (form === null) return null;
+            const next = editArgumentRow(form.draft.args, id, value);
+            return updateArguments(form, next.rows, next.focus ?? form.focusArgument);
+          },
+        }),
+      PastedArgumentLines: ($, { id, text }) =>
+        $.evolve({
+          form: (form) => {
+            const row = form?.draft.args.find((candidate) => candidate.id === id);
+            if (form === null || row === undefined) return form;
+            // The paste event has no caret, so the lines go after the row's text.
+            const next = editArgumentRow(form.draft.args, id, row.value + text);
+            return updateArguments(form, next.rows, next.focus ?? form.focusArgument);
+          },
+        }),
+      PressedAddArgument: ($) =>
+        $.evolve({
+          form: (form) => {
+            if (form === null) return null;
+            const added = newArgumentRow();
+            return updateArguments(form, [...form.draft.args, added], added.id);
+          },
+        }),
+      PressedRemoveArgument: ($, { id }) =>
+        $.evolve({
+          form: (form) =>
+            form === null
+              ? null
+              : updateArguments(
+                  form,
+                  form.draft.args.filter((row) => row.id !== id),
+                  form.focusArgument,
+                ),
+        }),
+      ToggledFormEager: ($, { eager }) =>
+        $.evolve({ form: (form) => updateDraft(form, { eager }) }),
       PressedAddVariable: ($) =>
         $.evolve({
           form: (form) =>
             form === null
               ? null
               : updateDraft(form, {
-                  variables: [...form.draft.variables, newVariableDraft(form.draft)],
+                  variables: [...form.draft.variables, newVariableDraft()],
                 }),
         }),
       ChangedVariableName: ($, { id, value }) =>
@@ -1411,30 +1567,26 @@ export const ToolsSettings = Html.component({
         }),
       PressedSubmitForm: ($) => {
         const form = $.model.form;
-        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
-        if (form === null || form.saving || settings === null) return $.model;
+        const servers = Option.getOrNull(AsyncResult.value($.queries.settings));
+        const config = Option.getOrNull(AsyncResult.value($.queries.config));
+        if (form === null || form.saving || servers === null) return $.model;
+        const siblings = formServers(form.mode, servers, config?.settings ?? null);
         const attempted = { ...form, attempted: true };
-        if (removedWhileEditing(form, settings.configs)) return $.model;
-        if (draftProblem(form.draft, takenNames(form, settings.configs)) !== undefined) {
+        if (removedWhileEditing(form, siblings)) return $.model;
+        if (draftProblem(form.draft, takenNames(form, siblings)) !== undefined) {
           return $.evolve({ form: attempted });
         }
-        const name = form.draft.name.trim();
-        const config = configOf(
-          form.draft,
-          form.importEnabled === undefined
-            ? (form.previous ?? undefined)
-            : { enabled: form.importEnabled },
-        );
-        const previous = form.previous?.transport;
-        const moved =
-          previous?.type === "http" &&
-          (config.transport.type !== "http" || config.transport.url !== previous.url);
         return $.evolve({ form: { ...attempted, saving: true, failure: null } }).run(
-          SaveServer.make({ name, config, signOutFirst: moved }).pipe(
+          SaveServer.make({
+            mode: form.mode,
+            draft: form.draft,
+            canSetStartup: canSetMcpStartup(config?.managedPolicy),
+          }).pipe(
             Command.match({
-              onSuccess: () => ToolsSettingsMessage.CompletedSaveForm({ error: null }),
+              onSuccess: (saved) =>
+                ToolsSettingsMessage.CompletedSaveForm({ error: null, removed: !saved }),
               onFailure: (error) =>
-                ToolsSettingsMessage.CompletedSaveForm({ error: errorText(error) }),
+                ToolsSettingsMessage.CompletedSaveForm({ error: errorText(error), removed: false }),
             }),
           ),
         );
@@ -1443,26 +1595,27 @@ export const ToolsSettings = Html.component({
       NoticedEditedServerRemoved: ($, { name }) =>
         $.evolve({
           form: (form) =>
-            form !== null && form.kind === "edit" && form.name === name
+            form !== null && form.mode.kind === "edit" && form.mode.name === name
               ? { ...form, removed: true }
               : form,
         }),
-      CompletedSaveForm: ($, { error }) => {
+      CompletedSaveForm: ($, { error, removed }) => {
         const form = $.model.form;
         if (form === null) return $.model;
+        if (removed) return $.evolve({ form: { ...form, saving: false, removed: true } });
         if (error !== null) return $.evolve({ form: { ...form, saving: false, failure: error } });
         const m = messagesFor($.reads.i18n.locale);
         const name = form.draft.name.trim();
         const next = $.evolve({ form: null }).send(
           Toast.Owner,
           toast(
-            form.kind === "edit"
+            form.mode.kind === "edit"
               ? m(msg`Saved ${{ server: name }}`)
               : m(msg`Added ${{ server: name }}`),
             "success",
           ),
         );
-        return form.kind !== "edit" && form.draft.kind === "http"
+        return form.mode.kind !== "edit" && form.draft.kind === "http"
           ? next.run(
               CheckSignInNext.make({ name }).pipe(
                 Command.map((server) => ToolsSettingsMessage.CheckedSignInNext({ server })),
@@ -1585,11 +1738,7 @@ export const ToolsSettings = Html.component({
         const config = settings === null ? undefined : configOfName(settings.configs, server);
         if (config === undefined) return $.model;
         return $.run(
-          SaveServer.make({
-            name: server,
-            config: { ...config, enabled: true },
-            signOutFirst: false,
-          }).pipe(
+          TurnOnServer.make({ name: server, config: { ...config, enabled: true } }).pipe(
             Command.match({
               onSuccess: () =>
                 ToolsSettingsMessage.CompletedTurnOnAgentServer({ server, error: null }),
@@ -1602,27 +1751,6 @@ export const ToolsSettings = Html.component({
           ),
         );
       },
-      ToggledServerEager: ($, { server, eager }) =>
-        $.run(
-          SetServerEager.make({ name: server, eager }).pipe(
-            Command.match({
-              onSuccess: () => ToolsSettingsMessage.CompletedServerEager({ server, error: null }),
-              onFailure: (error) =>
-                ToolsSettingsMessage.CompletedServerEager({ server, error: errorText(error) }),
-            }),
-          ),
-        ),
-      CompletedServerEager: ($, { server, error }) =>
-        error === null
-          ? $.model
-          : $.send(
-              Toast.Owner,
-              toast(
-                messagesFor($.reads.i18n.locale)(msg`Couldn't change how ${{ server }} starts`),
-                "error",
-                error,
-              ),
-            ),
       CompletedTurnOnAgentServer: ($, { server, error }) =>
         error === null
           ? $.model
@@ -1640,18 +1768,9 @@ export const ToolsSettings = Html.component({
         const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
         const config = settings === null ? undefined : configOfName(settings.configs, server);
         if (config === undefined) return $.model;
+        const live = Option.getOrNull(AsyncResult.value($.queries.config));
         return $.evolve({
-          form: {
-            kind: "edit",
-            name: server,
-            previous: config,
-            dropped: [],
-            draft: draftOf(server, config.transport),
-            attempted: false,
-            saving: false,
-            failure: null,
-            removed: false,
-          },
+          form: openForm({ kind: "edit", name: server, config }, live?.settings ?? null),
         });
       },
       ClosedRemove: ($) => ($.model.removing?.busy ? $.model : $.evolve({ removing: null })),
@@ -1749,8 +1868,6 @@ export const ToolsSettings = Html.component({
       const config = Option.getOrNull(AsyncResult.value(h.queries.config));
       // An administrator's policy keeps the agents' servers that are off as they are.
       const switchLocked = isManagedSettingPath(config?.managedPolicy, "disabledAgentMcpServers");
-      // Interim while the startup switch moves into the server dialog, as apps/web.
-      const serverStartup = (_name: string, _server: unknown, _disabled: boolean) => null;
       const scopeMembers = projectScopeMembers(h.props);
       const failures = canManage
         ? scopedMcpFailures(mcpStartupFailureRows(config), projectScoped ? scopeMembers : null)
@@ -1921,9 +2038,6 @@ export const ToolsSettings = Html.component({
                         .class("inline-flex shrink-0 @min-[42rem]/tools-table:hidden")
                         .children(NoteBadge(h, `note-narrow:${key}`, note, project !== null, m)),
                 ),
-                canManage && project === null
-                  ? serverStartup(server.name, config, !rows.canEdit || locked)
-                  : null,
               ),
               h.div
                 .class(
@@ -2252,12 +2366,19 @@ export const ToolsSettings = Html.component({
                 canSwitch: canWriteSettings && settings !== null && !projectScoped && !switchLocked,
                 reason: switchLocked ? managed : editDisabledReason,
               },
-              serverStartup,
               m,
             )
           : null,
         toolApprovalsSection,
-        model.form === null || !canEdit ? null : FormDialog(h, model.form, configs, m),
+        model.form === null || !canEdit
+          ? null
+          : FormDialog(
+              h,
+              model.form,
+              formServers(model.form.mode, settings, config?.settings ?? null),
+              canSetMcpStartup(config?.managedPolicy),
+              m,
+            ),
         model.signIn === null ? null : SignInDialog(h, model.signIn, m),
         model.removing === null
           ? null
@@ -2275,7 +2396,7 @@ export const ToolsSettings = Html.component({
       SaveServer.layer,
       RemoveServer.layer,
       TurnOnAgentServer.layer,
-      SetServerEager.layer,
+      TurnOnServer.layer,
       SignOutServer.layer,
       StartSignIn.layer,
       CompleteSignIn.layer,
@@ -2313,7 +2434,6 @@ const AgentServersSection = (
     readonly reason: string | undefined;
   },
   /** apps/web's ServerStartup switch for a server not yet added to T3 Code. */
-  startup: (name: string, server: AgentMcpServer, disabled: boolean) => View.Input<Msg>,
   m: M,
 ) => {
   const isOff = (name: string) => off.settings !== null && isAgentMcpServerOff(off.settings, name);
@@ -2478,7 +2598,6 @@ const AgentServersSection = (
               server.transport?.type === "stdio",
               quiet,
             ),
-            added ? null : startup(server.name, server, !off.canSwitch),
           ),
         h.div
           .class(
