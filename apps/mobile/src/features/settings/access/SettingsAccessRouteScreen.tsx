@@ -3,103 +3,151 @@ import {
   type AccessClientRow,
   accessColumns,
   type AccessEnvironment,
-  buildAccessEnvironmentRows,
   emptyAccessNote,
-  hasOpenAccessLinks,
   hiddenAccessNote,
+  offlineAccessNote,
+  pairingLinksDeniedNote,
+  otherClientsTargets,
+  permissionDetails,
+  permissionRows,
+  permissionsSummary,
 } from "@t3tools/client-runtime/access-matrix";
+import type { MatrixRow } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { T, useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useState } from "react";
+import { useGT, useMessages } from "gt-react-native";
+import { type ReactNode, useEffectEvent, useLayoutEffect, useState } from "react";
 import { Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { EnvironmentMachineSymbol } from "../../../components/EnvironmentMachineSymbol";
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppText as Text } from "../../../components/ui/AppText";
+import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
+import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { Menu } from "../../../components/ui/Menu";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
-import { SegmentedControl } from "../../../components/ui/SegmentedControl";
-import { useEnvironmentPresentation } from "../../../state/presentation";
-import { useVisibleSecondClock } from "../../threads/use-visible-second-clock";
 import { EnvironmentMatrix, MatrixListRow } from "../components/EnvironmentMatrix";
+import { useSettingsEnvironmentMenu } from "../components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "../components/SettingsScreen";
 import { SettingsSection } from "../components/SettingsSection";
+import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 import { pushSettingsPage } from "../settings-navigation";
-import { CLIENT_ICONS, refreshAccess, useAccessClients } from "./accessClients";
-import { EnvironmentAccess } from "./EnvironmentAccess";
-
-type AccessSide = "environments" | "clients";
+import {
+  CLIENT_ICONS,
+  confirmRevokeOthers,
+  refreshAccess,
+  reviewAccessRequest,
+  useAccessClients,
+} from "./accessClients";
 
 /**
- * Settings → Sharing & access: every environment with what matters about its access, or every
- * client with where it has access. With one environment in reach, its page takes their place.
+ * Settings → Sharing & access: who can reach the environments the Settings filter shows. `scope`
+ * sets that filter when the page is opened for one environment, or for all of them.
  */
 export function SettingsAccessRouteScreen({
   route,
-}: StaticScreenProps<{ readonly side?: AccessSide } | undefined>) {
+}: StaticScreenProps<{ readonly scope?: EnvironmentId | "all" } | undefined>) {
   const gt = useGT();
+  const messages = useMessages();
   const navigation = useNavigation();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
+  const { availableTargets, selectedTargets, selectAll, selectOnly } =
+    useSettingsEnvironmentFilter();
   const access = useAccessClients();
   const { environments } = access;
-  // On the route, because folding, rotating or resizing can mount the page anew.
-  const side = route.params?.side;
-  const reachable = environments.filter(({ online }) => online);
-  // Once shown, the lists stay, so an environment that drops out doesn't swap the page.
-  const [listed, setListed] = useState(side !== undefined);
-  if (!listed && environments.length > 1 && reachable.length !== 1) setListed(true);
-  const only = listed ? undefined : environments.length === 1 ? environments[0] : reachable[0];
+  const scope = route.params?.scope;
+  const applyScope = useEffectEvent((opened: EnvironmentId | "all") => {
+    if (opened === "all") selectAll();
+    else selectOnly(opened);
+    // Unfolding mounts the page anew, which must not undo a later pick in the filter.
+    navigation.dispatch(CommonActions.setParams({ scope: undefined }));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the link that opened the page sets the filter every Settings page shares
+  useLayoutEffect(() => {
+    if (scope !== undefined) applyScope(scope);
+  }, [scope]);
+  const online = environments.filter((environment) => environment.online);
+  const summary = permissionsSummary(online);
+  const offline = offlineAccessNote(environments);
   return (
-    <AccessPage title={gt`Sharing & access`}>
-      {environments.length === 0 ? (
+    <AccessPage
+      title={gt`Sharing & access`}
+      subtitle={
+        selectedTargets.length === 1 && availableTargets.length > 1
+          ? selectedTargets[0]!.label
+          : null
+      }
+      menus={[menu]}
+    >
+      {online.length === 0 ? (
         <Text className="px-2 text-base text-foreground-muted">
-          <T>Connect an environment to view its settings and access.</T>
+          {environments.length === 1 && offline !== null
+            ? messages(offline)
+            : availableTargets.length === 0
+              ? gt`No connected environments.`
+              : gt`Use the filter above to select a connected environment.`}
         </Text>
-      ) : only !== undefined ? (
-        <EnvironmentAccess
-          key={only.environmentId}
-          environmentId={only.environmentId}
-          labelled={environments.length > 1}
-        />
       ) : (
         <>
-          <SegmentedControl
-            options={[
-              { value: "environments", label: gt`Environments` },
-              { value: "clients", label: gt`Clients` },
-            ]}
-            selected={side ?? "environments"}
-            onSelect={(next) => navigation.dispatch(CommonActions.setParams({ side: next }))}
-            size="compact"
-          />
-          {side === "clients" ? <Clients {...access} /> : <Environments {...access} />}
+          <UnreadAccess environments={environments} />
+          <Clients {...access} />
+          <SettingsSection title={gt`Settings`}>
+            <ListRow
+              icon="person.crop.circle"
+              label={gt`Your permissions`}
+              {...(summary === null ? {} : { detail: messages(summary) })}
+              onPress={() => pushSettingsPage(navigation, "SettingsAccessPermissions")}
+            />
+          </SettingsSection>
+          <RevokeOthers environments={environments} deviceKey={access.deviceKey} />
         </>
       )}
     </AccessPage>
   );
 }
 
-/** Sharing & access for one environment, opened from a list. */
-export function SettingsAccessEnvironmentRouteScreen({
-  route,
-}: StaticScreenProps<{ readonly environmentId: EnvironmentId }>) {
+/** What this phone's own session may do on each environment in view. */
+export function SettingsAccessPermissionsRouteScreen() {
   const gt = useGT();
-  const { environmentId } = route.params;
-  const { presentation } = useEnvironmentPresentation(environmentId);
+  const messages = useMessages();
+  const menu = useSettingsEnvironmentMenu({ projects: false });
+  const { availableTargets } = useSettingsEnvironmentFilter();
+  const online = useAccessClients().environments.filter((environment) => environment.online);
   return (
-    <AccessPage title={presentation?.entry.target.label ?? gt`Sharing & access`}>
-      <EnvironmentAccess environmentId={environmentId} labelled={false} />
+    <AccessPage title={gt`Your permissions`} menus={[menu]}>
+      {online.length === 0 ? (
+        <Text className="px-2 text-base text-foreground-muted">
+          {availableTargets.length === 0
+            ? gt`No connected environments.`
+            : gt`Use the filter above to select a connected environment.`}
+        </Text>
+      ) : (
+        <EnvironmentMatrix
+          rows={permissionRows(online, messages)}
+          environments={online}
+          renderIcon={() => null}
+          note={() => null}
+          {...(online.length === 1
+            ? {}
+            : {
+                onOpen: (row: MatrixRow) =>
+                  Dialog.alert(row.name, permissionDetails(row, online, messages)),
+              })}
+        />
+      )}
     </AccessPage>
   );
 }
 
-export function AccessPage(props: { readonly title: string; readonly children: ReactNode }) {
+export function AccessPage(
+  props: Pick<AppBarProps, "title" | "subtitle" | "menus"> & { readonly children: ReactNode },
+) {
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title={props.title}>
+    <SettingsScreen title={props.title} subtitle={props.subtitle} menus={props.menus}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -113,45 +161,45 @@ export function AccessPage(props: { readonly title: string; readonly children: R
   );
 }
 
-function Environments({ environments, deviceKey }: ReturnType<typeof useAccessClients>) {
+function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
+  const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
-  const nowMs = useVisibleSecondClock(hasOpenAccessLinks(environments));
+  const hidden = hiddenAccessNote(environments);
+  const empty = rows.length > 0 ? null : emptyAccessNote(environments);
+  const footer = [empty === null ? hidden : null, pairingLinksDeniedNote(environments)].flatMap(
+    (note) => (note === null ? [] : [messages(note)]),
+  );
   return (
-    <>
-      <SettingsSection separated>
-        {buildAccessEnvironmentRows(environments, deviceKey, nowMs, messages).map(
-          ({ environment, note, value }) => (
-            <MatrixListRow
-              key={environment.environmentId}
-              leading={
-                <EnvironmentMachineSymbol
-                  kind={environment.machine}
-                  size={22}
-                  tintColorClassName="accent-icon-muted"
-                />
-              }
-              title={environment.label}
-              note={note}
-              {...(value === null ? {} : { value })}
-              dimmed={!environment.online}
-              chevron={environment.online}
-              onPress={
-                environment.online
-                  ? () =>
-                      pushSettingsPage(navigation, "SettingsAccessEnvironment", {
-                        environmentId: environment.environmentId,
-                      })
-                  : undefined
-              }
-            />
-          ),
-        )}
-      </SettingsSection>
+    <EnvironmentMatrix
+      title={gt`Clients`}
+      rows={rows}
+      environments={accessColumns(environments)}
+      renderIcon={(row: AccessClientRow) => (
+        <SymbolView
+          name={row.kind === "link" ? "link" : CLIENT_ICONS[row.deviceType]}
+          size={22}
+          tintColorClassName="accent-icon-muted"
+          type="monochrome"
+        />
+      )}
+      note={(row) => row.note}
+      onOpen={(row) =>
+        row.kind === "request"
+          ? void reviewAccessRequest(row)
+          : pushSettingsPage(navigation, "SettingsAccessClient", { clientKey: row.key })
+      }
+      {...(footer.length === 0 ? {} : { footer: footer.join("\n") })}
+    >
+      {empty === null ? null : (
+        <Text textRole="body" className="px-4 py-3 text-foreground-muted">
+          {messages(empty)}
+        </Text>
+      )}
       <NewPairingLink
         environments={environments.filter(({ online, canCreateLink }) => online && canCreateLink)}
       />
-    </>
+    </EnvironmentMatrix>
   );
 }
 
@@ -164,98 +212,56 @@ function NewPairingLink(props: { readonly environments: ReadonlyArray<AccessEnvi
     navigation.navigate("SettingsPairingLink", { environmentId });
   const [first, ...rest] = props.environments;
   if (first === undefined) return null;
+  if (rest.length === 0) {
+    return <ListActionRow icon="plus" label={label} onPress={() => open(first.environmentId)} />;
+  }
+  return (
+    <Menu
+      title={gt`Environment`}
+      actions={props.environments.map((environment) => ({
+        id: environment.environmentId,
+        title: environment.label,
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        const picked = props.environments.find(
+          ({ environmentId }) => environmentId === nativeEvent.event,
+        );
+        if (picked) open(picked.environmentId);
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        className="active:opacity-60"
+      >
+        <ListRowLayout icon="plus" label={label} />
+      </Pressable>
+    </Menu>
+  );
+}
+
+function RevokeOthers(props: {
+  readonly environments: ReadonlyArray<AccessEnvironment>;
+  readonly deviceKey: string | null;
+}) {
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  const targets = otherClientsTargets(props.environments, props.deviceKey);
+  if (targets.length === 0 && !busy) return null;
   return (
     <SettingsSection>
-      {rest.length === 0 ? (
-        <ListActionRow icon="plus" label={label} onPress={() => open(first.environmentId)} />
-      ) : (
-        <Menu
-          title={gt`Environment`}
-          actions={props.environments.map((environment) => ({
-            id: environment.environmentId,
-            title: environment.label,
-          }))}
-          onPressAction={({ nativeEvent }) => {
-            const picked = props.environments.find(
-              ({ environmentId }) => environmentId === nativeEvent.event,
-            );
-            if (picked) open(picked.environmentId);
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            className="active:opacity-60"
-          >
-            <ListRowLayout icon="plus" label={label} />
-          </Pressable>
-        </Menu>
-      )}
+      <ListActionRow
+        icon="xmark.circle"
+        tone="danger"
+        label={busy ? gt`Revoking…` : gt`Revoke others`}
+        loading={busy}
+        onPress={() => void confirmRevokeOthers(targets, setBusy)}
+      />
     </SettingsSection>
   );
 }
 
-function Clients({ environments, rows }: ReturnType<typeof useAccessClients>) {
-  const gt = useGT();
-  const messages = useMessages();
-  const navigation = useNavigation();
-  const columns = accessColumns(environments);
-  const devices = rows.filter(({ kind }) => kind !== "sessions");
-  const others = rows.filter(({ kind }) => kind === "sessions");
-  const hidden = hiddenAccessNote(environments);
-  const empty = rows.length > 0 ? null : emptyAccessNote(environments);
-  const matrix = {
-    environments: columns,
-    renderIcon: (row: AccessClientRow) => (
-      <SymbolView
-        name={CLIENT_ICONS[row.deviceType]}
-        size={22}
-        tintColorClassName="accent-icon-muted"
-        type="monochrome"
-      />
-    ),
-    note: (row: AccessClientRow) => row.note,
-    onOpen: (row: AccessClientRow) => {
-      const waiting = row.kind === "request" ? row.places[0] : undefined;
-      if (waiting === undefined) {
-        pushSettingsPage(navigation, "SettingsAccessClient", { clientKey: row.key });
-      } else {
-        pushSettingsPage(navigation, "SettingsAccessEnvironment", {
-          environmentId: waiting.environment.environmentId,
-        });
-      }
-    },
-  };
-  // Headings tell the groups apart, so one group needs none.
-  const titled = devices.length > 0 && others.length > 0;
-  return (
-    <>
-      <UnreadAccess environments={environments} />
-      {devices.length > 0 ? (
-        <EnvironmentMatrix
-          {...matrix}
-          rows={devices}
-          {...(titled ? { title: gt`Devices` } : {})}
-          {...(hidden !== null && others.length === 0 ? { footer: messages(hidden) } : {})}
-        />
-      ) : null}
-      {others.length > 0 ? (
-        <EnvironmentMatrix
-          {...matrix}
-          rows={others}
-          labelledColumns={devices.length === 0}
-          {...(titled ? { title: gt`Other clients` } : {})}
-          {...(hidden === null ? {} : { footer: messages(hidden) })}
-        />
-      ) : null}
-      {empty === null ? null : (
-        <Text className="px-2 text-base text-foreground-muted">{messages(empty)}</Text>
-      )}
-    </>
-  );
-}
-
-/** The environments whose clients couldn't be read, each with a way to try again. */
+/** The environments whose clients couldn't be read; the reason and a retry are behind a tap. */
 function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnvironment> }) {
   const gt = useGT();
   const messages = useMessages();
@@ -269,14 +275,20 @@ function UnreadAccess(props: { readonly environments: ReadonlyArray<AccessEnviro
           title={label}
           note={{
             tone: "muted",
-            text: [
+            text: retrying ? gt`Checking…` : gt`Couldn't check who has access`,
+          }}
+          chevron
+          disabled={retrying}
+          onPress={() =>
+            Dialog.alert(
               gt`Couldn't check who has access`,
               errorDisplayMessage(failure?.error, messages) ?? gt`The environment request failed.`,
-            ].join("\n"),
-          }}
-          action={retrying ? gt`Checking…` : gt`Try again`}
-          disabled={retrying}
-          onPress={() => refreshAccess(environmentId)}
+              [
+                { text: gt`Close`, style: "cancel" },
+                { text: gt`Try again`, onPress: () => refreshAccess(environmentId) },
+              ],
+            )
+          }
         />
       ))}
     </SettingsSection>

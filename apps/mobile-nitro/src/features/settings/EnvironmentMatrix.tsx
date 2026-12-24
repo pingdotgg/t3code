@@ -28,6 +28,8 @@ import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 // The leading edge of ActionRow, which ends the list.
 const ROW_LEFT = 18;
 const GRID_RIGHT = 4;
+// The icon column every settings row has.
+const ICON_GAP = 14;
 
 export interface MatrixNote {
   readonly tone: "danger" | "warning" | "muted";
@@ -53,7 +55,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly renderIcon: (row: Row) => ReactNode;
   readonly note: (row: Row) => MatrixNote | null;
-  readonly onOpen: (row: Row) => void;
+  /** Absent for a list that only shows states. */
+  readonly onOpen?: (row: Row) => void;
   readonly title?: string;
   /** False for a list right under another one with the same columns. */
   readonly labelledColumns?: boolean;
@@ -78,6 +81,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
         {...(props.footer ? { footer: props.footer } : {})}
       >
         {rows.map((row) => {
+          const onPress = props.onOpen && (() => props.onOpen?.(row));
           if (column !== null) {
             return (
               <GridRow
@@ -86,7 +90,7 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
                 environments={environments}
                 column={column}
                 leading={props.renderIcon(row)}
-                onPress={() => props.onOpen(row)}
+                onPress={onPress}
               />
             );
           }
@@ -99,8 +103,8 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
               note={props.note(row)}
               oneLine
               {...(count === undefined ? {} : { value: m(count) })}
-              chevron
-              onPress={() => props.onOpen(row)}
+              chevron={onPress !== undefined}
+              onPress={onPress}
             />
           );
         })}
@@ -160,7 +164,7 @@ function GridRow(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly column: number;
   readonly leading: ReactNode;
-  readonly onPress: () => void;
+  readonly onPress: (() => void) | undefined;
 }) {
   const theme = useTheme();
   const size = useTextRoles();
@@ -168,7 +172,8 @@ function GridRow(props: {
   const { name, detail } = row.grid ?? row;
   return (
     <Pressable
-      onPress={props.onPress}
+      disabled={props.onPress === undefined}
+      onPress={() => props.onPress?.()}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -180,7 +185,7 @@ function GridRow(props: {
       }}
     >
       {props.leading}
-      <View layout={{ flex: 1, paddingLeft: 8 }}>
+      <View layout={{ flex: 1, paddingLeft: props.leading == null ? 0 : ICON_GAP }}>
         <Text fontSize={size("body")} color={theme.foreground} numberOfLines={1}>
           {name}
         </Text>
@@ -271,6 +276,9 @@ export function MatrixListRow(props: {
   readonly value?: string;
   /** Drawn as text. The whole row performs it, unless a menu takes the rest. */
   readonly action?: string;
+  readonly actionTone?: "danger";
+  /** Drawn last, such as a chevron that turns when the row opens. */
+  readonly trailing?: ReactNode;
   readonly leading?: ReactNode;
   readonly chevron?: boolean;
   readonly dimmed?: boolean;
@@ -292,7 +300,7 @@ export function MatrixListRow(props: {
   const layout = {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: ICON_GAP,
     minHeight: rem(3.5),
     paddingTop: split ? 6 : 12,
     paddingBottom: split ? 6 : 12,
@@ -302,7 +310,10 @@ export function MatrixListRow(props: {
   const style = { opacity: props.dimmed === true || disabled ? 0.45 : 1 };
   const actionText =
     action === undefined ? null : (
-      <Text fontSize={size("body")} color={theme.primaryText}>
+      <Text
+        fontSize={size("body")}
+        color={props.actionTone === "danger" ? theme.danger : theme.primaryText}
+      >
         {action}
       </Text>
     );
@@ -383,6 +394,7 @@ export function MatrixListRow(props: {
           />
         </>
       )}
+      {props.trailing}
       {props.chevron === true ? (
         <Icon name="chevron.right" size={16} color={theme.chevron} />
       ) : null}
