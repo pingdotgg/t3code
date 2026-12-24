@@ -202,7 +202,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "Local Git tasks default to 'worktree', a separate checkout from the parent commit without uncommitted edits. 'shared' uses the parent's folder and cannot start while another agent owns it. Linked environments use their project folder.",
+        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
     }),
   ),
   mode: Schema.optional(

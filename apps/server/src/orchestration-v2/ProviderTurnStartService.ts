@@ -48,9 +48,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ServerConfig from "../config.ts";
 import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "./Adapters/ClaudeAdapterSupport.ts";
 import {
-  allowsConcurrentStudioWorkspace,
-  makeWorkspaceWriters,
-  type WorkspaceWriter,
+  makeWorkspaceTurnTracker,
   withTurnStartLeases,
   withTurnStartReservation,
 } from "../workspace/workspaceLease.ts";
@@ -507,7 +505,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
-    const writers = makeWorkspaceWriters(fileSystem, path);
+    const trackWorkspaceTurn = makeWorkspaceTurnTracker(fileSystem, path);
     const projectService = yield* ProjectService.ProjectService;
     const projects = yield* ProjectStore.ProjectStoreV2;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
@@ -981,7 +979,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
-      writer: WorkspaceWriter | undefined,
+      takeWorkspaceWriter: (() => () => void) | undefined,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
     ) {
@@ -1369,17 +1367,6 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      if (writer?.blocked) {
-        const message =
-          "Another agent is working in this folder. Start the helper in a separate worktree or wait until the folder is free.";
-        yield* settleStartFailure({
-          signal: "checkout-busy",
-          title: "Checkout in use",
-          error: new Error(message),
-          message,
-        });
-        return;
-      }
       // Compacting only rewrites the conversation. A worktree removed after its work landed stays
       // removed; the next message recreates it. Automatic compactions restore it as before, so
       // a finished thread never gets this error without anyone asking to compact.
@@ -1546,40 +1533,6 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
-      if (writer && resolvedRuntimePolicy.cwd) {
-        const assigned = path.resolve(resolvedRuntimePolicy.cwd);
-        const actual = yield* fileSystem
-          .realPath(assigned)
-          .pipe(Effect.orElseSucceed(() => assigned));
-        const { worktreePath, branch } = projection.thread;
-        let problem =
-          actual !== writer.cwd
-            ? "This thread changed folders while waiting. Retry in the current folder."
-            : null;
-        if (
-          !problem &&
-          worktreePath &&
-          branch &&
-          (yield* fileSystem
-            .exists(path.join(actual, ".git"))
-            .pipe(Effect.orElseSucceed(() => false)))
-        ) {
-          const current = yield* gitWorkflow
-            .currentBranch(actual)
-            .pipe(Effect.orElseSucceed(() => null));
-          if (current !== branch)
-            problem = `This thread expects branch ${branch} in ${actual}. ${current ? "The checkout is on " + current + "." : "The branch could not be verified."} Check the worktree before retrying.`;
-        }
-        if (problem) {
-          yield* settleStartFailure({
-            signal: "checkout-changed",
-            title: "Check this thread’s worktree",
-            error: new Error(problem),
-            message: problem,
-          });
-          return;
-        }
-      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -3788,7 +3741,7 @@ export const layer: Layer.Layer<
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       return runExecution.startRootRun({
-        takeWorkspaceWriter: writer?.transfer,
+        takeWorkspaceWriter,
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
@@ -3932,7 +3885,7 @@ export const layer: Layer.Layer<
           );
           const initialCwd = thread.worktreePath ?? initialProject?.workspaceRoot;
           const begin = Effect.fn("ProviderTurnStartService.begin")(function* (
-            writer?: WorkspaceWriter,
+            takeWorkspaceWriter?: () => () => void,
           ) {
             let policyPaths: ReadonlyArray<string> = [];
             const withLease = Effect.gen(function* () {
@@ -3949,7 +3902,7 @@ export const layer: Layer.Layer<
               const startAttempt = start(
                 input,
                 captureStartingRun,
-                writer,
+                takeWorkspaceWriter,
                 admissionValid,
                 shared?.paths,
               );
@@ -4006,21 +3959,7 @@ export const layer: Layer.Layer<
               );
             }
           });
-          const allowConcurrentStudio =
-            initialCwd !== undefined &&
-            (yield* allowsConcurrentStudioWorkspace(fileSystem, path, {
-              cwd: initialCwd,
-              worktreePath: thread.worktreePath,
-              studioMainThreadId: initialProject?.studioMainThreadId,
-            }));
-          return yield* initialCwd === undefined || allowConcurrentStudio
-            ? begin()
-            : writers(
-                initialCwd,
-                input.threadId,
-                thread.lineage?.relationshipToParent === "subagent",
-                begin,
-              );
+          return yield* initialCwd === undefined ? begin() : trackWorkspaceTurn(initialCwd, begin);
         }).pipe(
           Effect.scoped,
           Effect.catchCauseIf(

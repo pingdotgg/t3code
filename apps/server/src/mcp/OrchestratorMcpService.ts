@@ -3529,9 +3529,7 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      const prepareCheckout = !isRetryOfAcceptedDelegation && input.isolation !== "shared";
-      const plainFolder =
-        prepareCheckout && (yield* threadLaunch.isNonGitProject(effectiveProjectId));
+      const prepareWorktree = !isRetryOfAcceptedDelegation && input.isolation === "worktree";
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
@@ -3553,7 +3551,7 @@ const make = Effect.gen(function* () {
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
-      if (plainFolder && input.isolation === "worktree") {
+      if (prepareWorktree && (yield* threadLaunch.isNonGitProject(effectiveProjectId))) {
         const repositories = yield* childRepositories();
         // A plain project folder has no commit of its own: each repository starts from the
         // parent's branch where it has it, and `HEAD` leaves it on its default branch.
@@ -3562,7 +3560,7 @@ const make = Effect.gen(function* () {
           baseRef: effectiveParentBranch ?? "HEAD",
           ...repositories,
         };
-      } else if (prepareCheckout && !plainFolder) {
+      } else if (prepareWorktree) {
         const project = yield* requireProject(effectiveProjectId);
         const base = yield* gitDriver
           .resolveCommit({

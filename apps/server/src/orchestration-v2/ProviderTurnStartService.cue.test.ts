@@ -5,106 +5,60 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
-  allowsConcurrentStudioWorkspace,
-  makeWorkspaceWriters,
+  makeWorkspaceTurnTracker,
   tryReserveWorkspaceUpdate,
 } from "../workspace/workspaceLease.ts";
 
 it.effect(
-  "holds the writer through provider completion and keeps sibling worktrees independent",
+  "allows concurrent turns in the same folder while coordinating with workspace updates",
   () =>
     Effect.gen(function* () {
       const fs = FileSystem.makeNoop({
         realPath: (candidate) => Effect.succeed(candidate.replace("/alias/", "/repo/")),
       });
       const path = yield* Path.Path;
-      const write = makeWorkspaceWriters(fs, path);
+      const track = makeWorkspaceTurnTracker(fs, path);
       const order: string[] = [];
-      const finish = yield* write("/repo/tree", "first", false, (writer) =>
-        Effect.sync(() => writer.transfer()),
+
+      // Parent and child (or sibling threads) run concurrently without blocking each other.
+      const finishParent = yield* track("/repo/tree", (transfer) => Effect.sync(() => transfer()));
+      const finishChild = yield* track("/alias/tree/src", (transfer) =>
+        Effect.sync(() => {
+          order.push("child");
+          return transfer();
+        }),
       );
+      expect(order).toEqual(["child"]);
+
+      // Post-deploy updates skip the folder while any overlapping turn is still active.
       expect(tryReserveWorkspaceUpdate(path, "/repo/tree")).toBeUndefined();
       expect(tryReserveWorkspaceUpdate(path, "/repo")).toBeUndefined();
-      const next = yield* write("/alias/tree/src", "second", false, () =>
-        Effect.sync(() => order.push("second")),
+      finishParent();
+      expect(tryReserveWorkspaceUpdate(path, "/repo/tree")).toBeUndefined();
+      finishChild();
+
+      // Once all turns end, a workspace update can run; new turns wait briefly until it finishes.
+      const releaseUpdate = tryReserveWorkspaceUpdate(path, "/repo/tree");
+      expect(releaseUpdate).toBeDefined();
+      expect(tryReserveWorkspaceUpdate(path, "/repo/tree")).toBeUndefined();
+
+      const waiting = yield* track("/alias/tree/src", () =>
+        Effect.sync(() => order.push("after-deploy")),
       ).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* write("/repo/tree-2", "other", false, () => Effect.sync(() => order.push("other")));
-      const blocked = yield* write("/repo/tree", "helper", true, (writer) =>
-        Effect.succeed(writer.blocked),
-      );
-      expect(blocked).toBe(true);
-      expect(order).toEqual(["other"]);
-      const cancelled = yield* write("/repo/tree", "cancelled", false, () =>
+      const cancelled = yield* track("/repo/tree", () =>
         Effect.sync(() => order.push("cancelled")),
       ).pipe(Effect.forkChild({ startImmediately: true }));
       yield* Fiber.interrupt(cancelled);
-      finish();
-      yield* Fiber.join(next);
-      const releaseUpdate = tryReserveWorkspaceUpdate(path, "/repo/tree");
-      expect(releaseUpdate).toBeDefined();
-      const waiting = yield* write("/alias/tree", "after-deploy", false, () =>
-        Effect.sync(() => order.push("after-deploy")),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-      expect(order).toEqual(["other", "second"]);
+      expect(order).toEqual(["child"]);
+
       releaseUpdate?.();
       yield* Fiber.join(waiting);
-      expect(order).toEqual(["other", "second", "after-deploy"]);
-      yield* write("/repo/tree", "failed", false, () => Effect.fail("startup failed")).pipe(
-        Effect.flip,
-      );
-      expect(
-        yield* write("/repo/tree", "retry", true, (writer) => Effect.succeed(writer.blocked)),
-      ).toBe(false);
-    }).pipe(Effect.provide(Path.layer)),
-);
+      expect(order).toEqual(["child", "after-deploy"]);
 
-it.effect(
-  "allows concurrent turns in non-git Studio folders while keeping git checkouts exclusive",
-  () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const fs = FileSystem.makeNoop({
-        exists: (candidate) => Effect.succeed(candidate === "/git-studio/.git"),
-      });
-
-      expect(
-        yield* allowsConcurrentStudioWorkspace(fs, path, {
-          cwd: "/studios/company-launch",
-          worktreePath: null,
-          studioMainThreadId: "thread-main",
-        }),
-      ).toBe(true);
-
-      // A git repo (or subfolder inside one) converted into a Studio keeps its checkout lock.
-      expect(
-        yield* allowsConcurrentStudioWorkspace(fs, path, {
-          cwd: "/git-studio",
-          worktreePath: null,
-          studioMainThreadId: "thread-main",
-        }),
-      ).toBe(false);
-      expect(
-        yield* allowsConcurrentStudioWorkspace(fs, path, {
-          cwd: "/git-studio/packages/app",
-          worktreePath: null,
-          studioMainThreadId: "thread-main",
-        }),
-      ).toBe(false);
-
-      // Regular projects and explicit worktrees keep their checkout lock.
-      expect(
-        yield* allowsConcurrentStudioWorkspace(fs, path, {
-          cwd: "/studios/company-launch",
-          worktreePath: null,
-          studioMainThreadId: null,
-        }),
-      ).toBe(false);
-      expect(
-        yield* allowsConcurrentStudioWorkspace(fs, path, {
-          cwd: "/studios/company-launch",
-          worktreePath: "/worktrees/branch-a",
-          studioMainThreadId: "thread-main",
-        }),
-      ).toBe(false);
+      // A failed startup before transfer does not leak the active turn.
+      yield* track("/repo/tree", () => Effect.fail("startup failed")).pipe(Effect.flip);
+      const afterFailure = tryReserveWorkspaceUpdate(path, "/repo/tree");
+      expect(afterFailure).toBeDefined();
+      afterFailure?.();
     }).pipe(Effect.provide(Path.layer)),
 );

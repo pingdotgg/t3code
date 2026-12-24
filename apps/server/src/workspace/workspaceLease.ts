@@ -278,107 +278,74 @@ export const withCheckpointRestoreReservation = withReservation("restore");
 /** Waits out overlapping restores; turn startups never wait on each other. */
 export const withTurnStartReservation = withReservation("turn-start");
 
-export interface WorkspaceWriter {
+interface ActiveWorkspaceActivity {
   readonly cwd: string;
-  readonly blocked: boolean;
-  readonly transfer: () => () => void;
-}
-
-interface ActiveWriter {
-  readonly cwd: string;
-  readonly threadId: string | null;
+  readonly kind: "turn" | "update";
   readonly done: Deferred.Deferred<void>;
 }
 
-const writers = new Set<ActiveWriter>();
+const activeWorkspaces = new Set<ActiveWorkspaceActivity>();
 
-function reserveWriter(path: WorkspacePaths, cwd: string, threadId: string | null) {
-  for (const held of writers) {
-    if (threadId !== null && threadId === held.threadId) continue;
-    if (contains(path, held.cwd, cwd) || contains(path, cwd, held.cwd)) {
-      return { acquired: false as const, done: held.done };
-    }
-  }
-  const entry = { cwd, threadId, done: Deferred.makeUnsafe<void>() };
-  writers.add(entry);
-  return {
-    acquired: true as const,
-    release: () => {
-      if (writers.delete(entry)) Deferred.doneUnsafe(entry.done, Effect.void);
-    },
-  };
+function overlaps(path: WorkspacePaths, a: string, b: string) {
+  return contains(path, a, b) || contains(path, b, a);
 }
 
 // A post-deploy refresh is optional. Never wait for an agent that may itself be awaiting deploy.
 export function tryReserveWorkspaceUpdate(path: WorkspacePaths, canonicalDir: string) {
-  const lock = reserveWriter(path, canonicalDir, null);
-  return lock.acquired ? lock.release : undefined;
+  for (const held of activeWorkspaces) {
+    if (overlaps(path, held.cwd, canonicalDir)) return undefined;
+  }
+  const entry: ActiveWorkspaceActivity = {
+    cwd: canonicalDir,
+    kind: "update",
+    done: Deferred.makeUnsafe<void>(),
+  };
+  activeWorkspaces.add(entry);
+  return () => {
+    if (activeWorkspaces.delete(entry)) Deferred.doneUnsafe(entry.done, Effect.void);
+  };
 }
 
 /**
- * Non-git Studio workspaces host a coordinator chat and parallel child threads in one shared
- * folder where git worktrees do not exist, so they should not hold an exclusive checkout lock.
+ * Tracks active provider turns so optional post-deploy fast-forwards skip busy checkouts, while
+ * allowing concurrent turns (parent + children, sibling threads, Scratch, Studios) in one folder.
  */
-export function allowsConcurrentStudioWorkspace(
-  fileSystem: FileSystem.FileSystem,
-  path: Path.Path,
-  input: {
-    readonly cwd: string;
-    readonly worktreePath: string | null;
-    readonly studioMainThreadId?: string | null | undefined;
-  },
-): Effect.Effect<boolean> {
-  if (input.worktreePath !== null || input.studioMainThreadId == null) {
-    return Effect.succeed(false);
-  }
-  return Effect.gen(function* () {
-    let dir = path.resolve(input.cwd);
-    for (;;) {
-      const hasGit = yield* fileSystem
-        .exists(path.join(dir, ".git"))
-        .pipe(Effect.orElseSucceed(() => false));
-      if (hasGit) return false;
-      const parent = path.dirname(dir);
-      if (parent === dir) return true;
-      dir = parent;
-    }
-  });
-}
-
-/** A provider can write through its own shell. Reserve the entire working folder before startup. */
-export function makeWorkspaceWriters(fileSystem: FileSystem.FileSystem, path: Path.Path) {
-  return <A, E, R>(
-    cwd: string,
-    threadId: string,
-    child: boolean,
-    use: (writer: WorkspaceWriter) => Effect.Effect<A, E, R>,
-  ) =>
+export function makeWorkspaceTurnTracker(fileSystem: FileSystem.FileSystem, path: Path.Path) {
+  return <A, E, R>(cwd: string, use: (transfer: () => () => void) => Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
       const resolved = yield* canonicalize(fileSystem, path, path.resolve(cwd));
       let release: (() => void) | undefined;
       const acquire = Effect.gen(function* () {
         for (;;) {
-          const lock = reserveWriter(path, resolved, threadId);
-          if (lock.acquired) {
-            release = lock.release;
-            return false;
+          let blockingUpdate: ActiveWorkspaceActivity | undefined;
+          for (const held of activeWorkspaces) {
+            if (held.kind === "update" && overlaps(path, held.cwd, resolved)) {
+              blockingUpdate = held;
+              break;
+            }
           }
-          // The parent can be waiting for this child.
-          if (child) return true;
-          yield* Deferred.await(lock.done);
+          if (!blockingUpdate) {
+            const entry: ActiveWorkspaceActivity = {
+              cwd: resolved,
+              kind: "turn",
+              done: Deferred.makeUnsafe<void>(),
+            };
+            activeWorkspaces.add(entry);
+            release = () => {
+              if (activeWorkspaces.delete(entry)) Deferred.doneUnsafe(entry.done, Effect.void);
+            };
+            return;
+          }
+          yield* Deferred.await(blockingUpdate.done);
         }
       });
       return yield* acquire.pipe(
-        Effect.flatMap((blocked) =>
-          use({
-            cwd: resolved,
-            blocked,
-            transfer: () => {
-              if (!release) throw new Error("Cannot transfer an unowned workspace");
-              const finish = release;
-              release = undefined;
-              return finish;
-            },
+        Effect.andThen(() =>
+          use(() => {
+            if (!release) throw new Error("Cannot transfer an unowned workspace turn");
+            const finish = release;
+            release = undefined;
+            return finish;
           }),
         ),
         Effect.ensuring(Effect.sync(() => release?.())),
