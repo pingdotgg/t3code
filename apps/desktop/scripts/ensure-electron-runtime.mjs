@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeChildProcess from "node:child_process";
-import { downloadIntelElectron, intelElectronSha256 } from "./intel-electron.ts";
+import { angleFiles, angleRelease, downloadIntelAngle } from "./intel-electron.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
@@ -185,13 +185,20 @@ export async function ensureElectronRuntime() {
     missingRuntimePaths(electronDir, platformPath).length > 0 ||
     invalidRuntimePaths(electronDir, platformPath).length > 0;
 
-  // Upstream and the Metal build report the same version.
-  const metalMarker = NodePath.join(electronDir, "dist", intelElectronSha256);
-  if (isIntelMac && (!NodeFS.existsSync(metalMarker) || needsInstall())) {
-    const intelZip = await downloadIntelElectron(electronPackageJson.version);
+  const dist = NodePath.join(electronDir, "dist");
+  const contents = NodePath.join(dist, "Electron.app", "Contents");
+  const marker = NodePath.join(dist, angleRelease);
+  const needsAngle =
+    isIntelMac &&
+    (!NodeFS.existsSync(marker) ||
+      angleFiles.some(({ to }) => !NodeFS.existsSync(NodePath.join(contents, to))));
+  if (isIntelMac && (needsAngle || needsInstall())) {
+    const files = await downloadIntelAngle(electronPackageJson.version);
+    // The previous custom framework reported the same version as stock Electron.
     resetRuntime(electronDir);
-    runChecked("ditto", ["-x", "-k", intelZip, NodePath.join(electronDir, "dist")]);
-    NodeFS.writeFileSync(metalMarker, "");
+    if (!installFromElectronCache(electronDir)) throw new Error("Electron install failed");
+    for (const { from, to } of files) NodeFS.copyFileSync(from, NodePath.join(contents, to));
+    NodeFS.writeFileSync(marker, "");
   } else if (!isIntelMac && needsInstall()) {
     resetRuntime(electronDir);
     if (!installFromElectronCache(electronDir) || needsInstall()) {

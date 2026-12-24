@@ -268,15 +268,22 @@ jobs:
           version = os.environ['RELEASE_VERSION']
           with zipfile.ZipFile(f'release/T3-Code-{version}-x64.zip') as archive:
               names = archive.namelist()
-              plist = next(n for n in names if '/Electron Framework.framework/' in n and n.endswith('/Resources/Info.plist'))
+              plist = next(n for n in names if n.endswith('/Electron Framework.framework/Versions/A/Resources/Info.plist'))
               assert plistlib.loads(archive.read(plist))['CFBundleVersion'] == '44.12.2'
-              # Signing preserves the Mach-O UUID. Stock Electron has the same version.
-              framework = next(n for n in names if n.endswith('/Electron Framework.framework/Versions/A/Electron Framework'))
+              # Signing changes file hashes but preserves Mach-O UUIDs.
+              root = plist.removesuffix('Resources/Info.plist')
+              binaries = {
+                  'Electron Framework': '4C4C44B0-5555-3144-A1C8-515C711ED11C',
+                  'Libraries/libEGL.dylib': '4C4C44F3-5555-3144-A1A9-AD56608CC06D',
+                  'Libraries/libGLESv2.dylib': '4C4C4413-5555-3144-A1B1-698B63B7BC86',
+              }
               with tempfile.TemporaryDirectory() as temp:
-                  binary = os.path.join(temp, 'framework')
-                  with archive.open(framework) as src, open(binary, 'wb') as dst:
-                      shutil.copyfileobj(src, dst)
-                  assert '4C4C44C7-5555-3144-A12F-0791B3607B92 (x86_64)' in subprocess.check_output(['dwarfdump', '--uuid', binary], text=True)
+                  binary = os.path.join(temp, 'binary')
+                  for path, uuid in binaries.items():
+                      with archive.open(root + path) as src, open(binary, 'wb') as dst:
+                          shutil.copyfileobj(src, dst)
+                      assert uuid + ' (x86_64)' in subprocess.check_output(['dwarfdump', '--uuid', binary], text=True)
+              assert any(n.endswith('.app/Contents/Resources/ANGLE-LICENSE.txt') for n in names)
               feed_path = next(n for n in names if n.endswith('.app/Contents/Resources/app-update.yml'))
               feed = dict(line.split(':', 1) for line in archive.read(feed_path).decode().splitlines() if ':' in line)
               feed = {k.strip(): v.strip().strip("\"'") for k, v in feed.items()}
@@ -370,7 +377,7 @@ jobs:
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/fork-release-notes.md"
-          printf 'Intel Mac build with Electron 44.12.2 and patched ANGLE Metal.\n\nFork source: %s\n\nSigning: %s\n' "$SOURCE_SHA" "$SIGNING" > "$notes"
+          printf 'Intel Mac build with stock Electron 44.12.2 and separate ANGLE Metal libraries.\n\nFork source: %s\n\nSigning: %s\n' "$SOURCE_SHA" "$SIGNING" > "$notes"
           if [[ "$SIGNING" == private ]]; then
             printf '\nPrivately signed, not Apple-notarized. First installation and screenshot permission migration require manual setup. Automatic installation remains unverified.\n' >> "$notes"
           elif [[ "$SIGNING" == unsigned ]]; then

@@ -69,9 +69,30 @@ const LinuxDesktopEntryConfig = Config.all({
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+  const architecture = yield* HostProcess.Architecture;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    if (
+      platform === "darwin" &&
+      architecture === "x64" &&
+      ["libEGL.dylib", "libGLESv2.dylib"].every((name) =>
+        NodeFS.existsSync(
+          NodePath.join(
+            process.resourcesPath,
+            "../Frameworks/Electron Framework.framework/Libraries",
+            name,
+          ),
+        ),
+      ) &&
+      NodeChildProcess.spawnSync("/usr/sbin/sysctl", ["-n", "hw.model"], {
+        encoding: "utf8",
+        timeout: 1000,
+      }).stdout?.trim() === "MacBookPro11,5"
+    ) {
+      Electron.app.commandLine.appendSwitch("use-dynamic-angle");
+      Electron.app.commandLine.appendSwitch("force-high-performance-gpu");
+    }
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")

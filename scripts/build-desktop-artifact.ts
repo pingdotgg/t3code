@@ -22,7 +22,7 @@ import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/rela
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
-import { downloadIntelElectron } from "../apps/desktop/scripts/intel-electron.ts";
+import { downloadIntelAngle } from "../apps/desktop/scripts/intel-electron.ts";
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
@@ -4277,8 +4277,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   };
 
   if (options.platform === "mac" && options.arch === "x64") {
-    stagePackageJson.build.electronDist = yield* Effect.tryPromise({
-      try: () => downloadIntelElectron(electronVersion),
+    stagePackageJson.build.extraFiles = yield* Effect.tryPromise({
+      try: () => downloadIntelAngle(electronVersion),
       catch: (cause) =>
         new DesktopBuildDependencyResolutionError({
           kind: "desktop-runtime",
