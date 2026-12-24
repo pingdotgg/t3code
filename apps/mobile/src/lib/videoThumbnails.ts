@@ -1,10 +1,5 @@
-import type { ImageRef } from "expo-image";
-import type { VideoThumbnail } from "expo-video";
-
 import type { AttachmentPreviewFile } from "./attachmentDownload";
-import { extractVideoFrame } from "./videoFrame";
-
-export type VideoPosterFrame = VideoThumbnail | ImageRef;
+import { extractVideoFrame, type VideoPosterFrame } from "./videoFrame";
 
 interface CachedThumbnail {
   readonly frame: VideoPosterFrame;

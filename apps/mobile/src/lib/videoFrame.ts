@@ -1,4 +1,7 @@
-import type { VideoPosterFrame } from "./videoThumbnails";
+import type { ImageRef } from "expo-image";
+import type { VideoThumbnail } from "expo-video";
+
+export type VideoPosterFrame = VideoThumbnail | ImageRef;
 
 export async function extractVideoFrame(
   uri: string,

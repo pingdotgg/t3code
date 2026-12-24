@@ -1,15 +1,10 @@
-import type { VideoPosterFrame } from "./videoThumbnails";
-
 const POSTER_EDGE = 480;
 
 /**
  * expo-video opens the video twice for one frame here, once in its player and once in the decoder,
  * and both stream ahead. On mobile data that costs megabytes for each poster.
  */
-export async function extractVideoFrame(
-  uri: string,
-  contentKey: string | undefined,
-): Promise<VideoPosterFrame | null> {
+export async function extractVideoFrame(uri: string, contentKey: string | undefined) {
   const { Image } = await import("expo-image");
   const cacheKey = contentKey === undefined ? undefined : `video-poster:${contentKey}`;
   const stored = cacheKey === undefined ? null : await Image.readFromCacheAsync(cacheKey);

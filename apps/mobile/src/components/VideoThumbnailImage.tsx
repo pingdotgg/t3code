@@ -9,11 +9,8 @@ import { StyleSheet } from "react-native";
 
 import type { DraftComposerFileAttachment } from "../lib/composerImages";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
-import {
-  cachedVideoThumbnail,
-  loadVideoThumbnail,
-  type VideoPosterFrame,
-} from "../lib/videoThumbnails";
+import type { VideoPosterFrame } from "../lib/videoFrame";
+import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
 
 interface VideoThumbnailTarget {
   readonly cacheKey: string;
