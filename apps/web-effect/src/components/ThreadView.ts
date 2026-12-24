@@ -84,6 +84,7 @@ import {
   X,
 } from "lucide";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
   formatProviderSubagentStatus,
   presentProviderStarting,
@@ -3315,8 +3316,9 @@ const ThreadViewBase = Html.component({
               ),
             ),
       FoundPreviewMedia: ($, { path, kind }) => $.run(previewMedia($.props, path, kind)),
-      RequestedOpenFileInPanel: ($, { path, line, directory, lookup, link }) =>
-        lookup !== undefined && $.props.cwd.length > 0
+      RequestedOpenFileInPanel: ($, { path: written, line, directory, lookup, link }) => {
+        const path = panelPathOf(written, $.props.cwd);
+        return lookup !== undefined && $.props.cwd.length > 0
           ? $.run(
               FindChatFileLink.make({
                 environmentId: $.props.environmentId,
@@ -3353,7 +3355,8 @@ const ThreadViewBase = Html.component({
                 $,
                 PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
                 $.props.diffPanelOpen,
-              ),
+              );
+      },
       ClosedFileDialog: ($) => $.evolve({ fileDialog: null }),
       PressedFileDialogOpenInPanel: ($) => {
         const file = $.model.fileDialog;
@@ -5945,6 +5948,15 @@ type ThreadViewStep<R, L> = Component.Step<
  */
 /** Hands the right panel an ask, opening the panel for it. */
 /** apps/web's openFileLinkFromChat: a file, not a folder, opens in the dialog unless set otherwise. */
+/**
+ * apps/web's panelPath: a file in the thread's folder opens by its path in that folder, as the
+ * explorer opens it, so both reach the same tab; any other path stays as written.
+ */
+const panelPathOf = (path: string, cwd: string) => {
+  const relative = cwd.length > 0 ? workspaceRelativeFilePath(path, cwd) : null;
+  return relative === null || relative === "." ? path : relative;
+};
+
 const opensFileLinksInDialog = (
   props: Pick<ThreadViewProps, "cwd">,
   settings: AsyncResult.AsyncResult<{ readonly fileLinkOpenTarget: "dialog" | "panel" }, unknown>,

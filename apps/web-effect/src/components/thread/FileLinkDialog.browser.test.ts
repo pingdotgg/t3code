@@ -1,3 +1,4 @@
+import { AuthFilesystemWriteScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import * as Router from "effect/ui/Router";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
 import { expect, it } from "@effect/vitest";
@@ -8,6 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { AppNoDeps, appHostLayer } from "../App.ts";
 import { AppRoute } from "../../routes.ts";
+import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import { thread } from "../../../testkit/FakeServer.ts";
 import * as Turns from "../../../testkit/fixtures/Turns.ts";
 import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
@@ -26,32 +28,46 @@ const items = clampTurn.visibleTurnItems.map((row) =>
     : row,
 );
 
-const layer = makeBrowserApp({
-  url: `/local/${THREAD}`,
-  primary: {
-    serverConfig: { threadFind: true },
-    shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
-    threads: {
-      timelines: {
-        [THREAD]: {
-          projection: {
-            ...clampTurn,
-            runs: [Turns.run("run-1", 1, "completed", "msg-user")],
-            visibleTurnItems: items,
-            turnItems: items.map((row) => row.item),
+const layerFor = (options: { readonly readOnly: boolean }) =>
+  makeBrowserApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      // A session without write access sees every file read-only, as on a read-only connection.
+      ...(options.readOnly
+        ? {
+            transport: (host: FakeHost) =>
+              host.setSessionOverride({
+                authenticated: true,
+                permissions: AuthStandardClientScopes.filter(
+                  (scope) => scope !== AuthFilesystemWriteScope,
+                ),
+              }),
+          }
+        : {}),
+      serverConfig: { threadFind: true },
+      shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
+      threads: {
+        timelines: {
+          [THREAD]: {
+            projection: {
+              ...clampTurn,
+              runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+              visibleTurnItems: items,
+              turnItems: items.map((row) => row.item),
+            },
           },
         },
       },
-    },
-    workspace: {
-      // The dialog reads a chat link's path as written.
-      files: {
-        "/workspace/codething-mvp/src/math.ts": "export const needle = 1;\nexport const hay = 2;\n",
-        "/workspace/codething-mvp/logo.png": "\u0089PNG",
+      workspace: {
+        // A chat link to a file in the thread's folder reads it by its path in that folder.
+        files: {
+          "src/math.ts": "export const needle = 1;\nexport const hay = 2;\n",
+          "logo.png": "\u0089PNG",
+        },
       },
     },
-  },
-}).pipe(Layer.merge(appHostLayer));
+  }).pipe(Layer.merge(appHostLayer));
+const layer = layerFor({ readOnly: false });
 
 const poll = <A>(read: () => A, timeout = 20_000) => expectElement.poll(read, { timeout });
 const step = <A>(run: () => Promise<A>) => Effect.promise(run);
@@ -134,4 +150,48 @@ it.live(
       yield* step(() => userEvent.keyboard("{Escape}"));
       yield* step(() => poll(dialog).toBeNull());
     }).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "Ctrl+F in a read-only file opened from the chat searches that file, and a selection offers Quote, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* mountApp;
+      yield* step(() => poll(() => link("math.ts")).not.toBeNull());
+      link("math.ts")!.click();
+      const line = (n: number) =>
+        viewer()?.shadowRoot?.querySelector<HTMLElement>(`[data-content] [data-line="${n}"]`) ??
+        null;
+      yield* step(() => poll(() => line(1)?.textContent).toContain("needle"));
+      yield* step(() => poll(() => line(1)?.textContent).toContain("needle"));
+      // Once write access is known to be missing, nothing in it is editable.
+      yield* step(() =>
+        poll(() => viewer()?.shadowRoot?.querySelector("[contenteditable]") ?? null).toBeNull(),
+      );
+      yield* step(() => poll(() => line(1)?.textContent).toContain("needle"));
+
+      // apps/web's CodeView find: the Find key anywhere in the dialog opens the file's search.
+      yield* step(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
+      yield* step(() => poll(findInput).not.toBeNull());
+      expect(findInThread()).toBeNull();
+      yield* step(() => userEvent.keyboard("hay"));
+      yield* step(() =>
+        poll(() => Array.from(CSS.highlights.get("diffs-search-current") ?? [], String)).toEqual([
+          "hay",
+        ]),
+      );
+      yield* step(() => userEvent.keyboard("{Escape}"));
+      yield* step(() => poll(findInput).toBeNull());
+      expect(dialog()).not.toBeNull();
+
+      // A selection offers Quote, and no Comment, as apps/web's read-only source.
+      yield* step(() => userEvent.tripleClick(line(2)!));
+      const quote = () => document.querySelector('[aria-label="Quote selection in composer"]');
+      yield* step(() => poll(quote).not.toBeNull());
+      expect(document.querySelector('[aria-label="Comment on selection"]')).toBeNull();
+      (quote() as HTMLElement).click();
+      yield* step(() => poll(dialog).toBeNull());
+      // The quote waits in the composer as the second line of the file.
+      yield* step(() => poll(() => document.body.textContent).toContain("math.ts L2"));
+    }).pipe(Effect.provide(layerFor({ readOnly: true }))),
 );

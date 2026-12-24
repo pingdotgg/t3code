@@ -373,3 +373,56 @@ it.effect("a chat file chip offers no Copy file in a browser, as apps/web", () =
     yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toBeAbsent();
   }).pipe(Effect.provide(chipApp(false))),
 );
+
+it.effect(
+  "a chat link to a file in the thread's folder opens it by its path in that folder, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openApp;
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.mounted(
+        Locator.and(
+          Locator.className("t3-chat-markdown"),
+          Locator.text("Added clamp", { exact: false }),
+        ),
+        DrawChatMarkdown,
+        {
+          _tag: "chip",
+          target: {
+            anchorId: "t3-chat-file-link-1",
+            path: "/workspace/codething-mvp/src/math.ts",
+            targetPath: "/workspace/codething-mvp/src/math.ts",
+            line: null,
+            column: null,
+            isDirectory: false,
+            relativePath: "src/math.ts",
+            media: null,
+          },
+          gesture: "open",
+          x: 0,
+          y: 0,
+        },
+      );
+      // The server reads `src/math.ts` in the thread's folder, as the explorer asks for it.
+      const dialog = HtmlLocator.role("dialog");
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("src/math.ts", { exact: true })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("export const clamp", { exact: false })))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+            workspace: { files: { "src/math.ts": "export const clamp = 1;\n" } },
+          },
+        }),
+      ),
+    ),
+);

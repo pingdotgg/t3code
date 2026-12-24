@@ -111,6 +111,7 @@ import {
   fileCommentSlot,
   FocusFileCommentField,
   RenderEditableFile,
+  RenderReadOnlyFile,
 } from "./editableFile.ts";
 import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
 import {
@@ -795,7 +796,13 @@ const markdownScroller = (h: Html.H<FilePreviewMessage>) =>
     .attr(FILE_CONTENT_FOCUS_ATTRIBUTE, "")
     .class("min-h-0 flex-1 overflow-y-auto outline-none");
 
-const fileSelectionToolbar = (h: Html.H<FilePreviewMessage>, m: M, placement: SelectionPlacement) =>
+const fileSelectionToolbar = (
+  h: Html.H<FilePreviewMessage>,
+  m: M,
+  placement: SelectionPlacement,
+  // apps/web's read-only source offers only Quote.
+  commentable = true,
+) =>
   h.div
     .key("file-selection-toolbar")
     .attr("role", "toolbar")
@@ -804,7 +811,7 @@ const fileSelectionToolbar = (h: Html.H<FilePreviewMessage>, m: M, placement: Se
     .class(
       "fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg",
     )
-    .onMount(PlaceSelectionToolbar({ placement, actions: "quote:comment" }))
+    .onMount(PlaceSelectionToolbar({ placement, actions: commentable ? "quote:comment" : "quote" }))
     // A press would collapse the selection before its click acts on it.
     .on("pointerdown", () => undefined, { preventDefault: "always" })
     .on(
@@ -824,16 +831,17 @@ const fileSelectionToolbar = (h: Html.H<FilePreviewMessage>, m: M, placement: Se
           LucideIcon(h, Quote).attr("aria-hidden", "true"),
           m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`),
         ),
-      Button(h, {
-        size: "sm",
-        variant: "ghost",
-        onPress: FilePreviewMessage.PressedCommentSelection(),
-      })
-        .attr("aria-label", m(msg("Comment on selection")))
-        .children(
-          LucideIcon(h, MessageCircle).attr("aria-hidden", "true"),
-          m(msg({ context: "verb, adds a comment on selected code" })`Comment`),
-        ),
+      commentable &&
+        Button(h, {
+          size: "sm",
+          variant: "ghost",
+          onPress: FilePreviewMessage.PressedCommentSelection(),
+        })
+          .attr("aria-label", m(msg("Comment on selection")))
+          .children(
+            LucideIcon(h, MessageCircle).attr("aria-hidden", "true"),
+            m(msg({ context: "verb, adds a comment on selected code" })`Comment`),
+          ),
     );
 
 /** The draft as a review comment; a Quote takes it without a comment, a Comment needs one. */
@@ -2001,61 +2009,108 @@ export const FilePreviewNoDeps = Html.component({
                                   }),
                                 ),
                               )
-                            : h.div
-                                .key(`src:${props.relativePath}`)
-                                .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
-                                .children(
-                                  h.pre.class("sr-only").children(file.contents.slice(0, 20000)),
-                                  DiffsContainer(h)
-                                    .class("block [&:not(:defined)>*]:hidden")
-                                    .onMount(
-                                      RenderEditableFile({
-                                        fileName: props.relativePath,
-                                        contents: model.base ?? file.contents,
-                                        theme: props.theme,
-                                        wrap: wrap,
-                                        revealLine: props.revealLine,
-                                        commentable: props.commentable,
-                                        slots: commentSlots,
-                                        drafting:
-                                          draft === null
-                                            ? null
-                                            : { start: draft.start, end: draft.end },
-                                        editable: writable && !file.truncated,
-                                        ...(model.clearTextSelection > 0
-                                          ? { clearTextSelection: model.clearTextSelection }
-                                          : {}),
-                                      }).pipe(
-                                        Mount.map((output) => {
-                                          switch (output._tag) {
-                                            case "Edited":
-                                              return FilePreviewMessage.EditedFile({
-                                                contents: output.contents,
-                                                lines: output.lines,
-                                              });
-                                            case "SelectedLines":
-                                              return FilePreviewMessage.SelectedCommentLines({
-                                                start: output.start,
-                                                end: output.end,
-                                              });
-                                            case "SelectedText":
-                                              return FilePreviewMessage.SelectedFileText({
-                                                start: output.start,
-                                                end: output.end,
-                                                placement: output.placement,
-                                              });
-                                            case "ClearedText":
-                                              return FilePreviewMessage.ClearedFileText();
-                                          }
-                                        }),
+                            : !(writable && !file.truncated)
+                              ? // apps/web's WorkspaceSourcePreview: a file no one may edit shows in
+                                // CodeView, with its own find and a Quote for a selection.
+                                h.div
+                                  .key(`readonly:${props.relativePath}`)
+                                  .class("contents")
+                                  .children(
+                                    h.pre.class("sr-only").children(file.contents.slice(0, 20000)),
+                                    h.div
+                                      .attr("aria-label", m(msg("File contents")))
+                                      .attr("aria-keyshortcuts", "Space Shift+Space")
+                                      .class(
+                                        "t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background outline-none",
+                                      )
+                                      .onMount(
+                                        RenderReadOnlyFile({
+                                          fileName: props.relativePath,
+                                          contents: file.contents,
+                                          theme: props.theme,
+                                          wrap,
+                                          revealLine: props.revealLine,
+                                          ...(model.clearTextSelection > 0
+                                            ? { clearTextSelection: model.clearTextSelection }
+                                            : {}),
+                                        }).pipe(
+                                          Mount.map((output) =>
+                                            output._tag === "SelectedText"
+                                              ? FilePreviewMessage.SelectedFileText({
+                                                  start: output.start,
+                                                  end: output.end,
+                                                  placement: output.placement,
+                                                })
+                                              : FilePreviewMessage.ClearedFileText(),
+                                          ),
+                                        ),
                                       ),
-                                    )
-                                    .children(commentViews),
-                                  model.textSelection !== null &&
-                                    props.commentable &&
-                                    draft === null &&
-                                    fileSelectionToolbar(h, m, model.textSelection.placement),
-                                );
+                                    model.textSelection !== null &&
+                                      props.commentable &&
+                                      fileSelectionToolbar(
+                                        h,
+                                        m,
+                                        model.textSelection.placement,
+                                        false,
+                                      ),
+                                  )
+                              : h.div
+                                  .key(`src:${props.relativePath}`)
+                                  .class(
+                                    "t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background",
+                                  )
+                                  .children(
+                                    h.pre.class("sr-only").children(file.contents.slice(0, 20000)),
+                                    DiffsContainer(h)
+                                      .class("block [&:not(:defined)>*]:hidden")
+                                      .onMount(
+                                        RenderEditableFile({
+                                          fileName: props.relativePath,
+                                          contents: model.base ?? file.contents,
+                                          theme: props.theme,
+                                          wrap: wrap,
+                                          revealLine: props.revealLine,
+                                          commentable: props.commentable,
+                                          slots: commentSlots,
+                                          drafting:
+                                            draft === null
+                                              ? null
+                                              : { start: draft.start, end: draft.end },
+                                          editable: writable && !file.truncated,
+                                          ...(model.clearTextSelection > 0
+                                            ? { clearTextSelection: model.clearTextSelection }
+                                            : {}),
+                                        }).pipe(
+                                          Mount.map((output) => {
+                                            switch (output._tag) {
+                                              case "Edited":
+                                                return FilePreviewMessage.EditedFile({
+                                                  contents: output.contents,
+                                                  lines: output.lines,
+                                                });
+                                              case "SelectedLines":
+                                                return FilePreviewMessage.SelectedCommentLines({
+                                                  start: output.start,
+                                                  end: output.end,
+                                                });
+                                              case "SelectedText":
+                                                return FilePreviewMessage.SelectedFileText({
+                                                  start: output.start,
+                                                  end: output.end,
+                                                  placement: output.placement,
+                                                });
+                                              case "ClearedText":
+                                                return FilePreviewMessage.ClearedFileText();
+                                            }
+                                          }),
+                                        ),
+                                      )
+                                      .children(commentViews),
+                                    model.textSelection !== null &&
+                                      props.commentable &&
+                                      draft === null &&
+                                      fileSelectionToolbar(h, m, model.textSelection.placement),
+                                  );
 
     return h.div
       .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")

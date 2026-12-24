@@ -21,7 +21,7 @@ import {
 import { buildFileReviewComment } from "../panel/reviewCommentContext.ts";
 import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
-import { FocusFileCommentField, RenderEditableFile } from "./editableFile.ts";
+import { FocusFileCommentField, RenderEditableFile, RenderReadOnlyFile } from "./editableFile.ts";
 import {
   CreateFileUrl,
   FilePreviewEvents,
@@ -403,18 +403,14 @@ it.effect("a draft's large text file signs its download for the workspace, as ap
       relativePath,
       download: true,
     });
-    // The first megabyte shows meanwhile.
+    // The first megabyte shows meanwhile, read-only.
     s.expectMount(
-      RenderEditableFile({
+      RenderReadOnlyFile({
         fileName: relativePath,
         contents: "lockfileVersion: '9.0'\n",
         theme: "dark",
         wrap: true,
         revealLine: 0,
-        commentable: false,
-        slots: [],
-        drafting: null,
-        editable: false,
       }),
     )
       .resolve(CreateFileUrl, FilePreviewMessage.SucceededCreateFileUrl({ url: "/files/lock" }))
