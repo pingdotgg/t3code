@@ -580,11 +580,8 @@ export function TextGeneratorModelsScreen() {
         {rows.map((model, index) => {
           const first = index === 0;
           const last = index === rows.length - 1;
-          // The character counts are about what each line holds on a small phone.
-          const value =
-            copied?.id === model.id && !copiedEnded
-              ? m(msg("Copied"))
-              : model.where && m(model.where);
+          const value = model.where && m(model.where);
+          const showsCopied = copied?.id === model.id && !copiedEnded;
           return (
             <View
               key={`model:${model.id}`}
@@ -605,14 +602,23 @@ export function TextGeneratorModelsScreen() {
                 />
               )}
               <MatrixListRow
-                title={middleEllipsis(model.name, value === null ? 34 : 20)}
+                // The character counts are about what each line holds on a small phone.
+                title={middleEllipsis(model.name, value === null ? 30 : 17)}
                 note={
                   model.name === model.id
                     ? null
-                    : { tone: "muted", text: middleEllipsis(model.id, value === null ? 38 : 22) }
+                    : { tone: "muted", text: middleEllipsis(model.id, value === null ? 34 : 19) }
                 }
                 oneLine
                 {...(value === null ? {} : { value })}
+                // One icon takes the other's place, so nothing moves on a tap.
+                trailing={
+                  <Icon
+                    name={showsCopied ? "checkmark" : "doc.on.doc"}
+                    size={18}
+                    color={showsCopied ? theme.foreground : theme.iconMuted}
+                  />
+                }
                 onPress={() => {
                   copyText(model.id);
                   setCopied({ id: model.id, untilMs: Date.now() + 1_200 });

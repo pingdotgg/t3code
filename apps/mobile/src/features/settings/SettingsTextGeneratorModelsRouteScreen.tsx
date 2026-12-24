@@ -15,6 +15,7 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -150,7 +151,6 @@ function ModelRow({ model }: { readonly model: TextGeneratorModelRow }) {
   );
   const copiedEnded = useDeadlinePassed(copied?.untilMs ?? null);
   const showsCopied = copied?.id === id && !copiedEnded;
-  const value = showsCopied ? gt`Copied` : where === null ? undefined : m(where);
   const copy = async () => {
     if (await tryCopyTextWithHaptic(id, { target: "model-id" })) {
       setCopied({ id, untilMs: Date.now() + 1_200 });
@@ -164,8 +164,19 @@ function ModelRow({ model }: { readonly model: TextGeneratorModelRow }) {
       note={name === id ? null : { tone: "muted", text: id }}
       oneLine
       cutMiddle
-      {...(value === undefined ? {} : { value })}
-      accessibilityLabel={gt`${{ name }}, copy model ID ${{ id }}`}
+      {...(where === null ? {} : { value: m(where) })}
+      // One icon takes the other's place, so nothing moves on a tap.
+      trailing={
+        <View className="size-11 items-center justify-center">
+          <SymbolView
+            name={showsCopied ? "checkmark" : "doc.on.doc"}
+            size={18}
+            tintColorClassName={showsCopied ? "accent-foreground" : "accent-icon-muted"}
+            type="monochrome"
+          />
+        </View>
+      }
+      accessibilityLabel={showsCopied ? gt`Copied` : gt`${{ name }}, copy model ID ${{ id }}`}
       onPress={() => void copy()}
     />
   );
