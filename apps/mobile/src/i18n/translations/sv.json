@@ -8495,7 +8495,6 @@
   "dd52aea15db9ef48": "Devices",
   "f75dfc48cff09ec0": "Öppnar simulatorer och emulatorer från dessa källor i en tråd.",
   "d619bbb1d51bb16b": "Använd enheter",
-  "13af20be1cca2a7e": "Agenter kan använda enheter",
   "bdb6e780ad90a16a": "simulator",
   "bfef6479db1259f2": "emulator",
   "491ce32d43ce14bd": "Enhetskälla",
@@ -8818,5 +8817,6 @@
   "81455f5b24e73e15": "Inga modeller",
   "a9b91d063ebaeefd": "Tjänsten listar inga.",
   "27b707093b09ad86": "Det gick inte att läsa in modellerna",
-  "2258d5142b86d4a0": "Nekad"
+  "2258d5142b86d4a0": "Nekad",
+  "fe07417ad744e88c": "Agentåtkomst"
 }

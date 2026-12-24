@@ -8735,7 +8735,6 @@
   "dd52aea15db9ef48": "Devices",
   "f75dfc48cff09ec0": "Abre simuladores y emuladores en un hilo, desde estos orígenes.",
   "d619bbb1d51bb16b": "Usar dispositivos",
-  "13af20be1cca2a7e": "Los agentes pueden usar dispositivos",
   "bdb6e780ad90a16a": "simulador",
   "bfef6479db1259f2": "emulador",
   "491ce32d43ce14bd": "Origen de dispositivos",
@@ -9058,5 +9057,6 @@
   "81455f5b24e73e15": "Sin modelos",
   "a9b91d063ebaeefd": "El servicio no muestra ninguno.",
   "27b707093b09ad86": "No se pudieron cargar los modelos",
-  "2258d5142b86d4a0": "Rechazado"
+  "2258d5142b86d4a0": "Rechazado",
+  "fe07417ad744e88c": "Acceso de los agentes"
 }

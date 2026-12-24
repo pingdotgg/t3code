@@ -47,4 +47,6 @@ it("keeps a stored token until it is replaced or cleared, on each environment al
     "new",
   ]);
   expect(tokensAfter(new Map(form.tokens).set(mac!, typed("", false)))).toEqual(["", ""]);
+  // An environment that connected after the form opened.
+  expect(tokensAfter(new Map())).toEqual(["<redacted>", ""]);
 });

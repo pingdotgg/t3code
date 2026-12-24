@@ -158,7 +158,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsDevices: [
     msg("Use devices"),
-    msg("Agents can use devices"),
+    msg("Agent access"),
     msg("Tool versions"),
     msg("Device sources"),
     msg({ context: "settings search keyword" })`simulator`,

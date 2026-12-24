@@ -143,7 +143,7 @@ export function DevicesScreen() {
                 }
               />
               <ToggleRow
-                title={m(msg("Agents can use devices"))}
+                title={m(msg("Agent access"))}
                 {...(agent === null ? { description: mixed } : {})}
                 value={agent === true}
                 disabled={agentLock !== undefined || busy || (!projectSelected && hub === false)}
@@ -176,7 +176,6 @@ export function DevicesScreen() {
                       .map((summary) => (
                         <ActionRow
                           key={`update:${summary.tool}`}
-                          icon="arrow.down.circle"
                           title={m(msg`Update ${{ tool: summary.label }}`)}
                           busy={pending === `update-${summary.tool}`}
                           spinner
@@ -193,7 +192,6 @@ export function DevicesScreen() {
                       ))}
                 {canInspect.length === 0 || hubLock !== undefined ? null : (
                   <ActionRow
-                    icon="arrow.clockwise"
                     title={m(msg("Check versions"))}
                     busy={pending === "check"}
                     spinner

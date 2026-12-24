@@ -9377,7 +9377,6 @@
   "dd52aea15db9ef48": "Devices",
   "f75dfc48cff09ec0": "Otwiera w wątku symulatory i emulatory z tych źródeł.",
   "d619bbb1d51bb16b": "Używanie urządzeń",
-  "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
   "bdb6e780ad90a16a": "symulator",
   "bfef6479db1259f2": "emulator",
   "491ce32d43ce14bd": "Źródło urządzeń",
@@ -9711,5 +9710,6 @@
   "81455f5b24e73e15": "Brak modeli",
   "a9b91d063ebaeefd": "Usługa nie podaje żadnych.",
   "27b707093b09ad86": "Nie udało się wczytać modeli",
-  "2258d5142b86d4a0": "Odrzucono"
+  "2258d5142b86d4a0": "Odrzucono",
+  "fe07417ad744e88c": "Dostęp agenta"
 }

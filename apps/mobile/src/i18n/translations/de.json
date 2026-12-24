@@ -8895,7 +8895,6 @@
   "dd52aea15db9ef48": "Devices",
   "f75dfc48cff09ec0": "Öffnet Simulatoren und Emulatoren aus diesen Quellen in einem Thread.",
   "d619bbb1d51bb16b": "Geräte nutzen",
-  "13af20be1cca2a7e": "Agenten können Geräte nutzen",
   "bdb6e780ad90a16a": "simulator",
   "bfef6479db1259f2": "emulator",
   "491ce32d43ce14bd": "Gerätequelle",
@@ -9218,5 +9217,6 @@
   "81455f5b24e73e15": "Keine Modelle",
   "a9b91d063ebaeefd": "Der Dienst listet keine auf.",
   "27b707093b09ad86": "Modelle konnten nicht geladen werden",
-  "2258d5142b86d4a0": "Abgelehnt"
+  "2258d5142b86d4a0": "Abgelehnt",
+  "fe07417ad744e88c": "Agentenzugriff"
 }

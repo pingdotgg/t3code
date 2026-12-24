@@ -8755,7 +8755,6 @@
   "dd52aea15db9ef48": "Devices",
   "f75dfc48cff09ec0": "Ouvre simulateurs et émulateurs dans un fil, depuis ces sources.",
   "d619bbb1d51bb16b": "Utiliser les appareils",
-  "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
   "bdb6e780ad90a16a": "simulateur",
   "bfef6479db1259f2": "émulateur",
   "491ce32d43ce14bd": "Source d’appareils",
@@ -9078,5 +9077,6 @@
   "81455f5b24e73e15": "Aucun modèle",
   "a9b91d063ebaeefd": "Le service n’en propose aucun.",
   "27b707093b09ad86": "Impossible de charger les modèles",
-  "2258d5142b86d4a0": "Rejeté"
+  "2258d5142b86d4a0": "Rejeté",
+  "fe07417ad744e88c": "Accès des agents"
 }

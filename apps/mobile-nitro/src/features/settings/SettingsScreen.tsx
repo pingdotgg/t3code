@@ -568,7 +568,7 @@ function settingsSections(input: {
           title: m(msg("Devices")),
           terms: [
             msg("Use devices"),
-            msg("Agents can use devices"),
+            msg("Agent access"),
             msg("Tool versions"),
             msg("Device sources"),
             msg({ context: "settings search keyword" })`simulator`,

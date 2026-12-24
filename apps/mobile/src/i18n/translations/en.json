@@ -8243,7 +8243,6 @@
   "dd52aea15db9ef48": "Devices",
   "f75dfc48cff09ec0": "Opens simulators and emulators in a thread, on these sources.",
   "d619bbb1d51bb16b": "Use devices",
-  "13af20be1cca2a7e": "Agents can use devices",
   "bdb6e780ad90a16a": "simulator",
   "bfef6479db1259f2": "emulator",
   "491ce32d43ce14bd": "Device source",
@@ -8566,5 +8565,6 @@
   "81455f5b24e73e15": "No models",
   "a9b91d063ebaeefd": "The service lists none.",
   "27b707093b09ad86": "Couldn't load the models",
-  "2258d5142b86d4a0": "Rejected"
+  "2258d5142b86d4a0": "Rejected",
+  "fe07417ad744e88c": "Agent access"
 }
