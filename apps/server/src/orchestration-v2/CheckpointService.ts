@@ -239,6 +239,8 @@ export interface CheckpointServiceV2Shape {
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   /** How many captures have finished in a folder, for a caller that waits on it before `capture`. */
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
+  /** Whether the scope's last capture was refused for adding too much data. */
+  readonly isOversized: (scopeId: CheckpointScopeId) => Effect.Effect<boolean>;
   /**
    * A tracked repository's checkpoint for a run, with the baseline before it unless that is
    * already recorded. None when the run left the repository as it found it, which costs a status
@@ -303,6 +305,10 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
   const scopeKey = Hex.encode(digest).slice(0, 32);
   return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
 });
+
+// Marks a repository turn that started over the size limit. Its capture can run after a restart.
+const unsavedStartRef = (scopeId: CheckpointScopeId, turnOrdinal: number) =>
+  scopeRef(scopeId, `unsaved-start/${turnOrdinal}`);
 
 export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
@@ -650,7 +656,18 @@ export const layer: Layer.Layer<
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
-            if (oversizedScopes.has(id) || (yield* FiberMap.has(preparations, cwd))) return;
+            // Marks HEAD's commit, so it stores nothing. Without a first commit there is none.
+            const markUnsavedStart = Effect.gen(function* () {
+              yield* checkpointStore.captureHeadCheckpoint({
+                cwd,
+                checkpointRef: yield* unsavedStartRef(id, input.ordinalWithinScope + 1).pipe(
+                  Effect.provideService(Digest.Digest, crypto),
+                ),
+                head: "HEAD",
+              });
+            }).pipe(Effect.ignore);
+            if (oversizedScopes.has(id)) return yield* markUnsavedStart;
+            if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore
                 .captureCheckpoint({
@@ -660,7 +677,10 @@ export const layer: Layer.Layer<
                 })
                 .pipe(
                   Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
-                    Effect.sync(() => oversizedScopes.add(id)),
+                    Effect.andThen(
+                      Effect.sync(() => oversizedScopes.add(id)),
+                      markUnsavedStart,
+                    ),
                   ),
                 );
               yield* Cache.invalidate(preparationAttempts, cwd);
@@ -1238,14 +1258,13 @@ export const layer: Layer.Layer<
                 .pipe(Effect.ignore);
             } else if (cleanHead !== null && !unknownStart) {
               // How the turn started is unknown and nothing is uncommitted: nothing to show,
-              // unless an attempt that never got committed already saved this turn's snapshot.
+              // unless its start was refused before a restart or an earlier try at this capture.
               unknownStart = yield* checkpointStore
                 .hasCheckpointRef({
                   cwd,
-                  checkpointRef: yield* checkpointRefFor({
-                    scopeId: id,
-                    ordinalWithinScope: input.ordinalWithinScope,
-                  }),
+                  checkpointRef: yield* unsavedStartRef(id, input.ordinalWithinScope).pipe(
+                    Effect.provideService(Digest.Digest, crypto),
+                  ),
                 })
                 .pipe(Effect.orElseSucceed(() => false));
               if (!unknownStart) return unchanged;
@@ -1308,9 +1327,14 @@ export const layer: Layer.Layer<
                 repositoryStates.delete(scope.id);
                 yield* checkpointStore.deleteCheckpointRefs({
                   cwd: scope.cwd,
-                  checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
-                    checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
-                  ),
+                  checkpointRefs: (yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
+                    Effect.all([
+                      checkpointRefFor({ scopeId: scope.id, ordinalWithinScope }),
+                      unsavedStartRef(scope.id, ordinalWithinScope).pipe(
+                        Effect.provideService(Digest.Digest, crypto),
+                      ),
+                    ]),
+                  )).flat(),
                 });
               }),
             ).pipe(
@@ -1389,6 +1413,7 @@ export const layer: Layer.Layer<
       materializeBaselineCheckpoint,
       capture,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
+      isOversized: (scopeId) => Effect.sync(() => oversizedScopes.has(scopeId)),
       captureRepository,
       restore,
       deleteStaleRefs,

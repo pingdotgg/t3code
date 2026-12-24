@@ -752,6 +752,10 @@ export const IDLE_COMPACTION_TEXT = "/compact";
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
 
+/** The notice of a turn whose checkpoint was over the size limit. Clients show it translated. */
+export const CHECKPOINT_TOO_LARGE_NOTICE =
+  "Checkpoint not saved: a project folder has more than 256 MB of new or changed files. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.";
+
 interface CompactionMessageFields {
   readonly role: string;
   readonly text: string;

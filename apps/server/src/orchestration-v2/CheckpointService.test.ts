@@ -242,6 +242,8 @@ it.effect(
         assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
         // The capture runs again when its events did not commit, and must record the turn again.
         assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
+        // A turn whose start fit has no such mark.
+        assert.deepEqual(yield* endRepositoryTurn(6, fresh, false), Option.none());
 
         // After a restart a large file can also run out the baseline's time before its size is
         // known, which leaves only the refused turn's record to go by.
