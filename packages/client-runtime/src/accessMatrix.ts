@@ -229,7 +229,7 @@ function accessPlaceName(
 }
 
 /** What a T3 Connect device calls itself. */
-export const deviceName = (
+const deviceName = (
   device: { readonly client?: AuthClientMetadata | undefined } | null | undefined,
   resolve: M,
 ) =>

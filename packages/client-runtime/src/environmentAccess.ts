@@ -29,7 +29,7 @@ import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { parseUrl } from "@t3tools/shared/url";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as DateTime from "effect/DateTime";
-import { mSource, msg, part as gtPart, plural, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part as gtPart, plural, type M } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
 import type { PreparedConnection } from "./connection/model.ts";
@@ -155,41 +155,6 @@ export function createdPairingLinkEnded(
   );
 }
 
-export function summarizeAuthorizedClients(
-  access: {
-    readonly sessions: ReadonlyArray<AccessClientSession>;
-    readonly links: ReadonlyArray<AccessPairingLink>;
-  } | null,
-  isLoading: boolean,
-  resolve: M = mSource,
-): string | null {
-  if (access === null) return isLoading ? resolve(msg("Loading…")) : null;
-  const { sessions, links } = access;
-  const parts = [
-    resolve(
-      msg`${plural(
-        { count: sessions.length },
-        {
-          one: gtPart`${{ count: sessions.length }} client`,
-          other: gtPart`${{ count: sessions.length }} clients`,
-        },
-      )}`,
-    ),
-    links.length > 0
-      ? resolve(
-          msg`${plural(
-            { count: links.length },
-            {
-              one: gtPart`${{ count: links.length }} pairing link`,
-              other: gtPart`${{ count: links.length }} pairing links`,
-            },
-          )}`,
-        )
-      : null,
-  ];
-  return parts.filter((part): part is string => part !== null).join(" · ");
-}
-
 export function accessScopeCountLabel(
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   resolve: M = mSource,
@@ -205,16 +170,6 @@ export function accessScopeCountLabel(
   );
 }
 
-const DEVICE_TYPE_LABELS: Record<
-  Exclude<AuthClientMetadata["deviceType"], "unknown">,
-  string | Msg
-> = {
-  desktop: msg({ context: "kind of device a signed-in client runs on" })`Desktop`,
-  mobile: msg({ context: "kind of device a signed-in client runs on" })`Mobile`,
-  tablet: msg({ context: "kind of device a signed-in client runs on" })`Tablet`,
-  bot: msg({ context: "kind of device a signed-in client runs on" })`Bot`,
-};
-
 export function clientSessionName({
   client,
   subject,
@@ -222,33 +177,9 @@ export function clientSessionName({
   return client.label ?? ([client.os, client.browser].filter(Boolean).join(" · ") || subject);
 }
 
-/** What the client says it runs on and where it connects from. */
-export function clientSessionDetails(
-  { client }: Pick<AccessClientSession, "client">,
-  resolve: M = mSource,
-): ReadonlyArray<string> {
-  return [
-    client.deviceType === "unknown" ? null : resolve(DEVICE_TYPE_LABELS[client.deviceType]),
-    client.os,
-    client.browser,
-    client.ipAddress,
-  ].filter((value): value is string => typeof value === "string");
-}
-
 export const isClientSessionLive = (
   session: Pick<AccessClientSession, "current" | "connected">,
 ): boolean => session.current || session.connected;
-
-export function clientSessionStatus(
-  session: Pick<AccessClientSession, "current" | "connected" | "lastConnectedAt">,
-  formatTimestamp: (iso: string) => string,
-  resolve: M = mSource,
-): string {
-  if (isClientSessionLive(session)) return resolve(msg("Connected"));
-  return session.lastConnectedAt
-    ? resolve(msg`Last connected at ${{ time: formatTimestamp(session.lastConnectedAt) }}`)
-    : resolve(msg("Not connected yet."));
-}
 
 /**
  * Whether "revoke all others" has anything to revoke: another session, or an approved T3 Connect
