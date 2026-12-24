@@ -460,7 +460,7 @@ export const CodexDriver: ProviderDriver<
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
-    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
+    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = (creditId) =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
           Effect.gen(function* () {
@@ -473,6 +473,7 @@ export const CodexDriver: ProviderDriver<
             });
             const response = yield* client.request("account/rateLimitResetCredit/consume", {
               idempotencyKey,
+              ...(creditId === undefined ? {} : { creditId }),
             });
             return response.outcome;
           }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
