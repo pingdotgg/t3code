@@ -4134,6 +4134,97 @@ describe("UsageService", () => {
           });
           yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 295);
+
+          // Cross-midnight windowing: reconcile complete file before applying the date window so an
+          // Aug 1 23:59:00Z keyed record pairs with Aug 1 23:59:01Z (not Aug 2 00:04:00Z) on Aug 2 alone.
+          const midnightKeyed = NodePath.join(
+            archived,
+            "rollout-2026-08-01T23-59-00-midnight-win.jsonl",
+          );
+          const midnightKeyless = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T23-59-01-midnight-win.jsonl",
+          );
+          // Distinct deleted rollouts A (10:00:01Z) and B (10:00:02Z) sharing a session/model/totals
+          // must not both be evicted or suppressed by one live keyed record at 10:00:00Z.
+          const multiDelA = NodePath.join(dayDir, "rollout-2026-08-01T10-00-01-multi-del.jsonl");
+          const multiDelB = NodePath.join(dayDir, "rollout-2026-08-01T10-00-02-multi-del.jsonl");
+          const multiLive = NodePath.join(archived, "rollout-2026-08-01T10-00-00-multi-del.jsonl");
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(
+              midnightKeyed,
+              keyedRollout("midnight-win", [
+                { id: "resp_mid_1", ts: "2026-08-01T23:59:00Z", out: 20 },
+              ]),
+            );
+            await NodeFSP.writeFile(
+              midnightKeyless,
+              [
+                { type: "session_meta", payload: { id: "midnight-win" } },
+                { type: "turn_context", payload: { model: "gpt-6-astra" } },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-01T23:59:01Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      total_token_usage: { input_tokens: 100, output_tokens: 20 },
+                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
+                    },
+                  },
+                },
+                {
+                  type: "event_msg",
+                  timestamp: "2026-08-02T00:04:00Z",
+                  payload: {
+                    type: "token_count",
+                    info: {
+                      total_token_usage: { input_tokens: 200, output_tokens: 40 },
+                      last_token_usage: { input_tokens: 100, output_tokens: 20 },
+                    },
+                  },
+                },
+              ]
+                .map((line) => encodeUnknownJsonString(line))
+                .join("\n") + "\n",
+            );
+            await NodeFSP.writeFile(
+              multiDelA,
+              legacyRollout("multi-del", 16, "2026-08-01T10:00:01Z"),
+            );
+            await NodeFSP.writeFile(
+              multiDelB,
+              legacyRollout("multi-del", 16, "2026-08-01T10:00:02Z"),
+            );
+          });
+          // Both Aug 1 + Aug 2: 295 + 40 (midnight-win) + 32 (multiDelA + multiDelB) = 367
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 367);
+          // Aug 2 alone: 20 (existing Aug 2) + 20 (Aug 2 00:04:00Z midnight-win) = 40
+          assert.strictEqual(
+            totalOutputTokens(
+              yield* restarted.readSummary({
+                timeZone: "UTC",
+                sinceDay: "2026-08-02" as UsageDay,
+                untilDay: "2026-08-02" as UsageDay,
+              }),
+            ),
+            40,
+          );
+          yield* restarted.awaitPersisted;
+
+          // Delete both multiDelA and multiDelB while adding only ONE live keyed record (16):
+          // total must remain 367 (one keyed + one retained keyless = 32, NOT 16).
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(multiDelA);
+            await NodeFSP.rm(multiDelB);
+            await NodeFSP.writeFile(
+              multiLive,
+              keyedRollout("multi-del", [
+                { id: "resp_multi_1", ts: "2026-08-01T10:00:00Z", out: 16 },
+              ]),
+            );
+          });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 367);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),
