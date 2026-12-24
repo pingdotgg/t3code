@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -16,7 +17,6 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   matchesPullRequestFilters,
-  matchesPullRequestQuery,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -177,9 +177,8 @@ describe("ranking what a search found", () => {
     expect(matchesPullRequestQuery(pr, "commit   octo")).toBe(true);
     expect(matchesPullRequestQuery(pr, "bitbucket missing")).toBe(false);
     expect(matchesPullRequestQuery(pr, "!42")).toBe(false);
-    const mr = { ...pr, provider: SourceControlProviderKind.make("gitlab") };
-    expect(matchesPullRequestQuery(mr, "!42")).toBe(true);
-    expect(matchesPullRequestQuery(mr, "#42")).toBe(true);
+    expect(matchesPullRequestQuery(pr, "!42", "!")).toBe(true);
+    expect(matchesPullRequestQuery(pr, "#42", "!")).toBe(true);
   });
 });
 
