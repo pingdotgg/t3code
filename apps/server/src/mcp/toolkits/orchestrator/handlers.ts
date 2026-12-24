@@ -80,6 +80,7 @@ const handlers = {
                 code:
                   cause.reason === "unsupported" ||
                   cause.reason === "unmatched" ||
+                  cause.reason === "foreground_subagent" ||
                   cause.reason === "user_action_unsupported"
                     ? "invalid_request"
                     : "orchestration_error",
