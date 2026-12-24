@@ -6072,7 +6072,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const stagedPatch = yield* runGitStdoutWithOptions(
             "GitVcsDriver.prepareCommitContext.stagedPatch",
             cwd,
-            [...diffCached, "--no-color", ...PATCH_RENDER_PREFIX_ARGS, "--patch", "--minimal"],
+            [
+              ...diffCached,
+              "--no-color",
+              ...PATCH_RENDER_PREFIX_ARGS,
+              "--submodule=short",
+              "--patch",
+              "--minimal",
+            ],
             {
               env,
               maxOutputBytes: PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
