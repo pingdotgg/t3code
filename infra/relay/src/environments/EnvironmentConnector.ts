@@ -132,7 +132,9 @@ export type EnvironmentConnectorError =
   | EnvironmentMintResponseInvalid
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError;
 
-const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
+// Must end before RELAY_REQUEST_DEADLINE_MS (9 s, which also covers the relay's own work), or a
+// stalled host is reported as a relay failure.
+const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 8_000;
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 export class EnvironmentConnector extends Context.Service<
