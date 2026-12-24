@@ -353,12 +353,17 @@ function ModelRow(props: {
       <Text
         fontSize={size("body")}
         color={hidden ? theme.muted : theme.foreground}
-        numberOfLines={0}
+        numberOfLines={2}
       >
         {model.name}
       </Text>
       {details === "" ? null : (
-        <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={0}>
+        <Text
+          fontSize={size("footnote")}
+          color={theme.muted}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+        >
           {details}
         </Text>
       )}

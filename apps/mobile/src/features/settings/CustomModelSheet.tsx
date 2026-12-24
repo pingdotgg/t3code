@@ -461,6 +461,7 @@ function OptionRow(props: {
               .join(", "),
           }
         : {})}
+      oneLine
       {...(id === "" ? {} : { detail: id })}
       disabled={props.disabled}
       onPress={props.onPress}

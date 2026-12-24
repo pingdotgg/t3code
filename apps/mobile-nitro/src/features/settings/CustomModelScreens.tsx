@@ -255,6 +255,7 @@ function ModelForm({ form, page }: FormProps) {
             .join(", ");
           return (
             <MatrixListRow
+              oneLine
               key={option.key}
               title={option.label.trim() || optionId || m(msg("Unnamed"))}
               note={
@@ -396,6 +397,7 @@ export function CustomModelOptionScreen() {
         <GroupedSection key="choices" separated title={m(msg("Choices"))}>
           {option.choices.map((choice) => (
             <MatrixListRow
+              oneLine
               key={choice.key}
               title={choice.label.trim() || choice.id.trim() || m(msg("Unnamed"))}
               note={choice.id.trim() === "" ? null : { tone: "muted", text: choice.id.trim() }}
@@ -529,6 +531,7 @@ export function CustomModelCopyScreen() {
         )}
         {shown.map((model) => (
           <MatrixListRow
+            oneLine
             key={`model:${model.slug}`}
             title={model.name}
             note={model.name === model.slug ? null : { tone: "muted", text: model.slug }}
@@ -542,6 +545,7 @@ export function CustomModelCopyScreen() {
         ))}
         {shown.length === matches.length ? null : (
           <MatrixListRow
+            oneLine
             key="all"
             tone="action"
             title={m(msg`Show all ${{ count: matches.length }} models`)}

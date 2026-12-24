@@ -430,11 +430,20 @@ function ModelRow(props: {
   ].join(" · ");
   const text = (
     <View className="min-w-0 flex-1 gap-0.5 py-3">
-      <Text textRole="body" className={hidden ? "text-foreground-muted" : "text-foreground"}>
+      <Text
+        textRole="body"
+        numberOfLines={2}
+        className={hidden ? "text-foreground-muted" : "text-foreground"}
+      >
         {model.name}
       </Text>
       {details === "" ? null : (
-        <Text textRole="footnote" className="text-foreground-muted">
+        <Text
+          textRole="footnote"
+          className="text-foreground-muted"
+          numberOfLines={1}
+          ellipsizeMode="middle"
+        >
           {details}
         </Text>
       )}
