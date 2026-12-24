@@ -1,4 +1,9 @@
 import {
+  FOLDER_STATE_LABELS,
+  resolveTrackedFolderInput,
+  trackedFolderDisplayPath,
+} from "@t3tools/client-runtime/project-folders";
+import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
 } from "@t3tools/client-runtime/state/filesystem";
@@ -13,7 +18,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
 import { FolderIcon, PlusIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useId, useState } from "react";
 
 import { checkProjectAccess, reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -27,7 +32,6 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { textDirection } from "../../textDirection";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
-import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -45,12 +49,6 @@ import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NO_TRACKED_FOLDERS: ReadonlyArray<ProjectTrackedFolder> = [];
 const BROWSE_SUGGESTION_LIMIT = 100;
-
-const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string | Msg> = {
-  git: msg("Git repository"),
-  plain: msg({ context: "a plain folder that is not a Git repository" })`Folder`,
-  missing: msg({ context: "folder state: not found on disk" })`Missing`,
-};
 
 /** Tracked folder paths belong to one checkout's machine, so each checkout has its own list. */
 export function ProjectRepositoriesSettings({

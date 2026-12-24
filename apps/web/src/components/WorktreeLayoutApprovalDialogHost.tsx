@@ -1,5 +1,5 @@
-import type { WorktreeLayoutCommandKind } from "@t3tools/contracts/workspaceFolders";
-import { msg, T, useMessages, Var } from "gt-react";
+import { WORKTREE_LAYOUT_COMMAND_LABELS } from "@t3tools/client-runtime/project-folders";
+import { T, useMessages, Var } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import {
@@ -18,11 +18,6 @@ import {
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
-
-export const WORKTREE_LAYOUT_COMMAND_LABELS: Record<WorktreeLayoutCommandKind, string> = {
-  create: msg("Runs when a worktree thread starts, and when its folder is restored"),
-  remove: msg("Runs when a thread's worktree is removed"),
-};
 
 /** Asks before a project's own worktree commands run for the first time, or after they change. */
 export function WorktreeLayoutApprovalDialogHost() {

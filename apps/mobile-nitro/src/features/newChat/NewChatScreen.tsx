@@ -1,3 +1,4 @@
+import { ensureLayoutCommandsApproved } from "@t3tools/client-runtime/worktree-layout-approval";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -31,6 +32,7 @@ import {
   forgetNewChatTarget,
   setNewChatTarget,
 } from "../../state/composerDrafts.ts";
+import { showWorktreeCommands } from "../settings/worktreeCommandsSheet.tsx";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
@@ -44,7 +46,8 @@ import {
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { filesystemEnvironment } from "../../state/filesystem.ts";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -313,6 +316,50 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (environmentId === null) return;
     dismissKeyboard();
     navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
+  };
+
+  // A project may set its worktrees up with its own commands, which need a yes to their text first.
+  const approveWorktreeCommands = async (): Promise<string | false | null> => {
+    if (
+      workspaceMode !== "worktree" ||
+      environmentId === null ||
+      project === null ||
+      submitting ||
+      cloning ||
+      !readEnvironmentReady(environmentId)
+    )
+      return null;
+    const approval = await ensureLayoutCommandsApproved(
+      {
+        registry: appAtomRegistry,
+        filesystem: filesystemEnvironment,
+        environmentId,
+        projectId: project.id,
+        hasScope: readEnvironmentScope,
+        readManagedPolicy: () => context.config?.managedPolicy,
+        ask: async (commands) => {
+          dismissKeyboard();
+          const answer = await showWorktreeCommands({
+            title: mNow(msg("Approve commands?")),
+            intro: mNow(
+              msg`${{ project: project.title }} sets up worktrees with these. They run on its machine with your permissions, outside any agent sandbox.`,
+            ),
+            commands,
+            canApprove: true,
+            canRevoke: false,
+          });
+          return answer === "approve";
+        },
+      },
+      mNow,
+    );
+    if (approval.status === "proceed") {
+      // The project or environment can be switched while this asks; the yes was for the old one.
+      return appAtomRegistry.get(newChatDraftAtom) === draft
+        ? null
+        : mNow(msg("Draft changed while preparing this message. Review it and send again."));
+    }
+    return approval.status === "blocked" ? approval.message : false;
   };
 
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
@@ -640,6 +687,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
+          beforeSend={approveWorktreeCommands}
           onSend={send}
         />
       )}

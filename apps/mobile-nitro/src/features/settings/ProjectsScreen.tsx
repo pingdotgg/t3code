@@ -63,7 +63,8 @@ import { ConfirmRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { updateProjectMembers, useProjectSettings } from "./ProjectIconScreens.tsx";
 import { useProjectModel } from "./projectModel.ts";
 import { ProjectActionsSection } from "./ProjectActionScreens.tsx";
-import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { ProjectRepositoriesSection } from "./ProjectFolderScreens.tsx";
+import { ProjectWorktreeLayoutSection } from "./ProjectWorktreeLayoutSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
@@ -72,7 +73,7 @@ type Presentations = Atom.Type<typeof environmentPresentations.presentationsAtom
 const isConnected = (presentations: Presentations, project: EnvironmentProject) =>
   presentations.get(project.environmentId)?.connection.phase === "connected";
 
-/** Connected machines where this session may remove projects. */
+/** Connected machines where this session may change and remove projects. */
 const removableEnvironmentIdsAtom = Atom.make(
   (get) =>
     new Set(
@@ -479,17 +480,13 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           />
         ))}
       </GroupedSection>
-      {members.map((member) => (
-        <ProjectRepositoriesSection
-          key={`${member.environmentId}:${member.id}`}
-          member={member}
-          title={
-            members.length === 1
-              ? m(msg("Repositories"))
-              : m(msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`)
-          }
-        />
-      ))}
+      <ProjectRepositoriesSection
+        groupKey={props.group.key}
+        members={members}
+        editableEnvironmentIds={operableEnvironmentIds}
+        labelOf={labelOf}
+      />
+      <ProjectWorktreeLayoutSection members={members} labelOf={labelOf} />
       <GroupedSection>
         <ConfirmRow
           icon="trash"

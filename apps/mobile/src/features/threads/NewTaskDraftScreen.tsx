@@ -1,3 +1,4 @@
+import { ensureLayoutCommandsApproved } from "@t3tools/client-runtime/worktree-layout-approval";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -103,7 +104,10 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
+import { filesystemEnvironment } from "../../state/filesystem";
+import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useWorktreeCommandsSheet } from "../settings/useWorktreeCommandsSheet";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
@@ -277,6 +281,7 @@ export function NewTaskDraftScreen(props: {
       serverConfig: selectedEnvironmentServerConfig,
       states: uploadStates,
     });
+  const worktreeCommands = useWorktreeCommandsSheet();
   const queuesInsteadOfStarting = !environmentConnected || attachmentsUploading;
   const promptInputRef = useRef<ComposerEditorHandle>(null);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
@@ -698,6 +703,41 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    // Asked before the message is built, so a yes sends the draft as it is then.
+    if (workspaceMode === "worktree" && environmentConnected) {
+      flow.setSubmitting(true);
+      const { environmentId, id: projectId, title } = selectedProject;
+      const approval = await ensureLayoutCommandsApproved(
+        {
+          registry: appAtomRegistry,
+          filesystem: filesystemEnvironment,
+          environmentId,
+          projectId,
+          hasScope: readEnvironmentScope,
+          readManagedPolicy: () =>
+            appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.managedPolicy,
+          ask: async (commands) => {
+            promptInputRef.current?.blur();
+            const answer = await worktreeCommands.show({
+              title: gt`Approve commands?`,
+              intro: gt`${{ project: title }} sets up worktrees with these. They run on its machine with your permissions, outside any agent sandbox.`,
+              commands,
+              canApprove: true,
+              canRevoke: false,
+            });
+            return answer === "approve";
+          },
+        },
+        m,
+      );
+      flow.setSubmitting(false);
+      if (approval.status === "cancelled") return null;
+      if (approval.status === "blocked") {
+        Dialog.alert(gt`Commands not approved`, approval.message);
+        return null;
+      }
+    }
+
     const message = flow.buildPendingTaskMessage(creationMetadata, {
       currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
     });
@@ -739,7 +779,8 @@ export function NewTaskDraftScreen(props: {
 
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
-  if (!selectedProject) return null;
+  // The sheet stays: a send waits for its answer, also when the project or model goes away.
+  if (!selectedProject) return worktreeCommands.sheet;
 
   const setupBlockReason =
     isIncomingShareReady && !isImportingShare
@@ -1033,34 +1074,37 @@ export function NewTaskDraftScreen(props: {
 
   if (!flow.selectedModel) {
     return (
-      <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
-        <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
-          <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
-            {environmentControl}
-            <Text className="text-foreground-muted">
-              {environmentConnected && selectedEnvironmentServerConfig ? (
-                <T>
-                  Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
-                  model available. Install or sign in to a provider there to choose one.
-                </T>
-              ) : (
-                <T>
-                  Your draft is saved on this device. Connect to an environment to choose its first
-                  model.
-                </T>
-              )}
-            </Text>
-            <ComposerEditor
-              draftKey={flow.draftKey}
-              value={flow.prompt}
-              onChangeText={flow.setPrompt}
-              placeholder={gt`Ask anything`}
-              multiline
-              style={{ minHeight: 64 }}
-            />
-          </View>
-        </KeyboardStickyView>
-      </ThreadScreenFallback>
+      <>
+        <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
+          <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
+            <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
+              {environmentControl}
+              <Text className="text-foreground-muted">
+                {environmentConnected && selectedEnvironmentServerConfig ? (
+                  <T>
+                    Your draft is saved on this device. <Var>{selectedEnvironmentLabel}</Var> has no
+                    model available. Install or sign in to a provider there to choose one.
+                  </T>
+                ) : (
+                  <T>
+                    Your draft is saved on this device. Connect to an environment to choose its
+                    first model.
+                  </T>
+                )}
+              </Text>
+              <ComposerEditor
+                draftKey={flow.draftKey}
+                value={flow.prompt}
+                onChangeText={flow.setPrompt}
+                placeholder={gt`Ask anything`}
+                multiline
+                style={{ minHeight: 64 }}
+              />
+            </View>
+          </KeyboardStickyView>
+        </ThreadScreenFallback>
+        {worktreeCommands.sheet}
+      </>
     );
   }
   const thread = draftThreadShell(
@@ -1155,6 +1199,7 @@ export function NewTaskDraftScreen(props: {
         onSubmitUserInput={async () => {}}
         onDismissUserInput={async () => {}}
       />
+      {worktreeCommands.sheet}
     </>
   );
 }
