@@ -70,7 +70,13 @@ export function SettingsProviderAccountsRouteScreen() {
           </Text>
         ) : (
           <>
-            {projectSelected ? null : <UpdateAllProviders environments={online} />}
+            {projectSelected ? null : (
+              <UpdateAllProviders
+                // A failure belongs to the environments it ran on.
+                key={environments.map(({ environmentId }) => environmentId).join()}
+                environments={online}
+              />
+            )}
             <EnvironmentMatrix
               rows={rows}
               environments={online}

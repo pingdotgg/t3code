@@ -105,7 +105,11 @@ export function ProvidersScreen() {
       />
       <SettingsPage lazy>
         {online.length === 0 || projectSelected ? null : (
-          <UpdateAllProviders key="update-all" environments={online} />
+          <UpdateAllProviders
+            // A failure belongs to the environments it ran on.
+            key={`update-all:${environments.map(({ environmentId }) => environmentId).join()}`}
+            environments={online}
+          />
         )}
         {online.length === 0 ? (
           <Note key="none">
