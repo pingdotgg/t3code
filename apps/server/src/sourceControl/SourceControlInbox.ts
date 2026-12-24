@@ -1,3 +1,4 @@
+import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   InboxError,
   InboxListResult,
@@ -6,10 +7,9 @@ import {
   type InboxOutboxAction,
   type InboxPatchInput,
   type InboxRepositoriesResult,
-  type PullRequestDiffResult,
-  type ProjectId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/inbox";
+import { type PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

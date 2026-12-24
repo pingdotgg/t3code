@@ -4,9 +4,7 @@ import {
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2SubscribeCommandOutputInput,
   type OrchestrationV2TurnItem,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   appendTerminalOutputScreen,
   EMPTY_TERMINAL_OUTPUT_SCREEN,
@@ -25,11 +23,11 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-
-import * as Retained from "../observability/Retained.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as Retained from "../observability/Retained.ts";
 
 /** Output bypasses orchestration events; expanded rows receive tails, coalesced appends, then persisted output. */
 
@@ -309,7 +307,14 @@ export const make = Effect.gen(function* () {
             if (settledAtSubscribe) {
               observeRead?.("command", [{ ...settled, output: output.text }]);
             }
-            return { kind: "replace", ...output, running: false };
+            return {
+              kind: "replace",
+              ...output,
+              ...(settled.savedOutputPath !== undefined
+                ? { savedOutputPath: settled.savedOutputPath }
+                : {}),
+              running: false,
+            };
           }
           if (subscriber.needsReplace || tail === undefined) {
             if (subscriber.overflowed) throttle = COMMAND_OUTPUT_REPLACE_INTERVAL_MS;

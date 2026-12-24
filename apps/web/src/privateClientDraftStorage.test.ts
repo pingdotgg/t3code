@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createPrivateDraftStorage } from "./privateClientDraftStorage";
 

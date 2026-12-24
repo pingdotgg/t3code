@@ -6,9 +6,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import { ChildProcess } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
 
-import type { OnePasswordAccountSummary } from "@t3tools/contracts";
+import type { OnePasswordAccountSummary } from "@t3tools/contracts/settingsSecretValue";
 import * as Schema from "effect/Schema";
 
 import { definition, OnePasswordAccount } from "../shared/definition.ts";

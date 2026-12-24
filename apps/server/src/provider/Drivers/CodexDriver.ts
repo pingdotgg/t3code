@@ -1,5 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { CodexSettings } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -16,8 +18,9 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
@@ -31,6 +34,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
+  enabledSkillNames,
   type CodexAdapterDriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -325,6 +329,7 @@ export const CodexDriver: ProviderDriver<
       environment: processEnv,
     });
 
+    const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -333,6 +338,7 @@ export const CodexDriver: ProviderDriver<
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      hasNeedsOwnTurn: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>
         createCodexAdapter(
@@ -350,6 +356,7 @@ export const CodexDriver: ProviderDriver<
             sessionSettings: currentSettings,
             models: currentSnapshot.pipe(Effect.map((value) => value.models)),
             compatibility: installation.compatibility,
+            skillNamesByCwd,
           },
         ),
     });
@@ -465,6 +472,9 @@ export const CodexDriver: ProviderDriver<
             Effect.flatMap(({ provider, settings }) =>
               probeSkills({ ...launchFor(settings), cwd }).pipe(
                 Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+                Effect.tap((skills) =>
+                  Effect.sync(() => skillNamesByCwd.set(cwd, enabledSkillNames(skills))),
+                ),
                 Effect.map((skills) => ({ ...provider, skills })),
               ),
             ),

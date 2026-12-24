@@ -5,13 +5,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationReadScope,
-  CommandId,
   type BrokerSandboxResource,
   type BrokerSandboxExecResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/brokerSandbox";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   BoxIcon,

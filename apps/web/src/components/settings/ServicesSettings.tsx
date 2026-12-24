@@ -1,14 +1,13 @@
+import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { presentScheduledTaskService } from "@t3tools/client-runtime/scheduled-task-clock";
 import {
   keyedSandboxProfiles,
   presentSandboxService,
 } from "@t3tools/client-runtime/sandbox-service";
-import {
-  AuthOrchestrationReadScope,
-  resolveEnvironmentMachineKind,
-  type ScheduledTaskClockStatus,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type ScheduledTaskClockStatus } from "@t3tools/contracts/scheduledTask";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -34,7 +33,6 @@ import { Skeleton } from "../ui/skeleton";
 import { EnvironmentTransportLabel } from "./EnvironmentRow";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { isConfigPending } from "./scopedSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -98,7 +96,7 @@ function EnvironmentServices({ environment }: { readonly environment: Environmen
         <Badge variant="outline">{connectionStatusTitle(environment.connection, messages)}</Badge>
       }
     >
-      {isConfigPending(environment) ? (
+      {isServerConfigPending(environment) ? (
         <ServiceSkeleton />
       ) : !connected ? (
         <SettingsRow

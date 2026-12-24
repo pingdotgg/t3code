@@ -1,11 +1,11 @@
+import type { BrokerSandboxList } from "@t3tools/contracts/brokerSandbox";
 import type {
-  BrokerSandboxList,
   SandboxBrokerSummary,
   SandboxInventorySummary,
   SandboxProfileStatus,
   SandboxServiceStatus,
-  ServerSandboxInventory,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sandboxService";
+import type { ServerSandboxInventory } from "@t3tools/contracts/server";
 import { mSource, msg, type M } from "gt-i18n";
 
 export interface SandboxProfilePresentation {

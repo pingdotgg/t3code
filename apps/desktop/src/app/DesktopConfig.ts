@@ -1,4 +1,4 @@
-import type { DesktopClientStorageMode } from "@t3tools/contracts";
+import type { DesktopClientStorageMode } from "@t3tools/contracts/ipc";
 import { OtlpHeadersFromString, OtlpProtocol } from "@t3tools/shared/observability";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";

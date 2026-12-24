@@ -1,11 +1,7 @@
-import {
-  CommandId,
-  GitRefName,
-  ProviderInstanceId,
-  type ServerSandboxInventory,
-  type SandboxInventorySummary,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, GitRefName, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type SandboxInventorySummary } from "@t3tools/contracts/sandboxService";
+import { type ServerSandboxInventory } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -18,7 +14,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { withWorkspaceLease } from "./workspaceLease.ts";

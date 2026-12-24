@@ -3,12 +3,13 @@ import { useOpenProjectCoordinator } from "../../hooks/useOpenProjectCoordinator
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
   checkProjectAccess,
   reportProjectFailure,
@@ -24,10 +25,8 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
-import {
-  derivePhysicalProjectKey,
-  SCRATCH_PROJECT_TITLE,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
+import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,
@@ -576,7 +575,7 @@ function ProjectDetail({
                 ) : null}
                 {!hasMultiple ? (
                   <SharedTooltipTrigger
-                    render={<span className="block truncate" />}
+                    render={<span dir="ltr" className="block truncate" />}
                     label={<TooltipPath>{firstMember.workspaceRoot}</TooltipPath>}
                   >
                     {firstMember.workspaceRoot}
@@ -593,7 +592,10 @@ function ProjectDetail({
                     <div className="flex min-w-0 flex-col gap-1.5 @min-[36rem]/settings-row:flex-row @min-[36rem]/settings-row:items-center @min-[36rem]/settings-row:justify-between @min-[36rem]/settings-row:gap-3">
                       <SharedTooltipTrigger
                         render={
-                          <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
+                          <span
+                            dir="ltr"
+                            className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80"
+                          />
                         }
                         label={<TooltipPath>{member.workspaceRoot}</TooltipPath>}
                       >
@@ -656,7 +658,6 @@ function ProjectDetail({
                 key={`${group.projectKey}:${group.displayName}`}
                 size="sm"
                 className="w-full sm:w-64"
-                dir="auto"
                 aria-label={gt`Project name`}
                 disabled={!canEditGroup}
                 defaultValue={group.displayName}

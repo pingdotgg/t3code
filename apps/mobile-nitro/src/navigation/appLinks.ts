@@ -1,5 +1,5 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
@@ -100,14 +100,23 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
+        | "Provider"
+        | "ProviderSecret"
+        | "ProviderVariable"
+        | "ClaudeAccount"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
+        | "ToolsServer"
+        | "McpServer"
+        | "McpServerVariable"
         | "Project"
         | "LicenseDetail"
         | "OverflowChats"
@@ -127,6 +136,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
   services: { name: "Services" },
+  access: { name: "Access" },
   "environment-new": { name: "AddEnvironment" },
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },
@@ -143,10 +153,12 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "provider-accounts": { name: "Providers" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },
+  "thread-preferences": { name: "ServerSettings", page: "threads" },
   "source-control": { name: "ServerSettings", page: "source-control" },
   worktrees: { name: "ServerSettings", page: "worktrees" },
   maintenance: { name: "ServerSettings", page: "maintenance" },
   "scheduled-tasks": { name: "ScheduledTasks" },
+  tools: { name: "Tools" },
   "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },
   about: { name: "About" },
@@ -213,7 +225,9 @@ export function parseAppLink(href: string): AppLink | null {
     case undefined:
       return { kind: "chats" };
     case "new": {
-      if (segments.length !== 1) return null;
+      if (segments.length !== 1 && !(segments.length === 2 && segments[1] === "project")) {
+        return null;
+      }
       const promptSearch = promptLinkSearchFromQuery(query);
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
     }
@@ -330,6 +344,8 @@ export function parseAppLink(href: string): AppLink | null {
         return environmentId
           ? { kind: "settings", screen: { name: "Environment", environmentId } }
           : null;
+      } else if (segments[1] === "voice" && segments[2] === "advanced" && segments.length === 3) {
+        return { kind: "settings", screen: { name: "VoiceAdvanced" } };
       } else if (
         segments[1] === "scheduled-tasks" &&
         segments[2] === "new" &&

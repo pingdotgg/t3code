@@ -2,7 +2,7 @@ import {
   ScheduledTaskError,
   type ScheduledTask,
   type ScheduledTaskClockStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";

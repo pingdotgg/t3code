@@ -1,23 +1,25 @@
 import {
   CommandId,
-  type EnvironmentId,
   GitRefName,
-  linkOriginIsFenced,
   MessageId,
-  type ModelSelection,
-  isProjectCoordinatorThread,
-  isCoordinationProjectThread,
   ThreadId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  type TaskFolderError,
-  type Project as ProjectRecord,
+  type EnvironmentId,
   type RunId,
-  type ServerProvider,
-  T3_PROJECT_FILE_NAME,
-} from "@t3tools/contracts";
-import type { Tool } from "effect/ai";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  isCoordinationProjectThread,
+  isProjectCoordinatorThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project as ProjectRecord } from "@t3tools/contracts/project";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
+import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -304,6 +306,12 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
       notification: {
         source: { kind: "system", launchedThreadId: launched.threadId },
+        threads: [
+          {
+            threadId: launched.threadId,
+            ...(environmentId === undefined ? {} : { environmentId }),
+          },
+        ],
         outcome:
           status === "completed" || status === "failed"
             ? status
@@ -671,6 +679,7 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "parent_not_active",
           message: "Launching a project worker requires an active project conversation.",
         });
+      const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -714,6 +723,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(launchedFrom === undefined ? {} : { launchedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}

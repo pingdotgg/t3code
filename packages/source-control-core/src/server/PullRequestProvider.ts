@@ -1,51 +1,51 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
-import type {
-  PullRequestStackMembership,
-  PullRequestAction,
-  PullRequestStackHead,
-  PullRequestActivity,
-  PullRequestActor,
-  PullRequestArtifacts,
-  PullRequestArtifactsInput,
-  PullRequestReferenceCandidate,
-  PullRequestReferenceSigil,
-  PullRequestBaseComparison,
-  PullRequestCapabilities,
-  PullRequestChecksState,
-  PullRequestCheck,
-  PullRequestChecks,
-  PullRequestFileViewed,
-  PullRequestInvolvement,
-  PullRequestLabel,
-  PullRequestListFilters,
-  PullRequestListState,
-  PullRequestMergeCapabilities,
-  PullRequestMergeMethod,
-  PullRequestMergeQueueRemoval,
-  PullRequestMergeQueueEntry,
-  PullRequestMergeability,
-  PullRequestOmittedFileStat,
-  PullRequestReactionContent,
-  PullRequestReviewCommentDraft,
-  PullRequestReviewDecision,
-  PullRequestThreadCommentsResult,
-  PullRequestReviewVerdict,
-  PullRequestReviewerCandidateList,
-  PullRequestReviewerKind,
-  PullRequestLabelCandidateList,
-  PullRequestState,
-  PullRequestPreview,
-  PullRequestUpdateMethod,
-  PullRequestViewerPermissions,
-  PullRequestVisibility,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
 import {
+  type PullRequestStackMembership,
+  type PullRequestAction,
+  type PullRequestStackHead,
+  type PullRequestActivity,
+  type PullRequestActor,
+  type PullRequestArtifacts,
+  type PullRequestArtifactsInput,
+  type PullRequestReferenceCandidate,
+  type PullRequestReferenceSigil,
+  type PullRequestBaseComparison,
+  type PullRequestCapabilities,
+  type PullRequestChecksState,
+  type PullRequestCheck,
+  type PullRequestChecks,
+  type PullRequestFileViewed,
+  type PullRequestInvolvement,
+  type PullRequestLabel,
+  type PullRequestListFilters,
+  type PullRequestListState,
+  type PullRequestMergeCapabilities,
+  type PullRequestMergeMethod,
+  type PullRequestMergeQueueRemoval,
+  type PullRequestMergeQueueEntry,
+  type PullRequestMergeability,
+  type PullRequestOmittedFileStat,
+  type PullRequestReactionContent,
+  type PullRequestReviewCommentDraft,
+  type PullRequestReviewDecision,
+  type PullRequestThreadCommentsResult,
+  type PullRequestReviewVerdict,
+  type PullRequestReviewerCandidateList,
+  type PullRequestReviewerKind,
+  type PullRequestLabelCandidateList,
+  type PullRequestState,
+  type PullRequestPreview,
+  type PullRequestUpdateMethod,
+  type PullRequestViewerPermissions,
+  type PullRequestVisibility,
   PullRequestRefusal,
+} from "@t3tools/contracts/pullRequest";
+import {
+  type SourceControlProviderKind,
   SourceControlProviderKind as SourceControlProviderKindSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 
 export class PullRequestProviderError extends Schema.TaggedError<PullRequestProviderError>()(
   "PullRequestProviderError",
@@ -181,6 +181,8 @@ export interface ProviderChangeRequestPage {
    * rows above it closing between reads.
    */
   readonly resumeAfter?: string;
+  /** The provider dropped rows of a slice that can be resumed, so a short page is not the end. */
+  readonly thinned?: boolean;
   readonly continues: boolean;
 }
 
@@ -482,6 +484,12 @@ export interface PullRequestProviderApi {
     readonly filters?: PullRequestListFilters | undefined;
   }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
 
+  /**
+   * For a provider that keeps what belongs to a row of a listing until the row moves. Called when
+   * somebody refreshes, because a renamed label moves no row. A finished turn does not call it.
+   */
+  readonly forgetListedChangeRequests?: Effect.Effect<void>;
+
   /** One call reads as one account, like `listChangeRequestsAcross`. */
   readonly listChangeRequestStats?: (input: {
     readonly cwd: string;
@@ -570,13 +578,20 @@ export interface PullRequestProviderApi {
     mode?: "conversation",
   ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestProviderError>;
 
+  /** Whether a background read would go out now, past any quota reserve or pause. Sends nothing. */
+  readonly admitsRead?: (input: ProviderRepositoryRef) => Effect.Effect<boolean>;
+
   /** Read fresh before writes; client permissions may be stale or bypassed. */
   readonly getViewerPermissions: (
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
     },
-  ) => Effect.Effect<PullRequestViewerPermissions, PullRequestProviderError>;
+  ) => Effect.Effect<
+    /** `headSha` is the head in this same read, from a host whose answer includes it. */
+    PullRequestViewerPermissions & { readonly headSha?: string | null | undefined },
+    PullRequestProviderError
+  >;
 
   readonly getDiff: (
     input: ProviderRepositoryRef & {

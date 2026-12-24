@@ -1,14 +1,23 @@
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
-/** A provider reported its model at capacity; the failure says nothing about the thread itself. */
-export const PROVIDER_CAPACITY_FAILURE_CODE = "serverOverloaded";
+/**
+ * Model capacity and connection failures, including rate limits the provider's own retries
+ * outlasted. They say nothing about the thread itself, so resending can succeed.
+ */
+export const PROVIDER_TRANSIENT_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "serverOverloaded",
+  "httpConnectionFailed",
+  "responseStreamConnectionFailed",
+  "responseStreamDisconnected",
+  "responseTooManyFailedAttempts",
+]);
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */

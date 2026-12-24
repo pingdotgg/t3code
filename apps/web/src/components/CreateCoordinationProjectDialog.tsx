@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { create } from "zustand";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useProjects } from "../state/entities";
 import { projectEnvironment } from "../state/projects";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";

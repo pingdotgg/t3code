@@ -10,6 +10,7 @@ import {
   notificationMode,
   unlockNotificationAudio,
 } from "../../threadNotifications";
+import { isElectron } from "../../env";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import {
@@ -92,6 +93,20 @@ export function NotificationSettings() {
       </SettingsSection>
 
       <SettingsSection title={gt`Notify me on`}>
+        <SettingsRow
+          {...setting("notifications-only-when-needed")}
+          description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
+          control={
+            <Switch
+              checked={settings.notificationsOnlyWhenNeeded}
+              disabled={settings.notificationMode === "off"}
+              onCheckedChange={(checked) =>
+                updateSettings({ notificationsOnlyWhenNeeded: checked })
+              }
+              aria-label={gt`Only when a thread needs you`}
+            />
+          }
+        />
         {NOTIFICATION_EVENTS.map(({ id, key, title, description }) => (
           <SettingsRow
             key={key}
@@ -163,6 +178,26 @@ export function NotificationSettings() {
             />
           }
         />
+        {isElectron ? (
+          <SettingsRow
+            {...setting("host-request-notifications")}
+            description={
+              <T>
+                Show a notification when a machine asks to join. Dismissing or rejecting a request
+                silences new notifications for 24 hours.
+              </T>
+            }
+            control={
+              <Switch
+                checked={settings.hostRequestNotificationsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ hostRequestNotificationsEnabled: checked })
+                }
+                aria-label={gt`T3 Connect join requests`}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
     </SettingsPageContainer>
   );

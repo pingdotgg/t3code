@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  type PullRequestDetailView,
-  type PullRequestDiffResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDetailView, PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -115,6 +111,7 @@ const mocks = vi.hoisted(() => ({
   diffCommits: [] as Array<string | undefined>,
   viewedPaths: null as ReadonlySet<string> | null,
   viewedListeners: new Set<() => void>(),
+  conversationRenders: 0,
 }));
 
 function deliverViewedPaths(paths: ReadonlySet<string> | null) {
@@ -130,9 +127,15 @@ vi.mock(import("~/lib/observeIntersection"), async (original) => {
       mocks.holdNextPage ? () => {} : actual.observeIntersection(...args),
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => vi.fn()) as never,
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const command = vi.fn();
+  return { ...(await original()), useAtomCommand: (() => command) as never };
+});
+vi.mock(import("~/components/RelativeTime"), () => ({
+  RelativeTime: () => {
+    mocks.conversationRenders += 1;
+    return null;
+  },
 }));
 vi.mock(import("./usePullRequestFilesViewed"), async () => {
   const { useSyncExternalStore } = await import("react");
@@ -246,6 +249,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.refreshed = false;
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
+  mocks.conversationRenders = 0;
   mocks.viewedListeners.clear();
   // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
   const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
@@ -347,6 +351,103 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
   await expect
     .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
+});
+
+it("leaves another file's conversation alone during a review and still marks Shift ranges", async () => {
+  const { tab } = setup({ paged: true });
+  mocks.shortPages = true;
+  mocks.viewedPaths = new Set();
+  const container = document.createElement("div");
+  container.className = "flex h-[1000px] w-[900px]";
+  const reviewThreads = [
+    {
+      id: "thread",
+      path: "early-0.ts",
+      line: 3,
+      side: "right" as const,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "c1",
+          author: { login: "r", name: null, avatarUrl: null },
+          body: "Hi",
+          createdAt: "2026-09-01T00:00:00Z",
+          url: null,
+        },
+      ],
+    },
+  ];
+  await using screen = await render(tab(0, null, undefined, undefined, reviewThreads), {
+    container,
+  });
+  const checkboxes = screen.getByRole("checkbox", { name: "Viewed" });
+  const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+  const lines = screen.getByText("three()", { exact: true });
+  await expect.element(checkboxes.nth(3)).toBeInTheDocument();
+  await expand.first().click();
+  await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
+  // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
+  const click = (index: number, shiftKey = false) =>
+    checkboxes
+      .nth(index)
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey }));
+
+  mocks.conversationRenders = 0;
+  // The first file is open, so this opens the second.
+  await expand.first().click();
+  await expect.element(lines.nth(1)).toBeVisible();
+  click(1);
+  await expect.element(checkboxes.nth(1)).toBeChecked();
+  await expect.element(lines.nth(1)).not.toBeInTheDocument();
+  expect(mocks.conversationRenders).toBe(0);
+
+  click(3, true);
+  await expect.element(checkboxes.nth(2)).toBeChecked();
+  await expect.element(checkboxes.nth(3)).toBeChecked();
+  await expect.element(checkboxes.nth(0)).not.toBeChecked();
+});
+
+it("marks files viewed in order from the keyboard, undoes the last, and ignores typing", async () => {
+  const { tab } = setup({ paged: true });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  mocks.viewedPaths = new Set(["early-1.test.ts"]);
+  const container = pagedContainer();
+  await using screen = await render(
+    <>
+      <input aria-label="Composer" />
+      {tab(0)}
+    </>,
+    { container },
+  );
+  await expect.element(screen.getByText("early-0.ts", { exact: true }).first()).toBeVisible();
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Composer" }), "v");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts"]);
+  screen.getByRole("textbox", { name: "Composer" }).element().blur();
+
+  const expectAtTop = (path: string) =>
+    vi.waitFor(() => {
+      const top = container.querySelector(".diff-render-surface")!.getBoundingClientRect().top;
+      const header = screen.getByText(path, { exact: true }).first().element();
+      expect(Math.abs(header.getBoundingClientRect().top - top)).toBeLessThan(32);
+    });
+  await userEvent.keyboard("v");
+  await expectAtTop("early-10.ts");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts", "early-0.ts"]);
+  await userEvent.keyboard("v");
+  await expectAtTop("early-11.ts");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts", "early-0.ts", "early-10.ts"]);
+
+  await userEvent.keyboard("{Shift>}V{/Shift}");
+  await expectAtTop("early-10.ts");
+  expect([...mocks.viewedPaths!]).toEqual(["early-1.test.ts", "early-0.ts"]);
 });
 
 function pagedContainer() {

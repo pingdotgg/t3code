@@ -3,12 +3,11 @@ import {
   keyedSandboxProfiles,
   presentSandboxService,
 } from "@t3tools/client-runtime/sandbox-service";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { msg } from "gt-i18n";
 

@@ -1,4 +1,6 @@
-import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { SecretProviderConfig } from "@t3tools/contracts/settings";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -23,15 +25,20 @@ import { secretProviderUses } from "./SecretsSettings.logic";
 import {
   classifyProviderEnvironmentAccess,
   resolveRemoteOperateAccess,
-} from "./ProviderSettingsPanel.logic";
+} from "@t3tools/client-runtime/provider-instance-settings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { useSearchableSetting } from "./settingsSearch";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 
 export function SecretsSettingsPanel() {
   const setting = useSearchableSetting();
-  const { scope, environment } = useSettingsScope();
+  const { scope, environment, configPending } = useSettingsScope();
   const connected = environment?.connection.phase === "connected";
   return (
     <SettingsPageContainer>
@@ -51,6 +58,12 @@ export function SecretsSettingsPanel() {
           environment={environment}
           projectScoped={scope.kind === "project" || scope.kind === "checkout"}
         />
+      ) : configPending ? (
+        <SettingsSection {...setting("secret-providers")}>
+          <div className="px-4 py-3">
+            <SettingsLoadingNotice />
+          </div>
+        </SettingsSection>
       ) : (
         <SettingsSection {...setting("secret-providers")}>
           <p className="px-4 py-3 text-sm text-muted-foreground">

@@ -1,5 +1,8 @@
+import { create, toBinary } from "@bufbuild/protobuf";
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskId, ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import { headers } from "@nats-io/transport-node";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -7,9 +10,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { makeScheduledTaskServiceLayer } from "../../../testkit/ScheduledTaskHarness.ts";
 import { ServerActivation } from "../../serverActivation.ts";
+import { GetScheduleResponseSchema } from "../../_generated/proto/trogonai/scheduler/schedules/queries/v1/get_schedule_response_pb.ts";
 import * as ScheduledTaskService from "../ScheduledTaskService.ts";
 import { makeReconciler, type Binding } from "./Reconcile.ts";
-import { InvalidCommand, type Wire } from "./Wire.ts";
+import { InvalidCommand, makeWire, type Wire } from "./Wire.ts";
 
 const layer = makeScheduledTaskServiceLayer();
 const input = Schema.decodeEffect(ScheduledTaskUpsertInput)({
@@ -238,4 +242,26 @@ it.effect(
       yield* sync((yield* service.list()).tasks);
       assert.equal(creates.length, 2);
     }).pipe(Effect.provide(layer), Effect.provideService(ServerActivation, Effect.never)),
+);
+
+it.effect("reads a timer under either schedule id form and refuses another timer's summary", () =>
+  Effect.promise(async () => {
+    const hex = "5268e86d13f11fff0123456789abcdef";
+    const read = (scheduleId: string) => {
+      const reply = headers();
+      reply.set("Content-Type", "application/protobuf");
+      const schedule = { scheduleId, enabled: true, completed: false };
+      const data = toBinary(
+        GetScheduleResponseSchema,
+        create(GetScheduleResponseSchema, { schedule }),
+      );
+      const nc = { request: () => Promise.resolve({ headers: reply, data }) };
+      return makeWire(nc as unknown as Parameters<typeof makeWire>[0], "west").get(hex);
+    };
+    const summary = { completed: false, paused: false, nextRunAt: null, lastRunAt: null };
+    assert.deepEqual(await read(hex), summary);
+    assert.deepEqual(await read("sch_5268e86d-13f1-1fff-0123-456789abcdef"), summary);
+    const other = await read("sch_5268e86d-13f1-1fff-0123-456789abcdee").catch((cause) => cause);
+    assert.instanceOf(other, Error);
+  }),
 );

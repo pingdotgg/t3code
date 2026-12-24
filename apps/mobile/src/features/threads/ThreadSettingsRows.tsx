@@ -17,7 +17,7 @@ export function ModelRow(props: ModelRowProps) {
   return (
     <ModelRowContent
       {...props}
-      labelNumberOfLines={1}
+      subtitleNumberOfLines={1}
       trailingSelection={<SelectedCheckmark selected={props.selected} />}
     />
   );

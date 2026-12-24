@@ -1,25 +1,24 @@
-import type {
-  ApplicationStoredEvent,
-  OrchestrationProjectShell,
-  OrchestrationV2OlderSettledCount,
-  OrchestrationV2OlderSettledThreads,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ThreadShellPatch,
-  OrchestrationV2ThreadShellSnapshot,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2StoredEvent,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type OrchestrationProjectShell,
+  OrchestrationProjectShell as ProjectShellSchema,
+} from "@t3tools/contracts/orchestrationProject";
+import {
+  type OrchestrationV2OlderSettledCount,
+  type OrchestrationV2OlderSettledThreads,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellPatch,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2StoredEvent,
   isListedThreadLineage,
   isProjectCoordinatorThread,
   isLiveSubagentShell,
   isMovedThreadId,
   isOlderSettledThreadShell,
-  OrchestrationProjectShell as ProjectShellSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
@@ -64,11 +63,15 @@ export type ShellResumePlan =
 export const planShellResume = Effect.fnUntraced(function* (
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter"
+    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "holdsCursor"
   >,
   afterSequence: number,
   headSequence: number,
+  eventLogId?: string,
 ) {
+  if (!events.holdsCursor({ sequence: afterSequence, eventLogId })) {
+    return { kind: "snapshot" } satisfies ShellResumePlan;
+  }
   // A cursor at the head missed nothing, even where pruning has passed the head.
   if (afterSequence === headSequence) {
     return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
@@ -113,9 +116,14 @@ export const planShellResume = Effect.fnUntraced(function* (
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
   readonly events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "latestApplicationSequence"
+    | "prunedThroughSequence"
+    | "getReplayStats"
+    | "shellChangesAfter"
+    | "holdsCursor"
+    | "latestApplicationSequence"
   >;
   readonly resumeFrom: number | undefined;
+  readonly eventLogId: string | undefined;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
@@ -124,6 +132,7 @@ export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(in
       input.events,
       input.resumeFrom,
       yield* input.events.latestApplicationSequence,
+      input.eventLogId,
     )).kind !== "snapshot"
   ) {
     return { resumable: true as const };
@@ -240,11 +249,25 @@ interface ShellTrimFacts {
 
 const NEWEST_SETTLED_KEPT = 25;
 
+/** With fewer than 25 settled, the oldest one is the cut, so nothing is older. */
+function newestSettledCutMs(rows: ReadonlyArray<ShellTrimRow>): number | undefined {
+  const settledTimes = rows
+    .flatMap((row) =>
+      isListedThreadLineage(row.lineage) &&
+      row.projectCoordinatorThreadId === undefined &&
+      row.settledOverride === "settled" &&
+      row.settledAt !== null
+        ? [DateTime.toEpochMillis(row.settledAt)]
+        : [],
+    )
+    .sort((left, right) => right - left);
+  return settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+}
+
 function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
-  const settledTimes: Array<number> = [];
   const reachableCoordinators = new Set<ThreadId>();
   for (const row of rows) {
     if (
@@ -258,18 +281,9 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
-    } else if (
-      isListedThreadLineage(row.lineage) &&
-      row.projectCoordinatorThreadId === undefined &&
-      row.settledOverride === "settled" &&
-      row.settledAt !== null
-    ) {
-      settledTimes.push(DateTime.toEpochMillis(row.settledAt));
     }
   }
-  settledTimes.sort((left, right) => right - left);
-  // With fewer than 25, the oldest one is the cut, so nothing is older.
-  const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+  const olderSettledBeforeMs = newestSettledCutMs(rows);
   const counts = new Map<ProjectId, number>();
   const nestedSubagentAncestorIds = new Set<string>();
   for (const row of rows) {
@@ -470,13 +484,24 @@ function selectSubscriberThreads(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
+  // Settled steps are trimmed too, but by a cut that counts them: many can settle after the 25th
+  // newest listed thread, and every one of them would be sent.
+  const asListed = (entry: ActiveShellIndexEntry): ActiveShellIndexEntry =>
+    entry.lineage.workflowStep === true
+      ? { ...entry, lineage: { ...entry.lineage, workflowStep: false } }
+      : entry;
+  const stepBeforeMs = newestSettledCutMs(index.map(asListed));
   const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
       : !options.omitOlderSettled ||
-          !canOmitOlderSettledShell(entry, beforeMs, facts.reachableCoordinators) ||
+          !canOmitOlderSettledShell(
+            asListed(entry),
+            entry.lineage.workflowStep === true ? stepBeforeMs : beforeMs,
+            facts.reachableCoordinators,
+          ) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||

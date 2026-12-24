@@ -1,4 +1,5 @@
-import { isCoordinationProjectThread, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isCoordinationProjectThread } from "@t3tools/contracts/orchestrationV2";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";

@@ -91,13 +91,17 @@ describe("environment voice input", () => {
     const postProcess = vi.fn(() => null);
     const harness = createHarness({
       getRecordingHandler: () => attach,
+      recordingDurationMillis: () => 1234,
       getTranscriber,
       postProcess,
     });
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
     await harness.controller.stop();
-    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", { signal: expect.any(AbortSignal) });
+    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
+      durationMillis: 1234,
+      signal: expect.any(AbortSignal),
+    });
     expect(getTranscriber).not.toHaveBeenCalled();
     expect(postProcess).not.toHaveBeenCalled();
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
@@ -119,14 +123,46 @@ describe("environment voice input", () => {
     });
   });
 
-  it("retries failed batch audio without recording again, then deletes it", async () => {
+  it("commits raw audio in the background while the microphone is still releasing", async () => {
+    const releasing = deferred<void>();
+    const committed = deferred<void>();
+    const releaseRecording = vi.fn(() => releasing.promise);
+    const { controller, deleted } = createHarness({
+      releaseRecording,
+      getRecordingHandler: () => async () => undefined,
+      onDraftCommitted: () => committed.resolve(),
+    });
+    await controller.start();
+    const stopped = controller.stop();
+    controller.appMovedToBackground();
+    await committed.promise;
+    expect(releaseRecording).toHaveBeenCalledOnce();
+    expect(deleted).toEqual([]);
+    expect(controller.currentState.phase).toBe("idle");
+    const next = createHarness();
+    const restarting = next.controller.start();
+    expect(next.controller.currentState.phase).toBe("preparing");
+    releasing.resolve();
+    await stopped;
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    await restarting;
+    expect(next.controller.currentState.phase).toBe("recording");
+    await next.controller.stop();
+  });
+
+  it.each([
+    ["batch audio", {}],
+    ["audio a live start left to the file", { start: async () => null }],
+  ])("retries failed %s without recording again, then deletes it", async (_, live) => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
     const harness = createHarness({
       retryFailedRecording: true,
-      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+      getTranscriber: () => ({
+        prepare: async () => ({ ...preparedTranscription(transcribe), ...live }),
+      }),
     });
     await harness.controller.start();
     await harness.controller.stop();

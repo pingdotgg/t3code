@@ -1,4 +1,5 @@
-import { type CheckpointRef, type ThreadId, VcsRepositoryDetectionError } from "@t3tools/contracts";
+import type { CheckpointRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VcsRepositoryDetectionError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -122,6 +123,11 @@ export class CheckpointStore extends Context.Service<
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
+
+    readonly saveIndex: (
+      cwd: string,
+      threadId?: ThreadId,
+    ) => ReturnType<VcsCheckpointOps["saveIndex"]>;
 
     readonly diffCheckpoints: (
       input: DiffCheckpointsInput,
@@ -276,6 +282,14 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.restoreCheckpoint(input);
   });
 
+  const saveIndex: CheckpointStore["Service"]["saveIndex"] = Effect.fn("CheckpointStore.saveIndex")(
+    function* (cwd, threadId) {
+      const checkpoints = yield* resolveCheckpoints(cwd, threadId);
+      return yield* checkpoints.saveIndex(cwd);
+    },
+    Effect.orElseSucceed(() => Effect.void),
+  );
+
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
     "diffCheckpoints",
   )(function* (input) {
@@ -307,6 +321,7 @@ export const make = Effect.gen(function* () {
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,
     restoreCheckpoint,
+    saveIndex,
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,

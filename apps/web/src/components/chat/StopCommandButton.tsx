@@ -1,4 +1,5 @@
-import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Cause from "effect/Cause";

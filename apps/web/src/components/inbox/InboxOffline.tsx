@@ -10,32 +10,37 @@ import {
   executeAtomQuery,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
 import {
   EnvironmentAuthInvalidError,
   EnvironmentOperationForbiddenError,
-  EnvironmentScopeRequiredError,
-  InboxError,
+} from "@t3tools/contracts/environmentHttp";
+import { InboxError } from "@t3tools/contracts/inbox";
+import {
   IssueOperationError,
   IssueUnavailableError,
+  IssueTrackerKind,
+} from "@t3tools/contracts/issue";
+import {
   PullRequestOperationError,
   PullRequestUnavailableError,
-  IssueTrackerKind,
   pullRequestConversationThreads,
-  WS_METHODS,
   type PullRequestDiffInput,
   type PullRequestThreadComment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, type AtomRegistry } from "effect/reactivity";
-import { T } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { T, useMessages } from "gt-react";
 import { useContext, useEffect, useEffectEvent, useRef } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { PREVIEW_BYTES, type Preview } from "./inboxPreviewStorage";
 import type { InboxItem } from "./inbox";
 import {
@@ -445,6 +450,7 @@ export function InboxPatch({ patch }: { patch: string }) {
 }
 
 export function InboxOfflinePreview({ item }: { item: InboxItem }) {
+  const messages = useMessages();
   const entry = savedPreview(useAtomValue(snapshots).get(item.environmentId), item);
   const preview = entry?.preview;
   const partial =
@@ -491,7 +497,7 @@ export function InboxOfflinePreview({ item }: { item: InboxItem }) {
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium">{comment.author}</span>
                     <time className="text-muted-foreground" dateTime={comment.createdAt}>
-                      {formatRelativeTimeLabel(comment.createdAt)}
+                      {formatRelativeTimeLabel(comment.createdAt, messages)}
                     </time>
                   </div>
                   {comment.path ? (

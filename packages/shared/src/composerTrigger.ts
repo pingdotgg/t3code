@@ -106,9 +106,15 @@ function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
 }
 
+// Pull request chips also start right after full-width punctuation, as in `请看，#123`.
+const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
+  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  "u",
+);
+
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
+  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -146,10 +152,10 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
-// `，@` begins the next mention while full-width marks inside a file name stay in the query.
+// File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
+// so a later `，@` begins the next mention while full-width marks inside a file name stay in the query.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
   "u",
 );
 
@@ -158,6 +164,10 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
+  // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+  if (token[match.index - 1] === "(" && query.split(")").length > query.split("(").length) {
+    return null;
+  }
   return {
     kind: "path" as const,
     query,

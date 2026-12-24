@@ -1,4 +1,11 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import type {
+  PullRequestActor,
+  PullRequestCapabilities,
+  PullRequestCheck,
+  PullRequestReaction,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
@@ -6,13 +13,6 @@ import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Effect from "effect/Effect";
-import type {
-  PullRequestActor,
-  PullRequestCapabilities,
-  PullRequestCheck,
-  PullRequestReaction,
-  PullRequestViewerPermissions,
-} from "@t3tools/contracts";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
@@ -29,6 +29,7 @@ import { reviewBody, toMergeability } from "./gitHubPullRequestJson.ts";
 import * as Arr from "effect/Array";
 import type {
   GitHubPullRequestListItem,
+  GitHubUnfinishedWorkflowRun,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
 } from "./gitHubPullRequestJson.ts";
@@ -125,7 +126,9 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
     // same merge with the repository's rules stood down, not a way into a repository this
     // account may not write to at all.
     mergeBypass: access.canWrite && access.canAdminister,
-    ...(access.canUpdateBranch === true ? { updateMethods: CAPABILITIES.updateMethods } : {}),
+    ...(access.canUpdateBranch === true
+      ? { updateMethods: access.mergeOnlyUpdate ? ["merge"] : CAPABILITIES.updateMethods }
+      : {}),
     labels: access.canTriage,
   };
 }
@@ -218,7 +221,7 @@ function withWorkflowApprovals(
 // GitHub adds a run's check runs only as its jobs start, so a queued run can have none yet.
 function withUnfinishedWorkflowRuns(
   checks: ReadonlyArray<PullRequestCheck>,
-  runs: ReadonlyArray<GitHubWorkflowRunApproval>,
+  runs: ReadonlyArray<GitHubUnfinishedWorkflowRun>,
 ): ReadonlyArray<PullRequestCheck> {
   const runningRunIds = new Set<number>();
   for (const check of checks) {
@@ -232,8 +235,11 @@ function withUnfinishedWorkflowRuns(
       .filter((run) => !runningRunIds.has(run.id))
       .map((run): PullRequestCheck => ({
         name: run.name,
-        status: "pending",
-        description: "This workflow run has not finished.",
+        status: run.status,
+        description:
+          run.status === "action-required"
+            ? "This job is waiting for its environment's reviewers."
+            : "This workflow run has not finished.",
         url: run.url,
       })),
   ];
@@ -414,13 +420,13 @@ export const make = Effect.gen(function* () {
         ).pipe(
           Effect.zip(
             pullRequest.state !== "open" || pullRequest.headSha == null
-              ? Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>)
+              ? Effect.succeed([])
               : cli.listUnfinishedWorkflowRuns({ ...input, headSha: pullRequest.headSha }).pipe(
                   Effect.catchIf(
                     (error) =>
                       error._tag !== "GitHubApiRateLimitError" &&
                       error._tag !== "SourceControlRateLimitPausedError",
-                    () => Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>),
+                    () => Effect.succeed([]),
                   ),
                 ),
             { concurrent: true },
@@ -537,6 +543,8 @@ export const make = Effect.gen(function* () {
           ),
         ),
 
+    forgetListedChangeRequests: cli.forgetPullRequestLists,
+
     listChangeRequestStats: (input) =>
       cli
         .listPullRequestStats({
@@ -644,7 +652,6 @@ export const make = Effect.gen(function* () {
               reviewers: [],
               avatarsByLogin: new Map<string, string>(),
               botLogins: new Set<string>(),
-              commits: [],
               viewer: { canUpdate: true, didAuthor: false },
             }),
         ),
@@ -654,15 +661,6 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.mapError(fail("getChangeRequestActivity")),
         Effect.map(([pullRequest, reviewThreads]): ProviderChangeRequestActivity => {
-          const commitStats = new Map(
-            pullRequest.commits.map(({ oid, additions, deletions, changedFiles }) => [
-              oid,
-              {
-                ...(additions === undefined ? {} : { additions, deletions }),
-                ...(changedFiles === undefined ? {} : { changedFiles }),
-              },
-            ]),
-          );
           return {
             author: withAvatar(
               pullRequest.author,
@@ -672,12 +670,8 @@ export const make = Effect.gen(function* () {
             ),
             reviewers: reviewThreads.reviewers,
             reactions: reviewThreads.reactions,
-            commits: (reviewThreads.commits.length > 0
-              ? reviewThreads.commits
-              : pullRequest.commits
-            ).map((commit) => ({
+            commits: pullRequest.commits.map((commit) => ({
               ...commit,
-              ...commitStats.get(commit.oid),
               authors: commit.authors?.map(
                 (author) =>
                   withAvatar(
@@ -698,7 +692,7 @@ export const make = Effect.gen(function* () {
                   input.host,
                   reviewThreads.botLogins,
                 ),
-                reactions: comment.reactions ?? reviewThreads.reactionsById.get(comment.id) ?? [],
+                reactions: reviewThreads.reactionsById.get(comment.id) ?? comment.reactions ?? [],
                 editedAt: reviewThreads.editedAtById.get(comment.id) ?? comment.editedAt ?? null,
               }))
               .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
@@ -709,6 +703,7 @@ export const make = Effect.gen(function* () {
               ...thread,
               comments: thread.comments.map((comment) => ({
                 ...comment,
+                reactions: reviewThreads.reactionsById.get(comment.id) ?? comment.reactions,
                 author: withAvatar(
                   comment.author,
                   reviewThreads.avatarsByLogin,
@@ -727,22 +722,27 @@ export const make = Effect.gen(function* () {
         .getReviewThreadComments(input, mode)
         .pipe(Effect.mapError(fail("getReviewThreadComments"))),
 
+    admitsRead: ({ host, repository }) => policy.admitsRead(host, repository),
+
     getViewerPermissions: (input) => {
       const lightAccess = cli
         .getViewerAccess({ ...input, allowReserve: true })
-        .pipe(Effect.map((access) => gitHubViewerPermissions(access)));
+        .pipe(
+          Effect.map((access) => ({ ...gitHubViewerPermissions(access), headSha: access.headSha })),
+        );
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
       return cli.getPullRequestDetail(input).pipe(
         Effect.provideService(SourceControlRateLimit.Interactive, true),
-        Effect.map((pullRequest) =>
-          gitHubViewerPermissions({
+        Effect.map((pullRequest) => ({
+          ...gitHubViewerPermissions({
             ...pullRequest.viewerAccess,
             canUpdateBranch:
               pullRequest.state === "open" && pullRequest.comparison?.viewerCanUpdate === true,
           }),
-        ),
+          headSha: pullRequest.headSha,
+        })),
         Effect.catchIf(
           (error) =>
             error._tag !== "GitHubApiRateLimitError" &&

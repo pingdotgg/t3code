@@ -1,6 +1,6 @@
 import { parse as parseToml } from "smol-toml";
 import type { codexDiscoveryRoute } from "./CodexProvider.ts";
-import type { CodexSettings } from "@t3tools/contracts";
+import type { CodexSettings } from "@t3tools/contracts/settings";
 import {
   fetchConfiguredModels,
   ModelCatalogError,
@@ -102,7 +102,12 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
   readonly pinnedPath?: string;
 }) {
   const { config, environment } = input;
-  const fallback = (warning?: string) => ({ settings: config, warning, candidate: undefined });
+  const fallback = (warning?: string) => ({
+    settings: config,
+    warning,
+    transient: false,
+    candidate: undefined,
+  });
   if (!allowsDiscovery(config, environment) || !config.modelCatalogUrl) {
     return { enabled: false, refresh: Effect.succeed(fallback()) };
   }
@@ -196,6 +201,7 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     return {
       settings,
       warning: undefined,
+      transient: false,
       candidate: {
         accept,
         // model/list omits hidden entries even when Codex loaded the file successfully.
@@ -216,13 +222,17 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
             "Model catalog authorization failed. Check HTTPS and the configured API key variable.",
           );
         }
+        const transient = isCatalogError(error) && error.transient === true;
         return {
           ...fallback(
             active
               ? "Model discovery failed. Using the last saved catalog."
-              : "Model discovery failed. Check the catalog URL, API key variable and Codex configuration.",
+              : transient
+                ? "Could not load the gateway's model list. Refresh to try again."
+                : "Model discovery failed. Check the catalog URL, API key variable and Codex configuration.",
           ),
           settings: active ?? config,
+          transient,
         };
       }),
     ),
@@ -241,7 +251,7 @@ export const probeDiscoveredCatalog = Effect.fn("CodexDiscovery.probe")(function
   probe: (settings: CodexSettings) => Effect.Effect<Draft, E, R>,
   quiet = false,
 ) {
-  const { settings, candidate, warning } = yield* discovery.refresh;
+  const { settings, candidate, warning, transient } = yield* discovery.refresh;
   const draft = yield* probe(settings);
   if (candidate) {
     const reported = new Set(draft.models.map((model) => model.slug));
@@ -268,10 +278,15 @@ export const probeDiscoveredCatalog = Effect.fn("CodexDiscovery.probe")(function
   }
   return {
     settings,
+    // A warning status would take the working pinned models out of the pickers.
     draft:
-      !quiet && warning && draft.status === "ready"
-        ? { ...draft, status: "warning" as const, message: warning }
-        : draft,
+      !warning || draft.status !== "ready"
+        ? draft
+        : !quiet
+          ? { ...draft, status: "warning" as const, message: warning }
+          : transient
+            ? { ...draft, message: warning, modelsIncomplete: true }
+            : draft,
   };
 });
 

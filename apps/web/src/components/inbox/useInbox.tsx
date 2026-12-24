@@ -1,14 +1,12 @@
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { type ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
 import {
-  AuthSourceControlWriteScope,
-  type ProjectId,
-  EnvironmentId,
   EnvironmentAuthInvalidError,
   EnvironmentOperationForbiddenError,
-  EnvironmentScopeRequiredError,
-  InboxError,
-  type InboxListResult,
-  InboxOutboxEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { InboxError, type InboxListResult, InboxOutboxEntry } from "@t3tools/contracts/inbox";
+import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
@@ -22,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { environmentCatalog } from "~/connection/catalog";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -138,7 +137,8 @@ function useInboxData(active: boolean, inSettings: boolean) {
   const [settings, updateSettings] = usePreferences();
   const [history, updateHistory] = useLocalStorage("t3.inbox.history", {}, InboxHistory);
   const [queued, setQueued] = useLocalStorage("t3.inbox.deferred", [], deviceQueue);
-  const { environments, networkStatus } = useEnvironments();
+  const { environments } = useEnvironments();
+  const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
   const connected = useConnectedEnvironmentIds();
   const supported = environments.filter(
     ({ environmentId, serverConfig }) =>

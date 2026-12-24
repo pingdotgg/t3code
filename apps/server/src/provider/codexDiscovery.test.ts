@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CodexSettings } from "@t3tools/contracts";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import { codexDiscoveryRoute } from "./CodexProvider.ts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
@@ -147,6 +147,35 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
         delete settings.setupMode;
         delete environment.T3CODE_CODEX_LAUNCH_ARGS;
         assert.isFalse(discovery.enabled());
+      }
+    }).pipe(Effect.scoped),
+  );
+  it.effect("keeps pinned models ready and asks for a recheck only after a transient failure", () =>
+    Effect.gen(function* () {
+      const healthy = { status: "ready", models: [{ slug: "pinned" }] };
+      let respond = async (): Promise<Response> => new Response(null, { status: 404 });
+      const discovery = makeCodexCatalogProbe({
+        ...options,
+        config: automatic,
+        credentials: { LAB: "fixture" },
+        request: () => respond(),
+      });
+      const check = discovery.check((_, onRoute) => {
+        onRoute?.(customRoute);
+        return Effect.succeed(healthy);
+      });
+      for (const [next, expected] of [
+        [async () => Promise.reject(new DOMException("slow", "TimeoutError")), true],
+        [async () => new Response(null, { status: 404 }), undefined],
+        [async () => new Response(null, { status: 503 }), true],
+        [async () => new Response(null, { status: 403 }), undefined],
+        [async () => new Response("<html>"), undefined],
+      ] as const) {
+        respond = next;
+        const { draft } = yield* check;
+        assert.include(draft, healthy);
+        assert.strictEqual("modelsIncomplete" in draft || undefined, expected);
+        assert.strictEqual("message" in draft || undefined, expected);
       }
     }).pipe(Effect.scoped),
   );
