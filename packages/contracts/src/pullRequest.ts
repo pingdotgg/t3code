@@ -163,6 +163,8 @@ export const PullRequestComment = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   path: Schema.NullOr(Schema.String),
   reviewState: Schema.NullOr(Schema.String),
+  /** Whether this approval is confirmed as current. Unconfirmed notes are history only. */
+  approvalConfirmed: Schema.optional(Schema.Boolean),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
   canEdit: Schema.optional(Schema.Boolean),
 });
@@ -765,6 +767,8 @@ export const PullRequestChecks = Schema.Struct({
 export type PullRequestChecks = typeof PullRequestChecks.Type;
 
 export const PullRequestActivity = Schema.Struct({
+  /** Current approvers when the host confirms them independently of incomplete review history. */
+  currentApprovers: Schema.optional(Schema.Array(PullRequestActor)),
   author: Schema.optional(Schema.NullOr(PullRequestActor)),
   reviewers: Schema.optional(Schema.Array(PullRequestActor)),
   comments: Schema.Array(PullRequestComment),
@@ -963,7 +967,7 @@ export type PullRequestReviewPosition = typeof PullRequestReviewPosition.Type;
 
 export const PullRequestReviewCommentDraft = Schema.Struct({
   path: TrimmedNonEmptyString,
-  /** GitLab needs both names for renamed-file comments; hosts using one path ignore this. */
+  /** GitLab and Bitbucket Data Center take both names for renamed-file comments; other hosts ignore this. */
   oldPath: Schema.optional(TrimmedNonEmptyString),
   position: PullRequestReviewPosition,
   /**

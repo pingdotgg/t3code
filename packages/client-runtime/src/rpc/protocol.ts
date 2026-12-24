@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { RpcClient } from "effect/rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
 
 import { WsRpcClientGroup } from "./clientGroup.ts";
 

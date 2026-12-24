@@ -39,7 +39,6 @@ catalog:
   "@alchemy.run/drizzle": 2.0.0-beta.88
   "@alchemy.run/planetscale": 2.0.0-beta.88
   "@alchemy.run/test": 2.0.0-beta.88
-  "@clerk/backend": 3.39.0
   "@clerk/clerk-js": 6.50.4
   "@clerk/electron": 0.1.28
   "@clerk/electron-passkeys": 0.0.3
@@ -135,9 +134,10 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-camera: 58.0.14
+  expo-image-manipulator: 58.0.16
   expo-network: 58.0.5
   "@clerk/expo-native-components": 1.1.3
-  "@cursor/sdk": 1.5.5
+  "@cursor/sdk": 1.7.0
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   "@ff-labs/fff-node": 0.11.0
@@ -185,7 +185,6 @@ overrides:
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64": "-"
-  "@clerk/backend": "catalog:"
   "@clerk/clerk-js": "catalog:"
   "@clerk/clerk-js>@base-org/account": "-"
   "@clerk/clerk-js>@coinbase/wallet-sdk": "-"
@@ -272,6 +271,7 @@ patchedDependencies:
   mdast-util-to-hast@13.2.1: patches/mdast-util-to-hast@13.2.1.patch
   expo-audio@58.0.12: patches/expo-audio@58.0.12.patch
   expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
+  expo-image-manipulator@58.0.16: patches/expo-image-manipulator@58.0.16.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
@@ -285,7 +285,8 @@ patchedDependencies:
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
-  # and keeps drag selections intact across virtualized scroll renders.
+  # keeps drag selections intact across virtualized scroll renders, and selects lines by their
+  # numbers in a thread pop-out.
   "@pierre/diffs@1.7.0-beta.4": patches/@pierre__diffs@1.7.0-beta.4.patch
   # Names whose middle-truncation split falls inside right-to-left text stay in one piece: split, their halves swapped places.
   "@pierre/trees@1.0.0": patches/@pierre__trees@1.0.0.patch
@@ -315,9 +316,9 @@ patchedDependencies:
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
-  # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
-  # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
-  "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
+  # Preserve resume for runs saved before 1.5.4. Report startup phases and background
+  # shells to the host. Refresh model lists on a miss and clone marketplace caches sparsely.
+  "@cursor/sdk@1.7.0": patches/@cursor__sdk@1.7.0.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
@@ -398,12 +399,12 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/claude-agent-sdk@0.3.326"
   - "@pierre/diffs@1.7.0-beta.4"
   - "@pierre/highlights@0.5.0"
-  - "@cursor/sdk-darwin-arm64@1.5.5"
-  - "@cursor/sdk-darwin-x64@1.5.5"
-  - "@cursor/sdk-linux-arm64@1.5.5"
-  - "@cursor/sdk-linux-x64@1.5.5"
-  - "@cursor/sdk-win32-x64@1.5.5"
-  - "@cursor/sdk@1.5.5"
+  - "@cursor/sdk-darwin-arm64@1.7.0"
+  - "@cursor/sdk-darwin-x64@1.7.0"
+  - "@cursor/sdk-linux-arm64@1.7.0"
+  - "@cursor/sdk-linux-x64@1.7.0"
+  - "@cursor/sdk-win32-x64@1.7.0"
+  - "@cursor/sdk@1.7.0"
   - "@effect/atom-react@4.2.0"
   - "@effect/graphql-generator@4.2.0"
   - "@effect/openapi-generator@4.2.0"
@@ -424,29 +425,29 @@ minimumReleaseAgeExclude:
   - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0"
   - "@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0"
   - vite-plus@1.9.0
-  - "@clerk/backend@3.39.0"
   - "@clerk/clerk-js@6.50.4"
   - "@clerk/electron@0.1.28"
   - "@clerk/expo-native-components@1.1.3"
   - "@clerk/expo@4.18.8"
   - "@clerk/react@6.22.1"
   - "@clerk/shared@4.53.3"
-  - "@generaltranslation/api@12.0.0-samsara.21"
-  - "@generaltranslation/auth@12.0.0-samsara.21"
-  - "@generaltranslation/compiler@12.0.0-samsara.21"
-  - "@generaltranslation/format@12.0.0-samsara.21"
-  - "@generaltranslation/icu@12.0.0-samsara.21"
-  - "@generaltranslation/python-extractor@12.0.0-samsara.21"
-  - "@generaltranslation/react-core@12.0.0-samsara.21"
-  - "@generaltranslation/supported-locales@12.0.0-samsara.21"
-  - "@generaltranslation/svelte-extractor@12.0.0-samsara.21"
-  - "@generaltranslation/vue-extractor@12.0.0-samsara.21"
-  - generaltranslation@12.0.0-samsara.21
-  - gt-i18n@12.0.0-samsara.21
-  - gt-react-native@12.0.0-samsara.21
-  - gt-react@12.0.0-samsara.21
-  - gt-remark@12.0.0-samsara.21
-  - gt@12.0.0-samsara.21
+  - "@generaltranslation/api@12.0.0"
+  - "@generaltranslation/auth@12.0.0"
+  - "@generaltranslation/compiler@12.0.0"
+  - "@generaltranslation/format@12.0.0"
+  - "@generaltranslation/icu@12.0.0"
+  - "@generaltranslation/python-extractor@12.0.0"
+  - "@generaltranslation/react-core@12.0.0"
+  - "@generaltranslation/supported-locales@12.0.0"
+  - "@generaltranslation/svelte-extractor@12.0.0"
+  - "@generaltranslation/vue-extractor@12.0.0"
+  - "@generaltranslation/web@12.0.0"
+  - generaltranslation@12.0.0
+  - gt-i18n@12.0.0
+  - gt-react-native@12.0.0
+  - gt-react@12.0.0
+  - gt-remark@12.0.0
+  - gt@12.0.0
   - nitro-hermes@0.6.1
   - nitro-hermes-darwin-arm64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
   - nitro-hermes-darwin-x64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82

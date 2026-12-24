@@ -1,13 +1,12 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
-  type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -17,8 +16,8 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   applyCommandOutputFrame,
@@ -160,8 +159,9 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   return {
     threadTitles: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
-      staleTimeMs: 0,
-      idleTtlMs: 0,
+      // Timeline rows ask one by one and unmount as they scroll away; coming back must not ask again.
+      staleTimeMs: 60_000,
+      idleTtlMs: 60_000,
       // Deleting a thread the shell already left out keeps these ids, so the query would not rerun.
       // A removal can also be an archive, so it only prompts a re-check.
       refreshTrigger: refreshThreadLookup,
