@@ -2,7 +2,7 @@ import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-his
 import * as UiAtom from "effect/ui/UiAtom";
 import * as Schema from "effect/Schema";
 
-import { readUiState } from "../../lib/appsWebUiState.ts";
+import { readTabProjectScopeKeys, readUiState } from "../../lib/appsWebUiState.ts";
 import { storedAtom } from "../../lib/storage.ts";
 import {
   MAIN_COLUMN_MIN_WIDTH,
@@ -68,7 +68,7 @@ export const initialProjectLayout = () => {
   const ui = readUiState();
   return {
     projectScope: [],
-    projectScopeKeys: ui.sidebarProjectScopeKeys,
+    projectScopeKeys: readTabProjectScopeKeys(),
     projectExpandedById: ui.projectExpandedById,
     projectOrder: ui.projectOrder,
   };

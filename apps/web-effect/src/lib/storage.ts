@@ -83,8 +83,9 @@ const writeRaw = (key: string, value: string | null, area: Area = "local"): bool
   }
 };
 
-/** A key's raw text in localStorage, or null; for reading another app's saved state. */
-export const readStoredText = (key: string): string | null => readRaw(key);
+/** A key's raw text in localStorage (or this tab's sessionStorage), or null; for reading another app's saved state. */
+export const readStoredText = (key: string, area: Area = "local"): string | null =>
+  readRaw(key, area);
 
 /** Every key localStorage holds now; none where it is unavailable. */
 export const storedKeys = (): ReadonlyArray<string> => {
@@ -98,7 +99,8 @@ export const storedKeys = (): ReadonlyArray<string> => {
 };
 
 /** Writes a key's raw text, or removes it for null; answers whether storage took it. */
-export const writeStoredText = (key: string, value: string | null): boolean => writeRaw(key, value);
+export const writeStoredText = (key: string, value: string | null, area: Area = "local"): boolean =>
+  writeRaw(key, value, area);
 
 export const PersistStoredValue = Command.make(
   "PersistStoredValue",

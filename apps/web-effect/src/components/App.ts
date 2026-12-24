@@ -85,7 +85,7 @@ import { DraftReviewComments } from "./composer/reviewComments.ts";
 import { draftComposerKey } from "./newThread/draftSession.ts";
 import { scopedNewThreadProject } from "./sidebar/appsWebSidebar.ts";
 import { newThreadRoute } from "./app/newThreadProject.ts";
-import { readUiState } from "../lib/appsWebUiState.ts";
+import { readTabProjectScopeKeys, readUiState } from "../lib/appsWebUiState.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
@@ -706,7 +706,7 @@ export const AppNoDeps = Html.component({
         narrow: null,
         workflowsCollapsedSidebar: false,
         sidebarCollapsePreview: false,
-        projectScopeKeys: readUiState().sidebarProjectScopeKeys,
+        projectScopeKeys: readTabProjectScopeKeys(),
         excludedEnvironmentIds: readUiState().sidebarExcludedEnvironmentIds,
         unlistedThread: null,
         commandPaletteOpen: false,
