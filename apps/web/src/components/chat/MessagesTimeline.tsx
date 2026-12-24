@@ -290,6 +290,8 @@ interface MessagesTimelineProps {
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
   runlessWorkActive?: boolean;
+  hostedAgentName?: string | null;
+  hostedAgentLastSeenAt?: string | null;
   activeTurnStartedAt?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
@@ -351,6 +353,7 @@ interface MessagesTimelineProps {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
   }) => Promise<void>;
+  onSaveToCompanyBrain?: ((text: string) => Promise<boolean>) | undefined;
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
@@ -435,6 +438,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isWorking,
   syncing = false,
   runlessWorkActive = false,
+  hostedAgentName = null,
+  hostedAgentLastSeenAt = null,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
   providerStarting = null,
@@ -474,6 +479,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   parentThreadLink = null,
   workflowOpening = null,
   onForkFromRun,
+  onSaveToCompanyBrain,
   supportsConversationRollback,
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
@@ -1521,6 +1527,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     turnItemSource,
     workflowOpening,
     onForkFromRun,
+    onSaveToCompanyBrain,
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,
@@ -1556,6 +1563,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     providerStartingLabel,
     providerStarting,
     latestRunId: latestRun?.runId ?? null,
+    hostedAgent:
+      hostedAgentName === null
+        ? null
+        : { name: hostedAgentName, lastSeenAt: hostedAgentLastSeenAt },
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };

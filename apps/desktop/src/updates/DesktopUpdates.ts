@@ -72,7 +72,7 @@ import {
 const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
-const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
+const AUTO_UPDATE_POLL_INTERVAL = "15 minutes";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const DOWNLOAD_RETRY_DELAY_MS = 24 * 60 * 60_000;
 const DOWNLOAD_HISTORY_LIMIT = 8;

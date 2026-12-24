@@ -112,7 +112,15 @@
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
-      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      "entry": [
+        "src/epubPreviewMain.tsx!",
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+        // Vercel serves apps/web/api by file path. The Google broker pages live there.
+        "api/**/*.js",
+      ],
+      // The wired first-run route is WelcomePage. This wizard stays until company onboarding uses it.
+      "ignore": ["src/components/onboarding/WelcomeWizard.tsx"],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.

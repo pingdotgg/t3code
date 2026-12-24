@@ -90,6 +90,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";
+import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
 
 const decodeServerProvider = Schema.decodeSync(ServerProvider);
 const encodeServerProvider = Schema.encodeSync(ServerProvider);
@@ -3265,6 +3266,7 @@ it.layer(
           ),
           Layer.provideMerge(ProviderLatestVersions.layer),
           Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(AgentBridgeHub.layer),
           Layer.provideMerge(ModelManifest.layerTest),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(

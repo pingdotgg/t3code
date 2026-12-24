@@ -49,6 +49,12 @@ import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/trac
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
+import * as Duration from "effect/Duration";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as NetService from "@t3tools/shared/Net";
+import * as ServerConfig from "../config.ts";
+import { ensureTailscaleFunnel } from "@t3tools/tailscale";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -296,6 +302,48 @@ export const layerAuthenticatedAuth = Layer.effect(
   }),
 );
 
+const TAILSCALE_INVITE_FUNNEL_TIMEOUT = Duration.seconds(10);
+
+const resolvePublicInviteHost = Effect.fn("environment.auth.resolvePublicInviteHost")(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const net = yield* Effect.serviceOption(NetService.NetService);
+  if (Option.isNone(config) || Option.isNone(spawner) || Option.isNone(net)) {
+    return {} as const;
+  }
+  const host = config.value.host;
+  const localHost =
+    host === undefined || isWildcardHost(host) || host === "::" ? "127.0.0.1" : host;
+  return yield* ensureTailscaleFunnel({
+    localPort: config.value.port,
+    localHost,
+  }).pipe(
+    Effect.timeoutOption(TAILSCALE_INVITE_FUNNEL_TIMEOUT),
+    Effect.map((result) =>
+      Option.isSome(result)
+        ? ({ publicHost: result.value } as const)
+        : ({
+            publicHostNotice:
+              "Timed out enabling a public Tailscale Funnel link; using the direct server address instead.",
+          } as const),
+    ),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not enable public Tailscale Funnel for company invite", {
+        cause,
+      }).pipe(
+        Effect.as({
+          publicHostNotice:
+            cause instanceof Error && cause.message.trim().length > 0
+              ? cause.message
+              : "Could not enable a public Tailscale Funnel link; using the direct server address instead.",
+        } as const),
+      ),
+    ),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+    Effect.provideService(NetService.NetService, net.value),
+  );
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "auth",
@@ -538,11 +586,14 @@ export const layer = HttpApiBuilder.group(
             if (bindToSessionKey && !session.proofKeyThumbprint) {
               return yield* failEnvironmentInvalidRequest("session_key_required");
             }
-            return yield* serverAuth.issuePairingCredential(
-              args.payload,
+            const issued = yield* serverAuth.issuePairingCredential(
+              { ...args.payload, scopes: delegatedScopes },
               bindToSessionKey ? session.proofKeyThumbprint : undefined,
               session.sessionId,
             );
+            if (args.payload.memberId === undefined) return issued;
+            const publicInvite = yield* resolvePublicInviteHost();
+            return { ...issued, ...publicInvite };
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(

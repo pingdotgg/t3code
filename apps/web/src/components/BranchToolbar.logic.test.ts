@@ -4,16 +4,17 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 import {
+  isBranchHoldCurrent,
   isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,
-  resolveDraftEnvModeAfterBranchChange,
-  resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
+  resolveDraftEnvModeAfterBranchChange,
+  resolveEnvironmentSelectionAfterBranchChange,
   resolveLocalCheckoutBranchMismatch,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
-  isBranchHoldCurrent,
+  shouldShowComposerContextStrip,
 } from "./BranchToolbar.logic";
 
 describe("resolveDraftEnvModeAfterBranchChange", () => {
@@ -293,5 +294,31 @@ describe("resolveConfirmedSelectedRef", () => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
+  });
+});
+
+describe("shouldShowComposerContextStrip", () => {
+  it("keeps the strip visible on active non-git threads when a codebase toggle is available", () => {
+    expect(
+      shouldShowComposerContextStrip({
+        isDraftHeroState: false,
+        persistInActiveThreads: false,
+        hasActiveProject: true,
+        isGitRepo: false,
+        showEnvironmentIndicator: false,
+        hasCodebaseControl: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldShowComposerContextStrip({
+        isDraftHeroState: false,
+        persistInActiveThreads: false,
+        hasActiveProject: true,
+        isGitRepo: false,
+        showEnvironmentIndicator: false,
+        hasCodebaseControl: true,
+      }),
+    ).toBe(true);
   });
 });

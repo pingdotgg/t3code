@@ -54,6 +54,10 @@ const isObject = (value: unknown): value is JsonObject =>
 export const THREAD_SHELL_WIRE_POLICY = {
   createdBy: { default: "user" },
   creationSource: { default: "web" },
+  // T4: who started it, the bot it works as, and a codebase attached to company work.
+  memberId: "keep",
+  bot: "keep",
+  attachedCodebaseProjectId: "keep",
   id: "keep",
   projectId: "keep",
   title: "keep",
@@ -141,6 +145,9 @@ export const PROJECT_SHELL_WIRE_POLICY = {
   projectIcon: "keep",
   scripts: "empty-array",
   trackedFolders: "keep",
+  isCompany: "keep",
+  companyProjectId: "keep",
+  codebaseProjectId: "keep",
   pinnedAt: "keep",
   archivedAt: "keep",
   createdAt: "keep",

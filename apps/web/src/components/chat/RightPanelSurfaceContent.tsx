@@ -50,6 +50,9 @@ const DevicePanel = lazyPanel(async () => ({
 }));
 const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
+const DesignPanel = lazyPanel(async () => ({
+  default: (await import("../design/DesignPanel")).DesignPanel,
+}));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -454,6 +457,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       );
+    case "design":
+      return props.files.workspaceRoot ? (
+        <Suspense fallback={null}>
+          <DesignPanel
+            environmentId={props.environmentId}
+            threadRef={threadRef}
+            workspaceRoot={props.files.workspaceRoot}
+            workspaceMutationId={props.workspaceMutationId}
+          />
+        </Suspense>
+      ) : null;
     case "files":
     case "file":
       return null;

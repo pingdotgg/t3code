@@ -135,6 +135,10 @@ import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolki
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import * as T4ExtensionRegistry from "../t4/T4ExtensionRegistry.ts";
+import * as NativeAppsHandlers from "./toolkits/nativeApps/handlers.ts";
+import * as NativeApps from "../nativeApps/NativeApps.ts";
+import { NativeAppAccess, NativeAppsToolkit } from "./toolkits/nativeApps/tools.ts";
 
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
   requestUrl(request).pipe(
@@ -353,6 +357,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const enabled = yield* NativeApps.makeEnabled;
+  const nativeAccess = (threadId: ThreadId | undefined) =>
+    !threadId || Option.isNone(projections)
+      ? Effect.succeed(false)
+      : enabled(
+          projections.value.getThreadShell(threadId).pipe(
+            Effect.map((thread) =>
+              thread && !thread.linkOrigin && thread.interactionMode === "default"
+                ? thread.projectId
+                : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        );
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -506,6 +524,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
+      Effect.provideService(NativeAppAccess, yield* nativeAccess(admitted.thread?.threadId)),
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
@@ -1676,6 +1695,9 @@ const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const layerT4ExtensionToolkits =
+  T4ExtensionRegistry.t4ExtensionRegistry.layerMcpToolkits(toolkitRegistration);
+
 // Only the unreleased Nitro app can place these widgets, so agents see the tools behind a flag.
 const layerHomeWidgetToolkit = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -1779,6 +1801,10 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerT4ExtensionToolkits,
+  toolkitRegistration(NativeAppsToolkit, NativeAppsHandlers.layer).pipe(
+    Layer.provide(NativeApps.layer),
+  ),
 );
 
 const enabledWhenFallbackClient = {
@@ -1814,6 +1840,7 @@ const layerToolExposure = Layer.effect(
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
+      { domainBindings: T4ExtensionRegistry.t4ExtensionRegistry.getToolDomainBindings() },
     );
   }),
 );

@@ -171,13 +171,13 @@ function makeSubcommandEntries(
     helpCommand,
     {
       name: "acp-mcp-bridge",
-      description: "Bridge T3 Code's MCP endpoint to stdio for ACP agents.",
+      description: "Bridge T4's MCP endpoint to stdio for ACP agents.",
       unlisted: true,
       load: () => import("./cli/acpMcpBridge.ts").then((m) => m.acpMcpBridgeCommand),
     },
     {
       name: "acp-mcp-call",
-      description: "Call one T3 Code MCP tool from an ACP agent terminal.",
+      description: "Call one T4 MCP tool from an ACP agent terminal.",
       unlisted: true,
       load: () => import("./cli/acpMcpBridge.ts").then((m) => m.acpMcpCallCommand),
     },
@@ -196,12 +196,12 @@ function makeSubcommandEntries(
     },
     {
       name: "app",
-      description: "Open a project in the running T3 Code desktop app.",
+      description: "Open a project in the running T4 desktop app.",
       load: () => import("./cli/app.ts").then((m) => m.appCommand),
     },
     {
       name: "pair",
-      description: "Mint a pairing token for a running T3 Code server and print it as a QR code.",
+      description: "Mint a pairing token for a running T4 server and print it as a QR code.",
       load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
     },
     {
@@ -212,7 +212,7 @@ function makeSubcommandEntries(
     {
       name: "environment",
       description:
-        "Name this environment, or link other T3 Code environments so agents here can work there.",
+        "Name this environment, or link other T4 environments so agents here can work there.",
       load: () => import("./cli/environment.ts").then((m) => m.environmentCommand),
     },
     {
@@ -253,9 +253,9 @@ function makeSubcommandEntries(
     },
     {
       name: "up",
-      shortDescription: "Set up remote access and the T3 Code background service.",
+      shortDescription: "Set up remote access and the T4 background service.",
       description:
-        "Set up remote access and the T3 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
+        "Set up remote access and the T4 background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
       load: () => import("./cli/up.ts").then((m) => m.upCommand),
     },
     {
@@ -265,7 +265,7 @@ function makeSubcommandEntries(
     },
     {
       name: "service",
-      description: "Manage the T3 Code background service.",
+      description: "Manage the T4 background service.",
       load: () => import("./cli/service.ts").then((m) => m.serviceCommand),
     },
     {
@@ -319,7 +319,7 @@ function makeSubcommandEntries(
     {
       name: "doctor",
       description:
-        "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
+        "Inspect this T4 data directory and repair it. Pauses and restarts the background service as needed.",
       load: () => import("./cli/doctor.ts").then((m) => m.doctorCommand),
     },
     {
@@ -385,7 +385,7 @@ async function buildCli({
 
   return Command.make("t3", { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
+      "Run T4 in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
     ),
     Command.withHandler((flags) =>
       Effect.promise(() => import("./cli/serverCommand.ts")).pipe(

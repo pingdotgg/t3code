@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  companyFieldsOf,
   type OrchestrationV2Run,
   type ThreadGroup,
   withMessageSenderNote,
@@ -60,6 +61,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
+import { CompanyBrainRecordId } from "@t3tools/contracts/companyBrain";
 
 // A linked environment's session drives this one's real orchestrator through
 // its real T3 tools. What the link starts carries its origin, and the link
@@ -146,6 +148,7 @@ const makeTestLayer = () => {
               worktreePath: null,
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...companyFieldsOf(input),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
             })
@@ -876,6 +879,58 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(reply?.text, "Which colour?\nGreen");
       assert.equal(reply?.createdBy, "agent");
       assert.equal(reply?.creationSource, "mcp");
+    }),
+  );
+
+  it.effect("keeps who started a teammate's thread, and its subagents", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const samsThreadId = ThreadId.make("thread:sams");
+      yield* threads.dispatch(
+        ThreadManagement.withCreationProvenance(
+          {
+            type: "thread.create",
+            commandId: CommandId.make("create:sams"),
+            threadId: samsThreadId,
+            projectId,
+            title: "Sam's",
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode: "auto",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            bot: CompanyBrainRecordId.make("marketer"),
+            createdBy: "user",
+            creationSource: "web",
+          },
+          {
+            createdBy: "user",
+            creationSource: "web",
+            author: { memberId: "sam", name: "Sam" },
+          },
+        ),
+      );
+      const shell = yield* projections.getThreadShell(samsThreadId);
+      assert.deepEqual(companyFieldsOf(shell ?? {}), { memberId: "sam" });
+      assert.equal(shell?.bot, "marketer");
+
+      const thread = (yield* threads.getThreadProjection(samsThreadId)).thread;
+      const child = makeSubagentChildThread({
+        parentThread: thread,
+        childThreadId: ThreadId.make("thread:sams-child"),
+        parentNodeId: NodeId.make("node:sams-child"),
+        activeProviderThreadId: null,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5" },
+        title: "Child",
+        now: thread.createdAt,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      // The member carries over to subagents; the bot does not.
+      assert.deepEqual(companyFieldsOf(child), { memberId: "sam" });
+      assert.equal(child.bot, undefined);
     }),
   );
 });

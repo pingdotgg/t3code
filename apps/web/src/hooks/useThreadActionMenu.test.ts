@@ -69,6 +69,7 @@ vi.mock("../state/entities", () => ({
     branch: "main",
     worktreePath: null,
     lineage: { relationshipToParent: null },
+    modelSelection: { instanceId: "codex", model: "gpt-5" },
     runtime: null,
     latestRun: state.latestRun,
   }),
@@ -130,6 +131,10 @@ vi.mock("../components/Sidebar.snooze", () => ({
 }));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
+}));
+vi.mock("../components/companyHub/useHandOffThread", () => ({
+  readHandOff: () => null,
+  useHandOffThread: () => vi.fn(),
 }));
 vi.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => recordEffect("draft"),

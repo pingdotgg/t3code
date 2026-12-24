@@ -8,6 +8,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { authoredText } from "./messageAuthor.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
@@ -59,7 +60,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         const text = withMessageSenderNote(
           part,
           projectComposerContextForProvider({
-            text: part.text,
+            text: authoredText(part),
             records: part.context?.records ?? [],
           }),
         );

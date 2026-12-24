@@ -186,6 +186,20 @@ export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 
+/**
+ * Reads something private to this environment, such as mail: threads here
+ * may, but not a read-only client or a link short of full access.
+ */
+export const readsPrivate = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare(
+    (params: P) =>
+      writingCaller.pipe(
+        Effect.tap((caller) => assertNotLinked(caller, "read this environment's private data")),
+        Effect.flatMap(() => handle(params)),
+      ),
+    () => writingCaller,
+  );
+
 export const actsAsCaller = <P, A, E, R>(
   handle: (params: P, activeRunId: RunId | null) => Effect.Effect<A, E, R>,
 ) =>

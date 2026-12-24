@@ -1,6 +1,7 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import { GlassContainer, GlassView } from "expo-glass-effect";
-import { useGT, plural, part } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
@@ -20,6 +21,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { useNowMinuteMs } from "../../lib/clock";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
@@ -421,6 +423,15 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+  if (props.status.kind === "hosted-agent") {
+    return (
+      <HostedAgentLabel
+        name={props.status.label}
+        lastSeenAt={props.status.lastSeenAt}
+        onLayout={props.onLayout}
+      />
+    );
+  }
   if (props.status.kind === "child-input") {
     return (
       <StatusLabelRow
@@ -541,6 +552,33 @@ function FloatingStatusLabel(props: {
         label={props.status.label}
         showIcon={false}
       />
+    </StatusLabelRow>
+  );
+}
+
+function HostedAgentLabel(props: {
+  readonly name: string;
+  readonly lastSeenAt: string | null;
+  readonly onLayout: (event: LayoutChangeEvent) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const nowMs = useNowMinuteMs();
+  const label =
+    props.lastSeenAt === null
+      ? gt`Waiting for ${{ name: props.name }} to check in`
+      : gt`Waiting for ${{ name: props.name }} · last checked in ${{ time: formatRelativeTimeLabel(props.lastSeenAt, messages, nowMs) }}`;
+  return (
+    <StatusLabelRow
+      key="hosted-agent"
+      accessibilityLabel={label}
+      className="gap-2"
+      onLayout={props.onLayout}
+    >
+      <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+      <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+        {label}
+      </Text>
     </StatusLabelRow>
   );
 }

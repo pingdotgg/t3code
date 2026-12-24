@@ -9,6 +9,7 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+import { agentBridgeClient } from "@t3tools/provider-agent-bridge/client";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -71,6 +72,7 @@ export const providerClients = makeProviderClientRegistry([
   kiroClient,
   museClient,
   piClient,
+  agentBridgeClient,
   acpRegistryClient,
 ]);
 
@@ -85,4 +87,31 @@ export function resolveModelShortName(
   if (model.shortName) return model.shortName;
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
+}
+
+const AGENT_BRIDGE_ICON_BY_NAME = new Map<string, ProviderIcon | undefined>([
+  ["muse", museClient.icon],
+  // Upstream replaced the Grok driver with the Build SDK. Grok Bot is still a bridge instance.
+  ["grok bot", xaiIcon],
+]);
+
+/** True for the non-coding Muse bridge agent, which renders the Muse mascot instead of the Muse Code mark. */
+export function isMuseBridgeInstance(
+  driverKind: string | null | undefined,
+  displayName: string | null | undefined,
+): boolean {
+  return (
+    driverKind === agentBridgeClient.driverKind && displayName?.trim().toLowerCase() === "muse"
+  );
+}
+
+/** Bridge instances share one driver, so the seeded Muse and Grok Bot instances are told apart by name. */
+export function resolveProviderInstancePackageIcon(
+  driverKind: ProviderDriverKind,
+  displayName: string,
+) {
+  const icon = providerClients.get(driverKind)?.icon;
+  return driverKind === agentBridgeClient.driverKind
+    ? (AGENT_BRIDGE_ICON_BY_NAME.get(displayName.trim().toLowerCase()) ?? icon)
+    : icon;
 }

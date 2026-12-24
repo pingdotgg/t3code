@@ -7,6 +7,7 @@ import type {
   PreviewAutomationConsoleEntry,
   PreviewAutomationDragInput,
   PreviewAutomationEvaluateInput,
+  PreviewAutomationFillCredentialInput,
   PreviewAutomationHoverInput,
   PreviewAutomationNetworkEntry,
   PreviewAutomationPressInput,
@@ -145,7 +146,7 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-const targetLocator = (
+export const targetLocator = (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
 ): Locator | null => {
@@ -889,6 +890,25 @@ export const snapshot = (input: SnapshotInput) =>
 export const snapshotMetadata = (input: SnapshotInput) =>
   runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
 
+// Read-only website sessions discard the whole page after each snapshot. Retain only
+// ordinary link destinations, never an element handle that could dispatch site code.
+export const snapshotLinks = async (page: Page, tree: string) => {
+  const links = new Map<string, string>();
+  const refs = Array.from(tree.matchAll(/^\s*- link\b[^\n]*?\[ref=([^\]]+)\]/gm)).slice(0, 64);
+  const anchors = page.locator('a[href]:not([download]):is(:not([target]),[target="_self"])');
+  await Promise.all(
+    refs.map(async ([, ref]) => {
+      const native = pageRefs.get(page)?.refs.get(ref!);
+      if (!native) return;
+      const anchor = page.locator(`aria-ref=${native}`).and(anchors);
+      if ((await anchor.count()) !== 1) return;
+      const href = await anchor.getAttribute("href", { timeout: 500 }).catch(() => null);
+      if (href && href.length <= 4096) links.set(`aria-ref=${ref}`, href);
+    }),
+  );
+  return links;
+};
+
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
 export const click = async (
   page: Page,
@@ -1345,6 +1365,78 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     throw cause;
   }
   if (await pageAnswer(stop(), remaining())) throw lostFocus();
+};
+
+/**
+ * Fills a saved login. The value is resolved only once the target is known, from the URL of the
+ * frame it lands in, and no error carries Playwright's text, which could quote the value.
+ */
+export const fillCredential = async (
+  page: Page,
+  input: PreviewAutomationFillCredentialInput,
+  resolve: (target: { readonly frameUrl: string; readonly mainFrame: boolean }) => Promise<string>,
+) => {
+  const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const handle = await targetLocator(page, input)!.elementHandle({ timeout });
+  if (handle === null) {
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: "No element matches the locator, so the saved login was not filled.",
+    });
+  }
+  try {
+    const fits = await handle.evaluate((element, field) => {
+      const control = element as unknown as {
+        readonly type: string;
+        readonly disabled: boolean;
+        readonly readOnly: boolean;
+      };
+      if (element.tagName !== "INPUT" || control.disabled || control.readOnly) return false;
+      if (field === "password") return control.type === "password";
+      return ![
+        "button",
+        "checkbox",
+        "color",
+        "file",
+        "hidden",
+        "image",
+        "radio",
+        "range",
+        "reset",
+        "submit",
+      ].includes(control.type);
+    }, input.field);
+    if (!fits) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationTargetNotEditableError",
+        message:
+          input.field === "password"
+            ? "A saved password fills only into an enabled password field."
+            : "The target is not an enabled text field, so the username was not filled.",
+      });
+    }
+    const frame = await handle.ownerFrame();
+    if (frame === null) {
+      throw new ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: "The field left the page before the saved login was filled.",
+      });
+    }
+    const value = await resolve({ frameUrl: frame.url(), mainFrame: frame === page.mainFrame() });
+    await handle.fill(value, { timeout }).catch((cause: unknown) => {
+      throw cause instanceof Error && cause.name === "TimeoutError"
+        ? new ServerBrowserOperationError({
+            tag: "PreviewAutomationTimeoutError",
+            message: "The field did not accept the saved login in time.",
+          })
+        : new ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: "The saved login could not be filled into this field.",
+          });
+    });
+  } finally {
+    void handle.dispose().catch(Function.constVoid);
+  }
 };
 
 export const hover = async (

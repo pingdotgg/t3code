@@ -3,6 +3,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import {
+  DESKTOP_DEVELOPMENT_USER_DATA_DIR_NAME,
+  DESKTOP_USER_DATA_DIR_NAME,
+} from "@t3tools/shared/appIdentity";
 
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
@@ -43,9 +47,14 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
       return path.resolve(input.userDataDirectoryOverride);
     }
+    // T3 Everything never shipped T3 Code's older profiles, so legacy names are the current
+    // ones and migration is a no-op; adopting T3 Code's would share its profile and lock.
     const names = input.isDevelopment
-      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
+      ? {
+          current: DESKTOP_DEVELOPMENT_USER_DATA_DIR_NAME,
+          legacy: DESKTOP_DEVELOPMENT_USER_DATA_DIR_NAME,
+        }
+      : { current: DESKTOP_USER_DATA_DIR_NAME, legacy: DESKTOP_USER_DATA_DIR_NAME };
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
@@ -66,7 +75,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const legacyState = path.join(legacyPath, "Local State");
     const sourceState = (yield* inspect(legacyState))
       ? legacyState
-      : path.join(input.appDataDirectory, "t3code", "Local State");
+      : path.join(input.appDataDirectory, names.legacy, "Local State");
     if (!(yield* inspect(sourceState))) return destinationPath;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs

@@ -8,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { type M, msg, useMessages } from "gt-react";
 
@@ -18,6 +18,14 @@ import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { useNavigate } from "@tanstack/react-router";
+import { setActiveCompanyKey } from "~/companyWorkspace";
+import { getClientSettings } from "./useSettings";
+import { useWriteCompanyBrain } from "../components/companyHub/useWriteCompanyBrain";
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim().length > 0
@@ -31,6 +39,8 @@ export function useNewProject() {
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
+  const writeCompanyBrain = useWriteCompanyBrain();
+  const navigate = useNavigate();
 
   const publishNewRepository = async (input: {
     readonly environmentId: EnvironmentId;
@@ -75,13 +85,21 @@ export function useNewProject() {
     input: {
       readonly environmentId: EnvironmentId;
       readonly name: string;
+      readonly kind?: "project" | "company";
+      readonly companyProjectId?: ProjectId | null;
       readonly publishTo: NewProjectPublishTarget | null;
     },
     openProject: (projectRef: ScopedProjectRef, project: EnvironmentProject) => Promise<void>,
   ): Promise<boolean> => {
     const result = await createNew({
       environmentId: input.environmentId,
-      input: { name: input.name },
+      input: {
+        name: input.name,
+        ...(input.kind === "company" ? { isCompany: true } : {}),
+        ...(input.kind !== "company" && input.companyProjectId
+          ? { companyProjectId: input.companyProjectId }
+          : {}),
+      },
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -114,7 +132,7 @@ export function useNewProject() {
             },
       ),
     );
-    if (input.publishTo) {
+    if (input.publishTo && input.kind !== "company") {
       void publishNewRepository({
         environmentId: input.environmentId,
         workspaceRoot,
@@ -137,6 +155,19 @@ export function useNewProject() {
       return null;
     });
     if (project === null) return true;
+    if (input.kind === "company") {
+      await writeCompanyBrain({ environmentId: input.environmentId, workspaceRoot });
+      const projectKey = deriveLogicalProjectKeyFromSettings(
+        project,
+        selectProjectGroupingSettings(getClientSettings()),
+      );
+      setActiveCompanyKey(projectKey);
+      await navigate({
+        to: "/settings/company",
+        search: { project: projectKey, machine: undefined, checkout: undefined },
+      });
+      return true;
+    }
     await openProject(projectRef, project).catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({

@@ -103,11 +103,20 @@ import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import * as DocumentText from "./DocumentText.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
+import { AgentBridgeHub } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
+import { CompanyBrain } from "../companyBrain/CompanyBrain.ts";
+import { CompanyChannels } from "../companyChannels/CompanyChannels.ts";
+import { Connectors } from "../connectors/Connectors.ts";
+import { PolicyKernelService } from "../t4/policy/PolicyKernelService.ts";
+import { WebsiteAccessService } from "../t4/websiteAccess/WebsiteAccessService.ts";
+import { BrowserCredentials } from "../browserCredentials/BrowserCredentials.ts";
+import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
 
 const layerOfflineHttpClient = Layer.succeed(
   HttpClient.HttpClient,
@@ -229,7 +238,10 @@ const layerIdentityAndStores = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerSecrets));
 
 const layerVcs = Layer.mergeAll(
-  ServerBrowser.layer,
+  // Website grants look up the thread behind a request; listing tools never makes one.
+  ServerBrowser.layer.pipe(
+    Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
+  ),
   GitVcsDriver.layer,
   VcsDriverRegistry.layer,
   Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())),
@@ -307,10 +319,23 @@ const layerPeersAndHandoff = Layer.mergeAll(
   ThreadIssueService.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
+/** T4's tools only list here; nothing calls them. */
+const layerT4Services = Layer.mergeAll(
+  Layer.mock(AgentBridgeHub)({}),
+  Layer.mock(BrowserCredentials)({}),
+  Layer.mock(CompanyBrain)({}),
+  Layer.mock(CompanyChannels)({}),
+  Layer.mock(Connectors)({}),
+  Layer.mock(PolicyKernelService)({}),
+  Layer.mock(WebsiteAccessService)({}),
+  Layer.mock(WorkspaceFileSystem)({}),
+);
+
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(layerPeersAndHandoff),
+  Layer.provide(layerT4Services),
 );
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");

@@ -1072,6 +1072,20 @@ function ThreadDetailBody(
         },
       };
     }
+    if (props.activeWorkStartedAt !== null && contentPresentationKind === "ready") {
+      const hostedAgent = props.serverConfig?.providers.find(
+        (candidate) =>
+          candidate.instanceId === props.selectedThread.modelSelection.instanceId &&
+          candidate.driver === "agentBridge",
+      );
+      if (hostedAgent) {
+        return {
+          kind: "hosted-agent",
+          label: hostedAgent.displayName ?? gt`the agent`,
+          lastSeenAt: hostedAgent.agentLastSeenAt ?? null,
+        };
+      }
+    }
     if (goalPresentation !== null) {
       const goalAction = (
         label: string,

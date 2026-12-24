@@ -43,6 +43,9 @@ import * as ServerBrowser from "./ServerBrowser.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
+import * as BrowserCredentials from "../browserCredentials/BrowserCredentials.ts";
+import { BrowserCredentialError } from "@t3tools/contracts/browserCredential";
+import { liveThreadsLayer } from "../mcp/McpToolAccess.testkit.ts";
 
 const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
   grantPreviewPermissions: async () => {},
@@ -73,6 +76,9 @@ const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvi
       return { browser: browser as unknown as Browser, page: context.page as unknown as Page };
     },
     async clearProfile() {},
+    async launchWebsiteSnapshot() {
+      throw new Error("These tests open no website snapshot.");
+    },
     async close() {
       for (const context of contexts) await context.close();
     },
@@ -423,6 +429,7 @@ const asSession = (providerSessionId: string) => ({
   thread: { ...testThread, providerSessionId },
 });
 const dependencies = Layer.mergeAll(
+  liveThreadsLayer,
   Broker.layer,
   Manager.layer,
   Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -484,6 +491,12 @@ const dependencies = Layer.mergeAll(
   }),
   PreviewAgentActivity.layer,
   fakeContextsLayer,
+  Layer.mock(BrowserCredentials.BrowserCredentials)({
+    resolveForFill: ({ field, url }) =>
+      url.startsWith("https://login.example.test/")
+        ? Effect.succeed(field === "password" ? "hunter2" : "ada")
+        : Effect.fail(new BrowserCredentialError({ reason: "origin_mismatch" })),
+  }),
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -3711,6 +3724,29 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
           expect.objectContaining({ tabId: other.tabId, owner: "agent", ownedByCaller: false }),
         ]),
       );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("preview_open cannot fall back to a current tab for a missing website grant", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const error = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { profileId: "site:missing", url: "https://portal.example.test/" },
+        })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("PreviewAutomationExecutionError");
+      const current = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(current.tabId).toBe(tabId);
+      expect(contextRequests).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layer)),
 );

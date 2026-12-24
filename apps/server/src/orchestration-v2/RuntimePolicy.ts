@@ -16,6 +16,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { resolveThreadTaskContext } from "../t4/threadTaskContext.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -211,13 +212,21 @@ export const layerFromProjectStore: Layer.Layer<
             instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
           ),
         );
-        const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
-          concurrency: 2,
+        const [checkoutWorkspace, environment] = yield* Effect.all(
+          [readWorkspace, readEnvironment],
+          { concurrency: 2 },
+        );
+        const { workspace, taskContext } = yield* resolveThreadTaskContext({
+          thread: input.thread,
+          cwd,
+          workspace: checkoutWorkspace,
+          projects,
         });
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
+          ...(taskContext === undefined ? {} : { taskContext }),
         });
       }),
     });

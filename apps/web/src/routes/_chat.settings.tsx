@@ -121,6 +121,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (
     SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
     pathname === "/settings/projects" ||
+    pathname === "/settings/company" ||
     pathname === "/settings/scheduled-tasks"
   ) {
     return children;

@@ -24,6 +24,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
+  type OrchestrationV2ThreadBot,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -75,6 +76,9 @@ export interface CreateProjectInput extends CommandMetadata {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  readonly isCompany?: boolean;
+  readonly companyProjectId?: ProjectId | null;
+  readonly codebaseProjectId?: ProjectId | null;
 }
 
 export interface UpdateProjectInput extends CommandMetadata {
@@ -92,6 +96,9 @@ export interface UpdateProjectInput extends CommandMetadata {
   /** Added to, and removed by path from, the list as the server has it. */
   readonly trackFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly untrackFolders?: ReadonlyArray<string>;
+  readonly isCompany?: boolean;
+  readonly companyProjectId?: ProjectId | null;
+  readonly codebaseProjectId?: ProjectId | null;
   readonly pinned?: boolean;
   readonly archived?: boolean;
 }
@@ -158,6 +165,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly attachedCodebaseProjectId?: ProjectId | null;
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
@@ -190,9 +198,11 @@ interface StartThreadBootstrap {
     readonly interactionMode: ProviderInteractionMode;
     readonly branch: string | null;
     readonly worktreePath: string | null;
+    readonly attachedCodebaseProjectId?: ProjectId | null;
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    readonly bot?: OrchestrationV2ThreadBot;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -516,6 +526,9 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly defaultModelSelection?: ModelSelection | null;
         readonly scripts?: ReadonlyArray<ProjectScript>;
         readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+        readonly isCompany?: boolean;
+        readonly companyProjectId?: ProjectId | null;
+        readonly codebaseProjectId?: ProjectId | null;
       }
     | {
         readonly type: "project.update";
@@ -528,6 +541,9 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
         readonly trackFolders?: ReadonlyArray<ProjectTrackedFolder>;
         readonly untrackFolders?: ReadonlyArray<string>;
+        readonly isCompany?: boolean;
+        readonly companyProjectId?: ProjectId | null;
+        readonly codebaseProjectId?: ProjectId | null;
       }
     | {
         readonly type: "project.delete";
@@ -558,6 +574,11 @@ export const createProject = Effect.fn("EnvironmentCommands.createProject")(func
       : { defaultModelSelection: input.defaultModelSelection }),
     ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
     ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
+    ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+    ...(input.companyProjectId === undefined ? {} : { companyProjectId: input.companyProjectId }),
+    ...(input.codebaseProjectId === undefined
+      ? {}
+      : { codebaseProjectId: input.codebaseProjectId }),
   });
 });
 
@@ -583,6 +604,11 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
     ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
     ...(input.trackFolders === undefined ? {} : { trackFolders: input.trackFolders }),
     ...(input.untrackFolders === undefined ? {} : { untrackFolders: input.untrackFolders }),
+    ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+    ...(input.companyProjectId === undefined ? {} : { companyProjectId: input.companyProjectId }),
+    ...(input.codebaseProjectId === undefined
+      ? {}
+      : { codebaseProjectId: input.codebaseProjectId }),
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
     ...(input.archived === undefined ? {} : { archived: input.archived }),
   });
@@ -808,6 +834,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.title !== undefined ||
       input.branch !== undefined ||
       input.worktreePath !== undefined ||
+      input.attachedCodebaseProjectId !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
       input.limitRecovery !== undefined
@@ -820,6 +847,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+        ...(input.attachedCodebaseProjectId === undefined
+          ? {}
+          : { attachedCodebaseProjectId: input.attachedCodebaseProjectId }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
         ...(input.linkedPullRequest === undefined
@@ -957,6 +987,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.attachedCodebaseProjectId === undefined
+        ? {}
+        : { attachedCodebaseProjectId: bootstrap.attachedCodebaseProjectId }),
+      ...(bootstrap?.bot === undefined ? {} : { bot: bootstrap.bot }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

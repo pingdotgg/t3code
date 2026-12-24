@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  cliReleaseAssetUrl,
+  cliReleaseIndexPageUrl,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("defaults release URLs to the T4 repository", () => {
+    expect(cliReleaseIndexPageUrl(1)).toBe(
+      "https://api.github.com/repos/19wburnett/t4/releases?per_page=100&page=1",
+    );
+    expect(cliReleaseAssetUrl("0.1.24", "t3-0.1.24-linux-x64.tar.gz")).toBe(
+      "https://github.com/19wburnett/t4/releases/download/v0.1.24/t3-0.1.24-linux-x64.tar.gz",
+    );
+  });
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [

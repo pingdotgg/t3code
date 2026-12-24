@@ -18,66 +18,67 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
-  isIntermediateCheckpointBaseline,
-  isOrchestrationV2WorkActive,
-  findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
+  companyFieldsOf,
+  findProviderHandoffAtRewindBoundary,
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  isIntermediateCheckpointBaseline,
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
-  OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
-  OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema,
-  OrchestrationV2Subagent as OrchestrationV2SubagentSchema,
-  OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
-  OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
-  OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema,
-  OrchestrationV2ContextTransferJson as OrchestrationV2ContextTransferJsonSchema,
-  OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
-  OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
-  OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
-  OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema,
-  OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema,
-  OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema,
-  OrchestrationV2RunAttemptJson as OrchestrationV2RunAttemptJsonSchema,
-  OrchestrationV2RunJson as OrchestrationV2RunJsonSchema,
-  OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
-  OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
-  OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  orchestrationV2RunWorkStartedAt,
-  type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2SearchThreadResult,
-  type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2AppThread,
+  OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   type OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   type OrchestrationV2CheckpointScope,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2PendingBackgroundTask,
-  type OrchestrationV2PendingRuntimeRequestSummary,
-  type OrchestrationV2ConversationMessage,
+  OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
   type OrchestrationV2ContextHandoff,
+  OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema,
   type OrchestrationV2ContextTransfer,
+  OrchestrationV2ContextTransferJson as OrchestrationV2ContextTransferJsonSchema,
+  type OrchestrationV2ConversationMessage,
+  OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
+  OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema,
   type OrchestrationV2DelegatedCompletionTaskDeliveryState,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2StoredEvent,
+  type OrchestrationV2ExecutionNode,
+  OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
   type OrchestrationV2OlderSettledCount,
   type OrchestrationV2OlderSettledCursor,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2PendingRuntimeRequestSummary,
+  OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProviderSessionJson as OrchestrationV2ProviderSessionJsonSchema,
   type OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderThreadJson as OrchestrationV2ProviderThreadJsonSchema,
   type OrchestrationV2ProviderTurn,
-  type OrchestrationV2ThreadForkSourcePoint,
+  OrchestrationV2ProviderTurnJson as OrchestrationV2ProviderTurnJsonSchema,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  OrchestrationV2RunAttemptJson as OrchestrationV2RunAttemptJsonSchema,
+  OrchestrationV2RunJson as OrchestrationV2RunJsonSchema,
   type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShellSnapshot,
+  OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
+  orchestrationV2RunWorkStartedAt,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ShellThreadStatus,
-  type OrchestrationV2ThreadShell,
+  type OrchestrationV2StoredEvent,
+  OrchestrationV2Subagent as OrchestrationV2SubagentSchema,
+  type OrchestrationV2Subagent,
+  OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
+  type OrchestrationV2ThreadForkSourcePoint,
+  type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
@@ -186,6 +187,7 @@ import {
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { CompanyBrainRecordId } from "@t3tools/contracts/companyBrain";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -2662,6 +2664,9 @@ export function threadShellFromProjection(
     interactionMode: projection.thread.interactionMode,
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
+    ...(projection.thread.attachedCodebaseProjectId === undefined
+      ? {}
+      : { attachedCodebaseProjectId: projection.thread.attachedCodebaseProjectId }),
     pullRequests: threadPullRequestsOf(projection.thread),
     ...(projection.thread.linkedPullRequest === undefined
       ? {}
@@ -2685,13 +2690,11 @@ export function threadShellFromProjection(
     ...(projection.thread.linkOrigin === undefined
       ? {}
       : { linkOrigin: projection.thread.linkOrigin }),
+    ...companyFieldsOf(projection.thread),
     ...(projection.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
-    ...(projection.thread.workflowRun === undefined
-      ? {}
-      : { workflowRun: projection.thread.workflowRun }),
-    ...(projection.thread.handoff === undefined ? {} : { handoff: projection.thread.handoff }),
+    ...(projection.thread.bot === undefined ? {} : { bot: projection.thread.bot }),
     latestRunId: latestRun?.id ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
@@ -2972,6 +2975,9 @@ function shellFromState(input: {
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,
     worktreePath: input.state.thread.worktreePath,
+    ...(input.state.thread.attachedCodebaseProjectId === undefined
+      ? {}
+      : { attachedCodebaseProjectId: input.state.thread.attachedCodebaseProjectId }),
     pullRequests: threadPullRequestsOf(input.state.thread),
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}
@@ -2995,13 +3001,11 @@ function shellFromState(input: {
     ...(input.state.thread.linkOrigin === undefined
       ? {}
       : { linkOrigin: input.state.thread.linkOrigin }),
+    ...companyFieldsOf(input.state.thread),
     ...(input.state.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: input.state.thread.delegatedFrom }),
-    ...(input.state.thread.workflowRun === undefined
-      ? {}
-      : { workflowRun: input.state.thread.workflowRun }),
-    ...(input.state.thread.handoff === undefined ? {} : { handoff: input.state.thread.handoff }),
+    ...(input.state.thread.bot === undefined ? {} : { bot: input.state.thread.bot }),
     latestRunId: input.state.latestRunId,
     latestRunRequestedAt: input.state.latestRunRequestedAt,
     latestRunStartedAt: input.state.latestRunStartedAt,
@@ -14594,6 +14598,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pinned_at: string | null;
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
+        readonly bot: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
       }>`
@@ -14613,6 +14618,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.pinnedAt")} AS pinned_at,
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
           ${indexedField("$.snoozedUntil")} AS snoozed_until,
+          ${indexedField("$.bot")} AS bot,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
@@ -14652,6 +14658,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        ...(row.bot === null ? {} : { bot: CompanyBrainRecordId.make(row.bot) }),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));

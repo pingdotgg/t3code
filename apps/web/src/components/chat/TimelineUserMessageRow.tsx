@@ -20,6 +20,7 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  userMessageSenderLabel,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
@@ -114,6 +115,8 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentSession } from "../../state/session";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -706,6 +709,14 @@ function UserTimelineRow({
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
   const author = userMessage.attribution === "t3code" ? "T3 Code" : ownerAuthor;
+  // In a shared thread, a person's message says who sent it; the viewer's own say "You".
+  const viewerMemberId =
+    useAtomValue(environmentSession.sessionStateValueAtom(ctx.activeThreadEnvironmentId))
+      ?.memberId ?? null;
+  const authorLabel =
+    userMessage.attribution === null
+      ? userMessageSenderLabel(userMessage.author, viewerMemberId)
+      : "You";
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -1162,6 +1173,10 @@ function UserTimelineRow({
         <div aria-hidden>
           <GuestMessageName name={userMessage.guestName} />
         </div>
+      ) : authorLabel !== "You" && !row.groupedWithPrevious ? (
+        <p aria-hidden className="me-1 text-2xs text-muted-foreground">
+          {authorLabel}
+        </p>
       ) : null}
       <UserMessageDeliveryMarker row={row} />
       {mediaAboveText ? (

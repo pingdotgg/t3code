@@ -1036,13 +1036,15 @@ export function isSidebarNestedLinkClick(target: EventTarget | null): boolean {
   return nodeClosest(parent, "a[href]") !== null;
 }
 
-/** An environment filter restricts automatic targets to the visible groups. */
+/** An environment filter restricts automatic targets to the visible groups. With companies, the picker always opens. */
 export function shouldCreateNewThreadInCurrentProject(
   hasEnvironmentFilter: boolean,
   openProjectGroupCount: number,
   projectGroupCount: number,
+  hasCompanies = false,
 ): boolean {
-  return !hasEnvironmentFilter && (openProjectGroupCount === 1 || projectGroupCount === 0);
+  if (hasEnvironmentFilter || hasCompanies) return false;
+  return openProjectGroupCount === 1 || projectGroupCount === 0;
 }
 
 /**

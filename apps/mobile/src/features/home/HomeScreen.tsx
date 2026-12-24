@@ -117,9 +117,10 @@ import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  findHomeProjectScope,
+  formatHomeProjectScopeFilterLabel,
   homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
-  findHomeProjectScope,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -443,7 +444,7 @@ export function HomeScreen(props: HomeScreenProps) {
     projects: props.projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: scopedProjectGroup?.projectRefs ?? null,
+    projectRefs: scopedProjectGroup?.filterProjectRefs ?? null,
     query: props.searchQuery,
     selectedThreadKey,
   });
@@ -531,7 +532,7 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
-    projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.projectRefs,
+    projectRefs: scopedProjectGroup === null ? null : scopedProjectGroup.filterProjectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,
@@ -1038,7 +1039,7 @@ export function HomeScreen(props: HomeScreenProps) {
             }),
           ).map((scope) => ({
             key: scope.key,
-            label: scope.title,
+            label: formatHomeProjectScopeFilterLabel(scope),
           }))}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}

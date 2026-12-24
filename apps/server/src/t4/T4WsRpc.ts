@@ -1,0 +1,287 @@
+import * as AgentBridgeHub from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
+import { DecisionQueueError } from "@t3tools/contracts/decisionQueue";
+import { MuseBridgeError } from "@t3tools/contracts/muse";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import { WebsiteAccessRpcError } from "@t3tools/contracts/websiteAccess";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+
+import * as BrowserCredentials from "../browserCredentials/BrowserCredentials.ts";
+import * as CompanyBrain from "../companyBrain/CompanyBrain.ts";
+import * as CompanyBrainSource from "../companyBrain/CompanyBrainSource.ts";
+import * as CompanyChannels from "../companyChannels/CompanyChannels.ts";
+import * as Connectors from "../connectors/Connectors.ts";
+import * as MuseBridge from "../muse/MuseBridge.ts";
+import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
+import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
+import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
+
+/** Every WebSocket call T4 adds. `ws.ts` leaves these out of upstream's groups. */
+export const T4_WS_RPC_TAGS = [
+  WS_METHODS.browserCredentialsList,
+  WS_METHODS.browserCredentialsImport,
+  WS_METHODS.browserCredentialsSync,
+  WS_METHODS.browserCredentialsUnlockBitwarden,
+  WS_METHODS.browserCredentialsLockBitwarden,
+  WS_METHODS.browserCredentialsRemove,
+  WS_METHODS.companyChannelsListAccounts,
+  WS_METHODS.companyChannelsSaveAccount,
+  WS_METHODS.companyChannelsRemoveAccount,
+  WS_METHODS.companyChannelsMicrosoftSignInStart,
+  WS_METHODS.companyChannelsMicrosoftSignInWait,
+  WS_METHODS.companyChannelsMicrosoftSignInCancel,
+  WS_METHODS.companyChannelsListInbox,
+  WS_METHODS.companyChannelsReadMessage,
+  WS_METHODS.companyChannelsListOutbox,
+  WS_METHODS.companyChannelsSaveDraft,
+  WS_METHODS.companyChannelsDiscardDraft,
+  WS_METHODS.companyChannelsSend,
+  WS_METHODS.connectorsList,
+  WS_METHODS.connectorsSave,
+  WS_METHODS.connectorsRemove,
+  WS_METHODS.connectorsRefresh,
+  WS_METHODS.connectorsGoogleSignInStart,
+  WS_METHODS.connectorsOAuthSignInStart,
+  WS_METHODS.connectorsSignInWait,
+  WS_METHODS.museList,
+  WS_METHODS.museCreateThread,
+  WS_METHODS.museThread,
+  WS_METHODS.museSend,
+  WS_METHODS.museCompanyGet,
+  WS_METHODS.museCompanyChange,
+  WS_METHODS.museBridgeTokenStatus,
+  WS_METHODS.museBridgeTokenIssue,
+  WS_METHODS.museBridgeTokenRevoke,
+  WS_METHODS.companyBrainListCollections,
+  WS_METHODS.companyBrainListRecords,
+  WS_METHODS.companyBrainReadRecord,
+  WS_METHODS.companyBrainSaveRecord,
+  WS_METHODS.companyBrainDeleteRecord,
+  WS_METHODS.companyBrainSaveCollection,
+  WS_METHODS.companyBrainSourceStatus,
+  WS_METHODS.companyBrainConnect,
+  WS_METHODS.companyBrainSync,
+  WS_METHODS.companyBrainDisconnect,
+  WS_METHODS.decisionQueueList,
+  WS_METHODS.decisionQueueResolve,
+  WS_METHODS.decisionQueueListPolicies,
+  WS_METHODS.decisionQueueSetPolicy,
+  WS_METHODS.decisionQueueRevokePolicy,
+  WS_METHODS.websiteAccessListGrants,
+  WS_METHODS.websiteAccessAddGrant,
+  WS_METHODS.websiteAccessUpdateGrant,
+  WS_METHODS.websiteAccessPauseGrant,
+  WS_METHODS.websiteAccessResumeGrant,
+  WS_METHODS.websiteAccessEnterHumanSignIn,
+  WS_METHODS.websiteAccessExitHumanSignIn,
+  WS_METHODS.websiteAccessRevokeGrant,
+  WS_METHODS.websiteAccessListRecipes,
+] as const;
+
+type T4WsRpcTag = (typeof T4_WS_RPC_TAGS)[number];
+const serverRpcs = Array.from(
+  WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation).requests.values(),
+);
+type ServerRpc = (typeof serverRpcs)[number];
+const tagSet = new Set<string>(T4_WS_RPC_TAGS);
+const T4WsRpcGroup = RpcGroup.make(
+  ...serverRpcs.filter((rpc): rpc is Extract<ServerRpc, { readonly _tag: T4WsRpcTag }> =>
+    tagSet.has(rpc._tag),
+  ),
+);
+
+const toMuseBridgeError = (error: MuseBridge.MuseQueueError) =>
+  new MuseBridgeError({ message: error.message });
+
+const toDecisionQueueError = (error: PolicyKernelService.PolicyKernelError) => {
+  switch (error._tag) {
+    case "PolicyValidationError":
+    case "DecisionPayloadHashMismatchError":
+      return new DecisionQueueError({ reason: "validation", message: error.message });
+    case "PolicyNotFoundError":
+    case "DecisionNotFoundError":
+      return new DecisionQueueError({ reason: "not_found", message: error.message });
+    case "DecisionNotPendingError":
+    case "DecisionNotApprovedError":
+    case "DecisionAlreadyExecutedError":
+      return new DecisionQueueError({ reason: "conflict", message: error.message });
+    case "PolicyBlockedError":
+      return new DecisionQueueError({ reason: "blocked", message: error.message });
+    case "DecisionQueueStorageError":
+    case "DecisionQueueDecodeError":
+      return new DecisionQueueError({ reason: "storage", message: error.message });
+  }
+};
+
+const toWebsiteAccessRpcError = (error: WebsiteAccessService.WebsiteAccessError) =>
+  new WebsiteAccessRpcError({ reason: error.reason, message: error.message });
+
+/** Handlers for one connection. `memberId` is the connected teammate; absent for the owner. */
+export const layer = (options: {
+  readonly memberId: string | undefined;
+  readonly museCompanies: AgentBridgeHub.CompanyAccess | undefined;
+}) =>
+  T4WsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const browserCredentials = yield* BrowserCredentials.BrowserCredentials;
+      const companyChannels = yield* CompanyChannels.CompanyChannels;
+      const connectors = yield* Connectors.Connectors;
+      const policyKernel = yield* PolicyKernelService.PolicyKernelService;
+      const websiteAccess = yield* WebsiteAccessService.WebsiteAccessService;
+      const museBridge = yield* MuseBridge.MuseBridge;
+      const companyBrain = yield* CompanyBrain.CompanyBrain;
+      const companyBrainSource = yield* CompanyBrainSource.CompanyBrainSource;
+      return T4WsRpcGroup.of({
+        [WS_METHODS.browserCredentialsList]: () => browserCredentials.list,
+        [WS_METHODS.browserCredentialsImport]: (input) => browserCredentials.import(input),
+        [WS_METHODS.browserCredentialsSync]: (input) => browserCredentials.sync(input),
+        [WS_METHODS.browserCredentialsUnlockBitwarden]: (input) =>
+          browserCredentials.unlockBitwarden(input),
+        [WS_METHODS.browserCredentialsLockBitwarden]: () => browserCredentials.lockBitwarden,
+        [WS_METHODS.browserCredentialsRemove]: (input) => browserCredentials.remove(input),
+        [WS_METHODS.companyChannelsListAccounts]: ({ projectId }) =>
+          companyChannels.listAccounts(projectId).pipe(Effect.map((accounts) => ({ accounts }))),
+        [WS_METHODS.companyChannelsSaveAccount]: (input) => companyChannels.saveAccount(input),
+        [WS_METHODS.companyChannelsRemoveAccount]: (input) =>
+          companyChannels.removeAccount(input).pipe(Effect.map((removed) => ({ removed }))),
+        [WS_METHODS.companyChannelsMicrosoftSignInStart]: (input) =>
+          companyChannels.microsoftSignInStart(input),
+        [WS_METHODS.companyChannelsMicrosoftSignInWait]: ({ projectId }) =>
+          companyChannels.microsoftSignInWait(projectId),
+        [WS_METHODS.companyChannelsMicrosoftSignInCancel]: ({ projectId }) =>
+          companyChannels.microsoftSignInCancel(projectId),
+        [WS_METHODS.companyChannelsListInbox]: (input) => companyChannels.listInbox(input),
+        [WS_METHODS.companyChannelsReadMessage]: (input) => companyChannels.readMessage(input),
+        [WS_METHODS.companyChannelsListOutbox]: ({ projectId }) =>
+          companyChannels.listOutbox(projectId),
+        [WS_METHODS.companyChannelsSaveDraft]: (input) => companyChannels.saveDraft(input),
+        [WS_METHODS.companyChannelsDiscardDraft]: (input) =>
+          companyChannels.discardDraft(input).pipe(Effect.map((discarded) => ({ discarded }))),
+        [WS_METHODS.companyChannelsSend]: (input) => companyChannels.send(input),
+        [WS_METHODS.connectorsList]: () =>
+          connectors.list.pipe(Effect.map((list) => ({ connectors: list }))),
+        [WS_METHODS.connectorsSave]: (input) => connectors.save(input),
+        [WS_METHODS.connectorsRemove]: ({ connectorId }) =>
+          connectors.remove(connectorId).pipe(Effect.map((removed) => ({ removed }))),
+        [WS_METHODS.connectorsRefresh]: ({ connectorId }) => connectors.refresh(connectorId),
+        [WS_METHODS.connectorsGoogleSignInStart]: ({ httpBaseUrl }) =>
+          connectors.googleSignInStart(httpBaseUrl),
+        [WS_METHODS.connectorsOAuthSignInStart]: (input) => connectors.oauthSignInStart(input),
+        [WS_METHODS.connectorsSignInWait]: ({ state }) => connectors.signInWait(state),
+        [WS_METHODS.museList]: () => museBridge.list.pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museCreateThread]: (input) =>
+          museBridge.createThread(input).pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museThread]: ({ threadId }) =>
+          museBridge.thread(threadId).pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museSend]: (input) =>
+          museBridge.send(input).pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museCompanyGet]: ({ projectId }) =>
+          options.memberId === undefined && options.museCompanies
+            ? options.museCompanies.get(projectId)
+            : Effect.succeed(null),
+        [WS_METHODS.museCompanyChange]: (input) =>
+          options.memberId === undefined && options.museCompanies
+            ? options.museCompanies.change(input)
+            : Effect.fail(
+                new MuseBridgeError({
+                  message: "Only the owner of a connected Muse account can change access.",
+                }),
+              ),
+        [WS_METHODS.museBridgeTokenStatus]: () =>
+          museBridge.tokenStatus.pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museBridgeTokenIssue]: () =>
+          museBridge.issueToken.pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.museBridgeTokenRevoke]: () =>
+          museBridge.revokeToken.pipe(Effect.mapError(toMuseBridgeError)),
+        [WS_METHODS.companyBrainListCollections]: ({ projectId }) =>
+          companyBrain.listCollections(projectId),
+        [WS_METHODS.companyBrainListRecords]: (input) => companyBrain.listRecords(input),
+        [WS_METHODS.companyBrainReadRecord]: (input) => companyBrain.readRecord(input),
+        [WS_METHODS.companyBrainSaveRecord]: (input) => companyBrain.saveRecord(input),
+        [WS_METHODS.companyBrainDeleteRecord]: (input) =>
+          companyBrain.deleteRecord(input).pipe(Effect.map((deleted) => ({ deleted }))),
+        [WS_METHODS.companyBrainSaveCollection]: (input) => companyBrain.saveCollection(input),
+        [WS_METHODS.companyBrainSourceStatus]: ({ projectId }) =>
+          companyBrainSource.status(projectId),
+        [WS_METHODS.companyBrainConnect]: (input) => companyBrainSource.connect(input),
+        [WS_METHODS.companyBrainSync]: ({ projectId }) => companyBrainSource.sync(projectId),
+        [WS_METHODS.companyBrainDisconnect]: ({ projectId }) =>
+          companyBrainSource.disconnect(projectId),
+        [WS_METHODS.decisionQueueList]: (input) =>
+          policyKernel.listDecisions({ ...input, viewerRole: "owner" }).pipe(
+            Effect.map((decisions) => ({ decisions })),
+            Effect.mapError(toDecisionQueueError),
+          ),
+        [WS_METHODS.decisionQueueResolve]: (input) =>
+          policyKernel
+            .resolveDecision({ ...input, decidedBy: "owner" })
+            .pipe(Effect.mapError(toDecisionQueueError)),
+        [WS_METHODS.decisionQueueListPolicies]: () =>
+          policyKernel.listPolicies().pipe(
+            Effect.map((policies) => ({ policies })),
+            Effect.mapError(toDecisionQueueError),
+          ),
+        [WS_METHODS.decisionQueueSetPolicy]: (input) =>
+          policyKernel.setPolicy(input).pipe(Effect.mapError(toDecisionQueueError)),
+        [WS_METHODS.decisionQueueRevokePolicy]: (input) =>
+          policyKernel.revokePolicy(input).pipe(Effect.mapError(toDecisionQueueError)),
+        [WS_METHODS.websiteAccessListGrants]: () =>
+          websiteAccess.listAllGrants.pipe(
+            Effect.map((grants) => ({ grants })),
+            Effect.mapError(toWebsiteAccessRpcError),
+          ),
+        [WS_METHODS.websiteAccessAddGrant]: (input) =>
+          websiteAccess.addGrant(input).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessUpdateGrant]: (input) =>
+          websiteAccess.updateGrant(input).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessPauseGrant]: ({ grantId }) =>
+          websiteAccess.pauseGrant(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessResumeGrant]: ({ grantId }) =>
+          websiteAccess.resumeGrant(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessEnterHumanSignIn]: ({ grantId }) =>
+          websiteAccess.enterHumanSignIn(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessExitHumanSignIn]: ({ grantId }) =>
+          websiteAccess.exitHumanSignIn(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessRevokeGrant]: ({ grantId }) =>
+          websiteAccess.revokeGrant(grantId).pipe(Effect.mapError(toWebsiteAccessRpcError)),
+        [WS_METHODS.websiteAccessListRecipes]: ({ grantId }) =>
+          websiteAccess.listAllRecipes(grantId).pipe(
+            Effect.map((recipes) => ({ recipes })),
+            Effect.mapError(toWebsiteAccessRpcError),
+          ),
+      });
+    }),
+  );
+
+/** T4's server-lifetime services, so every connection shares one instance of each. */
+export const shared = Effect.gen(function* () {
+  const services = yield* Effect.context<
+    | BrowserCredentials.BrowserCredentials
+    | CompanyChannels.CompanyChannels
+    | Connectors.Connectors
+    | PolicyKernelService.PolicyKernelService
+    | WebsiteAccessService.WebsiteAccessService
+    | MuseBridge.MuseBridge
+    | CompanyBrain.CompanyBrain
+    | CompanyBrainSource.CompanyBrainSource
+  >();
+  const bridge = yield* Effect.serviceOption(AgentBridgeHub.AgentBridgeHub);
+  return {
+    museCompanies: Option.getOrUndefined(bridge)?.direct?.companies,
+    layer: Layer.succeedContext(
+      Context.pick(
+        BrowserCredentials.BrowserCredentials,
+        CompanyChannels.CompanyChannels,
+        Connectors.Connectors,
+        PolicyKernelService.PolicyKernelService,
+        WebsiteAccessService.WebsiteAccessService,
+        MuseBridge.MuseBridge,
+        CompanyBrain.CompanyBrain,
+        CompanyBrainSource.CompanyBrainSource,
+      )(services),
+    ),
+  };
+});

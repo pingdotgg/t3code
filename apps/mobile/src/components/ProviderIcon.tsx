@@ -16,6 +16,7 @@ import { AppText as Text } from "./ui/AppText";
 import {
   elevenLabsIcon,
   getProviderClient,
+  isMuseBridgeInstance,
   openRouterIcon,
   xaiIcon,
 } from "@t3tools/client-runtime/provider-clients";
@@ -24,6 +25,8 @@ type ProviderIconProps = {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
   readonly size?: number;
+  /** Instances of one driver can carry their own logo, such as Muse and Grok Bot. */
+  readonly displayName?: string | undefined;
 };
 
 function AcpRegistryFallbackIcon(props: { readonly color: string; readonly size: number }) {
@@ -88,6 +91,15 @@ export function ProviderIcon(props: ProviderIconProps) {
         source={require("../../assets/antigravity.png")}
         style={{ width: size, height: size }}
         contentFit="contain"
+      />
+    );
+  }
+  if (isMuseBridgeInstance(props.provider, props.displayName)) {
+    return (
+      <Image
+        source={require("../../assets/muse-mascot.png")}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+        contentFit="cover"
       />
     );
   }
@@ -222,7 +234,12 @@ export function ProviderInstanceIcon(props: {
   ) : null;
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-end" }}>
-      <ProviderIcon iconUrl={props.iconUrl} provider={props.provider} size={size} />
+      <ProviderIcon
+        iconUrl={props.iconUrl}
+        provider={props.provider}
+        size={size}
+        displayName={props.displayName}
+      />
       {corner && badge ? (
         // An absolute view is capped at the logo width, so a wider anchor holds the tab.
         <View

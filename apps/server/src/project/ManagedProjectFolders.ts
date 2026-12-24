@@ -123,6 +123,9 @@ export class ManagedProjectFolders extends Context.Service<
     readonly createNamedProject: (input: {
       readonly name: string;
       readonly scripts?: readonly ProjectScript[];
+      readonly isCompany?: boolean | undefined;
+      readonly companyProjectId?: ProjectId | null | undefined;
+      readonly codebaseProjectId?: ProjectId | null | undefined;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -201,7 +204,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [T3 Code](https://t3.codes).",
+    "Created in [T4](https://github.com/19wburnett/t4).",
     "",
   ].join("\n");
 }
@@ -506,6 +509,13 @@ const make = Effect.gen(function* () {
         title: input.name,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+        ...(input.companyProjectId === undefined
+          ? {}
+          : { companyProjectId: input.companyProjectId }),
+        ...(input.codebaseProjectId === undefined
+          ? {}
+          : { codebaseProjectId: input.codebaseProjectId }),
       })
       .pipe(
         // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.

@@ -129,6 +129,7 @@ import {
   stoppedDelegatedTasksNote,
   stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
+import { directMessage } from "../agentBridge/directMessage.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -1897,7 +1898,23 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const bridgeSenderVerified =
+        session.driver === "agentBridge" &&
+        message.senderThreadId !== undefined &&
+        message.linkedSender === undefined &&
+        (yield* projectionStore.getThreadRecords(message.senderThreadId, []).pipe(
+          Effect.map(
+            ({ thread }) =>
+              thread.projectId === projection.thread.projectId &&
+              !thread.linkOrigin &&
+              !thread.delegatedFrom &&
+              !thread.deletedAt &&
+              !thread.archivedAt,
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
       const slashCommand = isSlashCommandMessage(providerMessage);
+      // Codex and Claude parse /goal from the prompt, so it goes verbatim and history waits a turn.
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -3735,6 +3752,10 @@ export const layer: Layer.Layer<
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
+          ...(session.driver === "agentBridge"
+            ? { bridgeSenderVerified, ...directMessage(message) }
+            : {}),
+          ...(message.author === undefined ? {} : { author: message.author }),
           ...(message.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: message.scheduledTaskId }),

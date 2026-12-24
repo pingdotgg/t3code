@@ -36,6 +36,7 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | `hand-off:${string}`
   | "archive"
   | "delete";
 
@@ -144,6 +145,8 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
+  /** Coding agents a hosted agent's thread can be handed to. */
+  readonly handOffTargets?: ReadonlyArray<{ readonly provider: string; readonly label: string }>;
 }
 
 /**
@@ -164,21 +167,23 @@ export type SidebarThreadMenuState = Omit<
  * Hand off are only submenus; their children decide.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
-  return ![
-    "find",
-    "organize",
-    "hand-off",
-    "popout",
-    "new-thread-on-branch",
-    "project-settings",
-    "mark-unread",
-    "share-guest",
-    "copy",
-    "copy-path",
-    "copy-branch",
-    "copy-thread",
-    "copy-thread-id",
-  ].includes(action);
+  return (
+    ![
+      "find",
+      "organize",
+      "hand-off",
+      "popout",
+      "new-thread-on-branch",
+      "project-settings",
+      "mark-unread",
+      "share-guest",
+      "copy",
+      "copy-path",
+      "copy-branch",
+      "copy-thread",
+      "copy-thread-id",
+    ].includes(action) && !action.startsWith("hand-off:")
+  );
 }
 
 /**
@@ -562,6 +567,11 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.handOffTargets ?? []).map((target) => ({
+      id: `hand-off:${target.provider}` as const,
+      label: resolve(msg`Send to ${{ provider: target.label }}`),
+      icon: "message-square-plus",
+    })),
     ...(state.branch
       ? [
           {

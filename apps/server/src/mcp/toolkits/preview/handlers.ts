@@ -30,6 +30,7 @@ import {
   toSafeThreadAttachmentSegment,
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
+import * as BrowserCredentials from "../../../browserCredentials/BrowserCredentials.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -113,6 +114,25 @@ const invokeTargeted = <A extends object>(
   );
 };
 
+/** Names the saved logins for the tab's site; a store that can't be read leaves status as it is. */
+const withSavedLogins = Effect.fn("PreviewToolkit.withSavedLogins")(function* <
+  S extends PreviewAutomationStatus,
+>(status: S) {
+  if (!status.url) return status;
+  const credentials = yield* BrowserCredentials.BrowserCredentials;
+  const matches = yield* credentials.matching(status.url).pipe(
+    Effect.catchTags({
+      BrowserCredentialError: (error) =>
+        Effect.logWarning("Could not read saved logins for preview status", {
+          reason: error.reason,
+        }).pipe(Effect.as([])),
+    }),
+  );
+  return matches.length === 0
+    ? status
+    : { ...status, credentials: matches.map(({ id, username }) => ({ id, username })) };
+});
+
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
   Schema.decodeUnknownEffect(schema),
 );
@@ -194,7 +214,9 @@ const handlers = {
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
+    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}).pipe(
+      Effect.flatMap(withSavedLogins),
+    ),
   ),
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
@@ -254,7 +276,7 @@ const handlers = {
     ).pipe(
       Effect.flatMap((decoded) =>
         invokeTargeted<object>(
-          action,
+          action === "fill_credential" ? "fillCredential" : action,
           decoded,
           "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
         ),

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  companyFieldsOf,
   linkOriginIsFenced,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts/orchestrationV2";
@@ -676,6 +677,8 @@ const launchesThread = McpToolAccess.startsThreads(
         createdBy: "agent",
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
+        // A member's agent starts work for that member.
+        ...companyFieldsOf({ memberId: caller?.memberId }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
         ...(launchedFrom === undefined ? {} : { launchedFrom }),
@@ -935,6 +938,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             .createNamedProject({
               name: input.title,
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+              ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+              ...(input.companyProjectId === undefined
+                ? {}
+                : { companyProjectId: input.companyProjectId }),
+              ...(input.codebaseProjectId === undefined
+                ? {}
+                : { codebaseProjectId: input.codebaseProjectId }),
             })
             .pipe(
               Effect.mapError(

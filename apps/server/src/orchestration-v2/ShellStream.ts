@@ -334,7 +334,10 @@ function omitIdleSubagentShellsWith(
     (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
   );
   return threads.filter(
-    (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
+    (thread) =>
+      thread.lineage.relationshipToParent !== "subagent" ||
+      thread.bot !== undefined ||
+      kept.has(thread.id),
   );
 }
 

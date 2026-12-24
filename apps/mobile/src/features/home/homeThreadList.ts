@@ -2,6 +2,7 @@ export {
   buildHomeProjectScopes,
   findHomeProjectScope,
   homeProjectDisplayNamesByKey,
+  formatHomeProjectScopeFilterLabel,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,

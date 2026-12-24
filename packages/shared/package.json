@@ -213,7 +213,15 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
+    "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./companyTeam": {
+      "types": "./src/companyTeam.ts",
+      "import": "./src/companyTeam.ts"
+    },
+    "./appIdentity": {
+      "types": "./src/appIdentity.ts",
+      "import": "./src/appIdentity.ts"
+    }
   },
   "dependencies": {
     "@noble/curves": "catalog:",

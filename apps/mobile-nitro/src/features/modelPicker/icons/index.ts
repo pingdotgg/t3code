@@ -3,6 +3,8 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import acpRegistryLight from "./acpRegistry-light.svg";
 import acpRegistryDark from "./acpRegistry-dark.svg";
+import agentBridgeLight from "./agentBridge-light.svg";
+import agentBridgeDark from "./agentBridge-dark.svg";
 import claudeAgentLight from "./claudeAgent-light.svg";
 import claudeAgentDark from "./claudeAgent-dark.svg";
 import codexLight from "./codex-light.svg";
@@ -11,8 +13,6 @@ import cursorLight from "./cursor-light.svg";
 import cursorDark from "./cursor-dark.svg";
 import fxLight from "./fx-light.svg";
 import fxDark from "./fx-dark.svg";
-import grokLight from "./grok-light.svg";
-import grokDark from "./grok-dark.svg";
 import kiroLight from "./kiro-light.svg";
 import kiroDark from "./kiro-dark.svg";
 import museLight from "./muse-light.svg";
@@ -24,18 +24,20 @@ import openrouterDark from "./openrouter-dark.svg";
 import piLight from "./pi-light.svg";
 import piDark from "./pi-dark.svg";
 import antigravity from "./antigravity.png";
+import museMascot from "./muse-mascot.png";
 
 export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoader }> = {
   acpRegistry: { light: acpRegistryLight, dark: acpRegistryDark },
+  agentBridge: { light: agentBridgeLight, dark: agentBridgeDark },
   claudeAgent: { light: claudeAgentLight, dark: claudeAgentDark },
   codex: { light: codexLight, dark: codexDark },
   cursor: { light: cursorLight, dark: cursorDark },
   fx: { light: fxLight, dark: fxDark },
-  grok: { light: grokLight, dark: grokDark },
   kiro: { light: kiroLight, dark: kiroDark },
   muse: { light: museLight, dark: museDark },
   opencode: { light: opencodeLight, dark: opencodeDark },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },
   antigravity: { light: antigravity, dark: antigravity },
+  "agentBridge:muse": { light: museMascot, dark: museMascot },
 };

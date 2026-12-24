@@ -44,6 +44,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { type CommandHandler, registerCommands } from "./dispatcher";
+import { resolveCompanyHierarchy } from "../companyWorkspace";
 
 const CHAT_ROUTE_ID = "/_chat";
 
@@ -186,11 +187,13 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
           return;
         }
+        const hasCompanies = resolveCompanyHierarchy(groups).companies.length > 0;
         if (
           !shouldCreateNewThreadInCurrentProject(
             hasEnvironmentFilter,
             visibleGroups.length,
             groups.length,
+            hasCompanies,
           )
         ) {
           claim(event);

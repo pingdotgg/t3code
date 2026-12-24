@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -110,14 +111,61 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksUnlink]: AuthAccessWriteScope,
   // A link lets every agent here reach the other environment: Settings' bar.
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
-  [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
-  [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
-  // Moving a thread ends its work here and starts it on the linked environment.
+  // Accounts hold mail and social credentials, like the secrets Settings saves.
+  [WS_METHODS.companyChannelsSaveAccount]: AuthSettingsWriteScope,
+  [WS_METHODS.companyChannelsRemoveAccount]: AuthSettingsWriteScope,
+  [WS_METHODS.companyChannelsMicrosoftSignInStart]: AuthSettingsWriteScope,
+  [WS_METHODS.companyChannelsMicrosoftSignInWait]: AuthSettingsWriteScope,
+  [WS_METHODS.companyChannelsMicrosoftSignInCancel]: AuthSettingsWriteScope,
+  // Drafts are files in the project folder.
+  [WS_METHODS.companyChannelsSaveDraft]: AuthFilesystemWriteScope,
+  [WS_METHODS.companyChannelsDiscardDraft]: AuthFilesystemWriteScope,
+  [WS_METHODS.companyBrainSaveRecord]: AuthFilesystemWriteScope,
+  [WS_METHODS.companyBrainDeleteRecord]: AuthFilesystemWriteScope,
+  [WS_METHODS.companyBrainSaveCollection]: AuthFilesystemWriteScope,
+  // Connecting and syncing push to the repo with this machine's git credentials.
+  [WS_METHODS.companyBrainConnect]: AuthSourceControlWriteScope,
+  [WS_METHODS.companyBrainSync]: AuthSourceControlWriteScope,
+  [WS_METHODS.companyBrainDisconnect]: AuthSourceControlWriteScope,
+  // Sending acts as the account with its saved credentials: whoever may change them.
+  [WS_METHODS.companyChannelsSend]: AuthSettingsWriteScope,
+  // Connectors hold credentials every agent here acts with, like the secrets Settings saves.
+  [WS_METHODS.connectorsSave]: AuthSettingsWriteScope,
+  [WS_METHODS.connectorsRemove]: AuthSettingsWriteScope,
+  [WS_METHODS.connectorsRefresh]: AuthSettingsWriteScope,
+  [WS_METHODS.connectorsGoogleSignInStart]: AuthSettingsWriteScope,
+  [WS_METHODS.connectorsOAuthSignInStart]: AuthSettingsWriteScope,
+  [WS_METHODS.connectorsSignInWait]: AuthSettingsWriteScope,
+  // Decision resolutions and boundary policies govern cross-company & external-action trust.
+  [WS_METHODS.decisionQueueResolve]: AuthSettingsWriteScope,
+  [WS_METHODS.decisionQueueSetPolicy]: AuthSettingsWriteScope,
+  [WS_METHODS.decisionQueueRevokePolicy]: AuthSettingsWriteScope,
+  // Website grants govern which agents may act inside signed-in browser sessions.
+  [WS_METHODS.websiteAccessAddGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessUpdateGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessPauseGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessResumeGrant]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessEnterHumanSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessExitHumanSignIn]: AuthSettingsWriteScope,
+  [WS_METHODS.websiteAccessRevokeGrant]: AuthSettingsWriteScope,
+  // Muse acts as its owner, so talking to it is as privileged as driving an agent.
+  [WS_METHODS.museCreateThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.museSend]: AuthOrchestrationOperateScope,
+  [WS_METHODS.museCompanyChange]: AuthAccessWriteScope,
+  [WS_METHODS.museBridgeTokenIssue]: AuthSettingsWriteScope,
+  [WS_METHODS.museBridgeTokenRevoke]: AuthSettingsWriteScope,
+  // Listing stays off this map: the query atom cannot call a guarded method, and the
+  // server still requires settings:write. Imports and removals are settings writes.
+  [WS_METHODS.browserCredentialsImport]: AuthSettingsWriteScope,
+  [WS_METHODS.browserCredentialsSync]: AuthSettingsWriteScope,
+  [WS_METHODS.browserCredentialsUnlockBitwarden]: AuthSettingsWriteScope,
+  [WS_METHODS.browserCredentialsLockBitwarden]: AuthSettingsWriteScope,
+  [WS_METHODS.browserCredentialsRemove]: AuthSettingsWriteScope,
+  // Answering and handing a thread off decide what that run does next.
+  [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
-  // Send stores and sends a report from a thread's turn: the bar of running that thread.
-  [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

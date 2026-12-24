@@ -103,6 +103,8 @@ import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.t
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { AgentBridgeHub } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
+import { createAttachmentId } from "../attachmentStore.ts";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
 
@@ -2490,6 +2492,108 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
+  it.effect(
+    "delegates only selected files from the active user message when company sharing allows it",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("museBot");
+        const model = "default";
+        const provider = providerSnapshot({
+          instanceId,
+          driver: ProviderDriverKind.make("agentBridge"),
+          model,
+        });
+        const messageId = MessageId.make("mcp-user");
+        const file = {
+          type: "file",
+          id: createAttachmentId(parentThreadId, "txt")!,
+          name: "hello.txt",
+          mimeType: "text/plain",
+          sizeBytes: 4,
+        };
+        const commands: unknown[] = [];
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          providerInstanceId: instanceId,
+          model,
+          status: "running",
+          result: null,
+        };
+        let files = false;
+        const layer = layerOrchestratorMcp({
+          providers: [provider],
+          adapterInstanceIds: [instanceId],
+          wrapThreads: (real) => ({
+            ...real,
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (id, _fields, filter) =>
+              Effect.sync(() => {
+                if (id !== parentThreadId) return childProjection;
+                const parent = parentProjection(commands.length > 0 ? [task as never] : []);
+                if (filter?.messageIds) assert.deepEqual(filter.messageIds, [messageId]);
+                return {
+                  ...parent,
+                  runs: parent.runs.map((r) => ({ ...r, userMessageId: messageId })),
+                  messages: filter?.messageIds
+                    ? [{ id: messageId, role: "user", createdBy: "user", attachments: [file] }]
+                    : [],
+                } as never;
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+                } as never;
+              }),
+          }),
+        }).pipe(
+          Layer.provide(
+            Layer.mock(AgentBridgeHub)({
+              direct: {
+                instanceId,
+                projectId: "private",
+                companies: {
+                  get: (id) =>
+                    Effect.succeed({
+                      projectId: id,
+                      mode: "automatic",
+                      files,
+                      revision: "test",
+                      active: 0,
+                      reviews: [],
+                    }),
+                  change: () => Effect.die("not used"),
+                },
+                request: () => Effect.die("not used"),
+              },
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const delegate = (name: string) =>
+            service.delegateTask(scope, {
+              task: "Read the file.",
+              target: { providerInstanceId: instanceId, model },
+              museAttachmentNames: [name],
+            });
+          const disabled = yield* delegate(file.name).pipe(Effect.flip);
+          assert.match(disabled.message, /sharing.*off/);
+          files = true;
+          yield* delegate("other.txt").pipe(Effect.flip);
+          assert.lengthOf(commands, 0);
+          yield* delegate(file.name);
+          assert.lengthOf(commands, 1);
+          assert.deepInclude(commands[0], { museAttachments: [file] });
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
   it.effect.each(["already advertised", "newly advertised", "still unavailable"] as const)(
     "rechecks a delegated model that is %s",
     (availability) =>
@@ -4575,6 +4679,71 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
         }),
       ),
     ),
+  );
+});
+
+it.layer(layerMcpSupportBase)("OrchestratorMcpService send to a hosted agent's thread", (it) => {
+  const museBot = ProviderInstanceId.make("museBot");
+  const museThread = {
+    ...liveThreadShell(ThreadId.make("thread:muse")),
+    providerInstanceId: museBot,
+    modelSelection: { instanceId: museBot, model: "default" },
+  };
+  const codexThread = liveThreadShell(ThreadId.make("thread:codex"));
+  const client: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:bridge-send"),
+    requestNamespace: "client:bridge-send",
+    thread: undefined,
+    client: { sessionId: "bridge-send", label: "Muse", access: "full-access" },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+
+  it.effect("sends a hosted agent's answer to t3_bridge_reply instead of posting as the user", () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+      const shells = [museThread, codexThread];
+      yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const refused = yield* mcp
+          .sendToThread(client, { threadId: museThread.id, message: "Ok" })
+          .pipe(Effect.flip);
+        assert.equal(refused.code, "invalid_request");
+        assert.include(refused.message, "t3_bridge_reply (agent museBot)");
+        yield* mcp.sendToThread(client, { threadId: codexThread.id, message: "Ok" });
+        assert.deepStrictEqual(yield* Ref.get(sent), [codexThread.id]);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            providers: [
+              {
+                instanceId: museBot,
+                driver: ProviderDriverKind.make("agentBridge"),
+                displayName: "Muse",
+              } as ServerProvider,
+            ],
+            wrapThreads: (real) => ({
+              ...real,
+              getThreadShell: (threadId) =>
+                Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
+              getProjectThreadRecords: ({ threadId }) =>
+                Effect.succeed(
+                  idleThreadProjection(shells.find((shell) => shell.id === threadId)!),
+                ),
+              sendToThread: (input) =>
+                Ref.update(sent, (ids) => [...ids, input.threadId]).pipe(
+                  Effect.as({
+                    threadId: input.threadId,
+                    dispatch: { sequence: 1, storedEvents: [] },
+                    delivery: "started",
+                    run: { id: RunId.make("run:codex"), status: "queued" },
+                  } as never),
+                ),
+            }),
+          }),
+        ),
+      );
+    }),
   );
 });
 

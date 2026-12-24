@@ -59,6 +59,8 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+import type { ThreadWorkKind } from "@t3tools/contracts/threadWorkKind";
+import { resolveProjectCompanyContext } from "~/companyWorkspace";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -73,12 +75,14 @@ interface DraftHeroHeadlineProps {
   readonly draftId: DraftId | null;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectTitle: string | null;
+  readonly workKind?: ThreadWorkKind;
 }
 
 export function DraftHeroHeadline({
   draftId,
   activeProjectRef,
   activeProjectTitle,
+  workKind = "coding",
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -96,6 +100,9 @@ export function DraftHeroHeadline({
   const sendsToGroup =
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
       ?.serverConfig?.settings.threadGroupsEnabled === true;
+  const draftPromptEmpty = useComposerDraftStore((store) =>
+    draftId ? (store.getComposerDraft(draftId)?.prompt ?? "").trim().length === 0 : false,
+  );
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
@@ -247,10 +254,78 @@ export function DraftHeroHeadline({
     );
   }
 
+  const isCompanyProject =
+    activeProject !== null ? resolveProjectCompanyContext(activeProject, projects) : null;
+  const companyLabel = isCompanyProject
+    ? resolveProjectDisplayTitle(isCompanyProject.company, projects, projectGroupingSettings)
+    : null;
+  const starterPrompts: ReadonlyArray<{ readonly label: string; readonly prompt: string }> =
+    isCompanyProject === null
+      ? []
+      : isCompanyProject.role === "codebase"
+        ? [
+            {
+              label: gt`Explain codebase`,
+              prompt: gt`Give me a concise overview of how this codebase is organized and where the main entry points live.`,
+            },
+            {
+              label: gt`Plan a feature`,
+              prompt: gt`Help me plan a new feature before writing code. Ask any clarifying questions first.`,
+            },
+            {
+              label: gt`Fix a bug`,
+              prompt: gt`Help me investigate and fix a bug. I'll describe the symptoms next: `,
+            },
+            {
+              label: gt`Review recent changes`,
+              prompt: gt`Review the latest commits and uncommitted changes in this repository and flag any risks.`,
+            },
+          ]
+        : [
+            {
+              label: gt`Draft an update`,
+              prompt: gt`Help me draft a crisp update for ${companyLabel ?? gt`the company`}. Key points: `,
+            },
+            {
+              label: gt`Plan next priorities`,
+              prompt: gt`Let's map out the top priorities for ${companyLabel ?? gt`the company`} this week and turn them into concrete next steps.`,
+            },
+            {
+              label: gt`Write a spec`,
+              prompt: gt`Help me write a clear one-page brief with goals, constraints, and open questions for: `,
+            },
+            {
+              label: gt`Prep a customer note`,
+              prompt: gt`Help me write a thoughtful, concise message to a customer about: `,
+            },
+          ];
+  const applyStarterPrompt = (prompt: string) => {
+    if (!draftId) return;
+    useComposerDraftStore.getState().setPrompt(draftId, prompt);
+    const editor = document.querySelector<HTMLElement>(
+      '[data-composer-input="true"], [contenteditable="true"]',
+    );
+    editor?.focus();
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+      {isCompanyProject && !isScratchDraft ? (
+        <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-0.5 text-xs text-muted-foreground">
+          <ProjectFavicon project={isCompanyProject.company} className="size-3.5 shrink-0" />
+          <span className="font-medium text-foreground/85">{companyLabel}</span>
+          {isCompanyProject.role === "general" ? (
+            <span>· {gt`General`}</span>
+          ) : isCompanyProject.role === "codebase" ? (
+            <span>· {gt`Codebase`}</span>
+          ) : null}
+        </div>
+      ) : null}
       {hasResolvedProject && !isScratchDraft ? (
-        <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
+        <DraftHeroProjectHeading
+          projectName={resolvedProjectTitle ?? gt`Choose a project`}
+          workKind={workKind}
+        >
           {projectSelector}
         </DraftHeroProjectHeading>
       ) : (
@@ -277,6 +352,20 @@ export function DraftHeroHeadline({
           <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
         </p>
       )}
+      {draftId && draftPromptEmpty && !isScratchDraft && starterPrompts.length > 0 ? (
+        <div className="pointer-events-auto mt-4 flex flex-wrap items-center justify-center gap-1.5">
+          {starterPrompts.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => applyStarterPrompt(item.prompt)}
+              className="cursor-pointer rounded-full border border-border/70 bg-card/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted/60 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -126,7 +126,6 @@ import {
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
-  resolveSidebarProjectScope,
   filterSidebarProjectScopeKeysByEnvironment,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
@@ -312,6 +311,16 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { readHandOff, useHandOffThread } from "./companyHub/useHandOffThread";
+import {
+  resolveCompanyHierarchy,
+  resolveCompanyProjectScope,
+  setActiveCompanyKey,
+  useActiveCompanyKey,
+} from "../companyWorkspace";
+import { CompanyWorkspaceSwitcher } from "./sidebar/CompanyWorkspaceSwitcher";
+import { SidebarBots } from "./sidebar/SidebarBots";
+import { T4SidebarSlotOutlet } from "../t4/T4SidebarSlotOutlet";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -1221,12 +1230,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
+  const activeCompanyKey = useActiveCompanyKey();
+  const companyHierarchy = resolveCompanyHierarchy(projectGroups);
+  const activeCompanyEntry =
+    activeCompanyKey !== null
+      ? (companyHierarchy.byCompanyKey.get(activeCompanyKey) ?? null)
+      : null;
+  const scopeGroups = pickableProjectGroups(
+    activeCompanyEntry !== null ? activeCompanyEntry.allGroups : projectGroups,
+  );
   const {
     projectScopeKeys: chosenProjectScopeKeys,
     projectGroups: chosenProjectGroups,
     scopedProjectKeys: chosenScopeProjectKeys,
-  } = resolveSidebarProjectScope({
+  } = resolveCompanyProjectScope(activeCompanyEntry === null ? null : scopeGroups, {
     groups: projectGroups,
     keys: persistedProjectScopeKeys,
     settings: projectGroupingSettings,
@@ -1325,7 +1342,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!revealWidensScope) return;
     clearSelection();
     setPersistedProjectScopeKeys([]);
-  }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+    if (activeCompanyEntry !== null) {
+      setActiveCompanyKey(null);
+    }
+  }, [activeCompanyEntry, clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1377,6 +1397,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
     },
   );
+  const openCompanyHub = useStableCallback((projectGroup: SidebarProjectSnapshot) => {
+    if (isMobile) setOpenMobile(false);
+    const targetKey =
+      companyHierarchy.ownerByProjectKey.get(projectGroup.projectKey)?.company.projectKey ??
+      projectGroup.projectKey;
+    void router.navigate({
+      to: "/settings/company",
+      search: { project: targetKey, machine: undefined, checkout: undefined },
+    });
+  });
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
   const [draggedProjectKey, setDraggedProjectKey] = useState<string | null>(null);
   const draggedProject =
@@ -1419,6 +1449,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              { id: "company-hub", label: gt`Company home` },
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1437,6 +1468,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "company-hub":
+            openCompanyHub(group);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3013,6 +3047,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
+  const handOffThread = useHandOffThread();
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
@@ -3400,6 +3435,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.environmentId,
           messages,
         );
+        const handOffSource = {
+          environmentId: thread.environmentId,
+          id: thread.id,
+          projectId: thread.projectId,
+          instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+        };
+        const handOff = readHandOff(handOffSource);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
@@ -3431,6 +3473,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
+                ...(handOff ? { handOffTargets: handOff.targets } : {}),
                 // With Labs off, an open window still offers its way back.
                 canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                 isPoppedOut: wasPoppedOut,
@@ -3459,6 +3502,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
+        if (clicked.value?.startsWith("hand-off:")) {
+          const target = handOff?.targets.find(
+            (entry) => clicked.value === `hand-off:${entry.provider}`,
+          );
+          if (target)
+            void handOffThread({ ...handOffSource, title: thread.title }, target.provider);
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3721,6 +3772,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     hasEnvironmentFilter,
     scopeGroups.length,
     projectGroups.length,
+    companyHierarchy.companies.length > 0,
   );
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
@@ -3789,42 +3841,50 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
-            <SidebarThreadHeader
-              hasProjects={projects.length > 0 || excludedIds.length > 0}
-              projectScope={
-                <SidebarProjectScopeMenu
-                  triggerRef={projectScopeTriggerRef}
-                  environments={environments}
-                  excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
-              }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={!canReuseCurrentProject}
-              searchInputRef={threadSearchInputRef}
-              searchQuery={threadSearchQuery}
-              onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => setSearchFocused(true)}
-              onSearchKeyDown={handleThreadSearchKeyDown}
-              isSearching={isSearchingThreads}
-              searchResultKeys={searchResultKeys}
-              searchHighlight={searchHighlight}
-              onClearSearch={clearThreadSearch}
-            />
+            <div className="flex flex-col gap-1.5">
+              <CompanyWorkspaceSwitcher
+                projectGroups={projectGroups}
+                selectedProjectScopeKeys={chosenProjectScopeKeys}
+                onSelectProjectScope={setProjectScopeKeys}
+                onWorkspaceChanged={() => setProjectScopeKeys([])}
+              />
+              <SidebarThreadHeader
+                hasProjects={projects.length > 0 || excludedIds.length > 0}
+                projectScope={
+                  <SidebarProjectScopeMenu
+                    triggerRef={projectScopeTriggerRef}
+                    environments={environments}
+                    excludedEnvironmentIds={excludedEnvironmentIds}
+                    onChangeEnvironmentFilter={changeEnvironmentFilter}
+                    scopeGroups={scopeGroups}
+                    scopedProjectGroups={scopedProjectGroups}
+                    projectScopeKeys={projectScopeKeys}
+                    showProjectEnvironments={showProjectEnvironments}
+                    primaryEnvironmentId={primaryEnvironmentId}
+                    environmentMachineById={environmentMachineById}
+                    keybindings={keybindings}
+                    onSetProjectScopeKeys={setProjectScopeKeys}
+                    onToggleProjectScopeKey={toggleProjectScopeKey}
+                    onOpenProjectSettings={openProjectSettings}
+                    onOpenAddProject={openAddProjectCommandPalette}
+                  />
+                }
+                onNewThread={handleNewThreadClick}
+                newThreadDisabled={projects.length === 0}
+                newThreadShortcutLabel={newThreadShortcutLabel}
+                newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+                showNewThreadInProjectHint={!canReuseCurrentProject}
+                searchInputRef={threadSearchInputRef}
+                searchQuery={threadSearchQuery}
+                onSearchQueryChange={changeThreadSearch}
+                onSearchFocus={() => setSearchFocused(true)}
+                onSearchKeyDown={handleThreadSearchKeyDown}
+                isSearching={isSearchingThreads}
+                searchResultKeys={searchResultKeys}
+                searchHighlight={searchHighlight}
+                onClearSearch={clearThreadSearch}
+              />
+            </div>
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
@@ -3856,6 +3916,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {showThreadList ? <SidebarBots /> : null}
+        <T4SidebarSlotOutlet
+          placement="above-projects"
+          context={{
+            isSearchingThreads,
+            isMobile,
+            pathname: router.state.location.pathname,
+          }}
+        />
         <SidebarGroup className="flex-1" role="presentation">
           {showRecentSearches ? (
             <>
@@ -4290,6 +4359,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onDropProject={dropProject}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              onOpenCompanyHub={openCompanyHub}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

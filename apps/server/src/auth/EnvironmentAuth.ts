@@ -1,26 +1,29 @@
 import {
+  type AuthAccessTokenResult,
   AuthAccessTokenType,
   AuthAccessWriteScope,
-  AuthMcpClientAccess,
-  AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
-  AuthStandardClientScopes,
-  authScopeResponse,
-  mcpClientScopes,
-  type AuthAccessTokenResult,
   type AuthBrowserSessionResult,
   type AuthClientMetadata,
   type AuthClientSession,
   type AuthConnectDevice,
   type AuthCreatePairingCredentialInput,
   type AuthEnvironmentScope,
-  type AuthPairingLink,
+  AuthMcpClientAccess,
+  AuthOrchestrationOperateScope,
   type AuthPairingCredentialResult,
+  type AuthPairingLink,
+  authScopeResponse,
   type AuthSessionState,
-  type ServerAuthDescriptor,
-  type ServerAuthSessionMethod,
+  AuthStandardClientScopes,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
+  COMPANY_MEMBER_SCOPES,
+  companyMemberIdFromSubject,
+  companyMemberSubject,
+  mcpClientScopes,
+  type ServerAuthDescriptor,
+  type ServerAuthSessionMethod,
 } from "@t3tools/contracts/auth";
 import {
   type AuthSessionId,
@@ -63,6 +66,11 @@ import {
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+
+const memberIdOfSubject = (subject: string) => {
+  const memberId = companyMemberIdFromSubject(subject);
+  return memberId === null ? {} : { memberId };
+};
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -121,6 +129,8 @@ export const clientSessionLabel = (client: AuthClientMetadata | undefined): stri
 export interface AuthenticatedSession {
   readonly sessionId: AuthSessionId;
   readonly subject: string;
+  /** The name the session was paired with; a teammate's is the name their invite gave them. */
+  readonly clientLabel?: string;
   readonly method: ServerAuthSessionMethod;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
@@ -906,6 +916,7 @@ export const make = Effect.gen(function* () {
       Effect.map((session) => ({
         sessionId: session.sessionId,
         subject: session.subject,
+        ...(session.client.label ? { clientLabel: session.client.label } : {}),
         method: session.method,
         scopes: session.scopes,
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
@@ -999,6 +1010,7 @@ export const make = Effect.gen(function* () {
             sessionMethod: session.method,
             sessionId: session.sessionId,
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
+            ...memberIdOfSubject(session.subject),
           }) satisfies AuthSessionState,
       ),
       Effect.catchIf(isServerAuthCredentialError, () =>
@@ -1504,11 +1516,16 @@ export const make = Effect.gen(function* () {
       ...(proofKeyThumbprint ? { proofKeyThumbprint } : {}),
       scopes: input?.access
         ? mcpClientScopes(input.access)
-        : (input?.scopes ?? AuthStandardClientScopes),
+        : (input?.scopes ??
+          (input?.memberId === undefined ? AuthStandardClientScopes : COMPANY_MEMBER_SCOPES)),
+      // A peer-link code is an MCP approval subject, so exchanging it for a session fails
+      // and only consumeMcpApprovalCode(peerLink: true) at the same access can spend it.
       subject:
         input?.purpose === "peer-link" && input.access
           ? `${PEER_LINK_PAIRING_SUBJECT_PREFIX}${input.access}`
-          : "one-time-token",
+          : input?.memberId === undefined
+            ? "one-time-token"
+            : companyMemberSubject(input.memberId),
       ...(input?.label ? { label: input.label } : {}),
       ...(input?.access && input.purpose !== "peer-link" ? { mcpApproval: input.access } : {}),
     });
@@ -1695,6 +1712,7 @@ export const make = Effect.gen(function* () {
           return {
             sessionId: session.sessionId,
             subject: session.subject,
+            ...(session.client.label ? { clientLabel: session.client.label } : {}),
             method: session.method,
             scopes: session.scopes,
             ...(session.proofKeyThumbprint

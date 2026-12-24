@@ -237,6 +237,9 @@ const BROWSER_IMPORT_FAILURE_MESSAGES: Record<BrowserImportFailureReason, string
     "You've reached the profile limit. Delete a profile or import into an existing one.",
   ),
   readFailed: msg("The browser's cookie database could not be read."),
+  primaryPasswordSet: msg(
+    "This Firefox profile has a primary password. Remove it in Firefox settings, import, then set it again.",
+  ),
 };
 
 /** @public `BROWSER_IMPORT_FAILURE_COPY[reason]`, translated. */

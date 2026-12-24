@@ -82,6 +82,12 @@ const optionObjectMap = {
   additionalProperties: { anyOf: [{ type: "string" }, { type: "boolean" }] },
 };
 
+it("advertises optional named Muse attachments to delegating agents", () => {
+  expect(
+    advertisedOptions(OrchestratorToolkit.tools.delegate_task, ["museAttachmentNames"]),
+  ).toMatchObject({ type: "array", items: { type: "string" } });
+});
+
 it("advertises target.options and modelSelection.options as an object map, not an array-or-object union", () => {
   const delegate = advertisedOptions(OrchestratorToolkit.tools.delegate_task, [
     "target",

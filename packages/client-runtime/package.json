@@ -281,13 +281,46 @@
     "./composer-editor/inline-context-references": "./src/composerEditor/inlineContextReferences.ts",
     "./composer-editor/selection": "./src/composerEditor/selection.ts",
     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
-    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
+    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
+    "./state/browserCredentials": {
+      "types": "./src/state/browserCredentials.ts",
+      "default": "./src/state/browserCredentials.ts"
+    },
+    "./state/companyBrain": {
+      "types": "./src/state/companyBrain.ts",
+      "default": "./src/state/companyBrain.ts"
+    },
+    "./state/companyChannels": {
+      "types": "./src/state/companyChannels.ts",
+      "default": "./src/state/companyChannels.ts"
+    },
+    "./state/muse": {
+      "types": "./src/state/muse.ts",
+      "default": "./src/state/muse.ts"
+    },
+    "./state/connectors": {
+      "types": "./src/state/connectors.ts",
+      "default": "./src/state/connectors.ts"
+    },
+    "./state/decisionQueue": {
+      "types": "./src/state/decisionQueue.ts",
+      "default": "./src/state/decisionQueue.ts"
+    },
+    "./state/websiteAccess": {
+      "types": "./src/state/websiteAccess.ts",
+      "default": "./src/state/websiteAccess.ts"
+    },
+    "./state/companyMembers": {
+      "types": "./src/state/companyMembers.ts",
+      "default": "./src/state/companyMembers.ts"
+    }
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",
+    "@t3tools/provider-agent-bridge": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/provider-fx": "workspace:*",

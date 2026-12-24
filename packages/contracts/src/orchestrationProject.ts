@@ -22,6 +22,10 @@ export const OrchestrationProjectShell = Schema.Struct({
   scripts: Schema.Array(ProjectScript),
   // Absent from older servers; that means a single-folder project.
   trackedFolders: Schema.optional(ProjectTrackedFolders),
+  // Company workspace hierarchy. Optional so older servers decode cleanly.
+  isCompany: Schema.optional(Schema.Boolean),
+  companyProjectId: Schema.optional(Schema.NullOr(ProjectId)),
+  codebaseProjectId: Schema.optional(Schema.NullOr(ProjectId)),
   // Pinned projects lead project pickers; archived ones leave them. Optional so older servers decode.
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),

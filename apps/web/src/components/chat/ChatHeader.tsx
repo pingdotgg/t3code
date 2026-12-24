@@ -15,7 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, Code2Icon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -53,12 +53,17 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { ThreadWorkKind } from "@t3tools/contracts/threadWorkKind";
+import { resolveProjectCompanyContext } from "~/companyWorkspace";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  workKind?: ThreadWorkKind;
+  isCompanyWorkspace?: boolean;
+  attachedCodebase?: { readonly title: string } | null;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
@@ -69,6 +74,7 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
+  onOpenCompanySettings?: ((company: EnvironmentProject) => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -88,6 +94,9 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  workKind,
+  isCompanyWorkspace = false,
+  attachedCodebase = null,
   isServerThread,
   activeProject,
   originTitle,
@@ -95,6 +104,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenOrigin,
   rightPanelOpen,
   onNewThreadInProject,
+  onOpenCompanySettings,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
@@ -103,6 +113,10 @@ export const ChatHeader = memo(function ChatHeader({
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
+  const companyContext = resolveProjectCompanyContext(activeProject, projects);
+  const companyName = companyContext
+    ? resolveProjectDisplayTitle(companyContext.company, projects, projectGroupingSettings)
+    : undefined;
   const activeProjectName = activeProject
     ? (scratchProjectDefaultLabel(activeProject, m) ??
       resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
@@ -292,6 +306,11 @@ export const ChatHeader = memo(function ChatHeader({
         showTitle={false}
         variant="cap-aligned"
       />
+      {companyContext?.role === "general" ? (
+        <Badge variant="outline" size="sm">
+          <T>General</T>
+        </Badge>
+      ) : null}
     </>
   ) : null;
   return (
@@ -309,6 +328,50 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
+            {companyContext && companyContext.role !== "general" ? (
+              <>
+                <WorkspaceBreadcrumbItem className="shrink">
+                  {onOpenCompanySettings ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={gt`Company settings for ${{ company: companyName }}`}
+                          onClick={() => onOpenCompanySettings(companyContext.company)}
+                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                      label={
+                        <T>
+                          Company settings for <Var>{companyName}</Var>
+                        </T>
+                      }
+                    >
+                      <ProjectFavicon project={companyContext.company} className="size-3.5" />
+                      <MiddleTruncate
+                        data-slot="workspace-breadcrumb-text"
+                        value={companyName ?? ""}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
+                    </SharedTooltipTrigger>
+                  ) : (
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
+                      <ProjectFavicon project={companyContext.company} className="size-3.5" />
+                      <MiddleTruncate
+                        data-slot="workspace-breadcrumb-text"
+                        value={companyName ?? ""}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
+                    </span>
+                  )}
+                </WorkspaceBreadcrumbItem>
+                <WorkspaceBreadcrumbSeparator>
+                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                </WorkspaceBreadcrumbSeparator>
+              </>
+            ) : null}
             <WorkspaceBreadcrumbItem className="shrink">
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
@@ -439,6 +502,27 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && attachedCodebase ? (
+            <SharedTooltipTrigger
+              render={<Badge variant="secondary" size="sm" />}
+              label={
+                <T>
+                  Hybrid thread with <Var>{attachedCodebase.title}</Var> codebase attached.
+                </T>
+              }
+            >
+              <Code2Icon className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{attachedCodebase.title}</span>
+            </SharedTooltipTrigger>
+          ) : renamingTitle === null && workKind === "coding" && isCompanyWorkspace ? (
+            <SharedTooltipTrigger
+              render={<Badge variant="outline" size="sm" />}
+              label={<T>Codebase thread</T>}
+            >
+              <Code2Icon className="size-3 shrink-0" aria-hidden />
+              <T>Code</T>
+            </SharedTooltipTrigger>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

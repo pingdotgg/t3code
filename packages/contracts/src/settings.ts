@@ -461,6 +461,16 @@ const SavedTelemetryTier = Schema.Unknown.pipe(
   Schema.withDecodingDefault(Effect.succeed(DEFAULT_TELEMETRY_TIER)),
 );
 
+const BrowserPinnedApps = Schema.Array(
+  Schema.Struct({
+    environmentId: EnvironmentId,
+    profileId: BrowserProfileId,
+    name: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+    url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+  }),
+);
+export type BrowserPinnedApp = (typeof BrowserPinnedApps.Type)[number];
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -526,6 +536,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW)),
   ),
 
+  browserPinnedApps: BrowserPinnedApps.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   browserProfiles: Schema.Array(BrowserProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

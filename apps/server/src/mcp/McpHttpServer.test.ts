@@ -79,6 +79,8 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import * as BrowserCredentials from "../browserCredentials/BrowserCredentials.ts";
+import { PREVIEW_AUTOMATION_SERVER_OPERATIONS } from "@t3tools/contracts/previewAutomation";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const environmentDescriptor = descriptorOf(environmentId, "MCP HTTP server test");
@@ -205,6 +207,24 @@ const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
   Layer.provideMerge(PreviewAutomationBroker.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(
+    Layer.mock(BrowserCredentials.BrowserCredentials)({
+      matching: (url) =>
+        Effect.succeed(
+          url.startsWith("https://example.test/")
+            ? [
+                {
+                  id: "login-1",
+                  origin: "https://example.test",
+                  username: "ada",
+                  source: "browser" as const,
+                  sourceName: "Chrome",
+                },
+              ]
+            : [],
+        ),
+    }),
+  ),
 );
 
 const snapshotResult = {
@@ -224,12 +244,16 @@ const snapshotResult = {
   },
 };
 
-const serveSnapshots = (clientId: string, result: unknown) =>
+const serveSnapshots = (clientId: string, result: unknown, serverHost = false) =>
   Effect.gen(function* () {
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const connected = yield* Deferred.make<void>();
     const inputs: Array<unknown> = [];
-    const events = yield* broker.connect({ clientId, environmentId });
+    const events = yield* broker.connect({
+      clientId,
+      environmentId,
+      ...(serverHost ? { supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS] } : {}),
+    });
     yield* Stream.runForEach(events, (event) => {
       if (event.type === "connected") return Deferred.succeed(connected, undefined);
       inputs.push(event.request.input);
@@ -537,7 +561,7 @@ it.effect("advertises the compact input schema for every registered tool", () =>
 it.effect("checks each preview_act action against that action's own input", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const inputs = yield* serveSnapshots("mcp-act-client", {});
+      const inputs = yield* serveSnapshots("mcp-act-client", {}, true);
 
       const missingKey = yield* callTool("preview_act", { action: "press" });
       expect(missingKey.isError).toBe(true);
@@ -553,6 +577,36 @@ it.effect("checks each preview_act action against that action's own input", () =
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
       expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+
+      // Only a host offering `fillCredential` can receive the snake_case action.
+      const fill = yield* callTool("preview_act", {
+        action: "fill_credential",
+        credentialId: "login-1",
+        field: "password",
+        locator: "aria-ref=e2",
+        text: "ignored",
+      });
+      expect(fill.isError).toBe(false);
+      expect(inputs.at(-2)).toEqual({
+        credentialId: "login-1",
+        field: "password",
+        locator: "aria-ref=e2",
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("names only the saved logins for the status page's site", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const page = { available: true, visible: true, tabId: null, title: null, loading: false };
+      yield* serveSnapshots("mcp-status-client", { ...page, url: "https://example.test/login" });
+      const status = yield* callTool("preview_status", {});
+      expect(status.structuredContent).toEqual({
+        ...page,
+        url: "https://example.test/login",
+        credentials: [{ id: "login-1", username: "ada" }],
+      });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -1853,7 +1907,9 @@ it.effect("tool_search for pull_request finds the tools that create and merge on
     expect(found.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
     );
-    expect(found.notice).toContain("6 omitted");
+    // A domain query lists the whole domain here, so none of the 16 is left out.
+    expect(found.tools).toHaveLength(registered.length);
+    expect(found.notice).toBeUndefined();
   }),
 );
 

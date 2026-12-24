@@ -949,6 +949,7 @@ export function IssuesPage() {
             onAddTerminal={() => undefined}
             onAddDiff={() => undefined}
             onAddFiles={() => undefined}
+            onAddDesign={() => undefined}
             onAddPullRequest={() => undefined}
             onAddPullRequests={() => undefined}
             onAddDevice={() => undefined}
@@ -956,6 +957,7 @@ export function IssuesPage() {
             terminalAvailable={false}
             diffAvailable={false}
             filesAvailable={false}
+            designAvailable={false}
             pullRequestAvailable={false}
             pullRequestsAvailable={false}
             deviceAvailable={false}

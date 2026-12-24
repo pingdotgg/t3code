@@ -21,6 +21,7 @@ import {
   EnvironmentAuthorizationError,
   type AuthAccessStreamEvent,
   type AuthEnvironmentScope,
+  companyMemberIdFromSubject,
 } from "@t3tools/contracts/auth";
 import {
   CommandId,
@@ -64,6 +65,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
+  companyFieldsOf,
   type OrchestrationV2Command,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
@@ -101,6 +103,8 @@ import {
   type RelayClientInstallProgressEvent,
 } from "@t3tools/contracts/relayClient";
 import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import { makeCompanyMemberFence } from "./t4/companyMemberFence.ts";
+import * as T4WsRpc from "./t4/T4WsRpc.ts";
 import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
 import {
   type CompactServerConfig,
@@ -1331,6 +1335,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...T4WsRpc.T4_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1339,7 +1344,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof T4WsRpc.T4_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3273,6 +3279,8 @@ export const layerOrchestrationDispatchWsRpc = (options: {
         | DocumentText.DocumentText
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const member = makeCompanyMemberFence(currentSession, threadManagement.getThreadShell);
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -3312,6 +3320,9 @@ export const layerOrchestrationDispatchWsRpc = (options: {
               : {}),
           }).pipe(
             Effect.andThen(
+              member.assertMayChange(ThreadManagementService.memberCommandThreadIds(command)),
+            ),
+            Effect.andThen(
               startup
                 .enqueueCommand(
                   (command.type === "prepared-run.retry"
@@ -3322,6 +3333,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                           creationSource:
                             ("creationSource" in command ? command.creationSource : undefined) ??
                             "web",
+                          author: member.author,
                         }),
                         {
                           managesProviders:
@@ -3443,8 +3455,13 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  museCompanies?: Parameters<typeof T4WsRpc.layer>[0]["museCompanies"],
 ) =>
   Layer.mergeAll(
+    T4WsRpc.layer({
+      memberId: companyMemberIdFromSubject(currentSession.subject) ?? undefined,
+      museCompanies,
+    }),
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
@@ -3464,6 +3481,7 @@ const layerWsRpc = (
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const member = makeCompanyMemberFence(currentSession, threadManagement.getThreadShell);
         const intakeContext = yield* Effect.context<
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService
@@ -3748,9 +3766,13 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
-            threadManagement.stopWorkflow(input),
+            member
+              .assertMayChange([input.threadId])
+              .pipe(Effect.andThen(threadManagement.stopWorkflow(input))),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
-            threadManagement.forceStopThread(input),
+            member
+              .assertMayChange([input.threadId])
+              .pipe(Effect.andThen(threadManagement.forceStopThread(input))),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
             readWorkflowScript({ scriptPath: input.scriptPath }),
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
@@ -3875,6 +3897,13 @@ const layerWsRpc = (
               "orchestration_v2.project_id": input.projectId,
             }).pipe(
               Effect.andThen(
+                member.assertMayChange(
+                  input.threadId === undefined || input.reuseExistingThread !== true
+                    ? []
+                    : [input.threadId],
+                ),
+              ),
+              Effect.andThen(
                 startup
                   .enqueueCommand(
                     Effect.gen(function* () {
@@ -3907,6 +3936,10 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.attachedCodebaseProjectId === undefined
+                          ? {}
+                          : { attachedCodebaseProjectId: input.attachedCodebaseProjectId }),
+                        ...(input.bot === undefined ? {} : { bot: input.bot }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -3919,10 +3952,12 @@ const layerWsRpc = (
                                 ...(input.initialMessage.context === undefined
                                   ? {}
                                   : { context: input.initialMessage.context }),
+                                ...(member.author === undefined ? {} : { author: member.author }),
                               },
                             }),
                         createdBy: "user",
                         creationSource: input.creationSource ?? "web",
+                        ...companyFieldsOf({ memberId: member.memberId }),
                       });
                     }).pipe(Effect.provide(intakeContext)),
                   )
@@ -4078,9 +4113,13 @@ const layerWsRpc = (
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
-          [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
+          [WS_METHODS.scheduledTasksUpsert]: (input) =>
+            member
+              .assertNotFenced("manage routines")
+              .pipe(Effect.andThen(scheduledTasks.upsert(input))),
           [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
+              Effect.andThen(member.assertNotFenced("manage routines")),
               Effect.andThen(scheduledTasks.setEnabled(input)),
             ),
           [WS_METHODS.homeWidgetsSubscribe]: (_input) => homeWidgets.subscribeList(),
@@ -4094,14 +4133,17 @@ const layerWsRpc = (
             ),
           [WS_METHODS.scheduledTasksDelete]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
+              Effect.andThen(member.assertNotFenced("manage routines")),
               Effect.andThen(scheduledTasks.delete(input)),
             ),
           [WS_METHODS.scheduledTasksRunNow]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
+              Effect.andThen(member.assertNotFenced("run routines")),
               Effect.andThen(scheduledTasks.runNow(input)),
             ),
           [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
+              Effect.andThen(member.assertNotFenced("manage routines")),
               Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
             ),
           [WS_METHODS.guestShareCreate]: (input) =>
@@ -4110,10 +4152,12 @@ const layerWsRpc = (
             ),
           [WS_METHODS.secretsAnswerRequest]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(member.assertMayChange([input.threadId])),
               Effect.andThen(secretRequests.answer(input)),
             ),
           [WS_METHODS.secretsStorePasted]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(member.assertMayChange([input.threadId])),
               Effect.andThen(random.uuidV4().pipe(Effect.orDie)),
               Effect.flatMap((requestKey) =>
                 secretRequests.savePasted({
@@ -4832,7 +4876,9 @@ const layerWsRpc = (
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
           [WS_METHODS.agentSessionsImport]: (input) =>
-            agentSessionImporter.importRecentAgentThreads(input),
+            member
+              .assertNotFenced("import agent sessions")
+              .pipe(Effect.andThen(agentSessionImporter.importRecentAgentThreads(input))),
           [WS_METHODS.assetsCreateUrl]:
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (input) {
@@ -4923,9 +4969,10 @@ const layerWsRpc = (
             vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
           [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input),
           [WS_METHODS.worktreeSetupCancel]: (input) =>
-            worktreeSetupTracker
-              .cancel(input.threadId)
-              .pipe(Effect.map((cancelled) => ({ cancelled }))),
+            member.assertMayChange([input.threadId]).pipe(
+              Effect.andThen(worktreeSetupTracker.cancel(input.threadId)),
+              Effect.map((cancelled) => ({ cancelled })),
+            ),
           [WS_METHODS.vcsRefreshStatus]: (input) =>
             vcsStatusBroadcaster
               .refreshStatus(input.cwd, { localOnly: input.localOnly ?? false })
@@ -5313,6 +5360,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const t4 = yield* T4WsRpc.shared;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5328,9 +5376,11 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  t4.museCompanies,
                 ),
               ),
             ).pipe(
+              Layer.provide(t4.layer),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),

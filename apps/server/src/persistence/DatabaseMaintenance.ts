@@ -29,7 +29,7 @@ export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingErro
   { path: Schema.String },
 ) {
   override get message() {
-    return "No existing T3 Code database was found in this data directory.";
+    return "No existing T4 database was found in this data directory.";
   }
 }
 
@@ -49,7 +49,6 @@ export class DatabaseInUseError extends Schema.TaggedError<DatabaseInUseError>()
     return "Stop the T3 Code server and desktop app, including any version before 0.1.0, before repairing the database.";
   }
 }
-
 export class DatabaseInspectError extends Schema.TaggedError<DatabaseInspectError>()(
   "DatabaseInspectError",
   { path: Schema.String, cause: Schema.Defect() },

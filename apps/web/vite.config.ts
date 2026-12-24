@@ -21,6 +21,7 @@ import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
+import { t4BrandPlugin } from "../../scripts/lib/t4-brand-plugin";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -52,7 +53,7 @@ const configuredReleaseChannel =
 const configuredDesktopUpdateRepository =
   process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
   process.env.GITHUB_REPOSITORY?.trim() ||
-  "";
+  "19wburnett/t4";
 const configuredHostedAppUrl = (() => {
   const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
   if (explicitHostedAppUrl) {
@@ -157,7 +158,17 @@ const browserTestProject = {
       "entities",
       "dompurify",
       "jszip",
+      "@t3tools/shared > mdast-util-directive",
+      "@t3tools/shared > micromark-extension-directive",
+      "@t3tools/shared > micromark-util-character",
+      "@t3tools/shared > micromark-util-decode-string",
       "pdfjs-dist",
+      "@t3tools/shared > rehype-raw",
+      "@t3tools/shared > rehype-sanitize",
+      "@t3tools/shared > remark-breaks",
+      "@t3tools/shared > remark-cjk-friendly",
+      "@t3tools/shared > remark-cjk-friendly-gfm-strikethrough",
+      "@t3tools/shared > remark-rehype",
       "sql.js",
       "tiff",
     ],
@@ -394,7 +405,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: "T4", stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
@@ -461,6 +472,7 @@ export default defineConfig(({ command, mode }) => {
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
       bundledDev ? bundledDevStableNamesPlugin() : undefined,
+      { ...t4BrandPlugin(), apply: "build" },
     ],
     optimizeDeps: {
       include: [

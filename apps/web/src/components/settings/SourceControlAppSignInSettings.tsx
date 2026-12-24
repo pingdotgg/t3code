@@ -58,7 +58,7 @@ function AppMark(props: { readonly signedIn: boolean }) {
 }
 
 /** The device code, one cell per character, as GitHub prints it. */
-function DeviceCode(props: { readonly code: string }) {
+export function DeviceCode(props: { readonly code: string }) {
   return (
     <div className="flex items-center gap-1 font-mono text-lg font-medium">
       <span className="sr-only">{props.code}</span>

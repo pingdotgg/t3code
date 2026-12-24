@@ -92,7 +92,9 @@ export interface ChatMessage {
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
+  /** The thread in a linked environment whose agent sent this message. */
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly author?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageAuthor;
   readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;

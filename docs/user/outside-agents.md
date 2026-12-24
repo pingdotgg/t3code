@@ -44,7 +44,181 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 
 ## Host scripts (`t3 thread`)
 
-On the server machine itself, drive threads directly without OAuth:
+```sh
+claude mcp add --transport http t3 https://<environment-address>/mcp
+claude mcp login t3
+```
+
+`claude mcp login` opens the sign-in page in your browser. On a machine
+without a browser, add `--no-browser`, open the printed URL elsewhere, and
+paste the final URL back when asked. `claude mcp list` shows `t3` as connected
+once you approve.
+
+## Codex
+
+```sh
+codex mcp add t3 --url https://<environment-address>/mcp
+codex mcp login t3
+```
+
+`codex mcp login --no-browser` prints the sign-in URL instead of opening it.
+`codex mcp list` shows `t3` with OAuth once you approve.
+
+## ChatGPT
+
+Add the environment as a custom MCP app in ChatGPT's apps settings:
+
+1. Create a new app or plugin with a custom MCP server.
+2. Set the server URL to `https://<environment-address>/mcp`, using the T3
+   Connect address.
+3. Choose **OAuth** for authentication. ChatGPT discovers the rest; you do not
+   need a client ID or secret.
+4. Create the app, then approve the sign-in page that opens.
+
+## Muse and Grok Bot as threads
+
+### Personal Muse in T4
+
+If the host has a personal Muse connection, open its designated project,
+start a thread and choose **Muse** in the model picker. Send a message or attach a file.
+Each T4 thread uses its own Muse side chat. Send follow-ups in the same
+thread to keep the conversation. The host keeps a separate signed-in browser
+profile, so you can close the setup window. Keep the connector setup chat
+in Muse so the host can verify the account before starting new chats.
+
+T4 sends your text when you submit it. A delivery notice appears when
+T4 sees your message in Muse. If you see a delay reminder, check Muse for
+a confirmation before sending anything again. The reminder never repeats
+your request. The connector can return one answer
+to the active request. It cannot read your inbox or browse T4 files.
+Muse can still ask for confirmation in its own app. T4 never accepts those prompts for you.
+
+Your private Muse project is for your own conversations. To let agents use
+the same account, open **Company**, select a project and turn on **Allow all
+company agents to use Muse**. This covers current and future agents in that
+project on this host. Ask an agent there to delegate to Muse. A separate
+Muse thread receives the task. The parent agent gets the reply automatically.
+Muse may remember information across conversations, including work for other
+companies using this account.
+
+- **Review replies before sharing** holds each new answer for the owner.
+  Refresh the Muse section to see pending replies. Share or decline each one.
+  A pending answer expires after 24 hours or when the host restarts. Turning
+  off review does not release answers that are already waiting.
+- **Allow this company to send attached files to Muse** starts off. Enabling
+  it lets agents select files attached to the user message that started
+  their current run by name with `delegate_task` and `museAttachmentNames`.
+  Name the files you want the agent to send. Local paths and files on another
+  machine are unsupported. You can also attach files directly in a Muse thread.
+  File sharing controls attachments. An agent can still include information it
+  knows in the task text.
+- Send up to ten files, 10 MiB each and 20 MiB total. Use PNG, JPEG, GIF,
+  WebP, PDF or UTF-8 TXT, MD or CSV. Keep terminal or editor context out of
+  the message. Muse returns text through the connector.
+- Turn off company access to cancel pending requests and discard held
+  replies. Turning access back on starts with file sharing off again.
+  Revoking access cannot remove previously uploaded files from Muse.
+
+**Stop** stops T4 waiting for an answer. It cannot recall work already sent
+to Muse. If a turn times out or the host restarts during a turn, check the
+Muse conversation before sending again. Completed conversations stay linked.
+To revoke replies, disconnect the matching **T4 Personal** connector in
+Muse settings. To stop sending as well, disable the provider in T4.
+
+#### Ask Muse about a signed-in page
+
+On the machine that hosts Muse, open **T4 Website Access** and explicitly
+allow a saved page to share text with your personal Muse. In that project's
+Muse thread, start the message with the saved name on a line of its own.
+An authorized company agent can use the same format when delegating.
+
+```text
+site:supplier
+Which quote expires first?
+```
+
+T4 sends up to 12,000 characters of visible page text with this question.
+Anyone allowed to use Muse in the project can request that excerpt. Check
+what appears on the page before enabling sharing. The website session stays
+on this machine. Muse gets no browser controls. Revoking access stops future
+requests but cannot recall text already shared with Muse.
+
+### Inbox connections
+
+The standard **Muse** and **Grok Bot** providers let cloud agents pick up
+work from an inbox. Once a bot is connected, a company's hub shows **New Muse
+thread** and **New Grok Bot thread**, and the command palette has the same
+actions. The thread stays running until the bot checks in, does the work, and
+replies. Until a bot has checked in, its provider shows that it is waiting for
+it to connect.
+
+1. Give the environment an internet address with T3 Connect (`t3 up`; see
+   [Remote access](./remote-access.md)) and copy its MCP URL as described
+   above.
+2. Connect the bot over OAuth. In the Grok app, add a custom connector with the
+   MCP URL. Muse connects to the MCP URL as a remote MCP server.
+3. Approve the sign-in with **Supervised** or higher. A read-only bot cannot
+   collect or answer messages.
+4. Ask the bot to check once for work. For Muse, say "Call
+   `t3_bridge_inbox` once with agent `museBot`. Do each task. Reply with
+   `t3_bridge_reply`, and set done when finished. Never answer with
+   `t3_thread_send`." Use `grokBot` for Grok Bot. T3 refuses a bot's
+   `t3_thread_send` to its own threads, since that would post as you.
+   A bot only sees new threads when it checks in. A recurring routine is
+   optional and consumes usage even when there is nothing to do. A running
+   thread shows when the bot last checked in.
+
+The built-in Muse inbox receives your message text, including links, along with
+timestamps, the thread ID and whether the task was delivered before. It leaves
+out attachment names, the thread title, project details and company files.
+Grok Bot also receives project and thread details, attachment names and the
+project's `company/BRAIN.md`, `company/CHANNELS.md` and `company/DESIGN.md`
+when they exist.
+
+If the bot collects a message but does not reply on that thread within 10
+minutes, it can receive the message again on a later check-in. Messages you send
+while a thread is running join its open task. Before a bot sends, publishes,
+or pays for something, it can ask with `t3_bridge_request_approval`, and an
+approval card appears in the thread. Approve or Decline it, adding a note if you
+decline. The bot gets your decision the next time it checks in.
+Stop ends the task, and the bot's
+later replies to it are refused.
+
+To see a conversation you had in the bot's own app, ask the bot to share it
+with T3 Code, for example: "Share this conversation to T3 Everything with
+`t3_bridge_share`, in project Bitty Construction." It appears as a thread on
+that bot, and the bot does not receive it as new work. The bot gets a thread
+id back; asking it to share again adds only the newer messages to the same
+thread. To copy chats in regularly, add that to the bot's routine. The bot
+decides what to share, so a chat it was not asked to share does not appear.
+Sharing also hands the bot any new messages waiting for it, so a bot that shares
+often answers sooner.
+
+To have a coding agent finish what a bot started, choose **Send to Claude** or
+**Send to Codex** from the thread's menu or the command palette. A new thread
+opens in the same project with a link to the bot's thread, which the coding agent
+reads before it starts. Add instructions before you send it.
+
+Grok Bot tasks carry a `projectId`. With it, an authorized bot can read the company's inbox
+with `t3_company_inbox` and `t3_company_message`, and draft replies and posts
+with `t3_company_draft`; you send them from Settings → Company. See
+[Company channels](./company-channels.md).
+
+Open tasks survive a restart of the environment: each one reopens in its
+thread with its unread messages and approval cards. To bridge another hosted
+agent, add an **Agent bridge** provider in **Settings → Providers → Add
+provider**. A bot that names an unknown agent is told the valid ids.
+
+## Other agents and bots
+
+Any agent that supports remote MCP servers over HTTP with OAuth can connect. Give
+it the MCP URL and choose OAuth, and the agent finds the sign-in settings itself.
+Agents without OAuth support cannot connect.
+
+## Scripts on the host
+
+On the machine that runs the environment, `t3 thread` uses the same tools
+without a sign-in:
 
 ```sh
 id=$(t3 thread start . "Find why the tests are slow")

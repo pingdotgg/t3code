@@ -541,6 +541,99 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  CompanyChannelAccount,
+  CompanyChannelAccountList,
+  CompanyChannelAccountRemoveInput,
+  CompanyChannelAccountRemoveResult,
+  CompanyChannelAccountSaveInput,
+  CompanyChannelError,
+  CompanyChannelsProjectInput,
+  CompanyDraft,
+  CompanyDraftDiscardResult,
+  CompanyDraftInput,
+  CompanyDraftSaveInput,
+  CompanyInboxList,
+  CompanyInboxListInput,
+  CompanyInboxMessage,
+  CompanyMessageReadInput,
+  CompanyMicrosoftSignInPrompt,
+  CompanyMicrosoftSignInStartInput,
+  CompanyOutbox,
+} from "./companyChannels.ts";
+import {
+  BoundaryPolicyListResult,
+  BoundaryPolicyRevokeInput,
+  BoundaryPolicyRevokeResult,
+  BoundaryPolicyRule,
+  BoundaryPolicySetInput,
+  DecisionItem,
+  DecisionQueueError,
+  DecisionQueueListResult,
+  DecisionQueueRpcListInput,
+  DecisionQueueRpcResolveInput,
+} from "./decisionQueue.ts";
+import {
+  WebsiteAccessRpcError,
+  WebsiteGrant,
+  WebsiteGrantAddInput,
+  WebsiteGrantIdInput,
+  WebsiteGrantsListResult,
+  WebsiteGrantUpdateInput,
+  WebsiteRecipesListInput,
+  WebsiteRecipesListResult,
+} from "./websiteAccess.ts";
+import {
+  Connector,
+  ConnectorError,
+  ConnectorGoogleSignInStartInput,
+  ConnectorInput,
+  ConnectorList,
+  ConnectorOAuthSignInStartInput,
+  ConnectorRemoveResult,
+  ConnectorSaveInput,
+  ConnectorSignIn,
+  ConnectorSignInWaitInput,
+} from "./connectors.ts";
+import {
+  MuseBridgeError,
+  MuseBridgeTokenIssued,
+  MuseBridgeTokenStatus,
+  MuseCompanyAccess,
+  MuseCompanyAction,
+  MuseCreateThreadInput,
+  MuseMessage,
+  MuseSendInput,
+  MuseThread,
+  MuseThreadId,
+  MuseThreadList,
+  MuseThreadSummary,
+} from "./muse.ts";
+import {
+  CompanyBrainCollection,
+  CompanyBrainCollectionInput,
+  CompanyBrainCollectionList,
+  CompanyBrainCollectionSaveInput,
+  CompanyBrainConnectInput,
+  CompanyBrainConnectResult,
+  CompanyBrainError,
+  CompanyBrainProjectInput,
+  CompanyBrainRecord,
+  CompanyBrainRecordDeleteResult,
+  CompanyBrainRecordInput,
+  CompanyBrainRecordList,
+  CompanyBrainRecordSaveInput,
+  CompanyBrainSource,
+} from "./companyBrain.ts";
+import {
+  BrowserCredentialError,
+  BrowserCredentialImportInput,
+  BrowserCredentialImportResult,
+  BrowserCredentialListResult,
+  BrowserCredentialRemoveInput,
+  BrowserCredentialSyncInput,
+  BrowserCredentialUnlockInput,
+} from "./browserCredential.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -679,6 +772,58 @@ export const WS_METHODS = {
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
+  companyChannelsListAccounts: "companyChannels.listAccounts",
+  companyChannelsSaveAccount: "companyChannels.saveAccount",
+  companyChannelsRemoveAccount: "companyChannels.removeAccount",
+  companyChannelsMicrosoftSignInStart: "companyChannels.microsoftSignInStart",
+  companyChannelsMicrosoftSignInWait: "companyChannels.microsoftSignInWait",
+  companyChannelsMicrosoftSignInCancel: "companyChannels.microsoftSignInCancel",
+  companyChannelsListInbox: "companyChannels.listInbox",
+  companyChannelsReadMessage: "companyChannels.readMessage",
+  companyChannelsListOutbox: "companyChannels.listOutbox",
+  companyChannelsSaveDraft: "companyChannels.saveDraft",
+  companyChannelsDiscardDraft: "companyChannels.discardDraft",
+  companyChannelsSend: "companyChannels.send",
+  connectorsList: "connectors.list",
+  connectorsSave: "connectors.save",
+  connectorsRemove: "connectors.remove",
+  connectorsRefresh: "connectors.refresh",
+  connectorsGoogleSignInStart: "connectors.googleSignInStart",
+  connectorsOAuthSignInStart: "connectors.oauthSignInStart",
+  connectorsSignInWait: "connectors.signInWait",
+  museList: "muse.list",
+  museCreateThread: "muse.createThread",
+  museThread: "muse.thread",
+  museSend: "muse.send",
+  museCompanyGet: "muse.companyGet",
+  museCompanyChange: "muse.companyChange",
+  museBridgeTokenStatus: "muse.bridgeTokenStatus",
+  museBridgeTokenIssue: "muse.bridgeTokenIssue",
+  museBridgeTokenRevoke: "muse.bridgeTokenRevoke",
+  companyBrainListCollections: "companyBrain.listCollections",
+  companyBrainListRecords: "companyBrain.listRecords",
+  companyBrainReadRecord: "companyBrain.readRecord",
+  companyBrainSaveRecord: "companyBrain.saveRecord",
+  companyBrainDeleteRecord: "companyBrain.deleteRecord",
+  companyBrainSaveCollection: "companyBrain.saveCollection",
+  companyBrainSourceStatus: "companyBrain.sourceStatus",
+  companyBrainConnect: "companyBrain.connect",
+  companyBrainSync: "companyBrain.sync",
+  companyBrainDisconnect: "companyBrain.disconnect",
+  decisionQueueList: "decisionQueue.list",
+  decisionQueueResolve: "decisionQueue.resolve",
+  decisionQueueListPolicies: "decisionQueue.listPolicies",
+  decisionQueueSetPolicy: "decisionQueue.setPolicy",
+  decisionQueueRevokePolicy: "decisionQueue.revokePolicy",
+  websiteAccessListGrants: "websiteAccess.listGrants",
+  websiteAccessAddGrant: "websiteAccess.addGrant",
+  websiteAccessUpdateGrant: "websiteAccess.updateGrant",
+  websiteAccessPauseGrant: "websiteAccess.pauseGrant",
+  websiteAccessResumeGrant: "websiteAccess.resumeGrant",
+  websiteAccessEnterHumanSignIn: "websiteAccess.enterHumanSignIn",
+  websiteAccessExitHumanSignIn: "websiteAccess.exitHumanSignIn",
+  websiteAccessRevokeGrant: "websiteAccess.revokeGrant",
+  websiteAccessListRecipes: "websiteAccess.listRecipes",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -732,6 +877,12 @@ export const WS_METHODS = {
   secretsAnswerRequest: "secrets.answerRequest",
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
+  browserCredentialsList: "browserCredentials.list",
+  browserCredentialsImport: "browserCredentials.import",
+  browserCredentialsSync: "browserCredentials.sync",
+  browserCredentialsUnlockBitwarden: "browserCredentials.unlockBitwarden",
+  browserCredentialsLockBitwarden: "browserCredentials.lockBitwarden",
+  browserCredentialsRemove: "browserCredentials.remove",
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
@@ -1188,7 +1339,342 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
 });
 
-// No in-tree caller; installed Swift TestFlight builds still request it.
+const companyChannelErrors = Schema.Union([CompanyChannelError, EnvironmentAuthorizationError]);
+
+const WsCompanyChannelsListAccountsRpc = Rpc.make(WS_METHODS.companyChannelsListAccounts, {
+  payload: CompanyChannelsProjectInput,
+  success: CompanyChannelAccountList,
+  error: companyChannelErrors,
+});
+
+const WsCompanyChannelsSaveAccountRpc = Rpc.make(WS_METHODS.companyChannelsSaveAccount, {
+  payload: CompanyChannelAccountSaveInput,
+  success: CompanyChannelAccount,
+  error: companyChannelErrors,
+});
+
+const WsCompanyChannelsRemoveAccountRpc = Rpc.make(WS_METHODS.companyChannelsRemoveAccount, {
+  payload: CompanyChannelAccountRemoveInput,
+  success: CompanyChannelAccountRemoveResult,
+  error: companyChannelErrors,
+});
+
+// Starts a device-code sign-in the server finishes on its own, so a client can leave meanwhile.
+const WsCompanyChannelsMicrosoftSignInStartRpc = Rpc.make(
+  WS_METHODS.companyChannelsMicrosoftSignInStart,
+  {
+    payload: CompanyMicrosoftSignInStartInput,
+    success: CompanyMicrosoftSignInPrompt,
+    error: companyChannelErrors,
+  },
+);
+
+// Resolves with the saved account when the project's sign-in ends, however long the user takes.
+const WsCompanyChannelsMicrosoftSignInWaitRpc = Rpc.make(
+  WS_METHODS.companyChannelsMicrosoftSignInWait,
+  {
+    payload: CompanyChannelsProjectInput,
+    success: CompanyChannelAccount,
+    error: companyChannelErrors,
+  },
+);
+
+const WsCompanyChannelsMicrosoftSignInCancelRpc = Rpc.make(
+  WS_METHODS.companyChannelsMicrosoftSignInCancel,
+  {
+    payload: CompanyChannelsProjectInput,
+    error: companyChannelErrors,
+  },
+);
+
+const WsCompanyChannelsListInboxRpc = Rpc.make(WS_METHODS.companyChannelsListInbox, {
+  payload: CompanyInboxListInput,
+  success: CompanyInboxList,
+  error: companyChannelErrors,
+});
+
+const WsCompanyChannelsReadMessageRpc = Rpc.make(WS_METHODS.companyChannelsReadMessage, {
+  payload: CompanyMessageReadInput,
+  success: CompanyInboxMessage,
+  error: companyChannelErrors,
+});
+
+const WsCompanyChannelsListOutboxRpc = Rpc.make(WS_METHODS.companyChannelsListOutbox, {
+  payload: CompanyChannelsProjectInput,
+  success: CompanyOutbox,
+  error: companyChannelErrors,
+});
+
+const WsCompanyChannelsSaveDraftRpc = Rpc.make(WS_METHODS.companyChannelsSaveDraft, {
+  payload: CompanyDraftSaveInput,
+  success: CompanyDraft,
+  error: companyChannelErrors,
+});
+
+const WsCompanyChannelsDiscardDraftRpc = Rpc.make(WS_METHODS.companyChannelsDiscardDraft, {
+  payload: CompanyDraftInput,
+  success: CompanyDraftDiscardResult,
+  error: companyChannelErrors,
+});
+
+// A provider refusing the send is not an error here: the draft comes back `failed` with why.
+const WsCompanyChannelsSendRpc = Rpc.make(WS_METHODS.companyChannelsSend, {
+  payload: CompanyDraftInput,
+  success: CompanyDraft,
+  error: companyChannelErrors,
+});
+
+const connectorErrors = Schema.Union([ConnectorError, EnvironmentAuthorizationError]);
+
+const WsConnectorsListRpc = Rpc.make(WS_METHODS.connectorsList, {
+  payload: Schema.Struct({}),
+  success: ConnectorList,
+  error: connectorErrors,
+});
+
+// Connects and lists the server's tools before saving, so a saved connector works.
+const WsConnectorsSaveRpc = Rpc.make(WS_METHODS.connectorsSave, {
+  payload: ConnectorSaveInput,
+  success: Connector,
+  error: connectorErrors,
+});
+
+const WsConnectorsRemoveRpc = Rpc.make(WS_METHODS.connectorsRemove, {
+  payload: ConnectorInput,
+  success: ConnectorRemoveResult,
+  error: connectorErrors,
+});
+
+// Reconnects and relists tools; a server that fails comes back with an error health, not a failure.
+const WsConnectorsRefreshRpc = Rpc.make(WS_METHODS.connectorsRefresh, {
+  payload: ConnectorInput,
+  success: Connector,
+  error: connectorErrors,
+});
+
+const WsConnectorsGoogleSignInStartRpc = Rpc.make(WS_METHODS.connectorsGoogleSignInStart, {
+  payload: ConnectorGoogleSignInStartInput,
+  success: ConnectorSignIn,
+  error: connectorErrors,
+});
+
+const WsConnectorsOAuthSignInStartRpc = Rpc.make(WS_METHODS.connectorsOAuthSignInStart, {
+  payload: ConnectorOAuthSignInStartInput,
+  success: ConnectorSignIn,
+  error: connectorErrors,
+});
+
+// Resolves with the saved connector once the browser finishes signing in, however long that takes.
+const WsConnectorsSignInWaitRpc = Rpc.make(WS_METHODS.connectorsSignInWait, {
+  payload: ConnectorSignInWaitInput,
+  success: Connector,
+  error: connectorErrors,
+});
+
+const decisionQueueErrors = Schema.Union([DecisionQueueError, EnvironmentAuthorizationError]);
+
+const WsDecisionQueueListRpc = Rpc.make(WS_METHODS.decisionQueueList, {
+  payload: DecisionQueueRpcListInput,
+  success: DecisionQueueListResult,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueResolveRpc = Rpc.make(WS_METHODS.decisionQueueResolve, {
+  payload: DecisionQueueRpcResolveInput,
+  success: DecisionItem,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueListPoliciesRpc = Rpc.make(WS_METHODS.decisionQueueListPolicies, {
+  payload: Schema.Struct({}),
+  success: BoundaryPolicyListResult,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueSetPolicyRpc = Rpc.make(WS_METHODS.decisionQueueSetPolicy, {
+  payload: BoundaryPolicySetInput,
+  success: BoundaryPolicyRule,
+  error: decisionQueueErrors,
+});
+
+const WsDecisionQueueRevokePolicyRpc = Rpc.make(WS_METHODS.decisionQueueRevokePolicy, {
+  payload: BoundaryPolicyRevokeInput,
+  success: BoundaryPolicyRevokeResult,
+  error: decisionQueueErrors,
+});
+
+const websiteAccessErrors = Schema.Union([WebsiteAccessRpcError, EnvironmentAuthorizationError]);
+
+const WsWebsiteAccessListGrantsRpc = Rpc.make(WS_METHODS.websiteAccessListGrants, {
+  payload: Schema.Struct({}),
+  success: WebsiteGrantsListResult,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessAddGrantRpc = Rpc.make(WS_METHODS.websiteAccessAddGrant, {
+  payload: WebsiteGrantAddInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessUpdateGrantRpc = Rpc.make(WS_METHODS.websiteAccessUpdateGrant, {
+  payload: WebsiteGrantUpdateInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessPauseGrantRpc = Rpc.make(WS_METHODS.websiteAccessPauseGrant, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessResumeGrantRpc = Rpc.make(WS_METHODS.websiteAccessResumeGrant, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessEnterHumanSignInRpc = Rpc.make(WS_METHODS.websiteAccessEnterHumanSignIn, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessExitHumanSignInRpc = Rpc.make(WS_METHODS.websiteAccessExitHumanSignIn, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessRevokeGrantRpc = Rpc.make(WS_METHODS.websiteAccessRevokeGrant, {
+  payload: WebsiteGrantIdInput,
+  success: WebsiteGrant,
+  error: websiteAccessErrors,
+});
+
+const WsWebsiteAccessListRecipesRpc = Rpc.make(WS_METHODS.websiteAccessListRecipes, {
+  payload: WebsiteRecipesListInput,
+  success: WebsiteRecipesListResult,
+  error: websiteAccessErrors,
+});
+
+const museErrors = Schema.Union([MuseBridgeError, EnvironmentAuthorizationError]);
+
+const WsMuseListRpc = Rpc.make(WS_METHODS.museList, {
+  payload: Schema.Struct({}),
+  success: MuseThreadList,
+  error: museErrors,
+});
+const WsMuseCreateThreadRpc = Rpc.make(WS_METHODS.museCreateThread, {
+  payload: MuseCreateThreadInput,
+  success: MuseThreadSummary,
+  error: museErrors,
+});
+const WsMuseThreadRpc = Rpc.make(WS_METHODS.museThread, {
+  payload: MuseThreadId,
+  success: MuseThread,
+  error: museErrors,
+});
+
+// Queues a message for Muse; a repeated `clientRequestId` returns the message already queued.
+const WsMuseSendRpc = Rpc.make(WS_METHODS.museSend, {
+  payload: MuseSendInput,
+  success: MuseMessage,
+  error: museErrors,
+});
+
+const WsMuseCompanyGetRpc = Rpc.make(WS_METHODS.museCompanyGet, {
+  payload: CompanyChannelsProjectInput,
+  success: Schema.NullOr(MuseCompanyAccess),
+  error: museErrors,
+});
+const WsMuseCompanyChangeRpc = Rpc.make(WS_METHODS.museCompanyChange, {
+  payload: MuseCompanyAction,
+  success: Schema.Void,
+  error: museErrors,
+});
+const WsMuseBridgeTokenStatusRpc = Rpc.make(WS_METHODS.museBridgeTokenStatus, {
+  payload: Schema.Struct({}),
+  success: MuseBridgeTokenStatus,
+  error: museErrors,
+});
+
+// Replaces any previous token; the response is the only place the token is ever shown.
+const WsMuseBridgeTokenIssueRpc = Rpc.make(WS_METHODS.museBridgeTokenIssue, {
+  payload: Schema.Struct({}),
+  success: MuseBridgeTokenIssued,
+  error: museErrors,
+});
+
+const WsMuseBridgeTokenRevokeRpc = Rpc.make(WS_METHODS.museBridgeTokenRevoke, {
+  payload: Schema.Struct({}),
+  success: MuseBridgeTokenStatus,
+  error: museErrors,
+});
+
+const companyBrainErrors = Schema.Union([CompanyBrainError, EnvironmentAuthorizationError]);
+
+const WsCompanyBrainListCollectionsRpc = Rpc.make(WS_METHODS.companyBrainListCollections, {
+  payload: CompanyBrainProjectInput,
+  success: CompanyBrainCollectionList,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainListRecordsRpc = Rpc.make(WS_METHODS.companyBrainListRecords, {
+  payload: CompanyBrainCollectionInput,
+  success: CompanyBrainRecordList,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainReadRecordRpc = Rpc.make(WS_METHODS.companyBrainReadRecord, {
+  payload: CompanyBrainRecordInput,
+  success: CompanyBrainRecord,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainSaveRecordRpc = Rpc.make(WS_METHODS.companyBrainSaveRecord, {
+  payload: CompanyBrainRecordSaveInput,
+  success: CompanyBrainRecord,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainDeleteRecordRpc = Rpc.make(WS_METHODS.companyBrainDeleteRecord, {
+  payload: CompanyBrainRecordInput,
+  success: CompanyBrainRecordDeleteResult,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainSaveCollectionRpc = Rpc.make(WS_METHODS.companyBrainSaveCollection, {
+  payload: CompanyBrainCollectionSaveInput,
+  success: CompanyBrainCollection,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainSourceStatusRpc = Rpc.make(WS_METHODS.companyBrainSourceStatus, {
+  payload: CompanyBrainProjectInput,
+  success: CompanyBrainSource,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainConnectRpc = Rpc.make(WS_METHODS.companyBrainConnect, {
+  payload: CompanyBrainConnectInput,
+  success: CompanyBrainConnectResult,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainSyncRpc = Rpc.make(WS_METHODS.companyBrainSync, {
+  payload: CompanyBrainProjectInput,
+  success: CompanyBrainSource,
+  error: companyBrainErrors,
+});
+
+const WsCompanyBrainDisconnectRpc = Rpc.make(WS_METHODS.companyBrainDisconnect, {
+  payload: CompanyBrainProjectInput,
+  success: CompanyBrainSource,
+  error: companyBrainErrors,
+});
+
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
   success: ServerSettings,
@@ -2753,6 +3239,44 @@ const WsSecretsStorePastedRpc = Rpc.make(WS_METHODS.secretsStorePasted, {
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
 });
 
+const BrowserCredentialRpcError = Schema.Union([
+  BrowserCredentialError,
+  EnvironmentAuthorizationError,
+]);
+
+const WsBrowserCredentialsListRpc = Rpc.make(WS_METHODS.browserCredentialsList, {
+  payload: Schema.Struct({}),
+  success: BrowserCredentialListResult,
+  error: BrowserCredentialRpcError,
+});
+
+const WsBrowserCredentialsImportRpc = Rpc.make(WS_METHODS.browserCredentialsImport, {
+  payload: BrowserCredentialImportInput,
+  success: BrowserCredentialImportResult,
+  error: BrowserCredentialRpcError,
+});
+
+const WsBrowserCredentialsSyncRpc = Rpc.make(WS_METHODS.browserCredentialsSync, {
+  payload: BrowserCredentialSyncInput,
+  success: BrowserCredentialImportResult,
+  error: BrowserCredentialRpcError,
+});
+
+const WsBrowserCredentialsUnlockBitwardenRpc = Rpc.make(
+  WS_METHODS.browserCredentialsUnlockBitwarden,
+  { payload: BrowserCredentialUnlockInput, error: BrowserCredentialRpcError },
+);
+
+const WsBrowserCredentialsLockBitwardenRpc = Rpc.make(WS_METHODS.browserCredentialsLockBitwarden, {
+  payload: Schema.Struct({}),
+  error: BrowserCredentialRpcError,
+});
+
+const WsBrowserCredentialsRemoveRpc = Rpc.make(WS_METHODS.browserCredentialsRemove, {
+  payload: BrowserCredentialRemoveInput,
+  error: BrowserCredentialRpcError,
+});
+
 const WsAgentFeedbackAnswerRequestRpc = Rpc.make(WS_METHODS.agentFeedbackAnswerRequest, {
   payload: AgentFeedbackAnswerInput,
   error: Schema.Union([AgentFeedbackRequestError, EnvironmentAuthorizationError]),
@@ -2847,6 +3371,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
+  WsPeerLinksSubscribeThreadRpc,
+  WsPeerLinksThreadHistoryPageRpc,
+  WsPeerLinksThreadItemRpc,
+  WsPeerLinksPairClientRpc,
+  WsPeerLinksPairLinkRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
@@ -2854,11 +3383,64 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,
-  WsPeerLinksSubscribeThreadRpc,
-  WsPeerLinksThreadHistoryPageRpc,
-  WsPeerLinksThreadItemRpc,
-  WsPeerLinksPairClientRpc,
-  WsPeerLinksPairLinkRpc,
+  WsBrowserCredentialsListRpc,
+  WsBrowserCredentialsImportRpc,
+  WsBrowserCredentialsSyncRpc,
+  WsBrowserCredentialsUnlockBitwardenRpc,
+  WsBrowserCredentialsLockBitwardenRpc,
+  WsBrowserCredentialsRemoveRpc,
+  WsCompanyChannelsListAccountsRpc,
+  WsCompanyChannelsSaveAccountRpc,
+  WsCompanyChannelsRemoveAccountRpc,
+  WsCompanyChannelsMicrosoftSignInStartRpc,
+  WsCompanyChannelsMicrosoftSignInWaitRpc,
+  WsCompanyChannelsMicrosoftSignInCancelRpc,
+  WsCompanyChannelsListInboxRpc,
+  WsCompanyChannelsReadMessageRpc,
+  WsCompanyChannelsListOutboxRpc,
+  WsCompanyChannelsSaveDraftRpc,
+  WsCompanyChannelsDiscardDraftRpc,
+  WsCompanyChannelsSendRpc,
+  WsConnectorsListRpc,
+  WsConnectorsSaveRpc,
+  WsConnectorsRemoveRpc,
+  WsConnectorsRefreshRpc,
+  WsConnectorsGoogleSignInStartRpc,
+  WsConnectorsOAuthSignInStartRpc,
+  WsConnectorsSignInWaitRpc,
+  WsMuseListRpc,
+  WsMuseCreateThreadRpc,
+  WsMuseThreadRpc,
+  WsMuseSendRpc,
+  WsMuseCompanyGetRpc,
+  WsMuseCompanyChangeRpc,
+  WsMuseBridgeTokenStatusRpc,
+  WsMuseBridgeTokenIssueRpc,
+  WsMuseBridgeTokenRevokeRpc,
+  WsCompanyBrainListCollectionsRpc,
+  WsCompanyBrainListRecordsRpc,
+  WsCompanyBrainReadRecordRpc,
+  WsCompanyBrainSaveRecordRpc,
+  WsCompanyBrainDeleteRecordRpc,
+  WsCompanyBrainSaveCollectionRpc,
+  WsCompanyBrainSourceStatusRpc,
+  WsCompanyBrainConnectRpc,
+  WsCompanyBrainSyncRpc,
+  WsCompanyBrainDisconnectRpc,
+  WsDecisionQueueListRpc,
+  WsDecisionQueueResolveRpc,
+  WsDecisionQueueListPoliciesRpc,
+  WsDecisionQueueSetPolicyRpc,
+  WsDecisionQueueRevokePolicyRpc,
+  WsWebsiteAccessListGrantsRpc,
+  WsWebsiteAccessAddGrantRpc,
+  WsWebsiteAccessUpdateGrantRpc,
+  WsWebsiteAccessPauseGrantRpc,
+  WsWebsiteAccessResumeGrantRpc,
+  WsWebsiteAccessEnterHumanSignInRpc,
+  WsWebsiteAccessExitHumanSignInRpc,
+  WsWebsiteAccessRevokeGrantRpc,
+  WsWebsiteAccessListRecipesRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,

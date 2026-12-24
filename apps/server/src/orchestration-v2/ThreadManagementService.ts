@@ -17,31 +17,33 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2SearchThreadResult,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2StopWorkflowInput,
-  type OrchestrationV2ForceStopThreadInput,
-  type OrchestrationV2ForceStopThreadResult,
-  type OrchestrationV2Actor,
-  type OrchestrationV2Command,
-  type OrchestrationV2GetTurnItemResult,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2LinkedSender,
-  type OrchestrationV2ThreadReference,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShellSnapshot,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadTranscript,
-  type OrchestrationV2TurnItem,
+  companyFieldsOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
-  OrchestrationV2StopWorkflowError,
+  type OrchestrationV2Actor,
+  type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2CreationSource,
   OrchestrationV2ForceStopThreadError,
+  type OrchestrationV2ForceStopThreadInput,
+  type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2GetTurnItemResult,
+  type OrchestrationV2LinkedSender,
+  type OrchestrationV2MessageAuthor,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2SearchThreadResult,
+  type OrchestrationV2ServerCommand,
+  OrchestrationV2StopWorkflowError,
+  type OrchestrationV2StopWorkflowInput,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ThreadTranscript,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
@@ -100,21 +102,29 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
 export interface ThreadManagementProvenance {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
+  /** The teammate whose session sent the command; absent for the owner. */
+  readonly author?: OrchestrationV2MessageAuthor | undefined;
 }
 
 export function withCreationProvenance(
   command: OrchestrationV2Command,
   provenance: ThreadManagementProvenance,
 ): OrchestrationV2Command {
+  const { author, ...creation } = provenance;
+  const memberId = author?.memberId;
   switch (command.type) {
     case "thread.create": {
-      // Only the server can supply these fields when launching a thread.
+      // Only the server can supply these fields, or a member, when launching a thread.
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
@@ -122,19 +132,66 @@ export function withCreationProvenance(
         initialMessage: _initialMessage,
         reviewPullRequest: _reviewPullRequest,
         workflowRun: _workflowRun,
+        memberId: _memberId,
         ...rest
       } = command;
-      return { ...rest, ...provenance };
+      return { ...rest, ...creation, ...companyFieldsOf({ memberId }) };
     }
-    case "message.dispatch":
-    case "runtime-request.respond":
-    case "thread.fork":
+    case "thread.fork": {
+      const { memberId: _memberId, ...rest } = command;
+      return { ...rest, ...creation, ...companyFieldsOf({ memberId }) };
+    }
+    case "message.dispatch": {
+      const { author: _author, ...rest } = command;
+      return { ...rest, ...creation, ...(author === undefined ? {} : { author }) };
+    }
+    case "runtime-request.respond": {
+      const { respondedBy: _respondedBy, ...rest } = command;
+      return { ...rest, ...creation, ...(author === undefined ? {} : { respondedBy: author }) };
+    }
+    case "delegated_task.request": {
+      const { museAttachments: _museAttachments, ...rest } = command;
+      return { ...rest, ...creation };
+    }
     case "thread.merge_back":
-    case "delegated_task.request":
-      return { ...command, ...provenance };
+      return { ...command, ...creation };
     default:
       return command;
   }
+}
+
+const memberDenied = (message: string) =>
+  new EnvironmentAuthorizationError({
+    message,
+    requiredScope: AuthOrchestrationOperateScope,
+  });
+
+/**
+ * A company member may change only threads their sessions started; the owner may change any.
+ * Forking is allowed, since the fork is the member's own. This coordinates people on one
+ * machine; it is not a sandbox, because a member's agents and terminals run as the owner.
+ */
+export const assertMemberMayChange = Effect.fn("ThreadManagement.assertMemberMayChange")(function* (
+  getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"],
+  memberId: string | undefined,
+  threadIds: ReadonlyArray<ThreadId>,
+) {
+  if (memberId === undefined) return;
+  for (const threadId of threadIds) {
+    const shell = yield* getThreadShell(threadId).pipe(
+      Effect.mapError(() => memberDenied("Could not check who started this thread.")),
+    );
+    if (shell !== null && shell.memberId !== memberId) {
+      return yield* memberDenied(
+        "Only the teammate who started this thread can change it. Fork it to continue on your own.",
+      );
+    }
+  }
+});
+
+/** The existing threads a member's command would change. */
+export function memberCommandThreadIds(command: OrchestrationV2Command): ReadonlyArray<ThreadId> {
+  return command.type === "thread.fork" ? [] : existingThreadIdsForCommand(command);
 }
 
 function existingThreadIdsForCommand(

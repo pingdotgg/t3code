@@ -3,7 +3,22 @@ import { describe, expect, it } from "vite-plus/test";
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+  userMessageSenderLabel,
+} from "./userMessage.ts";
+
+describe("userMessageSenderLabel", () => {
+  it("says You for the viewer's own messages and names everyone else", () => {
+    const sam = { memberId: "sam", name: "Sam" };
+    expect(userMessageSenderLabel(undefined, null)).toBe("You");
+    expect(userMessageSenderLabel(sam, null)).toBe("Sam");
+    expect(userMessageSenderLabel(sam, "sam")).toBe("You");
+    expect(userMessageSenderLabel(undefined, "sam")).toBe("Owner");
+    expect(userMessageSenderLabel(sam, "ana")).toBe("Sam");
+  });
+});
 
 describe("resolveUserMessageFileCards", () => {
   const file = {

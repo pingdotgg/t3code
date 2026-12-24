@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "allowJs": true,
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "erasableSyntaxOnly": false,
@@ -15,6 +16,7 @@
     }
   },
   "include": [
+    "api",
     "src",
     "vite",
     "vite.config.ts",
@@ -27,6 +29,7 @@
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",
+    "../../scripts/lib/t4-brand-plugin.ts",
     "../../scripts/lib/third-party-licenses.ts"
   ]
 }

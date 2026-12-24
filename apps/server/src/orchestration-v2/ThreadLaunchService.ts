@@ -15,18 +15,21 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2DelegatedFrom,
-  OrchestrationV2WorkflowOrigin,
-  OrchestrationV2LinkOrigin,
-  OrchestrationV2LinkedSender,
-  OrchestrationV2ThreadReference,
-  OrchestrationV2ProviderThreadNativeMetadata,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadLaunchInput,
-  ThreadGroup,
+import {
+  companyFieldsOf,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2LinkedSender,
+  type OrchestrationV2LinkOrigin,
+  type OrchestrationV2MessageAuthor,
+  type OrchestrationV2ProviderThreadNativeMetadata,
+  type OrchestrationV2ThreadBot,
+  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2WorkflowOrigin,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -107,6 +110,8 @@ export interface ThreadLaunchInitialMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  /** The teammate who sent it; only the server sets it. */
+  readonly author?: OrchestrationV2MessageAuthor;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?:
@@ -134,6 +139,7 @@ export interface ThreadLaunchInput {
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
+  readonly attachedCodebaseProjectId?: ProjectId | null;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -153,6 +159,10 @@ export interface ThreadLaunchInput {
   readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  /** Pair the thread to this company member instead of the owner. */
+  readonly memberId?: string;
+  /** The teammate the thread works as. */
+  readonly bot?: OrchestrationV2ThreadBot;
 }
 
 type PreparationInput = Pick<
@@ -1730,6 +1740,9 @@ const make = Effect.gen(function* () {
               interactionMode: input.interactionMode,
               branch: initialBranch,
               worktreePath: initialWorktreePath,
+              ...(input.attachedCodebaseProjectId === undefined
+                ? {}
+                : { attachedCodebaseProjectId: input.attachedCodebaseProjectId }),
               ...(input.reviewPullRequest === undefined
                 ? {}
                 : { reviewPullRequest: input.reviewPullRequest }),
@@ -1742,6 +1755,8 @@ const make = Effect.gen(function* () {
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
               ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+              ...companyFieldsOf(input),
+              ...(input.bot === undefined ? {} : { bot: input.bot }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
               ...(initialMessage === undefined

@@ -2,6 +2,7 @@ import {
   BrowserImportResult,
   BrowserImportSource,
   DesktopPreviewImportCookiesInputSchema,
+  DesktopPreviewReadPasswordsInputSchema,
 } from "@t3tools/contracts/browserImport";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
@@ -53,6 +54,7 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import { PREVIEW_WEBVIEW_PREFERENCES } from "../../preview/WebviewPreferences.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { BrowserCredentialImportEntry } from "@t3tools/contracts/browserCredential";
 
 export const installPreviewEventForwarding = Effect.fn(
   "desktop.ipc.preview.installEventForwarding",
@@ -466,6 +468,16 @@ export const importBrowserCookies = DesktopIpc.makeIpcMethod({
       persistent,
       ...(namespace === undefined ? {} : { namespace }),
     });
+  }),
+});
+
+export const readBrowserPasswords = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_READ_PASSWORDS_CHANNEL,
+  payload: DesktopPreviewReadPasswordsInputSchema,
+  result: Schema.Array(BrowserCredentialImportEntry),
+  handler: Effect.fn("desktop.ipc.preview.readBrowserPasswords")(function* (input) {
+    const browserImport = yield* BrowserImport.BrowserImport;
+    return yield* browserImport.readPasswords(input);
   }),
 });
 

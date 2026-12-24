@@ -75,6 +75,9 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
+import * as CompanyBrain from "../companyBrain/CompanyBrain.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import { buildCompanyBrainAppContextFromServices } from "../companyBrain/companyBrainContext.ts";
 
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
@@ -855,6 +858,8 @@ export const layer: Layer.Layer<
       );
     const readMediaSizes = (markdown: string, workspaceRoot: string) =>
       readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
+    const optionalProjects = yield* Effect.serviceOption(ProjectService.ProjectService);
+    const optionalCompanyBrain = yield* Effect.serviceOption(CompanyBrain.CompanyBrain);
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -2699,10 +2704,21 @@ export const layer: Layer.Layer<
           (providerEventFiber) =>
             Effect.gen(function* () {
               yield* touchMcpCredential;
-              const appContext = yield* McpAppModelContext.forProvider(
+              const mcpAppContext = yield* McpAppModelContext.forProvider(
                 mcpAppModelContext,
                 input.run.threadId,
               );
+              const companyBrainContext =
+                Option.isSome(optionalProjects) && Option.isSome(optionalCompanyBrain)
+                  ? yield* buildCompanyBrainAppContextFromServices(
+                      input.appThread.projectId,
+                      optionalProjects.value,
+                      optionalCompanyBrain.value,
+                    )
+                  : null;
+              const appContext = companyBrainContext
+                ? [...mcpAppContext, companyBrainContext]
+                : mcpAppContext;
               // Ingestion can settle the run during the context read. A failed
               // ownership read fails the start below.
               const shouldStart =

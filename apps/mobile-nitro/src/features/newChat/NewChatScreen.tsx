@@ -363,8 +363,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     });
   };
 
+  const isCodingDraft =
+    !isScratchDraft &&
+    project?.isCompany !== true &&
+    (context.canWorktree || project?.repositoryIdentity != null);
   const [headingBefore = "", headingAfter = ""] = m(
-    msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`,
+    isCodingDraft
+      ? msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`
+      : msg`What should we work on in ${{ project: HEADING_PROJECT_SLOT }}?`,
   ).split(HEADING_PROJECT_SLOT);
   // The sentence breaks before its last word, so that word leads the project's line.
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");

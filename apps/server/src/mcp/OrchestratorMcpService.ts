@@ -12,7 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  sideChatContextThreadId,
+  companyFieldsOf,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -20,10 +20,12 @@ import {
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadBot,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  sideChatContextThreadId,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -190,6 +192,10 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { AGENT_BRIDGE_DRIVER_KIND } from "@t3tools/provider-agent-bridge/server";
+import { AgentBridgeHub } from "@t3tools/provider-agent-bridge/server/AgentBridgeHub";
+import { selectMuseAttachments } from "../agentBridge/directMessage.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -236,6 +242,8 @@ export interface OrchestratorMcpServiceShape {
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
+    /** The bot the child works as, for a message from one bot to another. */
+    options?: { readonly bot?: OrchestrationV2ThreadBot },
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
@@ -1616,6 +1624,7 @@ const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const bridge = Option.getOrUndefined(yield* Effect.serviceOption(AgentBridgeHub));
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -3365,7 +3374,11 @@ const make = Effect.gen(function* () {
         },
       };
     }),
-    delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+    delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (
+      callerScope,
+      input,
+      options?: { readonly bot?: OrchestrationV2ThreadBot },
+    ) {
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
@@ -3373,6 +3386,11 @@ const make = Effect.gen(function* () {
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
+        if (input.museAttachmentNames)
+          return yield* failure(
+            "invalid_request",
+            "Muse attachments must stay in the current environment.",
+          );
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
@@ -3514,6 +3532,38 @@ const make = Effect.gen(function* () {
           ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
         };
       }
+      let museAttachments: readonly ChatAttachment[] | undefined;
+      if (input.museAttachmentNames && !isRetryOfAcceptedDelegation) {
+        const direct = bridge?.direct;
+        if (
+          !direct?.companies ||
+          target.modelSelection.instanceId !== direct.instanceId ||
+          parent.thread.linkOrigin ||
+          parent.thread.delegatedFrom ||
+          parent.thread.archivedAt ||
+          parent.thread.deletedAt
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "Choose a local company thread and the personal Muse provider to share attachments.",
+          );
+        }
+        const access = yield* direct.companies.get(parent.thread.projectId);
+        if (!access?.files || access.mode === "off")
+          return yield* failure(
+            "invalid_request",
+            "File sharing with Muse is off for this company.",
+          );
+        const { messages } = yield* loadThreadRecords(scope.thread.threadId, ["messages"], {
+          messageIds: [parentRun.userMessageId],
+        });
+        museAttachments = selectMuseAttachments(messages[0], input.museAttachmentNames);
+        if (!museAttachments)
+          return yield* failure(
+            "invalid_request",
+            "Choose unique file names attached to the user message starting this run.",
+          );
+      }
       const parentNodeId = parentRun.rootNodeId;
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
@@ -3532,11 +3582,13 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
+              ...(museAttachments ? { museAttachments } : {}),
               ...(title === undefined ? {} : { title }),
               modelSelection: target.modelSelection,
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(options?.bot === undefined ? {} : { bot: options.bot }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
@@ -3586,6 +3638,7 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
+
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);
@@ -3924,6 +3977,7 @@ const make = Effect.gen(function* () {
                     : { linkOrigin: parent.thread.linkOrigin }),
                   launchedFrom: { threadId: scope.thread.threadId },
                   ...(initialMessage === undefined ? {} : { initialMessage }),
+                  ...companyFieldsOf(parent.thread),
                 })
                 .pipe(
                   Effect.mapError((error) =>
@@ -4379,6 +4433,20 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
+      // A hosted agent answering its own task here would post as the user and re-queue it to itself.
+      if (scope.thread === undefined) {
+        const bridge = (yield* loadProviders).find(
+          (provider) =>
+            provider.instanceId === target.thread.modelSelection.instanceId &&
+            provider.driver === AGENT_BRIDGE_DRIVER_KIND,
+        );
+        if (bridge) {
+          return yield* failure(
+            "invalid_request",
+            `Thread ${input.threadId} is a ${bridge.displayName ?? bridge.instanceId} thread. Answer it with t3_bridge_reply (agent ${bridge.instanceId}); t3_thread_send would post as the user.`,
+          );
+        }
+      }
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);

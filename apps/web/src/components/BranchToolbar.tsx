@@ -14,7 +14,15 @@ import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
+import {
+  Code2Icon,
+  FolderGit2Icon,
+  FolderGitIcon,
+  FolderIcon,
+  PlusIcon,
+  ScaleIcon,
+  XIcon,
+} from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -168,6 +176,13 @@ interface BranchToolbarProps {
   composerTarget?: ComposerThreadTarget | undefined;
   /** Shown at the end of the composer strip, such as the new thread's permissions. */
   trailing?: ReactNode;
+  /** Optional 1-click toggle to attach or detach a company codebase on non-coding/hybrid threads. */
+  codebaseAttachment?: {
+    readonly codebaseTitle: string;
+    readonly attached: boolean;
+    readonly disabled?: boolean;
+    readonly onToggle: () => void;
+  };
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
 }
@@ -766,6 +781,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   availableEnvironments,
   onEnvironmentChange,
   trailing,
+  codebaseAttachment,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -968,6 +984,44 @@ export const BranchToolbar = memo(function BranchToolbar({
             />
           ) : null}
         </div>
+      ) : null}
+
+      {codebaseAttachment ? (
+        <SharedTooltipTrigger
+          render={
+            <ComposerControl
+              data-composer-context-control
+              data-codebase-attached={codebaseAttachment.attached ? "true" : "false"}
+              disabled={codebaseAttachment.disabled}
+              className={cn(
+                "max-w-48 gap-1.5",
+                codebaseAttachment.attached
+                  ? "text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={codebaseAttachment.onToggle}
+            />
+          }
+          label={
+            codebaseAttachment.attached
+              ? m(
+                  msg`Attached codebase: ${{ codebase: codebaseAttachment.codebaseTitle }}. Click to switch back to non-coding.`,
+                )
+              : m(
+                  msg`Attach ${{ codebase: codebaseAttachment.codebaseTitle }} to work on code in this thread too.`,
+                )
+          }
+        >
+          <Code2Icon className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">
+            {codebaseAttachment.attached
+              ? codebaseAttachment.codebaseTitle
+              : m(msg`Attach ${{ codebase: codebaseAttachment.codebaseTitle }}`)}
+          </span>
+          {codebaseAttachment.attached ? (
+            <XIcon className="size-3 shrink-0 opacity-65" aria-hidden />
+          ) : null}
+        </SharedTooltipTrigger>
       ) : null}
 
       {offersRepositoryChoice ? (

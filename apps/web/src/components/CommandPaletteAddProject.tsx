@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { FolderGit2Icon, LinkIcon } from "lucide-react";
+import { BuildingIcon, FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -128,6 +128,7 @@ export function NewProjectSummary(props: {
   readonly pathPreview: string;
   readonly projectsRoot: string | null;
   readonly environmentLabel: string | null;
+  readonly kind: "project" | "company";
 }) {
   const gt = useGT();
   const environment = props.environmentLabel;
@@ -136,10 +137,20 @@ export function NewProjectSummary(props: {
       <div className="flex min-h-8 items-center rounded-sm px-2 py-1.5">
         <PickerRowContent
           variant="palette"
-          icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
+          icon={
+            props.kind === "company" ? (
+              <BuildingIcon className={ITEM_ICON_CLASS} />
+            ) : (
+              <FolderGit2Icon className={ITEM_ICON_CLASS} />
+            )
+          }
           title={
             <span className="truncate" dir={textDirection(props.name)}>
-              {props.name.length > 0 ? props.name : gt`New project`}
+              {props.name.length > 0
+                ? props.name
+                : props.kind === "company"
+                  ? gt`New company`
+                  : gt`New project`}
             </span>
           }
           description={

@@ -18,6 +18,13 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
+import {
+  hasPendingT4Migrations,
+  LEGACY_MUSE_ID,
+  relocateLegacyMuse,
+  runT4Migrations,
+  withoutLegacyMuse,
+} from "./T4Migrations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
@@ -604,9 +611,10 @@ type MigrationRow = { readonly id: number; readonly name: string };
 // A track switch is safe only when this build knows the recorded V2 history. Older
 // databases can have site-local migrations before V2, so those remain warnings.
 export function checkMigrationHistory(
-  recorded: ReadonlyArray<MigrationRow>,
+  recordedRows: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {
+  const { recorded, legacyMuse } = withoutLegacyMuse(recordedRows);
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
@@ -636,7 +644,7 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return { history, latest, preview: history !== recorded, legacyMuse };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -644,7 +652,9 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return { latest: 0, preview: false };
+  // Fails on a T4 ledger this build does not know, before anything is written.
+  const pendingT4 = yield* hasPendingT4Migrations();
+  if (tables.length === 0) return { latest: 0, preview: false, legacyMuse: false, pendingT4 };
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
@@ -661,7 +671,8 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  const { latest, preview, legacyMuse } = result;
+  return { latest, preview, legacyMuse, pendingT4 };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -697,9 +708,13 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const check = yield* checkMigrations(toMigrationInclusive);
+  const { latest: latestRecordedId, preview, legacyMuse } = check;
+  const applyT4 =
+    check.pendingT4 &&
+    (toMigrationInclusive === undefined || toMigrationInclusive >= LEGACY_MUSE_ID);
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
+  if (preview || applyT4 || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
@@ -733,13 +748,20 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         );
       }
       if (index === 0 && prefetch) yield* prefetch;
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      const migrate = run({ loader: makeMigrationLoader(id) });
+      executedMigrations.push(
+        ...(yield* legacyMuse && id === LEGACY_MUSE_ID
+          ? relocateLegacyMuse(applyT4, migrate)
+          : migrate),
+      );
     }
+    if (applyT4 && !legacyMuse) yield* runT4Migrations;
   }).pipe(
     Effect.scoped,
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
+  if (applyT4) migrations.push("T4");
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));

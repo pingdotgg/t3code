@@ -80,7 +80,16 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 
 On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
 
-## Settle, snooze, and archive
+## See what needs you
+
+**Needs you**, at the bottom of the sidebar or in the command palette, lists
+threads from every project and agent that are waiting on you: approvals,
+questions, guest requests, ready plans, failures, and work that finished since
+you last opened the thread. Finished and failed threads leave the list when you
+open them; the others leave once you answer.
+It also lists each company's outbox drafts that still need you to send them.
+
+## Settle finished work
 
 | Action      | When to use          | Effect                                                                                                                                         |
 | ----------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -130,10 +139,44 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 
 ![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
 
-- Hold `Cmd`/`Ctrl` while clicking (or middle-click) to open in the main view instead.
-- Change the default in **Settings → Chat → Open subagents and side chats in**.
-- From a right-panel tab, choose **Open in main view** to promote it.
-- On mobile, they open in the inspector where available, or full screen otherwise.
+On web and desktop, use **Agents** to follow work delegated to subagents.
+On mobile, open a subagent from its conversation card or **Agents**. On iOS
+layouts with an inspector, its thread opens beside the parent. Maximize it to
+fill the screen; close the full-screen view to return to the parent and inspector.
+Stop on a thread also stops the subagents it delegated to.
+
+Subagent threads started by the agent can't take messages; message the parent
+thread instead. When such a subagent needs an approval or an answer, the parent
+thread asks for it.
+
+Expand a tool call in the conversation to see its full command and output.
+Summaries shorten shell wrappers and can still describe the latest call after it
+finishes; the call's own result shows its status.
+
+On web and desktop, the thread details card lists the local servers that the
+thread's terminals or its Claude agent started, with their ports. Not every one
+serves a web page. A server the agent started stays listed after the agent's
+turn ends.
+Select a server to open it in the browser panel. **Stop** ends the server's job
+and keeps the agent, the terminal, and T3 Code running. Stop needs terminal
+access to the environment and is not available on Windows.
+
+When the agent does work outside the code, the card's **Work** section lists
+what it touched: email and social drafts in the company outbox, email and
+social connectors, websites it opened in the browser, documents and
+spreadsheets it changed, and the other apps and connectors it used. Select a
+website or document to open it. Select a draft to review, edit, and send or
+publish it without leaving the thread.
+
+For non-coding work, use a project folder that isn't a git repository, or start
+without a project. The card then leaves out code tools: Open in editor, project
+scripts, local servers, and git actions. Threads on Muse or Grok Bot do the
+same. Running `git init` in the folder brings the code tools back.
+
+To choose what the thread details card shows, right-click the card or open
+**Settings → Appearance → Thread details**. Hidden rows keep their keyboard
+shortcuts, such as Open in editor and project scripts. **Reset to default** brings
+back the standard rows.
 
 ## Pop a thread out into its own window (beta)
 

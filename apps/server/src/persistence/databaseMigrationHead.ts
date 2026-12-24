@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as Migrator from "effect/sql/Migrator";
 
 import { BUILD_MIGRATION_HEAD } from "./Migrations.ts";
+import { supportsT4History } from "./T4Migrations.ts";
 
 // Creating a new database can discard committed pages in a previous database's WAL.
 export function missingDatabaseError(databasePath: string) {
@@ -27,6 +28,17 @@ export function missingDatabaseError(databasePath: string) {
     kind: "Failed",
     message: `The database at ${databasePath} is missing. Its write-ahead log may contain committed changes. Quit T3 Code and preserve the -wal and -shm files. Restore the matching database file or a complete backup before restarting.`,
   });
+}
+
+function readT4Ledger(db: NodeSqlite.DatabaseSync) {
+  const exists = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 't4_sql_migrations'")
+    .get();
+  if (exists === undefined) return [];
+  return db
+    .prepare("SELECT migration_id, name FROM t4_sql_migrations ORDER BY migration_id")
+    .all()
+    .map((row) => ({ migration_id: Number(row.migration_id), name: String(row.name) }));
 }
 
 /** Read the history startup will see. An unreadable history is unknown. */
@@ -52,6 +64,13 @@ export function recordedMigrations(
       )
       .get();
     if (hasTable === undefined) return [];
+    if (!supportsT4History(readT4Ledger(db))) {
+      return new Migrator.MigrationError({
+        kind: "BadState",
+        message:
+          "This build does not support the recorded T4 migration history. Keep the build that wrote this database.",
+      });
+    }
     return db
       .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
       .all()

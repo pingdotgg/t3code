@@ -1,3 +1,4 @@
+import { RelativeTime } from "../RelativeTime";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import {
   type WorkEntryIconName,
@@ -18,7 +19,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
@@ -401,7 +402,7 @@ export function WorkDisclosure({
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup, hostedAgent } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
@@ -409,6 +410,8 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
+  ) : hostedAgent ? (
+    <HostedAgentWaitingLabel name={hostedAgent.name} lastSeenAt={hostedAgent.lastSeenAt} />
   ) : row.createdAt ? (
     <T>
       Working for <WorkingTimer createdAt={row.createdAt} />
@@ -446,6 +449,30 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         ) : null}
       </div>
     </div>
+  );
+}
+
+function HostedAgentWaitingLabel({
+  name,
+  lastSeenAt,
+}: {
+  name: string;
+  lastSeenAt: string | null;
+}) {
+  if (lastSeenAt === null) {
+    return (
+      <T>
+        Waiting for <Var>{name}</Var> to check in
+      </T>
+    );
+  }
+  return (
+    <T>
+      Waiting for <Var>{name}</Var> · last checked in{" "}
+      <Var>
+        <RelativeTime timestamp={lastSeenAt} />
+      </Var>
+    </T>
   );
 }
 

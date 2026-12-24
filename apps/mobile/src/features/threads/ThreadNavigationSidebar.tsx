@@ -79,6 +79,7 @@ import {
 } from "../home/home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  formatHomeProjectScopeFilterLabel,
   homeProjectDisplayNamesByKey,
   homeProjectIconFallbacksByKey,
   resolveHomeProjectFilterScope,
@@ -259,7 +260,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }),
   ).map((scope) => ({
     key: scope.key,
-    label: scope.title,
+    label: formatHomeProjectScopeFilterLabel(scope),
   }));
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -282,7 +283,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     projects,
     environmentLabelsById,
     environmentIds: searchEnvironmentIds,
-    projectRefs: selectedProjectScope?.projectRefs ?? null,
+    projectRefs: selectedProjectScope?.filterProjectRefs ?? null,
     query: props.searchQuery,
     selectedThreadKey,
   });
@@ -374,7 +375,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
-    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
+    projectRefs: selectedProjectScope === null ? null : selectedProjectScope.filterProjectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     projectTitleByKey: searchProjectTitleByKey,

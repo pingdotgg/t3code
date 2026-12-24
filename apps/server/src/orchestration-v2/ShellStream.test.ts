@@ -40,6 +40,7 @@ import {
   skipUnchangedThreadShells,
   toShellApplicationEvent,
 } from "./ShellStream.ts";
+import { CompanyBrainRecordId } from "@t3tools/contracts/companyBrain";
 
 const emptyShellSnapshot = {
   schemaVersion: 1,
@@ -209,6 +210,8 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
+      // A message to another bot is listed under that bot even after it finishes.
+      row("teammate", "root", { bot: CompanyBrainRecordId.make("Designer") }),
     ];
     expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
       "root",
@@ -218,6 +221,7 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
+      "teammate",
     ]);
   });
 });

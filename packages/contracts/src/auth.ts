@@ -331,6 +331,10 @@ export const AuthPairingCredentialResult = Schema.Struct({
   purpose: Schema.optionalKey(Schema.Literal("peer-link")),
   /** Set when the code approves one agent sign-in at this level. Older servers omit it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
+  /** Public HTTPS origin (e.g. Tailscale Funnel) for company invites. Older servers omit it. */
+  publicHost: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Explanation when a public Tailscale Funnel link could not be enabled automatically. */
+  publicHostNotice: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Type;
 
@@ -519,6 +523,8 @@ export type AuthRevokeConnectDeviceResult = typeof AuthRevokeConnectDeviceResult
 const pairingCredentialFields = {
   label: Schema.optionalKey(TrimmedNonEmptyString),
   scopes: Schema.optionalKey(AuthGrantScopes),
+  /** Pair as this company member (a `members` brain record id) instead of as the owner. */
+  memberId: Schema.optionalKey(TrimmedNonEmptyString),
 };
 
 export const AuthCreatePairingCredentialInput = Schema.Union([
@@ -549,8 +555,42 @@ export const AuthSessionState = Schema.Struct({
   /** This client's own session, so it can tell what it did from what another client did. */
   sessionId: Schema.optionalKey(AuthSessionId),
   expiresAt: Schema.optionalKey(Schema.DateTimeUtc),
+  /** Set when this session belongs to a company member rather than the owner. */
+  memberId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthSessionState = typeof AuthSessionState.Type;
+
+const COMPANY_MEMBER_SUBJECT_PREFIX = "member:";
+
+/** A member's sessions and pairing links carry `member:<id>` as their subject. */
+export const companyMemberSubject = (memberId: string) =>
+  `${COMPANY_MEMBER_SUBJECT_PREFIX}${memberId}`;
+
+export const companyMemberIdFromSubject = (subject: string): string | null =>
+  subject.startsWith(COMPANY_MEMBER_SUBJECT_PREFIX) &&
+  subject.length > COMPANY_MEMBER_SUBJECT_PREFIX.length
+    ? subject.slice(COMPANY_MEMBER_SUBJECT_PREFIX.length)
+    : null;
+
+/** What a member may do: work in threads, files, terminals and previews, not manage access. */
+export const COMPANY_MEMBER_SCOPES: ReadonlyArray<AuthGrantScope> = [
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthTerminalReadScope,
+  AuthTerminalOperateScope,
+  AuthPreviewOperateScope,
+  AuthSourceControlWriteScope,
+  AuthDiagnosticsReadScope,
+];
+
+/** An admin teammate also manages access, but not providers, settings or the server. */
+export const COMPANY_ADMIN_SCOPES: ReadonlyArray<AuthGrantScope> = [
+  ...COMPANY_MEMBER_SCOPES,
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+];
 
 export const AuthMcpProtectedResourceMetadata = Schema.Struct({
   resource: Schema.String,

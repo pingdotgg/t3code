@@ -340,6 +340,7 @@ function Panel({
                 : null
           }
           isServerThread={draftEnvMode === undefined}
+          isWorkThread={false}
           activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
           activeProjectScripts={withScripts ? [] : undefined}
           preferredScriptId={null}

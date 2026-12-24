@@ -15,9 +15,14 @@ import type {
   ProviderUsageReaderEnv,
 } from "@t3tools/provider-core/server/driver";
 import { KiroDriver, type KiroDriverEnv } from "@t3tools/provider-kiro/server";
+import {
+  AgentBridgeDriver,
+  type AgentBridgeDriverEnv,
+} from "@t3tools/provider-agent-bridge/server";
 
 export type BuiltInDriversEnv =
   | AcpRegistryDriverEnv
+  | AgentBridgeDriverEnv
   | AntigravityDriverEnv
   | ClaudeDriverEnv
   | CodexDriverEnv
@@ -38,6 +43,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   KiroDriver,
   PiDriver,
   MuseDriver,
+  AgentBridgeDriver,
   AcpRegistryDriver,
 ];
 

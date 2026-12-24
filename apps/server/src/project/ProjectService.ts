@@ -242,6 +242,9 @@ export const make = Effect.gen(function* () {
     projectIcon: row.projectIcon,
     scripts: row.scripts,
     trackedFolders: row.trackedFolders,
+    isCompany: row.isCompany,
+    companyProjectId: row.companyProjectId,
+    codebaseProjectId: row.codebaseProjectId,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
@@ -668,6 +671,13 @@ export const make = Effect.gen(function* () {
             : { defaultModelSelection: input.defaultModelSelection }),
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
           trackedFolders,
+          ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+          ...(input.companyProjectId === undefined
+            ? {}
+            : { companyProjectId: input.companyProjectId }),
+          ...(input.codebaseProjectId === undefined
+            ? {}
+            : { codebaseProjectId: input.codebaseProjectId }),
         },
         undefined,
         saveProjectSettings(input.projectId, {
@@ -716,6 +726,13 @@ export const make = Effect.gen(function* () {
           ? {}
           : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        ...(input.isCompany === undefined ? {} : { isCompany: input.isCompany }),
+        ...(input.companyProjectId === undefined
+          ? {}
+          : { companyProjectId: input.companyProjectId }),
+        ...(input.codebaseProjectId === undefined
+          ? {}
+          : { codebaseProjectId: input.codebaseProjectId }),
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.archived === undefined ? {} : { archived: input.archived }),
       } as const;

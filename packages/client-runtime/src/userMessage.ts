@@ -10,6 +10,7 @@ import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2IdleCompaction,
+  OrchestrationV2MessageAuthor,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts/orchestrationV2";
@@ -23,7 +24,7 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-i18n";
+import { type M, mSource, msg } from "gt-i18n";
 
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
@@ -145,12 +146,15 @@ export function resolveUserMessagePresentation(message: {
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
+  readonly author?: OrchestrationV2MessageAuthor | undefined;
 }): {
   readonly text: string;
   readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** The teammate who sent it; absent for the owner. */
+  readonly author?: OrchestrationV2MessageAuthor;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -193,7 +197,24 @@ export function resolveUserMessagePresentation(message: {
           ? "t3code"
           : "agent",
     scheduledTaskId: undefined,
+    ...(message.author === undefined ? {} : { author: message.author }),
   };
+}
+
+const SENDER_YOU = msg({ context: "the viewer's own message" })`You`;
+const SENDER_OWNER = msg({ context: "the thread owner, shown to a teammate" })`Owner`;
+
+/**
+ * Who a person's message is from, as the viewer sees it: their own say "You", a teammate's give
+ * their name, and the owner's say "Owner" to a teammate.
+ */
+export function userMessageSenderLabel(
+  author: OrchestrationV2MessageAuthor | undefined,
+  viewerMemberId: string | null,
+  resolve: M = mSource,
+): string {
+  if (author === undefined) return resolve(viewerMemberId === null ? SENDER_YOU : SENDER_OWNER);
+  return author.memberId === viewerMemberId ? resolve(SENDER_YOU) : author.name;
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
@@ -230,10 +251,16 @@ export function resolveUserMessageGrouping(
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
   const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
-  const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
+  // Messages group only when the same person sent them.
+  const sameSender = (
+    left: GroupableUserMessage | undefined,
+    right: GroupableUserMessage | undefined,
+  ) => (left?.author?.memberId ?? null) === (right?.author?.memberId ?? null);
+  const groupedWithPrevious =
+    isOwnMessage(message) && isOwnMessage(previous) && sameSender(message, previous);
   return {
     groupedWithPrevious,
-    groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
+    groupedWithNext: isOwnMessage(message) && isOwnMessage(next) && sameSender(message, next),
     continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
   };
 }

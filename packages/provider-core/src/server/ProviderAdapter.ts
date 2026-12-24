@@ -55,6 +55,7 @@ import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
+import { ThreadWorkKind } from "@t3tools/contracts/threadWorkKind";
 
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
@@ -69,6 +70,15 @@ export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
   extraRoots: Schema.Array(Schema.String),
 });
 export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorkspace.Type;
+
+export const ProviderAdapterTaskContext = Schema.Struct({
+  workKind: ThreadWorkKind,
+  /** Company's linked codebase name when the thread is non-coding and can escalate to code. */
+  availableCodebaseTitle: Schema.optional(Schema.String),
+  /** Attached codebase name when the thread combines company/project work with code. */
+  attachedCodebaseTitle: Schema.optional(Schema.String),
+});
+export type ProviderAdapterTaskContext = typeof ProviderAdapterTaskContext.Type;
 
 export const ProviderAdapterRuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
@@ -88,6 +98,7 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    * A `Redacted` label names the account, so a renewed token is not taken for another login.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
+  taskContext: Schema.optional(ProviderAdapterTaskContext),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
@@ -139,6 +150,11 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
+  author: OrchestrationV2ConversationMessage.fields.author,
+  hasComposerContext: Schema.optional(Schema.Boolean),
+  bridgeSenderVerified: Schema.optional(Schema.Boolean),
+  bridgeText: Schema.optional(Schema.String),
+  bridgeAttachmentIds: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
 

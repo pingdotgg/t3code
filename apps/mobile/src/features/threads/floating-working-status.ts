@@ -11,6 +11,8 @@ export interface FloatingStatusAction {
 }
 
 export type FloatingWorkingStatus =
+  /** A hosted agent answers only when it checks in; `label` is its name. */
+  | { readonly kind: "hosted-agent"; readonly label: string; readonly lastSeenAt: string | null }
   | {
       readonly kind: "child-input";
       readonly label: string;

@@ -285,7 +285,12 @@ function SectionHeaderView(props: MainRowMap["header"]) {
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
       {props.driver !== null ? (
-        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+        <ProviderIcon
+          driver={props.driver}
+          iconUrl={props.iconUrl}
+          displayName={props.title}
+          size={15}
+        />
       ) : null}
       <Text
         fontSize={13}

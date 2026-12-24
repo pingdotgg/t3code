@@ -350,25 +350,26 @@ import {
 } from "../state/environments";
 import {
   resolveThreadDetailRef,
+  useDescendantSubagentShells,
   useEnvironmentSupportsServerBrowser,
   useProject,
-  useThreadOutline,
-  useThreadNodes,
-  useThreadStructureValue,
+  useProjects,
   useQuietThreadProjection,
-  useQuietThreadVisibleTurnItemsValue,
-  useThreadUpdatedAt,
-  useThreadLastVisitedAt,
-  useQuietThreadVisibleTurnItems,
-  useThreadError,
-  useThreadStatus,
-  useThreadHistory,
-  useDescendantSubagentShells,
-  useSubagentChildShellsComplete,
   useQuietThreadShell,
   useQuietThreadShellSelector,
+  useQuietThreadVisibleTurnItems,
+  useQuietThreadVisibleTurnItemsValue,
   useReopenedRemoteTasks,
+  useSubagentChildShellsComplete,
   useThreadCheckpointSummaries,
+  useThreadError,
+  useThreadHistory,
+  useThreadLastVisitedAt,
+  useThreadNodes,
+  useThreadOutline,
+  useThreadStatus,
+  useThreadStructureValue,
+  useThreadUpdatedAt,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -504,6 +505,11 @@ import {
   type LocalThreadErrorEntry,
   makeThreadErrorSetter,
 } from "./ChatView.logic";
+import { resolveProjectCompanyContext } from "~/companyWorkspace";
+import { companyBrainEnvironment } from "~/state/companyBrain";
+import { CompanyBrainCollectionId } from "@t3tools/contracts/companyBrain";
+import { AGENT_BRIDGE_DRIVER } from "./companyHub/companyHub.logic";
+import { resolveThreadWorkKind } from "@t3tools/contracts/threadWorkKind";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
@@ -1029,6 +1035,7 @@ export default function ChatView(props: ChatViewProps) {
     ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
     : null;
   const fallbackDraftProject = useProject(fallbackDraftProjectRef);
+  const projects = useProjects();
   const localDraftError = serverThread
     ? null
     : ((draftId ? localDraftErrorsByDraftId[draftId]?.message : null) ?? null);
@@ -1051,13 +1058,23 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
   }
-  const draftDefaultModelSelection = draftThread
+  const fallbackDraftCompanyContext = resolveProjectCompanyContext(fallbackDraftProject, projects);
+  const draftOwnModelSelection = draftThread
     ? resolveProjectSettings(
         settings,
         fallbackDraftProject?.id ?? null,
         fallbackDraftProject ?? undefined,
       ).settings.defaultModelSelection
     : null;
+  const draftDefaultModelSelection =
+    draftOwnModelSelection ??
+    (fallbackDraftCompanyContext && fallbackDraftCompanyContext.role !== "general"
+      ? resolveProjectSettings(
+          settings,
+          fallbackDraftCompanyContext.company.id,
+          fallbackDraftCompanyContext.company,
+        ).settings.defaultModelSelection
+      : null);
   const draftProviders = draftThread
     ? (providersByEnvironment.get(draftThread.environmentId) ?? EMPTY_PROVIDERS)
     : EMPTY_PROVIDERS;
@@ -1381,6 +1398,32 @@ export default function ChatView(props: ChatViewProps) {
       ? scopeProjectRef(activeThreadEnvironmentId, activeThreadProjectId)
       : null;
   const activeProject = useProject(activeProjectRef);
+  const activeProjectOwnerCompanyRef =
+    activeProject && activeProject.companyProjectId != null
+      ? scopeProjectRef(activeProject.environmentId, activeProject.companyProjectId)
+      : null;
+  const activeProjectOwnerCompany = useProject(activeProjectOwnerCompanyRef);
+  const owningCompanyProject =
+    activeProject?.isCompany === true ? activeProject : activeProjectOwnerCompany;
+  const isCompanyWorkspace = owningCompanyProject !== null;
+  const attachedCodebaseProjectId = isLocalDraftThread
+    ? (draftThread?.attachedCodebaseProjectId ?? null)
+    : (activeThreadShell?.attachedCodebaseProjectId ?? null);
+  const linkedCompanyCodebaseId =
+    owningCompanyProject?.codebaseProjectId != null &&
+    owningCompanyProject.codebaseProjectId !== activeProject?.id
+      ? owningCompanyProject.codebaseProjectId
+      : null;
+  const codebaseTargetId = attachedCodebaseProjectId ?? linkedCompanyCodebaseId;
+  const codebaseTargetProject = useProject(
+    codebaseTargetId !== null && activeProject
+      ? scopeProjectRef(activeProject.environmentId, codebaseTargetId)
+      : null,
+  );
+  const attachedCodebaseProject =
+    attachedCodebaseProjectId !== null && codebaseTargetProject?.id === attachedCodebaseProjectId
+      ? codebaseTargetProject
+      : null;
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
@@ -1416,18 +1459,30 @@ export default function ChatView(props: ChatViewProps) {
             threadCanStartHandoff(activeThreadShell.handoff),
         }
       : null;
+  const activeProjectCompanyContext = resolveProjectCompanyContext(activeProject, projects);
   const activeProjectSettings = resolveProjectSettings(
     settings,
     activeProject?.id ?? null,
     activeProject ?? undefined,
   );
+  const activeCompanyFallbackModelSelection =
+    activeProjectSettings.settings.defaultModelSelection === null &&
+    activeProjectCompanyContext &&
+    activeProjectCompanyContext.role !== "general"
+      ? resolveProjectSettings(
+          settings,
+          activeProjectCompanyContext.company.id,
+          activeProjectCompanyContext.company,
+        ).settings.defaultModelSelection
+      : null;
   const activeProjectScripts = activeProject ? resolveProjectScripts(settings, activeProject) : [];
   const { projectCloneBannerItem, projectCloneSendBlockReason } =
     useProjectCloneBanner(activeProjectRef);
   const activeProjectDefaultModelSelection =
     !isServerThread && draftFallback
       ? draftFallback.selection
-      : activeProjectSettings.settings.defaultModelSelection;
+      : (activeProjectSettings.settings.defaultModelSelection ??
+        activeCompanyFallbackModelSelection);
   const handleNewThreadInActiveProject = () => {
     startNewThreadForProject(
       activeProjectRef && readNewThreadProjectRef(activeProjectRef),
@@ -1448,6 +1503,67 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const handleOpenDraftProjectSettingsStable = useStableCallback(handleOpenDraftProjectSettings);
+  const handleOpenCompanySettings = (company: (typeof projects)[number]) => {
+    const companyKey = deriveLogicalProjectKeyFromSettings(company, projectGroupingSettings);
+    void navigate({
+      to: "/settings/company",
+      search: {
+        project: companyKey,
+        machine: undefined,
+        checkout: undefined,
+      },
+    });
+  };
+  const handleOpenCompanySettingsStable = useStableCallback(handleOpenCompanySettings);
+  const canSaveToCompanyBrain = useAtomValue(
+    companyBrainEnvironment.saveRecord.permissionAtom(
+      activeProjectCompanyContext?.company.environmentId ?? environmentId,
+    ),
+  );
+  const saveCompanyBrainRecord = useAtomCommand(companyBrainEnvironment.saveRecord, {
+    reportFailure: false,
+  });
+  const handleSaveToCompanyBrain = async (text: string): Promise<boolean> => {
+    if (!activeProjectCompanyContext || !canSaveToCompanyBrain) return false;
+    const company = activeProjectCompanyContext.company;
+    const firstLine =
+      text
+        .split(/\r?\n/)
+        .map((line) =>
+          line
+            .replace(/^#+\s*/, "")
+            .replace(/^[-*]\s*/, "")
+            .trim(),
+        )
+        .find((line) => line.length > 0) ?? gt`Saved note`;
+    const title = firstLine.length > 80 ? `${firstLine.slice(0, 79).trimEnd()}…` : firstLine;
+    const result = await saveCompanyBrainRecord({
+      environmentId: company.environmentId,
+      input: {
+        projectId: company.id,
+        collection: CompanyBrainCollectionId.make("notes"),
+        title,
+        body: text,
+      },
+    });
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: gt`Saved to ${{ company: company.title }} Brain`,
+        description: title,
+      });
+      return true;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save to Company Brain`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result)),
+      });
+    }
+    return false;
+  };
+  const handleSaveToCompanyBrainStable = useStableCallback(handleSaveToCompanyBrain);
   const activeEnvironmentBootstrapComplete = useEnvironmentShellHasSnapshot(
     activeThread?.environmentId ?? null,
   );
@@ -1685,6 +1801,13 @@ export default function ChatView(props: ChatViewProps) {
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
+  const hostedAgent =
+    conversationProviderStatus?.driver === AGENT_BRIDGE_DRIVER
+      ? {
+          name: conversationProviderStatus.displayName ?? "the agent",
+          lastSeenAt: conversationProviderStatus.agentLastSeenAt ?? null,
+        }
+      : null;
   const supportsConversationRollback =
     canOperateThread &&
     conversationProviderStatus !== null &&
@@ -2147,7 +2270,56 @@ export default function ChatView(props: ChatViewProps) {
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
   const knownIsGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd);
-  const isGitRepo = knownIsGitRepo ?? true;
+  const likelyNonGit =
+    activeProject !== null &&
+    (activeProject.isScratch ||
+      ((activeProject.isCompany === true ||
+        (activeProjectCompanyContext !== null && activeProjectCompanyContext.role === "project")) &&
+        activeProject.repositoryIdentity == null));
+  const isGitRepo =
+    activeProjectCompanyContext?.role === "general" && attachedCodebaseProjectId == null
+      ? false
+      : (knownIsGitRepo ?? !likelyNonGit);
+  const threadWorkKind = resolveThreadWorkKind({
+    attachedCodebaseProjectId,
+    isScratch: activeProject?.isScratch,
+    isCompany: activeProject?.isCompany,
+    isGitRepo,
+    tracksGitRepositories: (activeProject?.trackedFolders?.length ?? 0) > 0,
+    worktreePath: activeThreadWorktreePath,
+  });
+  const isGeneralWorkThread = threadWorkKind === "general";
+  const showCodebaseToggle =
+    !isProviderSubagent &&
+    codebaseTargetProject !== null &&
+    (attachedCodebaseProject !== null || !isGitRepo);
+  const handleToggleAttachedCodebaseStable = useStableCallback(() => {
+    if (!codebaseTargetProject) return;
+    const nextCodebaseId = attachedCodebaseProject !== null ? null : codebaseTargetProject.id;
+    if (isLocalDraftThread && draftId) {
+      useComposerDraftStore
+        .getState()
+        .setDraftThreadContext(draftId, { attachedCodebaseProjectId: nextCodebaseId });
+      return;
+    }
+    if (!isServerThread || !canOperateThread || activeThreadId === null) return;
+    void updateThreadMetadata({
+      environmentId,
+      input: {
+        threadId: activeThreadId,
+        attachedCodebaseProjectId: nextCodebaseId,
+      },
+    }).then((result) => {
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to update thread codebase`,
+          description: error instanceof Error ? error.message : gt`An error occurred.`,
+        });
+      }
+    });
+  });
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
     isGitRepo ||
@@ -2187,6 +2359,7 @@ export default function ChatView(props: ChatViewProps) {
       hasActiveProject: activeProject !== null && !showProviderSubagentBar,
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
+      hasCodebaseControl: showCodebaseToggle,
     });
   const terminalShortcutLabelOptions = {
     context: {
@@ -2888,6 +3061,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const {
     activateRightPanelSurfaceStable,
+    addDesignSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
@@ -4117,6 +4291,7 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
+    showTerminalControl: !isGeneralWorkThread || Boolean(terminalUiState.terminalOpen),
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
@@ -4229,6 +4404,11 @@ export default function ChatView(props: ChatViewProps) {
                   ? null
                   : (originEnvironmentLabel ?? activeThreadShell.linkOrigin.label)
               }
+              workKind={threadWorkKind}
+              isCompanyWorkspace={isCompanyWorkspace}
+              attachedCodebase={
+                attachedCodebaseProject ? { title: attachedCodebaseProject.title } : null
+              }
               activeProject={activeProject ?? null}
               originTitle={originLink?.title ?? null}
               originDescription={originLink?.description ?? null}
@@ -4236,6 +4416,7 @@ export default function ChatView(props: ChatViewProps) {
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
+              onOpenCompanySettings={handleOpenCompanySettingsStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
@@ -4317,10 +4498,15 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
+                  {...(activeProjectCompanyContext && canSaveToCompanyBrain
+                    ? { onSaveToCompanyBrain: handleSaveToCompanyBrainStable }
+                    : {})}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
+                  hostedAgentName={hostedAgent?.name ?? null}
+                  hostedAgentLastSeenAt={hostedAgent?.lastSeenAt ?? null}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -4463,6 +4649,7 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                          workKind={threadWorkKind}
                         />
                       </div>
                     </div>
@@ -4532,6 +4719,7 @@ export default function ChatView(props: ChatViewProps) {
                                 maxFileAttachmentBytes={maxFileAttachmentBytes}
                                 indirectUploadRoute={indirectRoute}
                                 routeKind={routeKind}
+                                workKind={threadWorkKind}
                                 routeThreadRef={routeThreadRef}
                                 draftId={draftId}
                                 activeThreadId={activeThreadId}
@@ -4737,6 +4925,16 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
+                                  {...(showCodebaseToggle && codebaseTargetProject
+                                    ? {
+                                        codebaseAttachment: {
+                                          codebaseTitle: codebaseTargetProject.title,
+                                          attached: attachedCodebaseProject !== null,
+                                          disabled: isServerThread && !canOperateThread,
+                                          onToggle: handleToggleAttachedCodebaseStable,
+                                        },
+                                      }
+                                    : {})}
                                   {...(isServerThread
                                     ? {}
                                     : {
@@ -4810,6 +5008,7 @@ export default function ChatView(props: ChatViewProps) {
                   projectId={detailsProjectId}
                   worktreePath={detailsWorktreePath}
                   isServerThread={isServerThread}
+                  isWorkThread={hostedAgent !== null || isGeneralWorkThread}
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
@@ -4968,6 +5167,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onAddDesign={addDesignSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
@@ -4977,6 +5177,7 @@ export default function ChatView(props: ChatViewProps) {
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}
           filesAvailable={activeProject !== null}
+          designAvailable={activeProject !== null && isServerThread}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
@@ -4984,6 +5185,7 @@ export default function ChatView(props: ChatViewProps) {
           subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
+          workKind={threadWorkKind}
         >
           {rightPanelContent}
         </ChatRightPanel>

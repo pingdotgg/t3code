@@ -18,6 +18,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect } from "vite-plus/test";
 
 import { runCliWith } from "../binCli.ts";
+import { T3_HOME_DIR_NAME } from "@t3tools/shared/appIdentity";
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -171,7 +172,7 @@ describe("t3 app", () => {
                 Effect.sync(() => setProcessEnv("TMPDIR", root)),
                 (restore) => Effect.sync(restore),
               );
-              const baseDir = NodePath.join(root, ".t3");
+              const baseDir = NodePath.join(root, T3_HOME_DIR_NAME);
               const userId = yield* HostProcess.UserId;
               assert(userId !== undefined);
               const expectedUserId =

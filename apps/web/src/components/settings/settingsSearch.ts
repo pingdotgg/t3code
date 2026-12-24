@@ -20,6 +20,8 @@ import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
+  | "/settings/company"
+  | "/settings/connectors"
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
@@ -126,6 +128,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
+  "/settings/company": msg("Company"),
+  "/settings/connectors": msg("Connectors"),
   "/settings/archived": msg("Archive"),
 };
 
@@ -145,6 +149,10 @@ type SettingsNavGroup = {
 /** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
+    heading: msg("Workspace"),
+    paths: ["/settings/company", "/settings/projects"],
+  },
+  {
     heading: msg("Preferences"),
     headingHidden: true,
     paths: [
@@ -162,6 +170,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/connectors",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -170,7 +179,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: ["/settings/source-control", "/settings/worktrees"],
   },
   {
     heading: msg("Connections"),
@@ -321,6 +330,20 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("model workspace environments projects inheritance checkout")],
+  },
+  {
+    id: "company-accounts",
+    title: msg("Email & social accounts"),
+    to: "/settings/company",
+    searchTerms: [
+      msg("email inbox gmail outlook icloud imap smtp x twitter linkedin threads channels"),
+    ],
+  },
+  {
+    id: "company-brain",
+    title: msg("Company brain"),
+    to: "/settings/company",
+    searchTerms: [msg("brain crm github repo sync supabase import records")],
   },
   {
     id: "project-overview",
@@ -1381,6 +1404,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Browsing")],
   },
   {
+    id: "browser-saved-logins",
+    title: msg("Saved logins"),
+    to: "/settings/browser",
+    searchTerms: [msg("passwords credentials sign in autofill 1password bitwarden chrome firefox")],
+  },
+  {
     id: "browser-default-profile",
     title: msg("Default browser profile"),
     to: "/settings/browser",
@@ -1739,6 +1768,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "connectors",
+    title: msg("Connectors"),
+    to: "/settings/connectors",
+    searchTerms: [
+      msg(
+        "mcp server connector integration tools google gmail calendar drive docs contacts linear notion stripe vercel supabase atlassian jira confluence sentry posthog intercom github slack api key token",
+      ),
+    ],
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -1767,6 +1806,8 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
+  "/settings/company": "project",
+  "/settings/connectors": null,
   "/settings/projects": "project",
   "/settings/general": null,
   "/settings/voice": null,

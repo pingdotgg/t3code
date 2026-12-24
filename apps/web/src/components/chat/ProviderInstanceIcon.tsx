@@ -27,6 +27,11 @@ import {
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
 } from "../settings/AcpRegistryIcon";
+import museMascotIcon from "./muse-mascot.png";
+import {
+  isMuseBridgeInstance,
+  resolveProviderInstancePackageIcon,
+} from "@t3tools/client-runtime/provider-clients";
 
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
@@ -110,7 +115,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   indicatorBackground?: string;
 }) {
   const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
-  const packageIcon = providerClients.get(props.driverKind)?.icon;
+  const isMuseMascot = isMuseBridgeInstance(props.driverKind, props.displayName);
+  const packageIcon = isMuseMascot
+    ? undefined
+    : resolveProviderInstancePackageIcon(props.driverKind, props.displayName);
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
   const accentStyle = accentColor
@@ -211,6 +219,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             <OpenAI className="size-2" />
           </span>
         </span>
+      ) : isMuseMascot ? (
+        <img
+          src={museMascotIcon}
+          alt=""
+          aria-hidden
+          className={cn("size-5 shrink-0 rounded-full object-cover", iconClassName)}
+        />
       ) : packageIcon ? (
         <ProviderPackageIcon
           icon={packageIcon}

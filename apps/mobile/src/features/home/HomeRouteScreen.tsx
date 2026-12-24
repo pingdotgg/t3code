@@ -41,6 +41,7 @@ import {
 } from "./home-route-visibility";
 import {
   buildHomeProjectScopes,
+  formatHomeProjectScopeFilterLabel,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -181,7 +182,7 @@ export function HomeRouteScreen() {
         }),
       ).map((scope) => ({
         key: scope.key,
-        label: scope.title,
+        label: formatHomeProjectScopeFilterLabel(scope),
       })),
     [projectScopes, threads],
   );
@@ -212,7 +213,7 @@ export function HomeRouteScreen() {
   return (
     <>
       <WorkspaceListHeader
-        accessibilityLabel={gt`T3 Code, Threads`}
+        accessibilityLabel={gt`T4, Threads`}
         onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
         search={{
           value: searchQuery,

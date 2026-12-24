@@ -65,6 +65,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { readHandOff, useHandOffThread } from "../components/companyHub/useHandOffThread";
 
 function failureToast(title: string, error: unknown, m: M) {
   toastManager.add(
@@ -109,6 +110,7 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const handOffThread = useHandOffThread();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -147,6 +149,13 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
+    const handOffSource = {
+      environmentId: thread.environmentId,
+      id: thread.id,
+      projectId: thread.projectId,
+      instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+    };
+    const handOff = readHandOff(handOffSource);
     const items = buildThreadActionMenuItems(
       {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -174,6 +183,7 @@ export function useThreadActionMenu(input: {
           threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         ...(shortcutLabel ? { shortcutLabel } : {}),
+        ...(handOff ? { handOffTargets: handOff.targets } : {}),
       },
       m,
     );
@@ -191,6 +201,11 @@ export function useThreadActionMenu(input: {
           new Error(m(msg("This connection cannot change threads."))),
           m,
         );
+        return;
+      }
+      if (action.startsWith("hand-off:")) {
+        const target = handOff?.targets.find((entry) => action === `hand-off:${entry.provider}`);
+        if (target) void handOffThread({ ...handOffSource, title: thread.title }, target.provider);
         return;
       }
       if (action.startsWith("snooze:")) {
