@@ -135,7 +135,13 @@ vi.mock("../../components/ui/useBarInset", () => ({
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
-vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../../components/ui/FilePreviewModal", () => ({
+  FilePreviewModal: ({ source }: { source: { kind: string; name: string } }) => (
+    <div>
+      {source.kind}:{source.name}
+    </div>
+  ),
+}));
 vi.mock("../../lib/copyTextWithHaptic", () => ({}));
 vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
@@ -211,6 +217,27 @@ function setup() {
     },
   };
 }
+
+it("opens a Windows .tgz attachment in the native viewer without a tap", async () => {
+  const screen = setup();
+  await act(async () =>
+    screen.root.render(
+      <AttachmentFileScreen
+        route={{
+          params: {
+            environmentId: "environment-1",
+            threadId: "thread-1",
+            attachmentId: "attachment-1",
+            name: "source.tgz",
+            mimeType: "application/x-compressed",
+            sizeBytes: "1024",
+          },
+        }}
+      />,
+    ),
+  );
+  await screen.settle(() => expect(screen.container.textContent).toContain("document:source.tgz"));
+});
 
 it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
