@@ -1,7 +1,4 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectReadFileError } from "@t3tools/contracts/project";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { mSource, msg } from "gt-react";
 
@@ -51,32 +48,4 @@ export function shouldShowFileExplorer(input: {
     return false;
   }
   return input.explorerOpen || input.relativePath === null;
-}
-
-/**
- * The server only signs `workspace-file` assets below the workspace root, so a
- * file opened from outside it, such as an absolute link in the thread, goes
- * through the host `media-file` resource the direct media viewer uses.
- */
-export function workspaceAssetResource(input: {
-  readonly kind: "workspace-file" | "media-file";
-  readonly threadRef: ScopedThreadRef;
-  readonly draft: boolean;
-  readonly workspaceRoot: string;
-  readonly absolutePath: string;
-}): AssetResource {
-  const relativePath = mediaFileReference(input.absolutePath, input.workspaceRoot).relativePath;
-  if (input.draft) {
-    return {
-      _tag: "draft-workspace-file",
-      cwd: input.workspaceRoot,
-      path: relativePath ?? input.absolutePath,
-    };
-  }
-  const insideWorkspace = relativePath !== undefined;
-  return {
-    _tag: insideWorkspace ? input.kind : "media-file",
-    threadId: input.threadRef.threadId,
-    path: input.absolutePath,
-  };
 }

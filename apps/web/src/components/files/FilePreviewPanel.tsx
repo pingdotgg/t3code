@@ -56,6 +56,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
@@ -170,7 +171,6 @@ import {
   RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
-  workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import {
@@ -249,8 +249,7 @@ function WorkspaceImagePreview(props: {
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
   const media = workspaceAssetResource({
     kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
@@ -363,8 +362,7 @@ export function WorkspaceBrowserPreview(props: {
   const pdf = isPdfPreviewFile(props.absolutePath);
   const resource = workspaceAssetResource({
     kind: pdf ? "media-file" : "workspace-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
@@ -514,8 +512,7 @@ function WorkspaceVideoPreview(props: {
 }) {
   const resource = workspaceAssetResource({
     kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
@@ -572,8 +569,7 @@ function WorkspaceAudioPreview(props: {
   const gt = useGT();
   const resource = workspaceAssetResource({
     kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });

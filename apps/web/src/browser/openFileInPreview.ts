@@ -6,12 +6,12 @@ import {
   type AtomCommandResult,
   mapAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { workspaceAssetResource } from "~/components/files/filePreviewMode";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
 import {
   applyPreviewServerSnapshot,
@@ -149,8 +149,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       ? { _tag: "media-file", threadId: input.threadRef.threadId, path: input.filePath }
       : workspaceAssetResource({
           kind: "workspace-file",
-          threadRef: input.threadRef,
-          draft: input.draft === true,
+          threadId: input.draft === true ? null : input.threadRef.threadId,
           workspaceRoot: input.workspaceRoot,
           absolutePath: input.filePath,
         });
