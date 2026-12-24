@@ -91,7 +91,7 @@ const toolOk = (callId: string, type: string, args: Record<string, unknown>, val
     result: { status: "success", value },
   } as ToolCallPayload);
 
-const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: string) =>
+const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: unknown) =>
   toolDelta("tool-call-completed", callId, {
     type,
     args,
@@ -2042,7 +2042,51 @@ describe("CursorAdapterV2", () => {
           toolCall: {
             type: "readLints",
             args: { paths: ["src/a.ts"] },
-            result: { status: "error", error: "lint failed" },
+            result: { status: "error", error: { errorMessage: "lint failed" } },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "native-model-call",
+          callId: "lints-odd",
+          toolCall: {
+            type: "readLints",
+            args: { paths: ["b.ts"] },
+            result: { status: "error", error: { message: "failed", code: 7 } },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "native-model-call",
+          callId: "shell-denied",
+          toolCall: {
+            type: "shell",
+            args: { command: "git log" },
+            result: {
+              status: "error",
+              error: {
+                command: "git log",
+                error: "Not allowed in readonly mode.",
+                isReadonly: true,
+              },
+            },
+          },
+        },
+        {
+          type: "tool-call-completed",
+          modelCallId: "native-model-call",
+          callId: "shell-timeout",
+          toolCall: {
+            type: "shell",
+            args: { command: "sleep 9" },
+            result: {
+              status: "error",
+              error: {
+                message: "Command timed out",
+                command: "sleep 9",
+                workingDirectory: "/repo",
+              },
+            },
           },
         },
         ...["slow-shell", "fast-shell"].map((callId) => ({
@@ -2275,7 +2319,27 @@ describe("CursorAdapterV2", () => {
             status: "failed",
             results: [{ fileName: "src/a.ts", preview: "lint failed" }],
           },
+          {
+            pattern: "b.ts",
+            status: "failed",
+            results: [
+              {
+                fileName: "b.ts",
+                preview: JSON.stringify({ message: "failed", code: 7 }, null, 2),
+              },
+            ],
+          },
         ],
+      );
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "command_execution" &&
+          event.turnItem.status === "failed"
+            ? [event.turnItem.output]
+            : [],
+        ),
+        ["Not allowed in readonly mode.", "Command timed out"],
       );
     }).pipe(
       Effect.scoped,
@@ -2972,7 +3036,7 @@ describe("CursorAdapterV2", () => {
               type: "edit",
               args: {},
             } as ToolCallPayload),
-            toolErr("edit-failed", "edit", {}, "path: Invalid input"),
+            toolErr("edit-failed", "edit", {}, { message: "path: Invalid input", path: "" }),
             toolErr("read-failed", "read", {}, "path: Invalid input"),
             toolOk("image-blank", "generateImage", { filePath: " " }, {}),
             toolOk("edit-none", "edit", {}, edited),
@@ -3018,6 +3082,10 @@ describe("CursorAdapterV2", () => {
           ["edit-real", "src/a.ts", "completed"],
         ],
       );
+      const failedEdit = harness
+        .turnItems()
+        .find((item) => item.type === "file_change" && item.status === "failed");
+      assert.propertyVal(failedEdit, "diffStr", "path: Invalid input");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
