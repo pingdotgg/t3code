@@ -1,3 +1,4 @@
+import { selectedProjectIds } from "@t3tools/client-runtime/provider-instance-settings";
 import { hasSecretProviders } from "@t3tools/client-runtime/secret-providers";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
@@ -202,8 +203,13 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const connections = selectedTargets.some(({ serverConfig }) => hasSecretProviders(serverConfig))
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const hasSecrets = selectedTargets.some(
+    ({ environmentId, serverConfig }) =>
+      hasSecretProviders(serverConfig) &&
+      selectedProjectIds(projectGroups, selectedProjectKey, environmentId)?.length !== 0,
+  );
+  const connections = hasSecrets
     ? [...props.connections, secretsRow(gt`Secrets`)]
     : props.connections;
   const { sections, settings } = searchSettings<SettingsListRow, SettingsListSection>(
