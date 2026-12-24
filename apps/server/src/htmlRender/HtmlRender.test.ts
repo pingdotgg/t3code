@@ -66,6 +66,7 @@ describe("HtmlRender", () => {
         `<img src="${png}">`,
         `<p title="<head>">"${png}"</p>`,
         `<math><annotation-xml encoding="application/xml" title='Example encoding="text/html"'><title/></annotation-xml></math><img src="${png}">`,
+        `<math><annotation-xml encoding=text/html\u00a0><textarea/><img src="${png}"></textarea></annotation-xml></math>`,
         `<svg><mi><title/></mi></svg><img src="${png}">`,
       ]) {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
@@ -81,10 +82,14 @@ describe("HtmlRender", () => {
         `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
         false,
       );
-      yield* htmlRender.prepare(
-        `<svg><foreignObject><textarea/>Example: <img src="${png}"></textarea></foreignObject></svg>`,
-        false,
-      );
+      const example = `<textarea/>Example: <img src="${png}"></textarea>`;
+      for (const html of [
+        `<svg><foreignObject>${example}</foreignObject></svg>`,
+        `<svg><foreignObject><foreignObject></foreignObject>${example}</foreignObject></svg>`,
+        `<math><annotation-xml encoding="text/html">${example}</annotation-xml></math>`,
+      ]) {
+        expect(yield* htmlRender.prepare(html, false)).toContain(html);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
