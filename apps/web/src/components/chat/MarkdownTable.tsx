@@ -1,16 +1,7 @@
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import type { Root } from "hast";
-import {
-  createContext,
-  use,
-  useEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
-import { createPortal, flushSync } from "react-dom";
+import { createContext, use, useEffect, useRef, type ComponentProps } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import {
@@ -19,11 +10,7 @@ import {
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "@t3tools/shared/markdownClipboard";
-import {
-  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  type MarkdownLongTable,
-  type MarkdownTablePart,
-} from "@t3tools/shared/markdownChunks";
+import type { MarkdownLongTable, MarkdownTablePart } from "@t3tools/shared/markdownChunks";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
@@ -48,7 +35,6 @@ export const LongTableContext = createContext<{
   readonly table: MarkdownLongTable;
   readonly markdown: () => string;
   readonly parse: () => Root;
-  readonly render: () => ReactNode;
 } | null>(null);
 
 const tableScrolls = new WeakMap<
@@ -77,79 +63,6 @@ function joinTableScroll(table: MarkdownLongTable, viewport: HTMLElement) {
   };
 }
 
-type SetCopyHost = (host: HTMLElement | null) => void;
-
-// The other parts of a long table may not be mounted, so copying renders the whole for a moment.
-function mountWholeTable(container: HTMLElement, setCopyHost: SetCopyHost) {
-  const host = container.ownerDocument.createElement("div");
-  host.inert = true;
-  host.style.cssText = `position:fixed;left:-99999px;top:0;width:${container.offsetWidth}px`;
-  container.ownerDocument.body.append(host);
-  flushSync(() => setCopyHost(host));
-  return {
-    host,
-    table: host.querySelector("table"),
-    unmount: () => {
-      setCopyHost(null);
-      host.remove();
-    },
-  };
-}
-
-function withWholeTable<T>(
-  container: HTMLElement,
-  setCopyHost: SetCopyHost,
-  serialize: (table: Element) => T,
-): T | null {
-  const { table, unmount } = mountWholeTable(container, setCopyHost);
-  try {
-    return table && serialize(table);
-  } finally {
-    unmount();
-  }
-}
-
-const IMAGE_WAIT_MS = 10_000;
-
-/** Lazy images never load off screen, and workspace images first resolve their URL. */
-function loadImages(host: HTMLElement) {
-  return new Promise<void>((resolve) => {
-    const check = () => {
-      const images = [...host.querySelectorAll("img")];
-      for (const image of images) image.loading = "eager";
-      if (images.every((image) => image.complete) && !host.querySelector('[role="status"]')) {
-        finish();
-      }
-    };
-    const observer = new MutationObserver(check);
-    // An image that never answers is left out rather than holding up the copy.
-    const timeout = setTimeout(() => finish(), IMAGE_WAIT_MS);
-    const finish = () => {
-      clearTimeout(timeout);
-      observer.disconnect();
-      host.removeEventListener("load", check, true);
-      host.removeEventListener("error", check, true);
-      resolve();
-    };
-    observer.observe(host, { childList: true, subtree: true });
-    host.addEventListener("load", check, true);
-    host.addEventListener("error", check, true);
-    check();
-  });
-}
-
-async function renderLongTablePng(container: HTMLElement, setCopyHost: SetCopyHost) {
-  const { renderTablePng } = await import("./tablePng");
-  const { host, table, unmount } = mountWholeTable(container, setCopyHost);
-  try {
-    if (!table) throw new Error("The table did not render.");
-    await loadImages(host);
-    return await renderTablePng(table);
-  } finally {
-    unmount();
-  }
-}
-
 export function MarkdownTable({
   children,
   "data-table-part": part,
@@ -161,10 +74,7 @@ export function MarkdownTable({
   const longTable = part ? context : null;
   // The last part carries the table's scrollbar and copy menu.
   const continues = part === "first" || part === "middle";
-  // Mounting more than a preview would mount at once could freeze the app.
-  const isHuge = (longTable?.table.source.length ?? 0) > LARGE_MARKDOWN_CHUNK_MAX_CHARS;
   const table = longTable?.table;
-  const [copyHost, setCopyHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native scrolling of the viewport, which the parts share
   useEffect(() => {
     if (!table) return;
@@ -183,29 +93,25 @@ export function MarkdownTable({
       reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
   });
   const copyLabel = copied ? gt`Copied` : gt`Copy table`;
+  // An image needs the whole table laid out, which could freeze the app for a long one.
   // Insecure origins (plain http over a LAN or tailnet) have no async clipboard for images.
   const canCopyPng =
     typeof ClipboardItem !== "undefined" &&
     typeof navigator.clipboard?.write === "function" &&
-    !isHuge;
+    !longTable;
 
   const serializeTable = <T,>(serialize: (table: Element) => T): T | null => {
-    const container = containerRef.current;
-    if (!container) return null;
-    if (longTable && !isHuge) {
-      return withWholeTable(container, setCopyHost, serialize);
-    }
     const element = longTable
       ? new DOMParser()
           .parseFromString(hastToHtml(longTable.parse()), "text/html")
           .querySelector("table")
-      : container.querySelector("table");
-    return element && serialize(element);
+      : containerRef.current?.querySelector("table");
+    return element ? serialize(element) : null;
   };
 
   const handleCopy = (format: TableTextFormat) => {
     const text =
-      isHuge && longTable && format === "markdown"
+      longTable && format === "markdown"
         ? longTable.markdown()
         : serializeTable(TABLE_COPY_SERIALIZERS[format]);
     if (text === null) return;
@@ -226,11 +132,6 @@ export function MarkdownTable({
   };
 
   const handleCopyPng = () => {
-    const container = containerRef.current;
-    if (longTable && container) {
-      copyPngToClipboard(() => renderLongTablePng(container, setCopyHost), "png");
-      return;
-    }
     const table = containerRef.current?.querySelector("table");
     if (!table) return;
     copyPngToClipboard(() => renderTablePng(table), "png");
@@ -253,7 +154,6 @@ export function MarkdownTable({
           {children}
         </table>
       </ScrollArea>
-      {copyHost && longTable ? createPortal(longTable.render(), copyHost) : null}
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
       {continues ? null : (
         <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">

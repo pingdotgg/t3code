@@ -267,10 +267,10 @@ describe("splitMarkdown", () => {
     ).toEqual(["<deta", "after"]);
   });
 
-  it.each(["\n", "\r\n"])("cuts a long table between rows (%j)", (eol) => {
+  it.each(["\n", "\r\n"])("cuts only a table too long to render between rows (%j)", (eol) => {
     const head = ["| Issue[^n] | Problem |", "| --- | --- |", ""].join(eol);
     const rows = Array.from(
-      { length: 1000 },
+      { length: 1400 },
       (_, i) => `| #${i} | ${"long ".repeat(20)}a\\|b[^n] |`,
     );
     rows[700] = "| #700 | averyveryverylongwordthatwidensthecolumn |";
@@ -288,7 +288,8 @@ describe("splitMarkdown", () => {
     ]);
     const processor = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
     let bodyRows = 0;
-    for (const [index, chunk] of parts.entries()) {
+    for (const chunk of parts) {
+      const index = chunks.indexOf(chunk);
       expect(chunk.text.length).toBeLessThan(17 * 1024);
       expect(chunk.table).toMatchObject({ source, head });
       expect(chunk.table!.ruler.join()).toContain("averyveryverylongword");
@@ -301,12 +302,17 @@ describe("splitMarkdown", () => {
     }
     expect(bodyRows).toBe(rows.length);
 
-    // Without the option, and inside a wrapper, a table stays whole until it is too large to render.
-    expect(splitMarkdown(text.slice(0, 100 * 1024)).chunks).toHaveLength(1);
-    const wrapped = `<details>\n\n${head}${rows.slice(0, 600).join(eol)}\n\n</details>`;
-    expect(splitMarkdown(wrapped, undefined, { tablePieceChars: 16 * 1024 }).chunks).toHaveLength(
-      1,
-    );
+    // One that fits keeps its header for screen readers, even when text before it fills the piece.
+    const fits = `${head}${rows.slice(0, 1000).join(eol)}`;
+    const long = "b".repeat(20 * 1024);
+    expect(
+      splitMarkdown(`${long}${eol}${fits}`, undefined, { tablePieceChars: 16 * 1024 }).chunks.map(
+        (chunk) => [chunk.text.trimEnd(), chunk.table],
+      ),
+    ).toEqual([
+      [long, undefined],
+      [fits, undefined],
+    ]);
   });
 
   it("waits for the target size before cutting", () => {

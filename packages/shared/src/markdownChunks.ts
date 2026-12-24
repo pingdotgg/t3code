@@ -11,7 +11,8 @@ import { parseMarkdownWithMath } from "./markdownMath.ts";
 const CHUNK_TARGET_CHARS = 4 * 1024;
 // A chunk past this (one huge fence or HTML block) is too slow to parse at once; show source.
 export const LARGE_MARKDOWN_CHUNK_MAX_CHARS = 128 * 1024;
-// Mounting a table's cells costs far more than parsing them, so web cuts a longer table between rows.
+// Mounting a table's cells costs far more than parsing them, so web cuts a table too long to render
+// into pieces of this size.
 export const MARKDOWN_TABLE_PIECE_CHARS = 16 * 1024;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_OPEN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
@@ -262,10 +263,13 @@ export interface MarkdownLongTable {
   readonly source: string;
   /** The header and delimiter lines. */
   readonly head: string;
-  /** Rows of the widest cells of every column, so a piece can lay out columns as the whole does. */
+  /**
+   * Rows of the widest cells of every column, so a piece can lay out columns as the whole does.
+   * Empty unless the client asked for `tablePieceChars`.
+   */
   readonly ruler: readonly string[];
-  /** When its cells reference document footnotes: the piece it starts in, and that piece's references before it. */
-  readonly priorRefs?: { readonly chunk: number; readonly count: number };
+  /** The piece it starts in, when its cells reference document footnotes. */
+  readonly firstRefChunk?: number;
 }
 
 const FRONTMATTER_OPEN = /^\uFEFF?---[ \t]*\r?$/;
@@ -1136,16 +1140,16 @@ export interface SplitMarkdown {
 
 /**
  * Cuts Markdown into pieces of roughly `targetChars` at column-0 headings or paragraphs that start
- * a top-level block, and between the rows of a long table. Leading frontmatter stays in the first
- * piece. Link and footnote definitions are collected so references resolve across pieces;
- * duplicate heading slugs still restart per piece.
+ * a top-level block, and between the rows of a table too long to render. Leading frontmatter stays
+ * in the first piece. Link and footnote definitions are collected so references resolve across
+ * pieces; duplicate heading slugs still restart per piece.
  */
 export function splitMarkdown(
   text: string,
   targetChars = CHUNK_TARGET_CHARS,
   // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
   // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
-  // A client that cannot join a table's pieces keeps it whole up to the size it can render.
+  // A client that cannot join a table's pieces leaves out `tablePieceChars`, for as few as possible.
   {
     math = true,
     mathHtmlBlocks = false,
@@ -1198,7 +1202,7 @@ function splitMarkdownBlocks(
   let emptyListItem = false;
   let paragraphOpen = false;
   let inTable = false;
-  let table = { startLine: 0, endLine: 0, inWrapper: false };
+  let table = { startLine: 0, endLine: 0, cutLines: [] as number[], isCut: false };
   // By the index of the piece that a cut between rows ends.
   const tableCuts = new Map<number, typeof table>();
   let previousIndent = 0;
@@ -1950,7 +1954,7 @@ function splitMarkdownBlocks(
               : !opensNonParagraph(line, math));
           inTable = continuesTable && paragraphOpen && !item;
           if (startsTable) {
-            table = { startLine: lineIndex - 1, endLine: 0, inWrapper: openWrappers > 0 };
+            table = { startLine: lineIndex - 1, endLine: 0, cutLines: [], isCut: false };
           }
           if (inTable) table.endLine = lineIndex + 1;
           if (
@@ -1961,20 +1965,31 @@ function splitMarkdownBlocks(
             listContentIndent === Infinity
           ) {
             const lineEnd = lineStarts[lineIndex]! + line.length;
-            const tableChars = lineEnd - lineStarts[Math.max(chunkStartLine, table.startLine)]!;
-            // Rows cut from a wrapper such as <details> show outside it, so only avoid raw source.
+            const tableStart = lineStarts[table.startLine]!;
+            const pieceStart = table.cutLines.at(-1) ?? table.startLine;
+            // Every piece repeats the header, so a table with a huge one stays whole.
             if (
-              (!table.inWrapper && tableChars > tablePieceChars) ||
+              lineEnd - lineStarts[pieceStart]! > tablePieceChars &&
+              lineStarts[table.startLine + 2]! - tableStart <= MARKDOWN_TABLE_PIECE_CHARS
+            ) {
+              table.cutLines.push(lineIndex);
+            }
+            // A table that can render whole stays whole, for screen readers, copying and find.
+            table.isCut ||= lineEnd - tableStart > LARGE_MARKDOWN_CHUNK_MAX_CHARS;
+            if (
+              table.startLine > chunkStartLine &&
               lineEnd - lineStarts[chunkStartLine]! > LARGE_MARKDOWN_CHUNK_MAX_CHARS
             ) {
-              // A piece holds part of one long table only.
-              if (tableCuts.has(chunks.length - 1) && table.startLine > chunkStartLine) {
-                flush(table.startLine);
-              }
-              tableCuts.set(chunks.length, table);
-              flush(lineIndex);
+              flush(table.startLine);
               openWrappers = 0;
-              table.inWrapper = false;
+            }
+            if (table.isCut) {
+              for (const cutLine of table.cutLines) {
+                if (cutLine <= chunkStartLine) continue;
+                tableCuts.set(chunks.length, table);
+                flush(cutLine);
+                openWrappers = 0;
+              }
             }
           }
           // Later `>` lines continue the quote's paragraph; only the first one interrupts.
@@ -2115,7 +2130,7 @@ function splitMarkdownBlocks(
   flush(sourceLines.length);
 
   let footnotes: MarkdownFootnotes | undefined;
-  const priorTableRefs = new Map<typeof table, MarkdownLongTable["priorRefs"]>();
+  const firstRefChunks = new Map<typeof table, number>();
   if (
     isBodyLine !== null &&
     !footnoteCapExceeded &&
@@ -2127,7 +2142,6 @@ function splitMarkdownBlocks(
       if (line >= clearedThrough) clearedThrough = clearQuotedFences(sourceLines, line, isBodyLine);
     }
     let anyRef = false;
-    const refsBeforeTables = new Map<typeof table, { index: number; count: number }>();
     const chunkRefs: string[][] = chunkLineRanges.map(([start, end], index) => {
       // Oversized chunks display as source, so their references have no anchors.
       if (chunks[index]!.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) return [];
@@ -2143,15 +2157,12 @@ function splitMarkdownBlocks(
       };
       let tableColumns = 0;
       const continuedTable = tableCuts.get(index - 1);
-      const openedTable = continuedTable ? undefined : tableCuts.get(index);
-      let refsBeforeTable = 0;
       if (continuedTable) {
         tableColumns = splitTableCells(sourceLines[continuedTable.startLine]!, math).length;
       }
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          if (i === openedTable?.startLine) refsBeforeTable = refs.length;
           const cells = splitTableCells(sourceLines[i]!, math);
           if ((i === start && !continuedTable) || isBodyLine[i - 1] !== 4)
             tableColumns = cells.length;
@@ -2187,15 +2198,15 @@ function splitMarkdownBlocks(
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;
-      if (openedTable) refsBeforeTables.set(openedTable, { index, count: refsBeforeTable });
       return refs;
     });
-    for (const [cutTable, { index, count }] of refsBeforeTables) {
+    for (const [index, cutTable] of tableCuts) {
+      if (tableCuts.get(index - 1) === cutTable) continue;
       let last = index;
       while (tableCuts.get(last) === cutTable) last++;
-      const refs = [chunkRefs[index]!.slice(count), ...chunkRefs.slice(index + 1, last + 1)];
-      if (refs.every((pieceRefs) => pieceRefs.length === 0)) continue;
-      priorTableRefs.set(cutTable, { chunk: index, count });
+      if (chunkRefs.slice(index, last + 1).some((refs) => refs.length > 0)) {
+        firstRefChunks.set(cutTable, index);
+      }
     }
     if (anyRef) {
       footnotes = {
@@ -2211,16 +2222,19 @@ function splitMarkdownBlocks(
   for (const cutTable of new Set(tableCuts.values())) {
     const { startLine, endLine } = cutTable;
     const rowsStart = lineStarts[startLine + 2]!;
-    const priorRefs = priorTableRefs.get(cutTable);
+    const firstRefChunk = firstRefChunks.get(cutTable);
     longTables.set(cutTable, {
       source: text.slice(lineStarts[startLine], lineStarts[endLine] ?? text.length),
       head: text.slice(lineStarts[startLine], rowsStart),
-      ruler: tableRuler(
-        sourceLines.slice(startLine + 2, endLine),
-        splitTableCells(sourceLines[startLine]!, math).length,
-        math,
-      ),
-      ...(priorRefs && { priorRefs }),
+      ruler:
+        tablePieceChars < LARGE_MARKDOWN_CHUNK_MAX_CHARS
+          ? tableRuler(
+              sourceLines.slice(startLine + 2, endLine),
+              splitTableCells(sourceLines[startLine]!, math).length,
+              math,
+            )
+          : [],
+      ...(firstRefChunk !== undefined && { firstRefChunk }),
     });
   }
   for (const [index, cutTable] of tableCuts) {
@@ -2246,6 +2260,10 @@ const DEFINITION_LABEL = /^ {0,3}\[((?:\\[^]|[^[\]\\])+)\]:/;
 const FOOTNOTE_REF = /(\\.)|\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]/g;
 // Enough of the widest cells that the estimate below need not rank them exactly.
 const RULER_CELLS = 8;
+// Well past the 24rem that a column of a file preview stops growing at.
+const RULER_WIDTH = 600;
+// Text this long is wider than RULER_WIDTH, so a longer cell is measured by a sample of it.
+const RULER_CELL_CHARS = 200;
 // Links and autolinks measure as their text. No part can run past the next opener, so a cell of
 // unmatched brackets stays linear.
 const CELL_MARKUP =
@@ -2264,20 +2282,31 @@ function textWidths(text: string) {
   let line = 0;
   let word = 0;
   let longestWord = 0;
+  let wordEnd = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
     const width = code < 128 ? CHAR_WIDTHS[code]! : code < 0x1100 ? 6 : 10;
     line += width;
     word = code === 32 || code === 45 ? 0 : word + width;
-    if (word > longestWord) longestWord = word;
+    if (word > longestWord) {
+      longestWord = word;
+      wordEnd = i + 1;
+    }
   }
-  return { line, longestWord };
+  return { line, longestWord, wordEnd };
 }
+
+/** The start of a cell's text, with nothing in it that Markdown would read as markup. */
+const plainSample = (text: string) =>
+  text.slice(0, RULER_CELL_CHARS).replace(/[|\\`*_~<>&[\]$]/g, "x");
 
 /** Rows made of each column's longest cells and of its cells with the longest words. */
 function tableRuler(rows: readonly string[], columns: number, math: boolean): string[] {
   type Ranked = Array<{ readonly cell: string; readonly width: number }>;
   const rank = (ranked: Ranked, cell: string, width: number) => {
+    // One cell of the full width settles the column.
+    if ((ranked[0]?.width ?? 0) >= RULER_WIDTH) return;
+    if (width >= RULER_WIDTH) ranked.length = 0;
     if (ranked.length === RULER_CELLS && width <= ranked.at(-1)!.width) return;
     if (ranked.some((entry) => entry.cell === cell)) return;
     const at = ranked.findIndex((entry) => entry.width < width);
@@ -2290,9 +2319,17 @@ function tableRuler(rows: readonly string[], columns: number, math: boolean): st
     const cells = splitTableCells(row, math);
     for (let column = 0; column < columns && column < cells.length; column++) {
       const cell = cells[column]!.trim().replace(FOOTNOTE_REF, "$1");
-      const widths = textWidths(cell.replace(CELL_MARKUP, "$1$2$3"));
-      rank(longest[column]!, cell, widths.line);
-      rank(longestWord[column]!, cell, widths.longestWord);
+      const text = cell.replace(CELL_MARKUP, "$1$2$3");
+      const { line, longestWord: word, wordEnd } = textWidths(text);
+      if (cell.length <= RULER_CELL_CHARS) {
+        rank(longest[column]!, cell, line);
+        rank(longestWord[column]!, cell, word);
+      } else {
+        const wordStart =
+          Math.max(text.lastIndexOf(" ", wordEnd - 1), text.lastIndexOf("-", wordEnd - 1)) + 1;
+        rank(longest[column]!, plainSample(text), line);
+        rank(longestWord[column]!, plainSample(text.slice(wordStart, wordEnd)), word);
+      }
     }
   }
   return [longest, longestWord].flatMap((ranked) =>
@@ -2396,19 +2433,16 @@ export function prepareMarkdownChunk(
 
 /** Prepares a whole long table, with the footnote numbers its pieces show. */
 export function prepareMarkdownLongTable(
-  { source, priorRefs }: MarkdownLongTable,
+  { source, firstRefChunk }: MarkdownLongTable,
   definitions: string,
   footnotes?: MarkdownFootnotes,
 ): PreparedMarkdownChunk {
   if (!footnotes) return prepareMarkdownChunk({ text: source }, 0, definitions);
   // The references before the table set its footnote numbers.
-  const before = priorRefs
-    ? [
-        ...footnotes.chunkRefs.slice(0, priorRefs.chunk).flat(),
-        ...footnotes.chunkRefs[priorRefs.chunk]!.slice(0, priorRefs.count),
-      ]
-    : [];
-  const chunkRefs = [before, priorRefs ? ["table"] : []];
+  const chunkRefs = [
+    footnotes.chunkRefs.slice(0, firstRefChunk ?? 0).flat(),
+    firstRefChunk === undefined ? [] : ["table"],
+  ];
   return prepareMarkdownChunk({ text: source }, 1, definitions, { ...footnotes, chunkRefs });
 }
 

@@ -771,14 +771,6 @@ export function ChunkedMarkdown(props: {
             </div>
           );
           if (!table) return preview;
-          const whole = () => {
-            const { text, footnotesMode } = prepareMarkdownLongTable(
-              table,
-              props.definitions,
-              props.footnotes,
-            );
-            return { text, extensions: chunkExtensions({}, footnotesMode) };
-          };
           return (
             <LongTableContext
               value={{
@@ -786,25 +778,19 @@ export function ChunkedMarkdown(props: {
                 markdown: () =>
                   markdownLongTableSource(table, markdownReferenceDefinitions(props.definitions)),
                 parse: () => {
-                  const { text, extensions = NO_EXTENSIONS } = whole();
+                  const { text, footnotesMode } = prepareMarkdownLongTable(
+                    table,
+                    props.definitions,
+                    props.footnotes,
+                  );
                   return wordsHast(text, {
                     math,
                     breaks: false,
                     escapeHtml: false,
                     insights: false,
-                    extensions,
+                    extensions: chunkExtensions({}, footnotesMode) ?? NO_EXTENSIONS,
                   });
                 },
-                render: () => (
-                  <FileMarkdownPreview
-                    {...whole()}
-                    cwd={props.cwd}
-                    relativePath={props.relativePath}
-                    threadRef={props.threadRef}
-                    workspaceMutationId={props.workspaceMutationId}
-                    className=""
-                  />
-                ),
               }}
             >
               {preview}
