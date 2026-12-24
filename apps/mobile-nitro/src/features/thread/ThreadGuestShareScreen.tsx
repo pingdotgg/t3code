@@ -11,7 +11,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -19,7 +19,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { environmentServerConfigsAtom, useDeadlinePassed } from "../../state/threadList.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -44,20 +44,6 @@ export function useCanShareWithGuest(environmentId: EnvironmentId): boolean {
   return useAtomValue(environmentServerConfigsAtom, (configs) =>
     canShareWithGuest(permitted, configs.get(environmentId)),
   );
-}
-
-/** Flips once `deadlineMs` passes, like apps/mobile's useDeadlinePassed. */
-function useDeadlinePassed(deadlineMs: number | null): boolean {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (deadlineMs === null || deadlineMs <= Date.now()) return;
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      Math.min(deadlineMs - Date.now() + 50, 2 ** 31 - 1),
-    );
-    return () => clearTimeout(timer);
-  }, [deadlineMs]);
-  return deadlineMs !== null && deadlineMs <= now;
 }
 
 /** apps/mobile's ThreadGuestShareSheet: a one-time guest link for the thread. */

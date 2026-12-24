@@ -26,20 +26,6 @@ export function relativeTimeElapsedMs(
   return Math.floor(elapsedMs / unitMs) * unitMs;
 }
 
-/** Milliseconds until the relative-time label next changes. */
-export function msUntilRelativeTimeChange(
-  isoDate: string,
-  nowMs: number = Date.now(),
-): number | null {
-  const timestamp = Date.parse(isoDate);
-  if (Number.isNaN(timestamp)) return null;
-  const elapsedMs = Math.max(0, nowMs - timestamp);
-  const unitMs = relativeTimeUnitMs(elapsedMs);
-  const nextChangeMs = timestamp + (Math.floor(elapsedMs / unitMs) + 1) * unitMs;
-  // Delays above 2^31-1 fire immediately; cap safely and let callers reschedule.
-  return Math.min(nextChangeMs - nowMs, DAY_MS);
-}
-
 export type ElapsedUnit = {
   readonly unit: "now" | "minutes" | "hours" | "days";
   readonly count: number;

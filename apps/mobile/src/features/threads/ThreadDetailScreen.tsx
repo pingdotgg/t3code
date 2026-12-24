@@ -1,6 +1,7 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
@@ -448,11 +449,7 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
     const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
     if (wokeAt === null && wakeAtMs > nowMs) {
-      const timer = setTimeout(
-        () => get.refreshSelf(),
-        Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
-      );
-      get.addFinalizer(() => clearTimeout(timer));
+      get.addFinalizer(deadlineStore(wakeAtMs).subscribe(() => get.refreshSelf()));
     }
     return { ...shell, wokeAt };
   }).pipe(Atom.withLabel(`mobile-thread-visit-shell:${key}`));

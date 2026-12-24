@@ -1,4 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
+import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
@@ -28,11 +29,7 @@ const wakeAwareVisitShell = Atom.family((key: string) => {
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
     const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
     if (wokeAt === null && wakeAtMs > nowMs) {
-      const timer = setTimeout(
-        () => get.refreshSelf(),
-        Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
-      );
-      get.addFinalizer(() => clearTimeout(timer));
+      get.addFinalizer(deadlineStore(wakeAtMs).subscribe(() => get.refreshSelf()));
     }
     return { ...shell, wokeAt };
   }).pipe(Atom.withLabel(`web-thread-visit-shell:${key}`));

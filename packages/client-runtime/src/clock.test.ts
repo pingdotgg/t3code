@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
 
 describe("deadlineStore", () => {
@@ -26,6 +26,26 @@ describe("deadlineStore", () => {
     expect(vi.getTimerCount()).toBe(0);
     unsubscribeFirst();
     unsubscribeSecond();
+  });
+
+  it("passes within a minute of waking when the deadline came due while the computer slept", () => {
+    const HOUR = 3_600_000;
+    vi.useFakeTimers({ now: 0 });
+    const listeners = [15, 16, 48].map((hours) => {
+      const listener = vi.fn();
+      onTestFinished(deadlineStore(hours * HOUR).subscribe(listener));
+      return listener;
+    });
+    const armedTimers = vi.getTimerCount();
+    vi.advanceTimersByTime(HOUR);
+    expect(listeners.map((listener) => listener.mock.calls.length)).toEqual([0, 0, 0]);
+
+    // Sleep moves the wall clock and leaves timers where they were.
+    vi.setSystemTime(17 * HOUR);
+    vi.advanceTimersByTime(60_000);
+    expect(listeners.map((listener) => listener.mock.calls.length)).toEqual([1, 1, 0]);
+    // Many snoozed threads must not wake the computer on a timer each.
+    expect(armedTimers).toBe(1);
   });
 });
 

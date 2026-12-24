@@ -11,8 +11,7 @@ export interface ClockStore<A> {
   readonly getSnapshot: () => A;
 }
 
-// setTimeout fires immediately for delays beyond a signed 32-bit int.
-const MAX_TIMEOUT_MS = 2_147_483_647;
+const MINUTE_MS = 60_000;
 
 function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   let value = read();
@@ -97,7 +96,7 @@ export function durationClock(startedAtMs: number): ClockStore<number> {
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
 export const minuteTick: ClockStore<string> = makeTickStore(
   () => new Date().toISOString().slice(0, 16),
-  60_000,
+  MINUTE_MS,
 );
 
 // How far each environment's clock runs ahead of this one. Timers read it on
@@ -185,7 +184,7 @@ interface DeadlineEntry {
   readonly store: DeadlineStore;
   readonly listeners: Set<() => void>;
   passed: boolean;
-  timer: ReturnType<typeof setTimeout> | undefined;
+  disarm: () => void;
 }
 
 // The single owner of each subscribed deadline. Handles obtained before the
@@ -193,19 +192,28 @@ interface DeadlineEntry {
 const deadlines = new Map<number, DeadlineEntry>();
 
 function passDeadline(entry: DeadlineEntry) {
-  clearTimeout(entry.timer);
-  entry.timer = undefined;
+  entry.disarm();
   entry.passed = true;
   for (const listener of entry.listeners) listener();
 }
 
+// Timers stand still while a Mac or Linux computer sleeps, so only the last
+// minute gets its own timer. Longer waits re-check on the shared minute tick.
 function armDeadline(entry: DeadlineEntry, deadlineMs: number) {
   const delay = deadlineMs - Date.now();
   if (delay <= 0) {
     passDeadline(entry);
-    return;
+  } else if (delay <= MINUTE_MS) {
+    const timer = setTimeout(() => armDeadline(entry, deadlineMs), delay);
+    entry.disarm = () => clearTimeout(timer);
+  } else {
+    const stop = minuteTick.subscribe(() => {
+      if (deadlineMs - Date.now() > MINUTE_MS) return;
+      stop();
+      armDeadline(entry, deadlineMs);
+    });
+    entry.disarm = stop;
   }
-  entry.timer = setTimeout(() => armDeadline(entry, deadlineMs), Math.min(delay, MAX_TIMEOUT_MS));
 }
 
 /** The epoch-ms deadline `delayMs` from now, for `deadlineStore`. */
@@ -214,7 +222,7 @@ export function deadlineAfter(delayMs: number): number {
 }
 
 /**
- * Whether `Date.now()` has reached `deadlineMs`. One timer per distinct
+ * Whether `Date.now()` has reached `deadlineMs`. One entry per distinct
  * deadline, shared by its subscribers; once passed the snapshot stays true.
  * Deadlines register only while subscribed, so renders React discards leak nothing.
  * A non-finite deadline never passes.
@@ -229,7 +237,7 @@ export function deadlineStore(deadlineMs: number | null): DeadlineStore {
     subscribe: (listener) => {
       let entry = deadlines.get(deadlineMs);
       if (entry === undefined) {
-        entry = { store, listeners: new Set(), passed: Date.now() >= deadlineMs, timer: undefined };
+        entry = { store, listeners: new Set(), passed: Date.now() >= deadlineMs, disarm: () => {} };
         deadlines.set(deadlineMs, entry);
         if (!entry.passed) armDeadline(entry, deadlineMs);
       }
@@ -238,8 +246,7 @@ export function deadlineStore(deadlineMs: number | null): DeadlineStore {
       return () => {
         joined.listeners.delete(listener);
         if (joined.listeners.size > 0) return;
-        clearTimeout(joined.timer);
-        joined.timer = undefined;
+        joined.disarm();
         if (deadlines.get(deadlineMs) === joined) deadlines.delete(deadlineMs);
       };
     },
