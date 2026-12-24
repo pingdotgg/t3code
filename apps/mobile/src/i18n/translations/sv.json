@@ -3863,18 +3863,11 @@
   "8c7e8e15a62e2dea": "Hur T3 Code når den",
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
   "81db114dcfa23e26": "Återkoppling från agenter",
-  "84629ebbe25ce4a5": [
-    "Återkoppling från agenter · ",
-    [
-      "label"
-    ]
-  ],
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "5d4bc25be26e6736": "Ta bort gamla verktygsanrop",
   "770555c758a61386": "Tar permanent bort verktygsanrop och resonemang när en subagent har varit inaktiv i 2 dagar eller en annan tråd i 30 dagar, och lång verktygsindata och utdata från före en komprimering efter 2 dagar. Meddelanden och svar finns kvar. Körs bara när databasen är större än 1 GiB.",
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
-  "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "e16a9dad2a2b646f": "Anslut en miljö för att prova dess betafunktioner.",
   "fdfc9f786879bc15": "Det här är EXPERIMENTELLA funktioner.",
   "97937b2b9801dbbe": "Saker här kan när som helst sluta fungera, ändras eller försvinna",
@@ -4414,7 +4407,6 @@
   "0412f6f83f185579": "Kloner",
   "0515115a707117e7": "Klona till värdmappar",
   "1a4c5a5a50fc2363": "Nya worktrees",
-  "ce7cbc4e256df670": "Server- och leverantörsuppdateringar",
   "474db3fce8eb73f9": "Uppdateringar",
   "09f80834666668e9": "Sök efter leverantörsuppdateringar",
   "c215cdcdd8d10f69": "Fortsätt efter omstart",
@@ -21482,7 +21474,6 @@
       "item"
     ]
   ],
-  "3a260203f2c67208": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
   "dd96626316161779": [
     "Ladda ned ",
     [
@@ -27103,16 +27094,12 @@
   "786cf46a0c226dc5": "Bakgrundsaktivitet",
   "020c8e5d85ff8b14": "Ta bort efter så här många dagar.",
   "1794190073d02474": "Annat…",
-  "fadab437f76626be": "Det gick inte att köra rensningen",
   "bab448b26a7dcfbc": "Lagringsrensning",
   "219c31cdcdd512e1": "Äldre webbläsarbilder och loggar tas bort.",
   "d2ec244eb75fd586": "Webbläsarartefakter",
   "6b24800eb19dce6d": "Roterade loggar",
   "530776f7668b347a": "Senaste rensning",
   "13d078f8b571281a": "Ta bort nu",
-  "04c843c8b869cb4d": "Kunde inte läsa in den senaste körningen.",
-  "6614c00a9291c96a": "Rensningen har inte körts än.",
-  "1225c4b6cfbd1c9c": "Läser in senaste körningen…",
   "61918b75e76d6335": "Balanserad",
   "60be730d7d5032dc": "Prestanda",
   "1cf82eac83527dee": "Batterisparläge",
@@ -27120,16 +27107,6 @@
   "f5d56981bcdd4e88": "Pausar kontroller för inaktiva klienter, låsta värdar eller strömsparläge.",
   "e87047c865c6386e": "Tillåter avgränsade bakgrundskontroller så länge någon prenumererande klient är ansluten.",
   "b0806dcbc511232c": "Pausar också bakgrundskontroller när värden eller klienten går på batteri.",
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " misslyckades"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -29330,5 +29307,13 @@
   "d41fb0dadf136bab": "Prefix",
   "266641e4b8366fbf": "En ny plats flyttar inte befintliga worktrees.",
   "ca4242f5bc7cfca0": "Namngivning",
-  "fba4433547143c66": "Plats"
+  "fba4433547143c66": "Plats",
+  "d0e275325fa2df35": "Rapporter går till T3-teamet. De du ber om innehåller en översikt av senaste turerna.",
+  "dde821c10fba7a70": "Rensningen misslyckades",
+  "6ade100a967a32f7": "Ändra under Alla projekt.",
+  "d14829ad15b0d3e2": "Hittar även nya modeller.",
+  "5a0ab433b5e1f1fb": "Återupptar avbrutna trådar.",
+  "73ed5e9ae9d01b7d": "Håll datorn vaken",
+  "03da91fcd28de69f": "När agenter arbetar, locket öppet.",
+  "c21e5081b1033e9c": "Aldrig"
 }

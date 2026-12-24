@@ -40859,16 +40859,6 @@
     ],
     "” sairá da seção de fixadas."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " com falha"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -41527,5 +41517,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Selecione Todos os projetos"
+  "e7431ee50141e23a": "Selecione Todos os projetos",
+  "0c642bfe7530bfda": "Quando você pede, vê um breve relatório e o envia se aprovar.",
+  "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
+  "c21e5081b1033e9c": "Nunca"
 }

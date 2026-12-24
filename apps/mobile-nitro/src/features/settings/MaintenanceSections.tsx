@@ -9,23 +9,29 @@ import {
   resolveBackgroundActivityProfileOption,
 } from "@t3tools/client-runtime/background-activity";
 import {
+  AGENT_FEEDBACK_MODE_DESCRIPTIONS,
+  AGENT_FEEDBACK_MODE_LABELS,
+} from "@t3tools/client-runtime/contract-labels";
+import {
   hasStorageCleanupRules,
   parseStorageRetentionDays,
   STORAGE_RETENTION_DAYS,
   storageCleanupConfirmation,
+  storageCleanupProblem,
   storageCleanupRunDetails,
-  storageCleanupRunLine,
+  storageCleanupRunLabel,
   storageRetentionConfirmation,
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { ServerSettingsPatch, StorageCleanupSettings } from "@t3tools/contracts/settings";
+import {
+  AgentFeedbackMode,
+  type ServerSettingsPatch,
+  type StorageCleanupSettings,
+} from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState, useSyncExternalStore } from "react";
@@ -33,12 +39,16 @@ import { useState, useSyncExternalStore } from "react";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { alert, confirm, prompt } from "../../ui/uikit.ts";
-import { ActionRow, StatusRow, ValueRow } from "./controls.tsx";
+import { ValueRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+
+const isAgentFeedbackMode = Schema.is(AgentFeedbackMode);
 
 interface SectionProps {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -63,14 +73,9 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
     resolveBackgroundActivityProfileOption(target.settings),
   );
   const managed = managedSettingReason(targets, ["backgroundActivity"], m);
-  const description =
-    option === undefined || option === "advanced"
-      ? undefined
-      : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[option]);
-  const footer = managed ?? description;
   const title = m(msg("Background activity"));
   return (
-    <GroupedSection {...(footer === undefined ? {} : { footer })}>
+    <GroupedSection {...(managed === undefined ? {} : { footer: managed })}>
       <ValueRow
         label={title}
         value={
@@ -86,6 +91,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
             items={BACKGROUND_ACTIVITY_PROFILES.map((profile) => ({
               id: profile,
               title: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[profile]),
+              subtitle: m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[profile]),
               group: "profile",
               on: profile === option,
             }))}
@@ -121,7 +127,14 @@ function RetentionRow({
     if (
       next !== null &&
       storageRetentionDeletesMore(
-        targets.map((target) => target.settings.storageCleanup[setting]),
+        targets.map(
+          (target) =>
+            (
+              appAtomRegistry.get(
+                serverEnvironment.settingsValueAtom(target.environment.environmentId),
+              ) ?? target.settings
+            ).storageCleanup[setting],
+        ),
         next,
       ) &&
       !(await confirm({
@@ -189,6 +202,7 @@ export function StorageCleanupSections({
   readonly pending: boolean;
 }) {
   const m = useMessages();
+  const theme = useTheme();
   const [running, setRunning] = useState(false);
   if (
     !environments.every(
@@ -222,13 +236,13 @@ export function StorageCleanupSections({
           { environmentId: environment.environmentId, input: {} },
           { reportFailure: false },
         );
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-        return `${environment.label}: ${atomCommandFailureMessage(result, mNow)}`;
+        const problem = storageCleanupProblem(result, mNow);
+        return problem === null ? null : `${environment.label}: ${problem}`;
       }),
     );
     setRunning(false);
     const reasons = failures.filter((failure) => failure !== null);
-    if (reasons.length > 0) alert(mNow(msg("Could not run cleanup")), reasons.join("\n\n"));
+    if (reasons.length > 0) alert(mNow(msg("Cleanup failed")), reasons.join("\n\n"));
   };
   const managed = managedSettingReason(
     section.targets,
@@ -253,15 +267,13 @@ export function StorageCleanupSections({
           {reporting.map((environment) => (
             <LastCleanupRow key={environment.environmentId} environment={environment} />
           ))}
-          <ActionRow
+          <GroupedRow
             icon="trash"
-            destructive
-            title={m(msg("Delete now"))}
-            busyTitle={m(msg("Deleting…"))}
-            busy={running}
-            spinner
+            title={running ? m(msg("Deleting…")) : m(msg("Delete now"))}
+            tint={theme.danger}
             // A run started now would use the rules from before the save.
-            disabled={pending || runnable.length === 0}
+            disabled={running || pending || runnable.length === 0}
+            accessory={running ? <ActivityIndicator /> : null}
             onPress={() => void deleteNow()}
           />
         </GroupedSection>
@@ -282,25 +294,65 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     }),
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
-  if (report === null) {
-    return (
-      <StatusRow
-        title={environment.label}
-        line={
-          AsyncResult.isFailure(query)
-            ? m(msg("Could not load the last run."))
-            : AsyncResult.isSuccess(query)
-              ? m(msg("Cleanup hasn't run yet."))
-              : m(msg("Loading last run…"))
+  return (
+    <GroupedRow
+      icon="server.rack"
+      title={environment.label}
+      detail={
+        AsyncResult.isFailure(query)
+          ? m(msg("Unavailable"))
+          : AsyncResult.isSuccess(query)
+            ? storageCleanupRunLabel(report, nowMs, m)
+            : m(msg("Loading…"))
+      }
+      {...(report === null
+        ? {}
+        : {
+            chevron: true,
+            onPress: () => alert(environment.label, storageCleanupRunDetails(report, nowMs, m)),
+          })}
+    />
+  );
+}
+
+/** Which feedback agents send about T3 Code, on every selected environment that offers it. */
+export function AgentFeedbackSection({ targets, disabled, write }: SectionProps) {
+  const m = useMessages();
+  const supported = targets.filter(
+    (target) => target.environment.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  if (supported.length === 0) return null;
+  const mode = shared(supported, (target) => target.settings.agentFeedback.mode);
+  const managed = managedSettingReason(supported, ["agentFeedback"], m);
+  const title = m(msg("Agent feedback"));
+  return (
+    <GroupedSection
+      footer={
+        managed ??
+        m(msg("Reports go to the T3 team. Ones you ask for include an outline of recent turns."))
+      }
+    >
+      <ValueRow
+        label={title}
+        value={mode === undefined ? m(msg("Mixed")) : m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+        chevron="down"
+        disabled={disabled || managed !== undefined}
+        menu={
+          <MenuOverlay
+            accessibilityTitle={title}
+            items={AgentFeedbackMode.literals.map((id) => ({
+              id,
+              title: m(AGENT_FEEDBACK_MODE_LABELS[id]),
+              subtitle: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[id]),
+              group: "mode",
+              on: id === mode,
+            }))}
+            onSelect={(id) => {
+              if (isAgentFeedbackMode(id)) write({ agentFeedback: { mode: id } });
+            }}
+          />
         }
       />
-    );
-  }
-  return (
-    <StatusRow
-      title={environment.label}
-      line={storageCleanupRunLine(report, nowMs, m)}
-      onPress={() => alert(environment.label, storageCleanupRunDetails(report, m))}
-    />
+    </GroupedSection>
   );
 }

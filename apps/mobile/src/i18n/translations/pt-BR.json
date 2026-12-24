@@ -3872,18 +3872,11 @@
   "8c7e8e15a62e2dea": "Como o T3 Code o acessa",
   "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
   "81db114dcfa23e26": "Feedback dos agentes",
-  "84629ebbe25ce4a5": [
-    "Feedback dos agentes · ",
-    [
-      "label"
-    ]
-  ],
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "5d4bc25be26e6736": "Excluir chamadas de ferramenta antigas",
   "770555c758a61386": "Exclui permanentemente chamadas de ferramenta e raciocínio quando um subagente fica 2 dias inativo ou outra thread fica 30 dias, e as entradas e saídas longas de ferramentas anteriores a uma compactação após 2 dias. Mensagens e respostas permanecem. Só é executado quando o banco de dados passa de 1 GiB.",
   "bfe8496c33b2169d": "Compactação em segundo plano",
-  "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "e16a9dad2a2b646f": "Conecte um ambiente para experimentar os betas dele.",
   "fdfc9f786879bc15": "Estes recursos são EXPERIMENTAIS.",
   "97937b2b9801dbbe": "O que está aqui pode parar de funcionar, mudar ou desaparecer a qualquer momento",
@@ -4423,7 +4416,6 @@
   "0412f6f83f185579": "Clones",
   "0515115a707117e7": "Clonar em pastas por host",
   "1a4c5a5a50fc2363": "Novos worktrees",
-  "ce7cbc4e256df670": "Atualizações do servidor e dos provedores",
   "474db3fce8eb73f9": "Atualizações",
   "09f80834666668e9": "Verificar atualizações dos provedores",
   "c215cdcdd8d10f69": "Continuar após reiniciar",
@@ -21531,7 +21523,6 @@
       "item"
     ]
   ],
-  "3a260203f2c67208": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "dd96626316161779": [
     "Baixar ",
     [
@@ -27140,16 +27131,12 @@
   "786cf46a0c226dc5": "Atividade em segundo plano",
   "020c8e5d85ff8b14": "Excluir depois deste número de dias.",
   "1794190073d02474": "Outro…",
-  "fadab437f76626be": "Não foi possível executar a limpeza",
   "bab448b26a7dcfbc": "Limpeza de armazenamento",
   "219c31cdcdd512e1": "Capturas do navegador e logs mais antigos que isso são excluídos.",
   "d2ec244eb75fd586": "Artefatos do navegador",
   "6b24800eb19dce6d": "Logs rotacionados",
   "530776f7668b347a": "Última limpeza",
   "13d078f8b571281a": "Excluir agora",
-  "04c843c8b869cb4d": "Não foi possível carregar a última execução.",
-  "6614c00a9291c96a": "A limpeza ainda não foi executada.",
-  "1225c4b6cfbd1c9c": "Carregando a última execução…",
   "61918b75e76d6335": "Equilibrado",
   "60be730d7d5032dc": "Desempenho",
   "1cf82eac83527dee": "Economia de bateria",
@@ -27157,16 +27144,6 @@
   "f5d56981bcdd4e88": "Pausa as verificações para clientes ociosos, hosts bloqueados ou modo de pouca energia.",
   "e87047c865c6386e": "Permite verificações em segundo plano com escopo enquanto algum cliente inscrito estiver conectado.",
   "b0806dcbc511232c": "Também pausa as verificações em segundo plano quando o host ou o cliente está na bateria.",
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " com falha"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -29376,5 +29353,13 @@
   "d41fb0dadf136bab": "Prefixo",
   "266641e4b8366fbf": "Mudar o local não move os worktrees existentes.",
   "ca4242f5bc7cfca0": "Formato",
-  "fba4433547143c66": "Local"
+  "fba4433547143c66": "Local",
+  "d0e275325fa2df35": "Os relatórios vão para a equipe do T3. Os que você pede incluem um resumo dos turnos recentes.",
+  "dde821c10fba7a70": "A limpeza falhou",
+  "6ade100a967a32f7": "Altere em Todos os projetos.",
+  "d14829ad15b0d3e2": "Também busca novos modelos.",
+  "5a0ab433b5e1f1fb": "Retoma threads interrompidas.",
+  "73ed5e9ae9d01b7d": "Manter computador ativo",
+  "03da91fcd28de69f": "Com agentes ativos e tampa aberta.",
+  "c21e5081b1033e9c": "Nunca"
 }

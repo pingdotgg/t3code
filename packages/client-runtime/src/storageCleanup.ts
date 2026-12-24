@@ -8,6 +8,11 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { type M, msg, part, plural } from "gt-i18n";
 
 import { formatRelativeTimeLabel } from "./relativeTime.ts";
+import {
+  type AtomCommandResult,
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+} from "./state/runtime.ts";
 
 const hasWorktreeRules = (rules: WorktreeCleanupRules) =>
   rules.worktreeAfterDays !== null ||
@@ -53,31 +58,38 @@ export function storageRetentionLabel(days: number | null, resolve: M): string {
       );
 }
 
-/** The last run in one line: when, and what it freed or how much it could not remove. */
-export function storageCleanupRunLine(
-  report: StorageCleanupReport,
+/** A server's last run as a row's value: when it ran, or how much it could not remove. */
+export function storageCleanupRunLabel(
+  report: StorageCleanupReport | null,
   nowMs: number,
   resolve: M,
 ): string {
-  const when = formatRelativeTimeLabel(report.finishedAt, resolve, nowMs);
+  if (report === null) return resolve(msg({ context: "the cleanup has not run" })`Never`);
   return report.counts.failed > 0
-    ? resolve(msg`${{ when }} · ${{ failed: report.counts.failed }} failed`)
-    : resolve(msg`${{ when }} · ${{ bytes: formatBytes(report.bytesFreed) }} recovered`);
+    ? resolve(msg`${{ count: report.counts.failed }} failed`)
+    : formatRelativeTimeLabel(report.finishedAt, resolve, nowMs);
 }
 
 const SHOWN_FAILURES = 3;
 
-/** What tapping the last run shows: its counts, and why the first items stayed. */
-export function storageCleanupRunDetails(report: StorageCleanupReport, resolve: M): string {
+/** What tapping the last run shows: when, what it freed, and why the first items stayed. */
+export function storageCleanupRunDetails(
+  report: StorageCleanupReport,
+  nowMs: number,
+  resolve: M,
+): string {
   const { removed, kept, failed } = report.counts;
   const counts =
     failed > 0
       ? resolve(msg`${{ removed }} removed, ${{ kept }} kept, ${{ failed }} failed`)
       : resolve(msg`${{ removed }} removed, ${{ kept }} kept`);
+  const freed = resolve(
+    msg`${{ when: formatRelativeTimeLabel(report.finishedAt, resolve, nowMs) }} · ${{ bytes: formatBytes(report.bytesFreed) }} recovered`,
+  );
   const reasons = report.entries.flatMap((entry) =>
     entry.outcome === "failed" ? [entry.reason] : [],
   );
-  return [counts, ...new Set(reasons)].slice(0, SHOWN_FAILURES + 1).join("\n\n");
+  return [`${freed}\n${counts}`, ...new Set(reasons)].slice(0, SHOWN_FAILURES + 1).join("\n\n");
 }
 
 /** Asks before a manual run, which covers every cleanup rule, worktrees too. */
@@ -117,4 +129,17 @@ export function storageRetentionConfirmation(
     ),
     confirmText: resolve(msg({ context: "verb, runs the cleanup" })`Delete`),
   };
+}
+
+/** Why a manual run left something behind, or null when it removed all it should. */
+export function storageCleanupProblem(
+  result: AtomCommandResult<StorageCleanupReport, unknown>,
+  resolve: M,
+): string | null {
+  if (result._tag === "Success") {
+    return result.value.entries.find((entry) => entry.outcome === "failed")?.reason ?? null;
+  }
+  return isAtomCommandInterrupted(result)
+    ? resolve(msg("The connection dropped before this finished."))
+    : atomCommandFailureMessage(result, resolve);
 }

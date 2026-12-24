@@ -40917,16 +40917,6 @@
     ],
     "” saldrá de tu sección de fijados."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " con error"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -41585,5 +41575,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Elige Todos los proyectos para cambiarlo"
+  "e7431ee50141e23a": "Elige Todos los proyectos para cambiarlo",
+  "0c642bfe7530bfda": "Cuando lo pides, ves un breve informe y lo envías si lo apruebas.",
+  "1c3550ca6f3e631a": "Los agentes también informan por su cuenta de los problemas que encuentran en T3 Code.",
+  "c21e5081b1033e9c": "Nunca"
 }

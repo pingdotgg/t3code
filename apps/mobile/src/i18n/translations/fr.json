@@ -3861,18 +3861,11 @@
   "8c7e8e15a62e2dea": "Comment T3 Code le joint",
   "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
   "81db114dcfa23e26": "Retours des agents",
-  "84629ebbe25ce4a5": [
-    "Retours des agents · ",
-    [
-      "label"
-    ]
-  ],
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "5d4bc25be26e6736": "Supprimer les anciens appels d’outils",
   "770555c758a61386": "Supprime définitivement les appels d’outils et le raisonnement après 2 jours d’inactivité d’un sous-agent ou 30 jours pour un autre fil, et les longues entrées et sorties d’outils antérieures à un compactage après 2 jours. Les messages et les réponses restent. S’exécute seulement quand la base de données dépasse 1 Gio.",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
-  "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "e16a9dad2a2b646f": "Connectez un environnement pour essayer ses bêtas.",
   "fdfc9f786879bc15": "Ces fonctionnalités sont EXPÉRIMENTALES.",
   "97937b2b9801dbbe": "Ce qui se trouve ici peut cesser de fonctionner, changer ou disparaître à tout moment",
@@ -4412,7 +4405,6 @@
   "0412f6f83f185579": "Clones",
   "0515115a707117e7": "Cloner dans des dossiers par hôte",
   "1a4c5a5a50fc2363": "Nouveaux worktrees",
-  "ce7cbc4e256df670": "Mises à jour du serveur et des fournisseurs",
   "474db3fce8eb73f9": "Mises à jour",
   "09f80834666668e9": "Vérifier les mises à jour des fournisseurs",
   "c215cdcdd8d10f69": "Poursuivre après un redémarrage",
@@ -21414,7 +21406,6 @@
       "item"
     ]
   ],
-  "3a260203f2c67208": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
   "dd96626316161779": [
     "Télécharger ",
     [
@@ -27022,16 +27013,12 @@
   "786cf46a0c226dc5": "Activité en arrière-plan",
   "020c8e5d85ff8b14": "Supprimer après ce nombre de jours.",
   "1794190073d02474": "Autre…",
-  "fadab437f76626be": "Impossible de lancer le nettoyage",
   "bab448b26a7dcfbc": "Nettoyage du stockage",
   "219c31cdcdd512e1": "Les captures du navigateur et les anciens journaux dépassant cet âge sont supprimés.",
   "d2ec244eb75fd586": "Artefacts du navigateur",
   "6b24800eb19dce6d": "Journaux archivés",
   "530776f7668b347a": "Dernier nettoyage",
   "13d078f8b571281a": "Supprimer maintenant",
-  "04c843c8b869cb4d": "Impossible de charger la dernière exécution.",
-  "6614c00a9291c96a": "Le nettoyage n’a pas encore été exécuté.",
-  "1225c4b6cfbd1c9c": "Chargement de la dernière exécution…",
   "61918b75e76d6335": "Équilibré",
   "60be730d7d5032dc": "Performance",
   "1cf82eac83527dee": "Économie de batterie",
@@ -27039,16 +27026,6 @@
   "f5d56981bcdd4e88": "Suspend les sondages pour les clients inactifs, les hôtes verrouillés ou en mode basse consommation.",
   "e87047c865c6386e": "Autorise des sondages ciblés en arrière-plan tant qu’un client abonné reste connecté.",
   "b0806dcbc511232c": "Suspend aussi les sondages en arrière-plan quand l’hôte ou le client est sur batterie.",
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " en échec"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -29256,5 +29233,13 @@
   "d41fb0dadf136bab": "Préfixe",
   "266641e4b8366fbf": "Changer l’emplacement ne déplace pas les worktrees existants.",
   "ca4242f5bc7cfca0": "Format",
-  "fba4433547143c66": "Emplacement"
+  "fba4433547143c66": "Emplacement",
+  "d0e275325fa2df35": "Les rapports vont à l’équipe T3. Ceux que vous demandez résument les derniers tours.",
+  "dde821c10fba7a70": "Le nettoyage a échoué",
+  "6ade100a967a32f7": "À modifier dans Tous les projets.",
+  "d14829ad15b0d3e2": "Trouve aussi les nouveaux modèles.",
+  "5a0ab433b5e1f1fb": "Reprend les fils interrompus.",
+  "73ed5e9ae9d01b7d": "Garder l’ordinateur éveillé",
+  "03da91fcd28de69f": "Agents actifs, capot ouvert.",
+  "c21e5081b1033e9c": "Jamais"
 }

@@ -40892,16 +40892,6 @@
     ],
     "“ wird aus deinem Bereich „Angeheftet“ entfernt."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " fehlgeschlagen"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -41553,5 +41543,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen"
+  "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
+  "0c642bfe7530bfda": "Wenn du darum bittest, siehst du einen kurzen Bericht und sendest ihn, wenn du zustimmst.",
+  "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen.",
+  "c21e5081b1033e9c": "Nie"
 }

@@ -3855,18 +3855,11 @@
   "8c7e8e15a62e2dea": "How T3 Code reaches it",
   "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
   "81db114dcfa23e26": "Agent feedback",
-  "84629ebbe25ce4a5": [
-    "Agent feedback · ",
-    [
-      "label"
-    ]
-  ],
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "5d4bc25be26e6736": "Delete old tool calls",
   "770555c758a61386": "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
   "bfe8496c33b2169d": "Background compaction",
-  "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "fdfc9f786879bc15": "These are EXPERIMENTAL features.",
   "97937b2b9801dbbe": "Things here can break, change and disappear at any point",
@@ -4407,7 +4400,6 @@
   "0412f6f83f185579": "Clones",
   "0515115a707117e7": "Clone into host folders",
   "1a4c5a5a50fc2363": "New worktrees",
-  "ce7cbc4e256df670": "Server and provider updates",
   "474db3fce8eb73f9": "Updates",
   "09f80834666668e9": "Check provider updates",
   "c215cdcdd8d10f69": "Continue after restart",
@@ -21506,7 +21498,6 @@
       "item"
     ]
   ],
-  "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": [
     "Download ",
     [
@@ -27079,16 +27070,12 @@
   "786cf46a0c226dc5": "Background activity",
   "020c8e5d85ff8b14": "Delete after this many days.",
   "1794190073d02474": "Other…",
-  "fadab437f76626be": "Could not run cleanup",
   "bab448b26a7dcfbc": "Storage cleanup",
   "219c31cdcdd512e1": "Browser captures and old logs past this age are deleted.",
   "d2ec244eb75fd586": "Browser artifacts",
   "6b24800eb19dce6d": "Rotated logs",
   "530776f7668b347a": "Last cleanup",
   "13d078f8b571281a": "Delete now",
-  "04c843c8b869cb4d": "Could not load the last run.",
-  "6614c00a9291c96a": "Cleanup hasn't run yet.",
-  "1225c4b6cfbd1c9c": "Loading last run…",
   "61918b75e76d6335": "Balanced",
   "60be730d7d5032dc": "Performance",
   "1cf82eac83527dee": "Battery saver",
@@ -27096,16 +27083,6 @@
   "f5d56981bcdd4e88": "Pauses probes for idle clients, locked hosts, or low power mode.",
   "e87047c865c6386e": "Allows scoped background probes while any subscribed client remains connected.",
   "b0806dcbc511232c": "Also pauses background probes when the host or client is on battery.",
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " failed"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -29336,5 +29313,13 @@
   "d41fb0dadf136bab": "Prefix",
   "266641e4b8366fbf": "A new location does not move existing worktrees.",
   "ca4242f5bc7cfca0": "Naming",
-  "fba4433547143c66": "Location"
+  "fba4433547143c66": "Location",
+  "d0e275325fa2df35": "Reports go to the T3 team. Ones you ask for include an outline of recent turns.",
+  "dde821c10fba7a70": "Cleanup failed",
+  "6ade100a967a32f7": "Change it under All projects.",
+  "d14829ad15b0d3e2": "Also finds new models.",
+  "5a0ab433b5e1f1fb": "Resumes interrupted threads.",
+  "73ed5e9ae9d01b7d": "Keep computer awake",
+  "03da91fcd28de69f": "While agents work, lid open.",
+  "c21e5081b1033e9c": "Never"
 }

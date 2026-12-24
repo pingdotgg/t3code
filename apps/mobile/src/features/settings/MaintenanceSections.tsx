@@ -8,22 +8,28 @@ import {
   resolveBackgroundActivityProfileOption,
 } from "@t3tools/client-runtime/background-activity";
 import {
+  AGENT_FEEDBACK_MODE_DESCRIPTIONS,
+  AGENT_FEEDBACK_MODE_LABELS,
+} from "@t3tools/client-runtime/contract-labels";
+import {
   hasStorageCleanupRules,
   parseStorageRetentionDays,
   STORAGE_RETENTION_DAYS,
   storageCleanupConfirmation,
+  storageCleanupProblem,
   storageCleanupRunDetails,
-  storageCleanupRunLine,
+  storageCleanupRunLabel,
   storageRetentionConfirmation,
   storageRetentionDeletesMore,
   storageRetentionLabel,
 } from "@t3tools/client-runtime/storage-cleanup";
-import {
-  atomCommandFailureMessage,
-  isAtomCommandInterrupted,
-} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch, StorageCleanupSettings } from "@t3tools/contracts/settings";
+import {
+  AgentFeedbackMode,
+  type ServerSettingsPatch,
+  type StorageCleanupSettings,
+} from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -32,12 +38,15 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { useNowMinuteMs } from "../../lib/clock";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { managedSettingReason, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
+
+const isAgentFeedbackMode = Schema.is(AgentFeedbackMode);
 
 interface SectionProps {
   readonly targets: readonly ScopedMobileSettingsTarget[];
@@ -63,13 +72,10 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
     resolveBackgroundActivityProfileOption(target.settings),
   );
   const managed = managedSettingReason(targets, ["backgroundActivity"], m);
-  const description =
-    option === undefined || option === "advanced"
-      ? undefined
-      : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[option]);
   return (
-    <SettingsSection footer={managed ?? description}>
+    <SettingsSection footer={managed}>
       <SettingsSelectRow
+        icon="timer"
         label={gt`Background activity`}
         value={
           option === undefined ? gt`Mixed` : m(BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS[option])
@@ -80,6 +86,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
             : BACKGROUND_ACTIVITY_PROFILES.map((profile) => ({
                 id: profile,
                 title: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[profile]),
+                subtitle: m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[profile]),
                 state: profile === option ? "on" : "off",
               }))
         }
@@ -95,6 +102,7 @@ export function BackgroundActivitySection({ targets, disabled, write }: SectionP
 type RetentionKey = "browserArtifactsAfterDays" | "logsAfterDays";
 
 function RetentionRow({
+  icon,
   label,
   setting,
   borderTop,
@@ -102,6 +110,7 @@ function RetentionRow({
   disabled,
   write,
 }: SectionProps & {
+  readonly icon: "globe" | "doc.text";
   readonly label: string;
   readonly setting: RetentionKey;
   readonly borderTop?: boolean;
@@ -117,7 +126,14 @@ function RetentionRow({
     if (
       next === null ||
       !storageRetentionDeletesMore(
-        targets.map((target) => target.settings.storageCleanup[setting]),
+        targets.map(
+          (target) =>
+            (
+              appAtomRegistry.get(
+                serverEnvironment.settingsValueAtom(target.environment.environmentId),
+              ) ?? target.settings
+            ).storageCleanup[setting],
+        ),
         next,
       )
     )
@@ -137,6 +153,7 @@ function RetentionRow({
   ].sort((left, right) => left - right);
   return (
     <SettingsSelectRow
+      icon={icon}
       label={label}
       value={days === undefined ? gt`Mixed` : storageRetentionLabel(days, m)}
       borderTop={borderTop === true}
@@ -208,13 +225,13 @@ export function StorageCleanupSections({
     const failures = await Promise.all(
       runnable.map(async (environment) => {
         const result = await run({ environmentId: environment.environmentId, input: {} });
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-        return `${environment.label}: ${atomCommandFailureMessage(result, m)}`;
+        const problem = storageCleanupProblem(result, m);
+        return problem === null ? null : `${environment.label}: ${problem}`;
       }),
     );
     setRunning(false);
     const reasons = failures.filter((failure) => failure !== null);
-    if (reasons.length > 0) Dialog.alert(gt`Could not run cleanup`, reasons.join("\n\n"));
+    if (reasons.length > 0) Dialog.alert(gt`Cleanup failed`, reasons.join("\n\n"));
   };
   const managed = managedSettingReason(
     section.targets,
@@ -229,10 +246,17 @@ export function StorageCleanupSections({
       >
         <RetentionRow
           {...section}
+          icon="globe"
           label={gt`Browser artifacts`}
           setting="browserArtifactsAfterDays"
         />
-        <RetentionRow {...section} label={gt`Rotated logs`} setting="logsAfterDays" borderTop />
+        <RetentionRow
+          {...section}
+          icon="doc.text"
+          label={gt`Rotated logs`}
+          setting="logsAfterDays"
+          borderTop
+        />
       </SettingsSection>
       {reporting.length > 0 ? (
         <SettingsSection
@@ -281,31 +305,61 @@ function LastCleanupRow({ environment }: { readonly environment: SettingsTarget 
     }),
   );
   const report = AsyncResult.isSuccess(query) ? query.value : null;
-  if (report !== null) {
-    return (
-      <ListRow
-        icon="server.rack"
-        label={environment.label}
-        description={storageCleanupRunLine(report, nowMs, m)}
-        oneLine
-        onPress={() => Dialog.alert(environment.label, storageCleanupRunDetails(report, m))}
-      />
-    );
-  }
   return (
-    <ListActionRow
+    <ListRow
       icon="server.rack"
       label={environment.label}
-      description={
+      detail={
         AsyncResult.isFailure(query)
-          ? gt`Could not load the last run.`
+          ? gt`Unavailable`
           : AsyncResult.isSuccess(query)
-            ? gt`Cleanup hasn't run yet.`
-            : gt`Loading last run…`
+            ? storageCleanupRunLabel(report, nowMs, m)
+            : gt`Loading…`
       }
-      oneLine
-      disabled
-      onPress={() => {}}
+      disabled={report === null}
+      onPress={() => {
+        if (report !== null)
+          Dialog.alert(environment.label, storageCleanupRunDetails(report, nowMs, m));
+      }}
     />
+  );
+}
+
+/** Which feedback agents send about T3 Code, on every selected environment that offers it. */
+export function AgentFeedbackSection({ targets, disabled, write }: SectionProps) {
+  const gt = useGT();
+  const m = useMessages();
+  const supported = targets.filter(
+    (target) => target.environment.serverConfig.environment.capabilities.agentFeedback === true,
+  );
+  if (supported.length === 0) return null;
+  const mode = shared(supported, (target) => target.settings.agentFeedback.mode);
+  const managed = managedSettingReason(supported, ["agentFeedback"], m);
+  return (
+    <SettingsSection
+      footer={
+        managed ??
+        gt`Reports go to the T3 team. Ones you ask for include an outline of recent turns.`
+      }
+    >
+      <SettingsSelectRow
+        icon="bubble.left"
+        label={gt`Agent feedback`}
+        value={mode === undefined ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+        actions={
+          disabled || managed !== undefined
+            ? []
+            : AgentFeedbackMode.literals.map((choice) => ({
+                id: choice,
+                title: m(AGENT_FEEDBACK_MODE_LABELS[choice]),
+                subtitle: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[choice]),
+                state: choice === mode ? "on" : "off",
+              }))
+        }
+        onSelect={(id) => {
+          if (isAgentFeedbackMode(id)) write({ agentFeedback: { mode: id } });
+        }}
+      />
+    </SettingsSection>
   );
 }

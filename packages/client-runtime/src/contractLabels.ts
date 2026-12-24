@@ -19,7 +19,7 @@ import {
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@t3tools/contracts/worktreeSetup";
-import type { IdleCompactionMode } from "@t3tools/contracts/settings";
+import type { AgentFeedbackMode, IdleCompactionMode } from "@t3tools/contracts/settings";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -266,3 +266,16 @@ export function sourceControlInstallHintText(hint: string, resolve: M = mSource)
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
 }
+
+/** The mobile menus' choices for who sends feedback about T3 Code, and when. */
+export const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
+};
+
+export const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents send no feedback to the T3 team."),
+  "on-request": msg("When you ask, you see a short report and send it if you approve."),
+  auto: msg("Agents also report T3 Code problems they hit on their own."),
+};

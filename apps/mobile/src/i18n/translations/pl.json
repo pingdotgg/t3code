@@ -4393,18 +4393,11 @@
   "8c7e8e15a62e2dea": "Jak T3 Code się z nim łączy",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
-  "84629ebbe25ce4a5": [
-    "Informacje zwrotne agentów · ",
-    [
-      "label"
-    ]
-  ],
   "eaa192350a5a77de": "Szybki checkout worktree",
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
   "770555c758a61386": "Trwale usuwa wywołania narzędzi i rozumowanie, gdy subagent jest nieaktywny przez 2 dni, a inny wątek przez 30 dni, oraz długie dane wejściowe i wyjściowe narzędzi sprzed kompaktowania po 2 dniach. Wiadomości i odpowiedzi pozostają. Działa tylko wtedy, gdy baza danych przekracza 1 GiB.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
-  "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "fdfc9f786879bc15": "To są funkcje EKSPERYMENTALNE.",
   "97937b2b9801dbbe": "To, co tu jest, może w każdej chwili przestać działać, zmienić się lub zniknąć",
@@ -4956,7 +4949,6 @@
   "0412f6f83f185579": "Klony",
   "0515115a707117e7": "Klonuj do folderów hosta",
   "1a4c5a5a50fc2363": "Nowe worktree",
-  "ce7cbc4e256df670": "Aktualizacje serwera i dostawców",
   "474db3fce8eb73f9": "Aktualizacje",
   "09f80834666668e9": "Sprawdzaj aktualizacje dostawców",
   "c215cdcdd8d10f69": "Kontynuuj po ponownym uruchomieniu",
@@ -26491,7 +26483,6 @@
       "item"
     ]
   ],
-  "3a260203f2c67208": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": [
     "Pobrać ",
     [
@@ -32951,16 +32942,12 @@
   "786cf46a0c226dc5": "Aktywność w tle",
   "020c8e5d85ff8b14": "Usuń po tylu dniach.",
   "1794190073d02474": "Inne…",
-  "fadab437f76626be": "Nie udało się uruchomić czyszczenia",
   "bab448b26a7dcfbc": "Czyszczenie pamięci",
   "219c31cdcdd512e1": "Starsze zrzuty przeglądarki i logi są usuwane.",
   "d2ec244eb75fd586": "Artefakty przeglądarki",
   "6b24800eb19dce6d": "Rotowane logi",
   "530776f7668b347a": "Ostatnie czyszczenie",
   "13d078f8b571281a": "Usuń teraz",
-  "04c843c8b869cb4d": "Nie udało się wczytać ostatniego uruchomienia.",
-  "6614c00a9291c96a": "Czyszczenie jeszcze nie zostało uruchomione.",
-  "1225c4b6cfbd1c9c": "Ładowanie ostatniego uruchomienia…",
   "61918b75e76d6335": "Zrównoważony",
   "60be730d7d5032dc": "Wydajność",
   "1cf82eac83527dee": "Oszczędzanie baterii",
@@ -32968,16 +32955,6 @@
   "f5d56981bcdd4e88": "Wstrzymuje sondowanie dla bezczynnych klientów, zablokowanych hostów albo trybu niskiego zużycia energii.",
   "e87047c865c6386e": "Zezwala na zakresowe sondowania w tle, dopóki dowolny subskrybowany klient pozostaje połączony.",
   "b0806dcbc511232c": "Wstrzymuje też sondowania w tle, gdy host lub klient działa na baterii.",
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    "błędy: ",
-    [
-      "failed"
-    ]
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -35440,5 +35417,13 @@
   "d41fb0dadf136bab": "Prefiks",
   "266641e4b8366fbf": "Nowa lokalizacja nie przenosi istniejących worktree.",
   "ca4242f5bc7cfca0": "Nazewnictwo",
-  "fba4433547143c66": "Lokalizacja"
+  "fba4433547143c66": "Lokalizacja",
+  "d0e275325fa2df35": "Raporty trafiają do zespołu T3. Te na Twoją prośbę zawierają zarys ostatnich tur.",
+  "dde821c10fba7a70": "Czyszczenie nie powiodło się",
+  "6ade100a967a32f7": "Zmień w Wszystkie projekty.",
+  "d14829ad15b0d3e2": "Znajduje też nowe modele.",
+  "5a0ab433b5e1f1fb": "Wznawia przerwane wątki.",
+  "73ed5e9ae9d01b7d": "Nie usypiaj komputera",
+  "03da91fcd28de69f": "Gdy agenci pracują, klapa otwarta.",
+  "c21e5081b1033e9c": "Nigdy"
 }

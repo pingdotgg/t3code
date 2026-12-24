@@ -40696,16 +40696,6 @@
     ],
     " » sera retiré de votre section des épinglés."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " en échec"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -41364,5 +41354,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Choisissez Tous les projets"
+  "e7431ee50141e23a": "Choisissez Tous les projets",
+  "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
+  "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
+  "c21e5081b1033e9c": "Jamais"
 }

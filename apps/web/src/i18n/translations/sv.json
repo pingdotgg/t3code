@@ -40816,16 +40816,6 @@
     ],
     "” flyttas från dina fästa trådar."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " misslyckades"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -41476,5 +41466,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Välj Alla projekt för att ändra"
+  "e7431ee50141e23a": "Välj Alla projekt för att ändra",
+  "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
+  "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
+  "c21e5081b1033e9c": "Aldrig"
 }

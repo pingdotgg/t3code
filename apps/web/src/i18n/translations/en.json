@@ -40888,16 +40888,6 @@
     ],
     "” will move out of your pinned section."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    [
-      "failed"
-    ],
-    " failed"
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -41576,5 +41566,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Select All projects to change"
+  "e7431ee50141e23a": "Select All projects to change",
+  "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
+  "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
+  "c21e5081b1033e9c": "Never"
 }

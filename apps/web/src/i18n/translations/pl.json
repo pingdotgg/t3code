@@ -48598,16 +48598,6 @@
     ],
     "” opuści sekcję przypiętych."
   ],
-  "d438eb799d865f44": [
-    [
-      "when"
-    ],
-    " · ",
-    "błędy: ",
-    [
-      "failed"
-    ]
-  ],
   "e49778590235b7b0": [
     [
       "when"
@@ -49348,5 +49338,8 @@
       "feature"
     ]
   ],
-  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty"
+  "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
+  "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
+  "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
+  "c21e5081b1033e9c": "Nigdy"
 }
