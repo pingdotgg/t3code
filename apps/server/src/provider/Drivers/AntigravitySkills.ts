@@ -3,6 +3,7 @@ import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEn
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -167,12 +168,9 @@ export const readAntigravityBoundedFile = Effect.fn("readAntigravityBoundedFile"
 const readAntigravityPluginPreferences = Effect.fn("readAntigravityPluginPreferences")(function* (
   configPath: string,
 ) {
-  const config = yield* readAntigravityBoundedFile(configPath);
-  const preferences = config === undefined ? undefined : decodePluginPreferences(config);
+  const preferences = decodePluginPreferences(yield* readAntigravityBoundedFile(configPath));
   return new Map(
-    Object.entries(
-      (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
-    ).flatMap(([name, plugin]) =>
+    Object.entries(Option.getOrUndefined(preferences)?.plugins ?? {}).flatMap(([name, plugin]) =>
       plugin.enabled === undefined ? [] : [[name, plugin.enabled] as const],
     ),
   );
@@ -254,10 +252,9 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
   const inherited = options?.inherited;
   const plugins = new Map<string, AntigravityPluginEntry>();
   const shadowed = new Set<string>();
-  let preferences: ReadonlyMap<string, boolean> | undefined;
-  if (inherited?.size) {
-    preferences = yield* readAntigravityPluginPreferences(configPath);
-  }
+  let preferences = inherited?.size
+    ? yield* readAntigravityPluginPreferences(configPath)
+    : undefined;
   const entries = options?.replacesLegacyLink
     ? undefined
     : yield* readIfPresent(fileSystem.readDirectoryEntries(pluginsDirectory), pluginsDirectory);
