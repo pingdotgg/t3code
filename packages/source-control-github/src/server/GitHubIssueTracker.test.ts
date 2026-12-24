@@ -134,13 +134,6 @@ const DETAIL_RESPONSE = JSON.stringify({
   },
 });
 
-/** A repository GitHub has not given issue statuses yet. */
-const NO_STATUSES = {
-  data: {
-    repository: { planningStatuses: null, issue: { viewerCanSetStatus: true, status: null } },
-  },
-};
-
 const decodeVariables = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -184,12 +177,10 @@ function tracker(onRequest: (variables: unknown) => void, templateRepository?: u
         HttpClient.make((request) => {
           if (request.body._tag !== "Uint8Array")
             return Effect.die("Expected a GraphQL JSON request.");
-          const { query, variables } = decodeVariables(new TextDecoder().decode(request.body.body));
-          const statusRead = query.includes("query IssueStatuses");
-          if (!statusRead) onRequest(variables);
-          const body = statusRead
-            ? JSON.stringify(NO_STATUSES)
-            : templateRepository !== undefined
+          const { variables } = decodeVariables(new TextDecoder().decode(request.body.body));
+          onRequest(variables);
+          const body =
+            templateRepository !== undefined
               ? JSON.stringify({ data: { repository: templateRepository } })
               : "labelsCursor" in variables
                 ? JSON.stringify({
@@ -279,13 +270,16 @@ describe("GitHubIssueTracker", () => {
           const { query, variables } = decodeVariables(text);
           expect(request.method).toBe("POST");
           const operation = query.match(/(?:query|mutation)\s+(\w+)/)?.[1];
-          if (operation === "IssueStatuses") {
-            response = NO_STATUSES;
-          } else if (operation === "IssueNodeId" || operation === "IssueCommentScope") {
+          if (
+            operation === "IssueNodeId" ||
+            operation === "IssueStatuses" ||
+            operation === "IssueCommentScope"
+          ) {
             expect(variables).toMatchObject({ owner: "acme", name: "web" });
             response = {
               data: {
                 repository: {
+                  ...(operation === "IssueStatuses" ? { planningStatuses: null } : {}),
                   issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
                 },
                 ...(operation === "IssueCommentScope"
@@ -478,14 +472,8 @@ describe("GitHubIssueTracker", () => {
               data: {
                 repository: {
                   planningStatuses,
-                  issue: { viewerCanSetStatus: false, status: planningStatuses.nodes[1] },
+                  issue: { id: "I_42", state: "OPEN", stateReason: null },
                 },
-              },
-            };
-          } else if (operation === "IssueNodeId") {
-            response = {
-              data: {
-                repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
               },
             };
           } else {
@@ -589,11 +577,10 @@ describe("GitHubIssueTracker", () => {
           labels: { pageInfo: page, nodes: [] },
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
-        const body = operation === "IssueStatuses" ? NO_STATUSES : detail;
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
-            new Response(JSON.stringify(body), {
+            new Response(JSON.stringify(detail), {
               headers: { "content-type": "application/json" },
             }),
           ),
@@ -621,14 +608,20 @@ describe("GitHubIssueTracker", () => {
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
         const body =
-          operation === "IssueSearchWithStatus" || operation === "IssueDetailWithStatus"
+          operation === "IssueStatuses" || operation.endsWith("WithStatus")
             ? {
                 data: null,
                 errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
               }
             : operation === "IssueDetail"
               ? detail
-              : { data: { search: { pageInfo: page, nodes: [] } } };
+              : operation === "IssueNodeId"
+                ? {
+                    data: {
+                      repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
+                    },
+                  }
+                : { data: { search: { pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -649,18 +642,19 @@ describe("GitHubIssueTracker", () => {
         limit: 10,
       });
       expect(listing.items).toEqual([]);
-      const issue = yield* api.getIssue({
-        cwd: "/w",
-        host: "github.com",
-        scope: "acme/web",
-        key: "42",
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      expect((yield* api.getIssue(target)).key).toBe("42");
+      // The issue is still proven to be one, and its states are GitHub's own.
+      expect(yield* Effect.flip(api.setState({ ...target, state: "Backlog" }))).toMatchObject({
+        detail: 'A GitHub issue has no "Backlog" state.',
       });
-      expect(issue.key).toBe("42");
       expect(operations).toEqual([
         "IssueSearchWithStatus",
         "IssueSearch",
         "IssueDetailWithStatus",
         "IssueDetail",
+        "IssueStatuses",
+        "IssueNodeId",
       ]);
     }),
   );
@@ -822,7 +816,7 @@ Redact secrets before uploading.`);
         key: "42",
       });
       expect(seen).toEqual([
-        { owner: "acme", name: "web", number: 42 },
+        expect.objectContaining({ owner: "acme", name: "web", number: 42, page: true }),
         {
           owner: "acme",
           name: "web",
@@ -910,6 +904,12 @@ Redact secrets before uploading.`);
           url: "https://github.com/acme/web/pull/50",
         },
       });
+
+      // A brief read asks for no reactions or timeline, and still finds what links to the issue.
+      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      const brief = yield* api.getIssue({ ...target, brief: true });
+      expect(seen).toContainEqual(expect.objectContaining({ page: false }));
+      expect(brief.events.map((event) => event.detail)).toEqual(["acme/web#50"]);
     }),
   );
 });
