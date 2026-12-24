@@ -657,13 +657,14 @@ const make = Effect.gen(function* () {
         } else {
           // Clients that picked no base send none or `HEAD`, and show the checked-out branch.
           const branch = yield* git.currentBranch(cwd);
-          const fetched =
-            branch === null
-              ? null
-              : yield* git
-                  .fetchWorktreeBaseCommit({ cwd, refName: branch })
-                  .pipe(Effect.orElseSucceed(() => null));
-          if (branch !== null && fetched !== null) return branch;
+          if (branch !== null) {
+            // Null means origin has no such branch. A failed fetch proves nothing, so keep the
+            // branch and let the launch report why it could not be fetched.
+            const fetched = yield* git
+              .fetchWorktreeBaseCommit({ cwd, refName: branch })
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (fetched !== null) return branch;
+          }
         }
       }
       return (yield* git.hasAnyCommit(cwd)) ? baseRef : null;

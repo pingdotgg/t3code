@@ -349,15 +349,22 @@ it.live(
         yield* git.execute({
           operation: "launch-test",
           cwd: unborn,
-          args: ["remote", "add", "origin", repo],
+          args: ["remote", "add", "origin", `${tmp}/unreachable`],
         });
-        const unfetched = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
-          launches.resolveClientWorkspaceStrategy({
-            projectId,
-            workspaceStrategy: { type: "worktree", startFromOrigin: true },
-          }),
-        ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
-        assert.deepEqual(unfetched, { type: "worktree", baseRef: "main", startFromOrigin: true });
+        for (const origin of [`${tmp}/unreachable`, repo]) {
+          yield* git.execute({
+            operation: "launch-test",
+            cwd: unborn,
+            args: ["remote", "set-url", "origin", origin],
+          });
+          const unfetched = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+            launches.resolveClientWorkspaceStrategy({
+              projectId,
+              workspaceStrategy: { type: "worktree", startFromOrigin: true },
+            }),
+          ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+          assert.deepEqual(unfetched, { type: "worktree", baseRef: "main", startFromOrigin: true });
+        }
         const error = yield* resolve.pipe(
           Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer),
           Effect.flip,
