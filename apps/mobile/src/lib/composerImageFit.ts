@@ -26,7 +26,15 @@ function decodeBase64HeaderBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+// Android's photo picker can return a JPEG with a readable header but a truncated scan.
+// Allow trailing metadata and padding without scanning the whole file for an end marker.
+const JPEG_TAIL_BYTES = 4096;
+
+function missingJpegEnd(tail: Uint8Array): boolean {
+  return !tail.some((byte, index) => byte === 0xff && tail[index + 1] === 0xd9);
+}
+
+async function readLocalImageHeader(uri: string) {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
@@ -40,7 +48,17 @@ async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null
         bytes.set(chunk, total);
         total += chunk.byteLength;
       }
-      return bytes.subarray(0, total);
+      const header = bytes.subarray(0, total);
+      const size = reader.size;
+      if (header[0] !== 0xff || header[1] !== 0xd8 || size == null) {
+        return { header, truncated: false };
+      }
+      if (size <= total) {
+        return { header, truncated: missingJpegEnd(header.subarray(-JPEG_TAIL_BYTES)) };
+      }
+      reader.offset = size - JPEG_TAIL_BYTES;
+      const tail = await reader.readBytes(JPEG_TAIL_BYTES);
+      return { header, truncated: tail.length === JPEG_TAIL_BYTES && missingJpegEnd(tail) };
     } finally {
       reader.close();
     }
@@ -165,12 +183,12 @@ export async function fitComposerImage(image: {
   }
 }
 
-async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
+async function readImageFileHeader(uri: string) {
   try {
-    const bytes = await readLocalImageHeaderBytes(uri);
+    const bytes = await readLocalImageHeader(uri);
     if (bytes !== null) return bytes;
     const { File } = await import("expo-file-system");
-    return decodeBase64HeaderBytes(await new File(uri).base64());
+    return { header: decodeBase64HeaderBytes(await new File(uri).base64()), truncated: false };
   } catch {
     return null;
   }
@@ -185,9 +203,13 @@ export async function fitComposerImageFile(image: {
   readonly mimeType: string;
   readonly resize?: boolean;
 }): Promise<{ sizeBytes: number; uri: string } | null> {
-  const bytes = await readImageFileHeaderBytes(image.uri);
-  if (bytes === null) return null;
-  const dimensions = readImageDimensions(bytes);
+  const file = await readImageFileHeader(image.uri);
+  if (file === null) return null;
+  if (file.truncated && downscalableImageMimeType(image.mimeType) === "image/jpeg") {
+    // Never fall back to uploading the damaged original if native decoding fails.
+    return renderPhotoFile(image.uri, "jpeg", { resize: image.resize });
+  }
+  const dimensions = readImageDimensions(file.header);
   if (dimensions === null) {
     // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
     const { ImageManipulator } = await import("expo-image-manipulator");
