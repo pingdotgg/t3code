@@ -96,6 +96,11 @@ export interface NativeHardwareShortcut {
   readonly alt: boolean;
 }
 
+/** A terminal needs Ctrl with a letter or sign for itself; Ctrl with a number still goes to a thread. */
+export function isTerminalControlKey({ key, mod, ctrl, shift, alt }: NativeHardwareShortcut) {
+  return (mod || ctrl) && !shift && !alt && !/^[1-9]$/.test(key);
+}
+
 /** The enabled commands' shortcuts, each used once: the command changed last wins. */
 export function nativeHardwareShortcuts(
   enabled: ReadonlyArray<string>,

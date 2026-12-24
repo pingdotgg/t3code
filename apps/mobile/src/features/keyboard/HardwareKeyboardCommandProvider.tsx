@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { nativeHardwareShortcuts } from "@t3tools/client-runtime/hardware-shortcuts";
+import {
+  isTerminalControlKey,
+  nativeHardwareShortcuts,
+} from "@t3tools/client-runtime/hardware-shortcuts";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
@@ -47,14 +50,6 @@ const EMPTY_COPY_FEEDBACK: GitActionProgress = {
   description: null,
 };
 const COPY_FEEDBACK_DISMISS_MS = 3_000;
-
-const TERMINAL_CONTROL_COMMANDS = [
-  "commandPalette",
-  "newTask",
-  "focusSearch",
-  "back",
-  "toggleSidebar",
-] as const;
 
 const CommandPaletteContext = createContext<ReactNode>(null);
 
@@ -145,10 +140,6 @@ export function HardwareKeyboardCommandProvider({
       commands.delete("commandPalette");
       for (const command of THREAD_JUMP_KEYBINDING_COMMANDS) commands.delete(command);
     }
-    // A terminal needs Ctrl with a letter for itself.
-    if (Platform.OS === "android" && pathname.split("/")[4] === "terminal") {
-      for (const command of TERMINAL_CONTROL_COMMANDS) commands.delete(command);
-    }
     return [...commands];
   }, [activeThreadRef, pathname, registeredCommands, navigation]);
 
@@ -234,13 +225,12 @@ export function HardwareKeyboardCommandProvider({
     shortcutRecorder.isRecording,
   );
   const overrides = useAtomValue(hardwareShortcutsAtom);
-  const shortcuts = useMemo(
-    () =>
-      recording || overrides === null
-        ? []
-        : nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, messages),
-    [recording, enabledCommands, overrides, messages],
-  );
+  const inAndroidTerminal = Platform.OS === "android" && pathname.split("/")[4] === "terminal";
+  const shortcuts = useMemo(() => {
+    if (recording || overrides === null) return [];
+    const all = nativeHardwareShortcuts(enabledCommands, overrides, SHORTCUT_PLATFORM, messages);
+    return inAndroidTerminal ? all.filter((shortcut) => !isTerminalControlKey(shortcut)) : all;
+  }, [recording, enabledCommands, overrides, messages, inAndroidTerminal]);
 
   return (
     <CommandPaletteContext value={palette}>
