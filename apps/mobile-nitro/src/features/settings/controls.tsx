@@ -12,6 +12,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
@@ -198,22 +199,55 @@ export function Switch(props: {
   );
 }
 
-/** A row with a drawn switch. `null` reads as mixed or unknown. */
+/** A row with a drawn switch. `null` reads as unknown, unless `mixed` says the targets differ. */
 export function ToggleRow(props: {
   readonly title: string;
   readonly description?: string;
   readonly value: boolean | null;
+  /** The targets differ: a tap turns the setting on for all of them. */
+  readonly mixed?: boolean;
+  /** What one line can't say, behind an info button. */
+  readonly details?: string;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
+  const theme = useTheme();
+  const m = useMessages();
   const on = props.value === true;
-  const disabled = props.disabled === true || props.value === null;
+  const mixed = props.mixed === true;
+  const disabled = props.disabled === true || (props.value === null && !mixed);
   const body = (
     <RowBody
       title={props.title}
       {...(props.description === undefined ? {} : { description: props.description })}
       disabled={disabled}
-      trailing={<SwitchGlyph on={on} disabled={disabled} />}
+      trailing={
+        <>
+          {props.details === undefined ? null : (
+            <Pressable
+              onPress={() => alert(props.title, props.details!)}
+              accessibilityTitle={m(msg`Details for ${{ setting: props.title }}`)}
+              // The margins keep the 44 pt target from making the row taller.
+              layout={{
+                width: 32,
+                height: 44,
+                marginTop: -10,
+                marginBottom: -10,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Icon name="info.circle" size={20} color={theme.iconMuted} />
+            </Pressable>
+          )}
+          {mixed ? (
+            <Text fontSize={15} color={theme.secondary}>
+              {m(msg({ context: "values differ across targets" })`Mixed`)}
+            </Text>
+          ) : null}
+          <SwitchGlyph on={on} disabled={disabled} />
+        </>
+      }
     />
   );
   return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
