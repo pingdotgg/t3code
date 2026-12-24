@@ -23,43 +23,77 @@ const FENCE_FILENAME_CHAR = String.raw`[\p{L}\p{M}\p{N}_@./+$\-]`;
 // `(Next.js 15)` or `$1.5M` cannot hide the file name after it. A leading dot only
 // opens a folder, as in `.github/workflows/ci.yml`.
 const FENCE_FILENAME_TOKEN_REGEX = new RegExp(
-  String.raw`^(?:\/|(?:\.{1,2}\/)*)(?!\.(?!\p{L}[\p{L}\p{M}\p{N}_.-]*\/)|[\/\-]|[+$]\$?\d+\.\d)` +
+  String.raw`^(?:~?\/|(?:\.{1,2}\/)*)(?!\.(?!\p{L}[\p{L}\p{M}\p{N}_.-]*\/)|[\/\-]|[+$]\$?\d+\.\d)` +
     String.raw`(?:${FENCE_FILENAME_CHAR}|\[${FENCE_FILENAME_CHAR}+\]|\[\[${FENCE_FILENAME_CHAR}+\]\]|\(${FENCE_FILENAME_CHAR}+\))+` +
     String.raw`\.[A-Za-z0-9]+$`,
   "u",
 );
 // Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
-const FENCE_DOTFILE_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
+const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
+
+// `C:\Program`, `src\My` or `\\server\share`, but not an option such as `regex=\d`.
+const WINDOWS_PATH_START_REGEX = /^(?:[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}_@.~+$()[\]/-]+\\)/u;
+
+function fencePathToken(token: string): string {
+  if (token.startsWith("\\")) return token;
+  return token.replaceAll("\\", "/").replace(/^[A-Za-z]:(?=\/)/, "");
+}
+
+/** Drops the rest of a Windows path with spaces, such as `Files\app.ts` in `C:\Program Files\app.ts`. */
+function withoutWindowsPathTails(tokens: ReadonlyArray<string>): ReadonlyArray<string> {
+  const start = tokens.findIndex((token) => WINDOWS_PATH_START_REGEX.test(token));
+  if (start === -1) return tokens;
+  return tokens.filter((token, index) => index <= start || !token.includes("\\"));
+}
 
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
   const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(meta);
   const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
   if (attrTitle) return attrTitle;
-  const tokens = meta.split(/\s+/);
+  const tokens = withoutWindowsPathTails(meta.split(/\s+/));
   return (
-    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ??
-    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(candidate)) ??
+    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(fencePathToken(candidate))) ??
+    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(fencePathToken(candidate))) ??
     null
   );
 }
 
-export function extractPreCodeMeta(node: unknown): string | undefined {
-  const children = (
-    node as
-      | {
-          children?: Array<{
-            type?: string;
-            tagName?: string;
-            data?: { meta?: unknown };
-            properties?: { dataCodeMeta?: unknown };
-          }>;
-        }
-      | undefined
-  )?.children;
-  const codeNode = children?.find((child) => child?.type === "element" && child.tagName === "code");
+// Markdown reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A backslash
+// that survived marks a Windows path; a lone escape such as `a\_b.ts` and a doubled `C:\\a` stay decoded.
+function restoreWindowsPaths(meta: string, info: string): string {
+  const written = new Map(
+    info
+      .split(/\s+/)
+      .filter((token) => token.includes("\\") && !token.includes("\\\\"))
+      .map((token) => [token.replace(/\\([!-/:-@[-`{-~])/g, "$1"), token]),
+  );
+  return meta.replace(/\S+/g, (token) =>
+    token.includes("\\") ? (written.get(token) ?? token) : token,
+  );
+}
+
+export function extractPreCodeMeta(node: unknown, text: string): string | undefined {
+  const pre = node as
+    | {
+        position?: Element["position"];
+        children?: Array<{
+          type?: string;
+          tagName?: string;
+          data?: { meta?: unknown };
+          properties?: { dataCodeMeta?: unknown };
+        }>;
+      }
+    | undefined;
+  const codeNode = pre?.children?.find(
+    (child) => child?.type === "element" && child.tagName === "code",
+  );
   const meta = codeNode?.properties?.dataCodeMeta ?? codeNode?.data?.meta;
-  return typeof meta === "string" && meta.trim().length > 0 ? meta.trim() : undefined;
+  if (typeof meta !== "string" || meta.trim().length === 0) return undefined;
+  const start = pre?.position?.start.offset;
+  if (start === undefined || !meta.includes("\\")) return meta.trim();
+  const lineEnd = text.indexOf("\n", start);
+  return restoreWindowsPaths(meta.trim(), text.slice(start, lineEnd === -1 ? undefined : lineEnd));
 }
 
 function lineBreakCount(text: string) {
