@@ -30,7 +30,9 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
-  const usedUp = new Map<string | null, string>();
+  // The window each waiting run was seen to exhaust.
+  let usedUp = new Map<string | null, string>();
+  let waiting = true;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
@@ -38,7 +40,9 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
-  yield* forkParked(Stream.runForEach(registry.streamChanges, () => due.invalidate));
+  yield* forkParked(
+    Stream.runForEach(registry.streamChanges, () => (waiting ? due.invalidate : Effect.void)),
+  );
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -51,15 +55,17 @@ const makeSweep = Effect.gen(function* () {
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
-    const providers = yield* registry.getProviders;
+    // Set before reading the providers, so a change after that read invalidates.
+    waiting = candidates.length > 0;
+    const providers = waiting ? yield* registry.getProviders : [];
+    const stillUsedUp: typeof usedUp = new Map();
     let acted = false;
     for (const thread of candidates) {
       const provider = providers.find((entry) => entry.instanceId === thread.providerInstanceId);
       const exhausted = exhaustedUsageWindow(provider, nowMs, thread.latestRunModel);
-      if (exhausted) usedUp.set(thread.latestRunId, exhausted.id);
-      const window = provider?.usageLimits?.windows.find(
-        ({ id }) => id === usedUp.get(thread.latestRunId),
-      );
+      const windowId = exhausted?.id ?? usedUp.get(thread.latestRunId);
+      if (windowId !== undefined) stillUsedUp.set(thread.latestRunId, windowId);
+      const window = provider?.usageLimits?.windows.find(({ id }) => id === windowId);
       // Only a window seen used up counts, and only once well below its limit: readings lag or miss
       // limits, and a refused try would start the next one.
       const refilled = !exhausted && (window?.usedPercent ?? 100) < 80;
@@ -72,7 +78,9 @@ const makeSweep = Effect.gen(function* () {
       );
       if (command === null) continue;
       // A failed early send waits for the next change instead of repeating every tick.
-      acted ||= !refilled;
+      const early =
+        command.type === "message.dispatch" && Date.parse(thread.usageLimitResetAt ?? "") > nowMs;
+      acted ||= !early;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
           yield* orchestrator.autoArmLimitRecovery({
@@ -92,6 +100,7 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    usedUp = stillUsedUp;
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
