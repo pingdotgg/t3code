@@ -1775,19 +1775,28 @@ export const makeClaudeQueryRunner = (
     };
     // Rootless containers share helpers (conmon, pasta, aardvark-dns) that outlive the command that
     // started them. Each leads its own group in a user namespace mapping subordinate ids. A job left
-    // in a shell's group fails this, as does a sandbox, which maps one id.
+    // in a shell's group fails this, as does a sandbox, which maps one id. RootlessKit's variable
+    // marks what serves a daemon (dockerd) this CLI started, which is stopped with it.
     const killUnlessContainerHelper = (rows: ReadonlyArray<ClaudeProcessRow>) => {
-      const readUidMap = (pid: number | "self") =>
+      const readProc = (file: string) =>
         platform === "linux" && rows.length > 0
-          ? fileSystem.readFileString(`/proc/${pid}/uid_map`).pipe(Effect.orElseSucceed(() => ""))
+          ? fileSystem.readFileString(`/proc/${file}`).pipe(Effect.orElseSucceed(() => ""))
           : Effect.succeed("");
-      return Effect.flatMap(readUidMap("self"), (own) =>
+      return Effect.flatMap(readProc("self/uid_map"), (own) =>
         Effect.forEach(
           rows,
           (row) =>
-            Effect.map(readUidMap(row.pgid), (map) => {
-              if (map === own || map.trim().split("\n").length < 2) killClaudeDescendant(row);
-            }),
+            Effect.map(
+              Effect.all([readProc(`${row.pgid}/uid_map`), readProc(`${row.pid}/environ`)]),
+              ([map, environ]) => {
+                if (
+                  map === own ||
+                  map.trim().split("\n").length < 2 ||
+                  environ.split("\0").some((entry) => entry.startsWith("ROOTLESSKIT_STATE_DIR="))
+                )
+                  killClaudeDescendant(row);
+              },
+            ),
           { concurrency: 16, discard: true },
         ),
       );
