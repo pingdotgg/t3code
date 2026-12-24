@@ -460,13 +460,18 @@ export const make = Effect.gen(function* () {
                 pendingRequests.length === 0
               );
             }
-            // Nobody reviews a delegated, agent-sent or scheduled prompt.
+            // Nobody reviews a delegated, agent-sent, scheduled or workflow prompt.
             return queuedMessages.some(
               (message) =>
                 message.id === run.userMessageId &&
                 message.notification === undefined &&
                 message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+                (message.scheduledTaskId !== undefined ||
+                  message.creationSource === "mcp" ||
+                  // WorkflowAgentThreads uses the same durable step ID on a new or existing thread.
+                  (message.createdBy === "system" &&
+                    message.creationSource === "server" &&
+                    /^workflow:[0-9a-f]{64}$/.test(message.id))),
             );
           })
         : [];

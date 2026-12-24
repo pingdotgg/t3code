@@ -1202,7 +1202,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
   );
 });
 
-const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
+const layerSharedApplicationDataPlane = Layer.mergeAll(
   layerProjectionReplayTest,
   layerBaseRuntime,
 ).pipe(
@@ -1210,12 +1210,15 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
+);
+
+const layerSharedApplicationDataPlaneTest = layerSharedApplicationDataPlane.pipe(
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
@@ -4871,6 +4874,266 @@ const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
       Layer.succeed(WorkflowForge, unavailableForge),
     ),
   ),
+);
+
+it.effect.each([
+  "crash",
+  "planned shutdown",
+  "disabled continuation",
+  "stop requested",
+  "accepted provider turn",
+  "retry limit",
+  "unrelated system message",
+] as const)("recovers a workflow step according to restart policy: %s", (scenario) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-recovery-" });
+    const projectId = ProjectId.make("workflow-recovery");
+    const threadId = ThreadId.make("workflow-existing-thread");
+    const layerRuntime = layerWorkflowAgentThreads.pipe(
+      Layer.provideMerge(layerSharedApplicationDataPlane),
+      Layer.provide(
+        ServerSettings.layerTest({
+          projectSettingsOverrides: {
+            [projectId]: { continueThreadsAfterServerUpdate: scenario !== "disabled continuation" },
+          },
+        }),
+      ),
+      Layer.provide(SqlitePersistence.layerFromPath(path.join(workspaceRoot, "statev2.sqlite"))),
+    );
+    const input = {
+      key: "run/a/0",
+      origin: { runId: "run", workflow: "two-steps", step: "a" },
+      title: "Step A",
+      prompt: "Do step A.",
+      outputSchema: undefined,
+      model: modelSelection,
+      project: undefined,
+      environment: undefined,
+      thread: threadId,
+    };
+    const stepB = {
+      ...input,
+      key: "run/b/0",
+      origin: { ...input.origin, step: "b" },
+      title: "Step B",
+      prompt: "Do step B.",
+      ...(scenario === "planned shutdown" ? { project: projectId, thread: undefined } : {}),
+    };
+    const { a, b, initialStart } = yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const agents = yield* WorkflowAgents;
+      yield* projects.create({
+        commandId: CommandId.make("workflow-project"),
+        projectId,
+        title: "Workflow recovery",
+        workspaceRoot,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("workflow-existing-thread"),
+        threadId,
+        projectId,
+        title: "Existing thread",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const a = yield* agents.start(input);
+      const startA = Option.getOrThrow(
+        yield* outbox.claimNext({ workerId: "before", lane: "turns" }),
+      );
+      assert.deepEqual(startA.request, {
+        type: "provider-turn.start",
+        runId: RunId.make(a.turnId),
+      });
+      assert.isTrue(yield* outbox.succeed({ effectId: startA.id, workerId: "before" }));
+      const runA = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("workflow-step-a-completed"),
+            threadId,
+            runId: runA.id,
+            occurredAt: now,
+            payload: {
+              ...runA,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              output: { value: "A's result", submittedAt: DateTime.formatIso(now) },
+            },
+          },
+        ],
+      });
+      assert.include(yield* agents.result(a), { ending: "completed", output: "A's result" });
+      const b = yield* scenario === "unrelated system message"
+        ? Effect.gen(function* () {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("workflow:unrelated"),
+              messageId: MessageId.make("workflow:unrelated"),
+              threadId,
+              text: "Unrelated system prompt",
+              attachments: [],
+              createdBy: "system",
+              creationSource: "server",
+              dispatchMode: { type: "start_immediately" },
+            });
+            const { runs } = yield* orchestrator.getThreadProjection(threadId);
+            return { threadId, turnId: runs[1]!.id };
+          })
+        : agents.start(stepB);
+      const bThreadId = ThreadId.make(b.threadId);
+      if (bThreadId !== threadId) {
+        yield* eventSink.stream({ threadId: bThreadId, afterSequence: 0 }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.runId === b.turnId &&
+              event.payload.status !== "preparing",
+          ),
+          Stream.runHead,
+        );
+      }
+      const bProjection = yield* orchestrator.getThreadProjection(bThreadId);
+      const runB = bProjection.runs.find((run) => run.id === b.turnId)!;
+      assert.include(runB, { status: "starting", startedAt: null });
+      assert.include(
+        bProjection.messages.find((message) => message.id === runB.userMessageId),
+        {
+          createdBy: "system",
+          creationSource: "server",
+        },
+      );
+      const startCommandId = CommandId.make(
+        bThreadId === threadId ? runB.userMessageId : `${runB.userMessageId}:release`,
+      );
+      const initialStart = (yield* outbox.listByCommandId(startCommandId)).find(
+        (effect) => effect.request.type === "provider-turn.start",
+      )!;
+      assert.include(initialStart, { status: "pending", attemptCount: 0 });
+      assert.deepEqual(initialStart.request, { type: "provider-turn.start", runId: runB.id });
+      if (scenario === "planned shutdown") {
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+      }
+      if (scenario === "stop requested") {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const stopped = yield* threads.interruptThread({
+          commandId: CommandId.make("workflow-stop-step-b"),
+          threadId: bThreadId,
+          projectId,
+          runId: runB.id,
+        });
+        assert.equal(stopped.type, "interrupt_requested");
+      }
+      if (scenario === "accepted provider turn") {
+        const claim = Option.getOrThrow(
+          yield* outbox.claimNext({ workerId: "before", lane: "turns" }),
+        );
+        assert.equal(claim.id, initialStart.id);
+        const providerThreadId = ProviderThreadId.make("workflow-step-b-conversation");
+        yield* eventSink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("workflow-step-b-running"),
+              threadId: bThreadId,
+              runId: runB.id,
+              occurredAt: now,
+              payload: { ...runB, providerThreadId, status: "running", startedAt: now },
+            },
+            {
+              type: "provider-turn.updated",
+              id: EventId.make("workflow-step-b-accepted"),
+              threadId: bThreadId,
+              runId: runB.id,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("workflow-step-b-turn"),
+                providerThreadId,
+                nodeId: runB.rootNodeId!,
+                runAttemptId: runB.activeAttemptId!,
+                nativeTurnRef: null,
+                ordinal: runB.ordinal,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+      }
+      return { a, b, initialStart };
+    }).pipe(Effect.provide(layerRuntime), Effect.scoped);
+
+    yield* TestClock.adjust("1 second");
+    yield* Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* recovery.recover;
+      const bThreadId = ThreadId.make(b.threadId);
+      const startRequest = { type: "provider-turn.start" as const, runId: RunId.make(b.turnId) };
+      const claim = (workerId: string) =>
+        outbox.claimNext({ workerId, lane: "turns", excludeRestartContinuations: true });
+      if (scenario === "retry limit") {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          assert.deepEqual(Option.getOrThrow(yield* claim("retry")).request, startRequest);
+          yield* TestClock.adjust("1 second");
+          yield* recovery.recover;
+        }
+      }
+      const recovered = (yield* orchestrator.getThreadProjection(bThreadId)).runs.find(
+        (run) => run.id === b.turnId,
+      );
+      if (scenario !== "crash" && scenario !== "planned shutdown") {
+        assert.oneOf(recovered?.status, ["cancelled", "interrupted"]);
+        assert.isTrue(Option.isNone(yield* claim("after")));
+        return;
+      }
+      assert.include(recovered, { status: "starting", startedAt: null });
+      assert.deepEqual(
+        (yield* outbox.listByCommandId(CommandId.make(`command:restart-resend:${b.turnId}`)))
+          .filter((effect) => effect.status === "pending" && effect.attemptCount === 0)
+          .map((effect) => effect.request),
+        [startRequest],
+      );
+      assert.equal(Option.getOrThrow(yield* outbox.get(initialStart.id)).status, "cancelled");
+      yield* TestClock.adjust("1 second");
+      yield* recovery.recover;
+      const agents = yield* WorkflowAgents;
+      assert.deepEqual(yield* agents.start(input), a);
+      assert.deepEqual(yield* agents.start(stepB), b);
+      const after = yield* orchestrator.getThreadProjection(bThreadId);
+      assert.deepEqual(
+        after.runs.map((run) => run.id),
+        bThreadId === threadId ? [a.turnId, b.turnId] : [b.turnId],
+      );
+      assert.deepEqual(
+        after.messages.map((message) => message.text),
+        bThreadId === threadId ? [input.prompt, stepB.prompt] : [stepB.prompt],
+      );
+      assert.include(yield* agents.result(a), { ending: "completed", output: "A's result" });
+      const claims = yield* Effect.forEach(["after-1", "after-2"], claim, { concurrency: 2 });
+      assert.deepEqual(
+        claims.flatMap((claim) => (Option.isSome(claim) ? [claim.value.request] : [])),
+        [startRequest],
+      );
+    }).pipe(Effect.provide(layerRuntime), Effect.scoped);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => {
