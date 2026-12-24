@@ -126,3 +126,16 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Add keybinding" })).toBeDisabled();
     }).pipe(Effect.provide(settingsApp("/settings/keybindings"))),
 );
+
+it.effect(
+  "settings search finds Language by every displayed language name, as apps/web (#63861)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const field = HtmlLocator.role("combobox", { name: "Search settings" });
+      for (const name of ["Polski", "Polish", "Chinese (Simplified)"]) {
+        yield* play.type(field, name);
+        yield* play.expect(HtmlLocator.role("option", { name: /^Language/ })).toExist();
+      }
+    }).pipe(Effect.provide(settingsApp("/settings/chat"))),
+);
