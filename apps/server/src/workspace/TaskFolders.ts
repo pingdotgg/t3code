@@ -249,6 +249,8 @@ export class TaskFolders extends Context.Service<
       readonly deleteBranch?: string | undefined;
       readonly deleteBranchIn?: ReadonlySet<string> | undefined;
       readonly checkUnused?: Effect.Effect<string | null, TaskFolderError>;
+      /** The thread's branch. A checkout a link leads to outside the folder is removed only on it. */
+      readonly branch?: string | undefined;
       readonly projectOwner?:
         | {
             readonly threadIds: ReadonlySet<ThreadId>;
@@ -1121,6 +1123,12 @@ const make = Effect.gen(function* () {
     }
   });
 
+  // Only the root's parents are resolved: a root replaced by a link owns nothing behind it.
+  const isInside = Effect.fnUntraced(function* (root: string, target: string) {
+    const ownRoot = path.join(yield* real(path.dirname(root)), path.basename(root));
+    return isWithinRoot(path, yield* real(target), ownRoot);
+  });
+
   const removeCheckout = Effect.fnUntraced(function* (
     checkout: TaskFolderCheckout,
     force: boolean,
@@ -1169,10 +1177,30 @@ const make = Effect.gen(function* () {
         blocked ??= yield* input.checkUnused.pipe(Effect.catch((error) => Effect.succeed(error)));
       return blocked;
     });
-    const checkResolved = Effect.fnUntraced(function* (resolved: string) {
+    const checkouts: ReadonlyArray<TaskFolderCheckout> = [
+      ...taskFolder.repositories,
+      ...(taskFolder.projectIsWorktree
+        ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
+        : []),
+    ];
+    const threadBranch =
+      input.branch ??
+      input.projectOwner?.branch ??
+      input.deleteBranch ??
+      (yield* store.threadBranch(taskFolder.projectPath).pipe(Effect.orElseSucceed(() => null)));
+    const checkResolved = Effect.fnUntraced(function* (resolved: string, repositoryPath: string) {
       const owner = input.projectOwner;
-      if (!owner || path.relative(owner.path, resolved) !== "")
-        return yield* checkDestination(taskFolder.root, resolved);
+      if (!owner || path.relative(owner.path, resolved) !== "") {
+        const refusal = (yield* isInside(taskFolder.root, resolved))
+          ? null
+          : threadBranch !== null
+            ? yield* unadoptable({ repositoryPath, worktreePath: resolved }, threadBranch)
+            : // Without force, Git keeps a checkout that has changes.
+              input.force
+              ? `${resolved} is outside the task folder`
+              : null;
+        return refusal ?? (yield* checkDestination(taskFolder.root, resolved));
+      }
       // A layout link may already point at another checkout when the sweep starts.
       const refusal = yield* unadoptable(
         { repositoryPath: taskFolder.projectRoot, worktreePath: resolved },
@@ -1191,12 +1219,6 @@ const make = Effect.gen(function* () {
         reason: layout.refusal,
       });
     } else if (layout !== null) {
-      const checkouts = [
-        ...taskFolder.repositories,
-        ...(taskFolder.projectIsWorktree
-          ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
-          : []),
-      ];
       const allGo = Effect.gen(function* () {
         if ((yield* checkUnused) !== null) return false;
         for (const checkout of checkouts) {
@@ -1204,7 +1226,11 @@ const make = Effect.gen(function* () {
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
         }
         for (const checkout of checkouts) {
-          blocked = yield* checkResolved(yield* real(checkout.worktreePath));
+          if (!(yield* exists(checkout.worktreePath))) continue;
+          blocked = yield* checkResolved(
+            yield* real(checkout.worktreePath),
+            checkout.repositoryPath,
+          );
           if (blocked !== null) return false;
         }
         return (yield* checkUnused) === null;
@@ -1228,9 +1254,11 @@ const make = Effect.gen(function* () {
     if (typeof reason === "string")
       return { removed, kept: [{ path: taskFolder.projectPath, reason }] };
     if (reason !== null) return yield* reason;
-    const removalBlock = Effect.fnUntraced(function* (path: string, resolved?: string) {
-      const block =
-        (yield* checkUnused) ?? (resolved === undefined ? null : yield* checkResolved(resolved));
+    const removalBlock = Effect.fnUntraced(function* (
+      path: string,
+      check: Effect.Effect<string | null> = Effect.succeed(null),
+    ) {
+      const block = (yield* checkUnused) ?? (yield* check);
       if (block === null) return null;
       blocked = block;
       const entry = isTaskFolderError(block)
@@ -1262,7 +1290,8 @@ const make = Effect.gen(function* () {
         force,
         deleteBranchIn?.has(checkout.repositoryPath) === false ? undefined : input.deleteBranch,
         allowUntracked,
-        (resolved) => removalBlock(checkout.worktreePath, resolved),
+        (resolved) =>
+          removalBlock(checkout.worktreePath, checkResolved(resolved, checkout.repositoryPath)),
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),
@@ -1322,20 +1351,21 @@ const make = Effect.gen(function* () {
         });
         if (projectGone && remaining.length > 0) yield* forgetWithin(projectPath);
       }
+    } else if (
+      projectPath !== taskFolder.root &&
+      !(yield* isInside(taskFolder.root, path.dirname(projectPath)))
+    ) {
+      // A linked parent leads to files the thread does not own. Only the link goes, with the root.
+      projectGone = true;
     } else if (!projectHoldsKept) {
-      // Removing a link unlinks it, but removing through a linked parent affects its destination.
-      const checkProject = Effect.gen(function* () {
-        const parent = yield* real(path.dirname(projectPath));
-        return yield* removalBlock(projectPath, path.join(parent, path.basename(projectPath)));
-      });
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
       if (yield* holdsOnlyLinks(projectPath).pipe(Effect.orElseSucceed(() => false))) {
-        if ((yield* checkProject) !== null) return { removed, kept };
+        if ((yield* removalBlock(projectPath)) !== null) return { removed, kept };
         projectGone = yield* removeLinks(projectPath).pipe(Effect.orElseSucceed(() => false));
       }
       if (!projectGone && input.force && input.inspect === undefined) {
         // Forced: what is left are files the thread wrote beside the links.
-        if ((yield* checkProject) !== null) return { removed, kept };
+        if ((yield* removalBlock(projectPath)) !== null) return { removed, kept };
         projectGone = yield* fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -2053,7 +2083,10 @@ const make = Effect.gen(function* () {
     // A thread at the task folder root can use any checkout underneath it.
     const checkUnused = checkBindings(found?.root ?? target);
     if (taskFolder === null) {
-      const reason = yield* checkUnused;
+      const reason =
+        found !== null && !(yield* isInside(found.root, target))
+          ? `${target} leads outside its task folder.`
+          : yield* checkUnused;
       if (reason !== null)
         return yield* new TaskFolderError({ operation: "remove", detail: reason });
       return yield* git.removeWorktree({

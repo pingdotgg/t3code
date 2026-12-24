@@ -2142,6 +2142,7 @@ const make = Effect.gen(function* () {
                 root: taskFolder.root,
                 force: false,
                 forget: deleted,
+                branch: thread.branch ?? undefined,
                 projectOwner:
                   group.length > 0 &&
                   thread.branch !== null &&
