@@ -17,6 +17,7 @@ const layer = it.layer(
         projectPath: ({ repository }) => Effect.succeed(repository),
         knownProjectPath: ({ repository }) => Effect.succeed(repository),
         confirmProjectPath: () => Effect.void,
+        forgetProjectPath: () => Effect.void,
         execute: mockedExecute,
       }),
     ),

@@ -919,7 +919,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         run: (input: I) => Effect.Effect<A, IssueTrackerError>,
       ) =>
       (input: I): Effect.Effect<A, IssueTrackerError> =>
-        gitlab.projectPath(project(input)).pipe(
+        gitlab.projectPath(project(input), "write").pipe(
           Effect.mapError(fail(operation)),
           Effect.flatMap((scope) => run({ ...input, scope })),
         );

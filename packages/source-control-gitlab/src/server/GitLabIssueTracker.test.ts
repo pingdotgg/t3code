@@ -160,6 +160,7 @@ function tracker(
         projectPath: ({ repository }) => Effect.succeed(repository),
         knownProjectPath: ({ repository }) => Effect.succeed(repository),
         confirmProjectPath: () => Effect.void,
+        forgetProjectPath: () => Effect.void,
         execute: (input) => {
           const output = onExecute(input.args, input);
           return Effect.succeed(

@@ -436,6 +436,8 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly downstreamChecks?: boolean;
       /** `false` skips a fork's maintainer edits permission read, for views that never show it. */
       readonly maintainerEdits?: boolean;
+      /** `true` reads only the project a write would reach; see `ProjectPathPurpose`. */
+      readonly beforeWrite?: boolean;
       /** Waits a few seconds for GitLab to work out conflicts, for answers that are then held. */
       readonly settleMergeability?: boolean;
     }) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
@@ -1840,6 +1842,8 @@ export const make = Effect.gen(function* () {
     readonly operation: string;
     readonly query: string;
     readonly variables: Record<string, unknown>;
+    /** For a read of its own only: a write must not follow the guess to another project. */
+    readonly mayGuessProject?: boolean;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }) => {
     const request = (variables: typeof input.variables) =>
@@ -1853,12 +1857,12 @@ export const make = Effect.gen(function* () {
     return request(input.variables).pipe(
       // GraphQL answers a path it has no project at with a null project, not with an error.
       Effect.filterOrElse(
-        (result) => !NULL_PROJECT.test(result.stdout),
+        (result) => input.mayGuessProject !== true || !NULL_PROJECT.test(result.stdout),
         (result) => {
           const { fullPath } = input.variables;
           if (typeof fullPath !== "string") return Effect.succeed(result);
           return gitlab
-            .projectPath({ cwd: input.cwd, host: input.host, repository: fullPath })
+            .projectPath({ cwd: input.cwd, host: input.host, repository: fullPath }, "read")
             .pipe(
               Effect.flatMap((path) =>
                 path === fullPath
@@ -1907,6 +1911,7 @@ export const make = Effect.gen(function* () {
       cwd: input.cwd,
       host: input.host,
       operation: "getMergeRequestFileStats",
+      mayGuessProject: true,
       query: MERGE_REQUEST_FILE_STATS_GRAPHQL_QUERY,
       variables: { fullPath: input.repository, iid: String(input.number) },
       decode: decodeMergeRequestFileStatsJson,
@@ -2001,6 +2006,7 @@ export const make = Effect.gen(function* () {
       cwd: input.cwd,
       host: input.host,
       operation: "listMergeRequests",
+      mayGuessProject: true,
       ...graphqlListQuery({
         ...input,
         first: Math.max(1, Math.min(input.limit - input.collected.length, MAX_PAGE_SIZE)),
@@ -2150,6 +2156,7 @@ export const make = Effect.gen(function* () {
       cwd: input.cwd,
       host: input.host,
       operation: "listMergeRequestStats",
+      mayGuessProject: true,
       query: MERGE_REQUEST_STATS_GRAPHQL_QUERY,
       variables: { fullPath: input.repository, iids: input.numbers.map(String) },
       decode: decodeMergeRequestStatsJson,
@@ -2178,7 +2185,10 @@ export const make = Effect.gen(function* () {
       reads,
       (read) =>
         gitlab
-          .knownProjectPath({ cwd: input.cwd, host: input.host, repository: read.repository })
+          .knownProjectPath(
+            { cwd: input.cwd, host: input.host, repository: read.repository },
+            "read",
+          )
           .pipe(
             Effect.flatMap((repository) =>
               mergeRequestStats({
@@ -2292,6 +2302,7 @@ export const make = Effect.gen(function* () {
       cwd: input.cwd,
       host: input.host,
       operation: "getListStates",
+      mayGuessProject: true,
       query: LIST_STATES_GRAPHQL_QUERY,
       variables: { fullPath: input.repository, iids: input.numbers.map(String) },
       decode: decodeListStatesJson,
@@ -2524,6 +2535,7 @@ export const make = Effect.gen(function* () {
         cwd: input.cwd,
         host: input.host,
         operation: "getMergeRequestWatchFingerprint",
+        mayGuessProject: true,
         query: MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY,
         variables: { fullPath: input.repository, iid: String(input.number) },
         decode: decodeMergeRequestWatchFingerprintJson,
@@ -2549,6 +2561,7 @@ export const make = Effect.gen(function* () {
           cwd: input.cwd,
           host: input.host,
           operation: "listReactions",
+          mayGuessProject: true,
           query: AWARD_EMOJI_GRAPHQL_QUERY,
           variables: {
             fullPath: input.repository,
@@ -3284,25 +3297,31 @@ export const make = Effect.gen(function* () {
   const reading =
     <I extends GitLabCli.GitLabProjectRef, A>(
       run: (input: I) => Effect.Effect<A, GitLabPullRequestCliError>,
+      purposeOf: (input: I) => GitLabCli.ProjectPathPurpose = () => "read",
     ) =>
     (input: I): Effect.Effect<A, GitLabPullRequestCliError> =>
       GitLabCli.onProjectRead(gitlab, input, (repository) => run({ ...input, repository }), {
         isNotFound: GitLabCli.isNotFound,
         fromCli: (error) => error,
+        purpose: purposeOf(input),
       });
   const writing =
     <I extends GitLabCli.GitLabProjectRef, A>(
       run: (input: I) => Effect.Effect<A, GitLabPullRequestCliError>,
     ) =>
     (input: I): Effect.Effect<A, GitLabPullRequestCliError> =>
-      gitlab.projectPath(input).pipe(Effect.flatMap((repository) => run({ ...input, repository })));
+      gitlab
+        .projectPath(input, "write")
+        .pipe(Effect.flatMap((repository) => run({ ...input, repository })));
 
   return GitLabPullRequestCli.of({
     ...cli,
     listMergeRequests: reading(cli.listMergeRequests),
-    getMergeRequestDetail: reading((input) =>
-      // Every view, watch and write permission check reads this first.
-      cli.getMergeRequestDetail(input).pipe(Effect.tap(() => gitlab.confirmProjectPath(input))),
+    getMergeRequestDetail: reading(
+      (input) =>
+        // Every view, watch and write permission check reads this first.
+        cli.getMergeRequestDetail(input).pipe(Effect.tap(() => gitlab.confirmProjectPath(input))),
+      (input) => (input.beforeWrite === true ? "write" : "read"),
     ),
     getListStates: reading(cli.getListStates),
     getMergeRequestFileStats: reading(cli.getMergeRequestFileStats),

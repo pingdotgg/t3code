@@ -356,11 +356,14 @@ layer("GitLabCli.layer", (it) => {
           Effect.provide(TestSourceControlHost.layer({ process: { run: mockedRun } })),
         );
 
-        const result = yield* glab.projectPath({
-          cwd: "/repo",
-          host: "code.example.com",
-          repository: "gitlab/team/project",
-        });
+        const result = yield* glab.projectPath(
+          {
+            cwd: "/repo",
+            host: "code.example.com",
+            repository: "gitlab/team/project",
+          },
+          "read",
+        );
 
         assert.strictEqual(result, path);
       }),
