@@ -13,6 +13,7 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
 } from "@t3tools/client-runtime/connection";
+import { Persistence } from "@t3tools/client-runtime/platform";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
@@ -413,4 +414,34 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+describe("environment removal", () => {
+  it.effect("clears the removed environment's built-in browser cookies", () =>
+    Effect.gen(function* () {
+      const clearCookies = vi.fn(async (_environmentId?: string, _profileId?: string) => {});
+      vi.stubGlobal("window", {
+        location: new URL("t3code-dev://app/"),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        desktopBridge: {
+          getAppBranding: () => null,
+          getClientPlatform: () => "linux",
+          getLocalEnvironmentEnabled: () => true,
+          getLocalEnvironmentBootstraps: () => [],
+          preview: { clearCookies, clearCache: vi.fn(async () => {}) },
+        },
+      });
+      vi.resetModules();
+      const platform = yield* Effect.promise(() => import("./platform.ts"));
+      const removed = EnvironmentId.make("removed-environment");
+
+      yield* Effect.gen(function* () {
+        const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+        yield* cleanup.clear(removed);
+      }).pipe(Effect.provide(platform.layer));
+
+      expect(clearCookies.mock.calls.map(([environmentId]) => environmentId)).toContain(removed);
+    }),
+  );
 });
