@@ -1901,34 +1901,39 @@ it.live("removes submodules whose off-branch tag the remote also has", () =>
   ),
 );
 
-it.live.each(["local-only tag", "moved tag", "branch"] as const)(
-  "keeps a submodule with a %s next to a tag the remote also has",
-  (work) =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const { service, repo, worktree, submodule, command } = yield* submoduleCleanupFixture();
-        const commit = (cwd: string, parent: string) =>
-          command(cwd, ["commit-tree", "HEAD^{tree}", "-p", parent, "-m", parent]).pipe(
-            Effect.map((result) => result.stdout.trim()),
-          );
-        const release = yield* commit(repo, "HEAD");
-        yield* command(repo, ["tag", "v0.9.1", release]);
-        yield* command(repo, ["tag", "v0.9.2", release]);
-        yield* command(submodule, ["fetch", "origin", "--tags"]);
-        if (work === "local-only tag")
-          yield* command(submodule, ["tag", "-a", "private", "-m", "local notes", release]);
-        else {
-          const local = yield* commit(submodule, release);
-          yield* command(
-            submodule,
-            work === "branch" ? ["branch", "local", local] : ["tag", "-f", "v0.9.2", local],
-          );
-        }
-        expect(
-          (yield* service.runNow).entries.find((entry) => entry.path === worktree),
-        ).toMatchObject({ outcome: "kept", reason: expect.stringContaining("remote-tracking") });
-      }),
-    ),
+it.live.each([
+  "local-only tag",
+  "local-only annotation on a remote branch",
+  "moved tag",
+  "branch",
+] as const)("keeps a submodule with a %s next to a tag the remote also has", (work) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, repo, worktree, submodule, command } = yield* submoduleCleanupFixture();
+      const commit = (cwd: string, parent: string) =>
+        command(cwd, ["commit-tree", "HEAD^{tree}", "-p", parent, "-m", parent]).pipe(
+          Effect.map((result) => result.stdout.trim()),
+        );
+      const release = yield* commit(repo, "HEAD");
+      yield* command(repo, ["tag", "v0.9.1", release]);
+      yield* command(repo, ["tag", "v0.9.2", release]);
+      yield* command(submodule, ["fetch", "origin", "--tags"]);
+      if (work === "local-only tag")
+        yield* command(submodule, ["tag", "-a", "private", "-m", "local notes", release]);
+      else if (work === "local-only annotation on a remote branch")
+        yield* command(submodule, ["tag", "-a", "private", "-m", "local notes", "HEAD"]);
+      else {
+        const local = yield* commit(submodule, release);
+        yield* command(
+          submodule,
+          work === "branch" ? ["branch", "local", local] : ["tag", "-f", "v0.9.2", local],
+        );
+      }
+      expect(
+        (yield* service.runNow).entries.find((entry) => entry.path === worktree),
+      ).toMatchObject({ outcome: "kept", reason: expect.stringContaining("remote-tracking") });
+    }),
+  ),
 );
 
 it.live("keeps nested submodule files protected by the current keep rule", () =>
