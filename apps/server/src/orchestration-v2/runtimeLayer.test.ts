@@ -1285,17 +1285,49 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       return {
         threadId,
-        rollback: (commandId: CommandId) =>
+        rollback: (commandId: CommandId, restoreFiles = false) =>
           orchestrator.dispatch({
             type: "checkpoint.rollback",
             commandId,
             threadId,
             checkpointId,
             scopeId: scope.id,
-            restoreFiles: false,
+            restoreFiles,
           }),
       };
     });
+
+  it.effect("reports a file rewind the server stopped instead of running it again", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const { threadId, rollback } = yield* seedFailingRollbackThread("interrupted-rewind");
+      const requestId = CommandId.make("interrupted-rewind-request");
+      yield* rollback(requestId, true);
+      const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "lost" }));
+      assert.equal(claimed.commandId, requestId);
+      yield* outbox.setRewindProgress({
+        effectId: claimed.id,
+        workerId: "lost",
+        progress: "files",
+      });
+
+      yield* recovery.recover;
+      yield* worker.drain();
+
+      const [effect] = yield* outbox.listByCommandId(requestId);
+      assert.deepEqual([effect?.status, effect?.attemptCount], ["succeeded", 2]);
+      const { thread, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(thread.rollbackFailure?.requestId, requestId);
+      const notice = turnItems.find((item) => item.type === "system_notice");
+      assert.include(notice?.message, "some files may be restored");
+
+      yield* rollback(CommandId.make("interrupted-rewind-again"), true);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.rollbackFailure);
+    }),
+  );
 
   it.effect("projects a rollback that fails every attempt and clears it on the next one", () =>
     Effect.gen(function* () {

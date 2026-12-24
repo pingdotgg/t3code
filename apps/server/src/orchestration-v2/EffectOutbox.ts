@@ -35,6 +35,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 
+/** How far a rewind got, stored before each step so a restart can say what may have changed. */
+export const RewindProgress = Schema.Literals([
+  "requested",
+  "conversation",
+  "files",
+  "files-restored",
+]);
+export type RewindProgress = typeof RewindProgress.Type;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
@@ -112,6 +121,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     checkpointId: CheckpointId,
     scopeId: CheckpointScopeId,
+    /** Absent on rewinds an older server accepted: how far those got is unknown. */
+    progress: Schema.optional(RewindProgress),
+    /** The server stopped first. Files may have been edited since, so report it, never run it. */
+    interrupted: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.capture"),
@@ -346,6 +359,11 @@ export interface EffectOutboxV2Shape {
     readonly effectId: string;
     readonly workerId: string;
     readonly waiting: boolean;
+  }) => Effect.Effect<void, EffectOutboxError>;
+  readonly setRewindProgress: (input: {
+    readonly effectId: string;
+    readonly workerId: string;
+    readonly progress: RewindProgress;
   }) => Effect.Effect<void, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
@@ -781,6 +799,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
           RETURNING effect_id
         `;
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET payload_json = json_set(payload_json, '$.interrupted', json('true'))
+          WHERE status IN ('pending', 'running')
+            AND effect_type = 'provider-thread.rollback'
+            AND COALESCE(json_extract(payload_json, '$.restoreFiles'), 1) != 0
+        `;
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET
@@ -925,6 +950,23 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           effect.pipe(
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "resend-wait", effectId, cause }),
+            ),
+          ),
+      ),
+      setRewindProgress: Effect.fn("EffectOutbox.setRewindProgress")(
+        function* ({ effectId, workerId, progress }) {
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET payload_json = json_set(payload_json, '$.progress', ${progress})
+            WHERE effect_id = ${effectId} AND status = 'running' AND lease_owner = ${workerId}
+            RETURNING effect_id
+          `;
+          if (!rows.length) return yield* Effect.interrupt;
+        },
+        (effect, { effectId }) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "rewind-progress", effectId, cause }),
             ),
           ),
       ),
