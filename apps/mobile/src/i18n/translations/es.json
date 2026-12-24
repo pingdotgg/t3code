@@ -8066,6 +8066,6 @@
   "bac62ec12d456c64": "Iniciar con cada sesión",
   "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
   "bf2043fa0a26bec1": "No se pudieron cargar las tareas",
-  "fe8029ba14cfa8e4": [["environment"], " · No se puede ejecutar"],
-  "594c74edc819a75c": [["environment"], " · En pausa · ", ["schedule"]]
+  "5c8385206c044a41": "No se puede ejecutar",
+  "317de69d0b76a9ae": ["En pausa · ", ["schedule"]]
 }

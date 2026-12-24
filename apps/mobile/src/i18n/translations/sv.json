@@ -7826,6 +7826,6 @@
   "bac62ec12d456c64": "Starta med varje session",
   "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
   "bf2043fa0a26bec1": "Kunde inte läsa in uppgifter",
-  "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
-  "594c74edc819a75c": [["environment"], " · Pausad · ", ["schedule"]]
+  "5c8385206c044a41": "Kan inte köras",
+  "317de69d0b76a9ae": ["Pausad · ", ["schedule"]]
 }

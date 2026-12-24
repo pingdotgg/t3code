@@ -8226,6 +8226,6 @@
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
   "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
   "bf2043fa0a26bec1": "Aufgaben nicht geladen",
-  "fe8029ba14cfa8e4": [["environment"], " · Kann nicht laufen"],
-  "594c74edc819a75c": [["environment"], " · Pausiert · ", ["schedule"]]
+  "5c8385206c044a41": "Kann nicht laufen",
+  "317de69d0b76a9ae": ["Pausiert · ", ["schedule"]]
 }

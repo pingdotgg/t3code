@@ -8678,6 +8678,6 @@
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
   "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
   "bf2043fa0a26bec1": "Nie udało się wczytać zadań",
-  "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
-  "594c74edc819a75c": [["environment"], " · Wstrzymane · ", ["schedule"]]
+  "5c8385206c044a41": "Nie można uruchomić",
+  "317de69d0b76a9ae": ["Wstrzymane · ", ["schedule"]]
 }

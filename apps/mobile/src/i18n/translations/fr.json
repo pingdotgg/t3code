@@ -8086,6 +8086,6 @@
   "bac62ec12d456c64": "Démarrer à chaque session",
   "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
   "bf2043fa0a26bec1": "Impossible de charger les tâches",
-  "fe8029ba14cfa8e4": [["environment"], " · Exécution impossible"],
-  "594c74edc819a75c": [["environment"], " · En pause · ", ["schedule"]]
+  "5c8385206c044a41": "Exécution impossible",
+  "317de69d0b76a9ae": ["En pause · ", ["schedule"]]
 }
