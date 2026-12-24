@@ -149,7 +149,10 @@ vi.mock("./queued-run-edit", async () => ({
 }));
 vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
-  return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
+  return {
+    mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+    loadResizeImageAttachments: async () => true,
+  };
 });
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("@effect/atom-react", async () => {
@@ -236,6 +239,7 @@ vi.mock("./use-composer-drafts", async () => {
     updateComposerDraftSettings: state.updateSettings,
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
+    captureComposerDraftInsertion: () => ({ text: "", start: 0, end: 0 }),
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
@@ -248,7 +252,15 @@ vi.mock("./use-composer-drafts", async () => {
 vi.mock("../lib/composerImages", () => ({
   isFileBackedComposerAttachment: (attachment: { readonly fileUri?: string }) =>
     attachment.fileUri !== undefined,
-  convertPastedImagesToAttachments: vi.fn(),
+  isPastedFileUri: (uri: string) => uri.endsWith(".pdf"),
+  convertPastedImagesToAttachments: async (input: { readonly uris: ReadonlyArray<string> }) => ({
+    attachments: input.uris.map((name) => ({ type: "image", name })),
+    error: null,
+  }),
+  convertPastedFilesToAttachments: async (input: { readonly uris: ReadonlyArray<string> }) => ({
+    attachments: input.uris.map((name) => ({ type: "file", name })),
+    error: null,
+  }),
   pickComposerFiles: vi.fn(),
   pickComposerMedia: vi.fn(),
 }));
@@ -312,6 +324,25 @@ beforeEach(() => {
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
   state.dismiss.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
+});
+
+describe("mobile composer paste", () => {
+  it("keeps the copied order when files and photos are pasted together", async () => {
+    state.appendAttachments.mockResolvedValueOnce(0);
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+
+    await composer.onNativePasteImages(["first.pdf", "photo.png", "third.pdf"]);
+
+    expect(state.appendAttachments).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      [
+        { type: "file", name: "first.pdf" },
+        { type: "image", name: "photo.png" },
+        { type: "file", name: "third.pdf" },
+      ],
+      expect.anything(),
+    );
+  });
 });
 
 describe("mobile task permissions", () => {
