@@ -300,7 +300,8 @@ type ThreadSettingsSessionProps = {
   readonly onClose: () => void;
   readonly restoreSelection?: (selection: ModelSelection) => ModelSelection;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
-  readonly runtimeMode: RuntimeMode;
+  /** Null where only the model is chosen, which leaves the permission row out. */
+  readonly runtimeMode: RuntimeMode | null;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
 
@@ -318,7 +319,7 @@ type ThreadSettingsSessionValue = {
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
-  readonly runtimeMode: RuntimeMode;
+  readonly runtimeMode: RuntimeMode | null;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -508,10 +509,10 @@ function ThreadSettingsSessionProvider(
     appliedRuntimeModeLimits,
     messages,
   );
-  const compatibleRuntimeMode = compatibleRuntimeModeForChoices(
-    props.runtimeMode,
-    runtimeModeChoices,
-  );
+  const compatibleRuntimeMode =
+    props.runtimeMode === null
+      ? null
+      : compatibleRuntimeModeForChoices(props.runtimeMode, runtimeModeChoices);
 
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
@@ -560,11 +561,13 @@ function ThreadSettingsSessionProvider(
     void Haptics.selectionAsync();
     if (selection) {
       props.onSelectModel(selection);
-      const mode = compatibleRuntimeModeForChoices(
-        props.runtimeMode,
-        runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
-      );
-      if (mode !== props.runtimeMode) props.onUpdateRuntimeMode(mode);
+      if (props.runtimeMode !== null) {
+        const mode = compatibleRuntimeModeForChoices(
+          props.runtimeMode,
+          runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
+        );
+        if (mode !== props.runtimeMode) props.onUpdateRuntimeMode(mode);
+      }
     }
     props.onClose();
   };
@@ -909,26 +912,28 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
+        {session.runtimeMode === null ? null : (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "agent permission mode setting" })`Runtime`}
+              value={(() => {
+                const label = session.runtimeModeChoices.find(
+                  (choice) => choice.mode === session.runtimeMode,
+                )?.label;
+                return label === undefined ? undefined : m(label);
+              })()}
+              choices={session.runtimeModeChoices.map((choice) => ({
+                id: choice.mode,
+                label: m(choice.label),
+                description: choice.disabledReason ?? m(choice.description),
+                disabled: choice.disabledReason !== undefined,
+                selected: choice.mode === session.runtimeMode,
+                onPress: () => session.onUpdateRuntimeMode(choice.mode),
+              }))}
+            />
+          </Animated.View>
+        )}
       </Animated.View>
     </View>
   );

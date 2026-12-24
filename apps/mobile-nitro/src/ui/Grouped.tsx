@@ -142,6 +142,8 @@ export function GroupedSection(props: {
 
 export const GroupedRow = memo(function GroupedRow(props: {
   readonly icon?: string;
+  /** Drawn in the icon column, for marks a symbol can't express. */
+  readonly leading?: ReactNode;
   readonly iconColor?: ColorValue;
   readonly title: string;
   readonly subtitle?: string;
@@ -167,6 +169,7 @@ export const GroupedRow = memo(function GroupedRow(props: {
   const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
   const children = (
     <>
+      {props.leading}
       {props.icon === undefined ? null : (
         <Icon
           name={props.icon}

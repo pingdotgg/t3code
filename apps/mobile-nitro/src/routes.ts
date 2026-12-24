@@ -399,6 +399,8 @@ export type SettingsRoutes = {
   ScheduledTaskThread: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };
+  ProjectIcon: { readonly groupKey: string };
+  ProjectIconFile: { readonly groupKey: string };
   About: undefined;
   ClientStorage: undefined;
   Diagnostics: undefined;

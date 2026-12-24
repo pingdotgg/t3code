@@ -4,6 +4,8 @@ import { AppText } from "./ui/AppText";
 import { Image } from "expo-image";
 import { memo, useLayoutEffect, useMemo, useState } from "react";
 import { View } from "react-native";
+import { SvgXml } from "react-native-svg";
+import { groupIconSvg } from "@t3tools/client-runtime/thread-group-editor";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectIconOverride } from "@t3tools/contracts/project";
@@ -50,6 +52,7 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
   const size = props.size ?? 42;
   const symbol = resolveProjectIconSymbol(props.projectIcon);
   const glyph = resolveProjectIconGlyph(props.projectIcon, props.projectTitle);
+  const drawn = props.projectIcon?.kind === "lucide" ? props.projectIcon : null;
   const faviconUrl = useAtomValue(
     props.workspaceRoot == null || glyph !== null
       ? EMPTY_FAVICON_URL
@@ -78,6 +81,8 @@ export const ProjectFavicon = memo(function ProjectFavicon(props: {
       />
     );
   }
+
+  if (drawn !== null) return <ProjectIconView icon={drawn} size={size} />;
 
   if (glyph !== null) {
     return <ProjectIconGlyphView glyph={glyph} size={size} />;
@@ -130,6 +135,19 @@ function FallbackProjectFavicon(props: {
       fallbackProjects={laterProjects}
       {...(props.open === undefined ? {} : { open: props.open })}
     />
+  );
+}
+
+/** A picked icon, emoji or monogram on its own, for editors and group headings. */
+export function ProjectIconView(props: {
+  readonly icon: ProjectIconOverride;
+  readonly size: number;
+}) {
+  const { icon, size } = props;
+  return icon.kind === "lucide" ? (
+    <SvgXml xml={groupIconSvg(icon)} width={size} height={size} />
+  ) : (
+    <ProjectIconGlyphView glyph={icon} size={size} />
   );
 }
 

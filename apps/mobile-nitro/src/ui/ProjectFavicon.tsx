@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { groupIconSvg } from "@t3tools/client-runtime/thread-group-editor";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import {
@@ -17,6 +18,7 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { projectFaviconUrlAtom } from "../state/assets.ts";
 import { Icon } from "./Icon.tsx";
+import { svgImageLoaderFor } from "./RemoteImage.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
@@ -266,14 +268,25 @@ function monogramStyle(background: string, size: number) {
   return style;
 }
 
-export function ThreadGroupGlyph({
-  icon,
-  size,
-}: {
-  icon: Exclude<ProjectIcon, { kind: "lucide" }>;
-  size: number;
+/** A picked icon, emoji or monogram on its own, for editors and group headings. */
+export function ProjectIconView(props: { readonly icon: ProjectIcon; readonly size: number }) {
+  const { icon, size } = props;
+  return icon.kind === "lucide" ? (
+    <LucideIcon icon={icon} size={size} />
+  ) : (
+    <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />
+  );
+}
+
+function LucideIcon(props: {
+  readonly icon: Extract<ProjectIcon, { kind: "lucide" }>;
+  readonly size: number;
+  readonly opacity?: number | undefined;
 }) {
-  return <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />;
+  const { icon, size, opacity } = props;
+  const uri = "data:image/svg+xml," + encodeURIComponent(groupIconSvg(icon));
+  const { imageLayout, imageStyle } = sizeMetrics(size, opacity);
+  return <Image image={svgImageLoaderFor(uri, size * 3)} layout={imageLayout} style={imageStyle} />;
 }
 
 function ProjectGlyph(props: {
@@ -306,6 +319,7 @@ function ProjectGlyph(props: {
       />
     );
   }
+  if (icon?.kind === "lucide") return <LucideIcon icon={icon} size={size} opacity={opacity} />;
   if (icon?.kind === "emoji") {
     return (
       <View layout={layout}>
