@@ -15,6 +15,7 @@ import {
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   INERT_LINKS_FRAGMENT_KEY,
+  FILE_PREVIEW_FOCUSED_METHOD,
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
@@ -620,6 +621,15 @@ export function isFilePreviewScrollRestored(data: unknown): boolean {
     data !== null &&
     (data as Record<string, unknown>).jsonrpc === "2.0" &&
     (data as Record<string, unknown>).method === FILE_PREVIEW_SCROLL_RESTORED_METHOD
+  );
+}
+
+export function isFilePreviewFocused(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as Record<string, unknown>).jsonrpc === "2.0" &&
+    (data as Record<string, unknown>).method === FILE_PREVIEW_FOCUSED_METHOD
   );
 }
 

@@ -3,12 +3,14 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
+  type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts/keybindings";
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
+  isFilePreviewFocused,
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
@@ -56,6 +58,7 @@ import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
 /**
@@ -81,6 +84,12 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.next",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
   ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+]);
+
+/** Other chords, such as Ctrl+F, stay with the browser while a file has focus. */
+const FILE_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "rightPanel.toggle",
+  "rightPanel.toggleMaximized",
 ]);
 
 export const isPdfPreviewFile = (path: string): boolean => /\.pdf$/i.test(path);
@@ -211,6 +220,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
+      threadRef={props.threadRef}
     />
   );
 }
@@ -268,6 +278,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
+  readonly threadRef: ScopedThreadRef | undefined;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -284,6 +295,15 @@ function FileDocument(props: {
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
   const nextFrame = useRef<HTMLIFrameElement>(null);
+  // Read when the page takes focus or reports a key, so an unused preview costs nothing.
+  const readShortcuts = () =>
+    frameShortcuts(
+      appAtomRegistry.get(primaryServerKeybindingsAtom),
+      appAtomRegistry.get(serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null))
+        ?.keybindings,
+      FILE_SHORTCUT_COMMANDS,
+      true,
+    );
   const positionKey = useContext(PreviewPositionKey);
   // The page reports its scroll position (see FILE_PREVIEW_SCROLL_SCRIPT); the next revision
   // scrolls there before it is uncovered, and a remount scrolls there once its page loads.
@@ -309,9 +329,24 @@ function FileDocument(props: {
       isFilePreviewScrollRestored(event.data)
     ) {
       reveal(next);
+    } else {
+      const frame = shownFrame.current;
+      if (frame === null || event.source !== frame.contentWindow) return;
+      if (isFilePreviewFocused(event.data)) {
+        postFrameShortcuts(frame, readShortcuts());
+        return;
+      }
+      const key = readHtmlRenderKeyDown(event.data);
+      if (
+        key !== undefined &&
+        frame.ownerDocument.activeElement === frame &&
+        view.navigator.userActivation?.isActive !== false
+      ) {
+        forwardFrameShortcut(frame, key, readShortcuts());
+      }
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll, focus and key reports
   useEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
     view.addEventListener("message", onMessage);
@@ -355,6 +390,81 @@ function FileDocument(props: {
       )}
     </div>
   );
+}
+
+interface FrameShortcuts {
+  readonly shortcuts: ReadonlyArray<HtmlRenderShortcut>;
+  readonly blocked: ReadonlyArray<HtmlRenderShortcut>;
+}
+
+/**
+ * Replay only Cmd/Ctrl chords, or Alt chords with `allowAlt`, exclusive to allowed commands
+ * regardless of when; live resolution could otherwise type in the composer.
+ */
+function frameShortcuts(
+  keybindings: ResolvedKeybindingsConfig,
+  environmentKeybindings: ResolvedKeybindingsConfig | undefined,
+  commands: ReadonlySet<KeybindingCommand>,
+  allowAlt = false,
+): FrameShortcuts {
+  const mac = isMacPlatform(navigator.platform);
+  const resolve = (shortcut: KeybindingShortcut): HtmlRenderShortcut => ({
+    key: shortcut.key,
+    metaKey: shortcut.metaKey || (shortcut.modKey && mac),
+    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
+    shiftKey: shortcut.shiftKey,
+    altKey: shortcut.altKey,
+  });
+  const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
+    .filter((binding) => !commands.has(binding.command))
+    .map((binding) => resolve(binding.shortcut));
+  const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
+  for (const { command, shortcut } of keybindings) {
+    if (
+      commands.has(command) &&
+      (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey || (allowAlt && shortcut.altKey))
+    ) {
+      shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
+    }
+  }
+  return { shortcuts: [...shortcutsByKey.values()], blocked };
+}
+
+function postFrameShortcuts(
+  frame: HTMLIFrameElement | null,
+  { shortcuts, blocked }: FrameShortcuts,
+) {
+  const page = frame?.contentWindow;
+  if (!frame || !page) return;
+  postMessageFrom(
+    frame.ownerDocument.defaultView ?? window,
+    page,
+    htmlRenderShortcutsMessage(shortcuts, blocked),
+  );
+}
+
+// Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
+// shortcut.
+function forwardFrameShortcut(
+  frame: HTMLIFrameElement,
+  key: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>,
+  { shortcuts, blocked }: FrameShortcuts,
+) {
+  const matches = (shortcut: HtmlRenderShortcut) =>
+    matchesKeybindingShortcut(key, { ...shortcut, modKey: false }, navigator.platform);
+  const allowed = shortcuts.filter(matches);
+  if (
+    allowed.length > 0 &&
+    !blocked.some(matches) &&
+    (key.key.length === 1 ||
+      key.key === "Dead" ||
+      allowed.some((shortcut) => shortcut.key === normalizeEventKey(key.key)))
+  ) {
+    const view = frame.ownerDocument.defaultView ?? window;
+    frame.dispatchEvent(
+      new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
+    );
+  }
 }
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
@@ -405,57 +515,14 @@ export function HtmlRenderDocument(props: {
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
     (config) => config?.keybindings,
   );
-  // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
-  // otherwise type in the composer.
-  const mac = isMacPlatform(navigator.platform);
-  const resolve = (shortcut: KeybindingShortcut): HtmlRenderShortcut => ({
-    key: shortcut.key,
-    metaKey: shortcut.metaKey || (shortcut.modKey && mac),
-    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
-    shiftKey: shortcut.shiftKey,
-    altKey: shortcut.altKey,
-  });
-  const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
-    .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
-    .map((binding) => resolve(binding.shortcut));
-  const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
-  for (const { command, shortcut } of keybindings) {
-    if (
-      HTML_RENDER_SHORTCUT_COMMANDS.has(command) &&
-      (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)
-    ) {
-      shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
-    }
-  }
-  const shortcuts = [...shortcutsByKey.values()];
-  const postShortcuts = () => {
-    const frame = frameRef.current;
-    const page = frame?.contentWindow;
-    if (!frame || !page) return;
-    postMessageFrom(
-      frame.ownerDocument.defaultView ?? window,
-      page,
-      htmlRenderShortcutsMessage(shortcuts, blocked),
-    );
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
-  useEffect(postShortcuts, [blocked, shortcuts]);
-  // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
-  // shortcut.
-  const isShortcut = useEffectEvent(
-    (key: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>) => {
-      const matches = (shortcut: HtmlRenderShortcut) =>
-        matchesKeybindingShortcut(key, { ...shortcut, modKey: false }, navigator.platform);
-      const allowed = shortcuts.filter(matches);
-      return (
-        allowed.length > 0 &&
-        !blocked.some(matches) &&
-        (key.key.length === 1 ||
-          key.key === "Dead" ||
-          allowed.some((shortcut) => shortcut.key === normalizeEventKey(key.key)))
-      );
-    },
+  const shortcuts = frameShortcuts(
+    keybindings,
+    environmentKeybindings,
+    HTML_RENDER_SHORTCUT_COMMANDS,
   );
+  const postShortcuts = () => postFrameShortcuts(frameRef.current, shortcuts);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
+  useEffect(postShortcuts, [shortcuts]);
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openIssueLink = useOpenIssueLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
@@ -513,11 +580,7 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (key !== undefined) {
-      if (isShortcut(key)) {
-        frame.dispatchEvent(
-          new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
-        );
-      }
+      forwardFrameShortcut(frame, key, shortcuts);
       return;
     }
     const imageRequest = readHtmlRenderImageRequest(event.data);
