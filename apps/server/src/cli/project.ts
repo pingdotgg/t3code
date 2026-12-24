@@ -509,10 +509,9 @@ const projectAddCommand = Command.make("add", {
           const title = Option.isSome(flags.title)
             ? yield* resolveProjectTitle(workspaceRoot, flags.title.value)
             : undefined;
-          // An update replaces the whole list of added folders.
-          const kept = (existingProject.trackedFolders ?? [])
-            .filter((folder) => folder.discovered !== true)
-            .map((folder) => ({ path: folder.path, name: folder.name }));
+          const kept = (existingProject.trackedFolders ?? []).filter(
+            (folder) => folder.discovered !== true,
+          );
           const added = named.filter(
             (folder) => !kept.some((existing) => existing.path === folder.path),
           );
@@ -529,9 +528,7 @@ const projectAddCommand = Command.make("add", {
             projectId: existingProject.id,
             archived: false,
             ...(title === undefined ? {} : { title }),
-            ...(named.length === 0
-              ? {}
-              : { trackedFolders: [...kept, ...added], trackFolders: named }),
+            ...(named.length === 0 ? {} : { trackFolders: named }),
           });
           const unarchived = `Unarchived project ${existingProject.id} (${title ?? existingProject.title}) at ${workspaceRoot}.`;
           return added.length === 0

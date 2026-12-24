@@ -737,6 +737,10 @@ const launchesThread = McpToolAccess.startsThreads(
   "stamped",
 );
 
+/** The agent named these, so they stay added when a scan finds them too. */
+const namedFolders = (folders: Project.ProjectUpdateInput["trackedFolders"]) =>
+  folders?.map((folder) => ({ ...folder, discovered: false }));
+
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.afterForwarding(
     launchesThread,
@@ -971,11 +975,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             workspaceRoot,
             commandId,
             projectId: ProjectId.make(commandId),
-            // The agent named these, so they stay added when a scan finds them too.
-            trackedFolders: input.trackedFolders?.map((folder) => ({
-              ...folder,
-              discovered: false,
-            })),
+            trackedFolders: namedFolders(input.trackedFolders),
           })
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
@@ -991,7 +991,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         .update({
           ...input,
           commandId: yield* newCommandId(),
-          trackFolders: input.trackedFolders,
+          trackedFolders: namedFolders(input.trackedFolders),
         })
         .pipe(Effect.mapError(projectFailure));
       return (yield* withSavedProjectSettings)(updated);

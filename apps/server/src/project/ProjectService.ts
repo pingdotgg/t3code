@@ -62,6 +62,7 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
   readonly expectedMissingWorkspaceRoot?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -771,10 +772,18 @@ export const make = Effect.gen(function* () {
             return command;
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
-          // Someone picked these one by one, so they stay added when a scan finds them too.
+          const found = new Set(
+            current.trackedFolders
+              .filter((folder) => folder.discovered === true)
+              .map((folder) => folder.path),
+          );
+          // Someone picked these, so they stay added when a scan finds them too. An agent sends
+          // back the whole list it read, so a listed repository already stored as found stays found.
           const chosen = new Set(
             [
-              ...current.trackedFolders.filter((folder) => folder.discovered === false),
+              ...[...current.trackedFolders, ...listed].filter(
+                (folder) => folder.discovered === false && !found.has(path.resolve(folder.path)),
+              ),
               ...tracking,
             ].map((folder) => path.resolve(folder.path)),
           );
@@ -790,9 +799,10 @@ export const make = Effect.gen(function* () {
                 (folder) =>
                   !kept.some((entry) => path.resolve(entry.path) === path.resolve(folder.path)),
               ),
-            ].map((folder) =>
-              chosen.has(path.resolve(folder.path)) ? { ...folder, discovered: false } : folder,
-            ),
+            ].map((folder) => ({
+              ...folder,
+              discovered: chosen.has(path.resolve(folder.path)) ? false : undefined,
+            })),
             current.trackedFolders,
           );
           return { ...command, trackedFolders };
