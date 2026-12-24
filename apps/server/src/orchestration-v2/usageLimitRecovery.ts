@@ -29,6 +29,10 @@ export const makeRefillTracker = () => {
     /** Records the readings; true when a used-up window cleared early. */
     observe: (providers: ReadonlyArray<ServerProvider>, nowMs: number) => {
       let cleared = false;
+      const current = new Set(providers.map((provider) => provider.instanceId));
+      for (const id of instances.keys()) if (!current.has(id)) instances.delete(id);
+      const pastReset = (window: ServerProviderUsageWindow) =>
+        window.resetsAt !== undefined && Date.parse(window.resetsAt) <= nowMs;
       for (const provider of providers) {
         const seen = instances.get(provider.instanceId) ?? {
           provider,
@@ -37,9 +41,12 @@ export const makeRefillTracker = () => {
         };
         instances.set(provider.instanceId, seen);
         seen.provider = provider;
+        for (const [id, window] of seen.usedUp) if (pastReset(window)) seen.usedUp.delete(id);
+        for (const [id, { window }] of seen.refilled)
+          if (pastReset(window)) seen.refilled.delete(id);
         for (const window of provider.usageLimits?.windows ?? []) {
           if (window.usedPercent >= 100) {
-            seen.usedUp.set(window.id, window);
+            if (!pastReset(window)) seen.usedUp.set(window.id, window);
             seen.refilled.delete(window.id);
             continue;
           }
@@ -47,7 +54,6 @@ export const makeRefillTracker = () => {
           // Well below its limit: readings lag, and a refused try would start the next one.
           if (before === undefined || window.usedPercent >= 80) continue;
           seen.usedUp.delete(window.id);
-          if (before.resetsAt && Date.parse(before.resetsAt) <= nowMs) continue;
           seen.refilled.set(window.id, { window: before, atMs: nowMs });
           cleared = true;
         }

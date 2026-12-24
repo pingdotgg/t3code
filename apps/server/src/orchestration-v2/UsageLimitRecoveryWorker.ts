@@ -67,7 +67,7 @@ const makeSweep = Effect.gen(function* () {
     });
     let acted = false;
     for (const thread of candidates) {
-      // One early try per reset: a refused one waits for the reset it was sent ahead of.
+      // A refused early try waits for the reset it was sent ahead of.
       const refilled =
         checkRefills &&
         thread.refusedContinuationOfRunId === undefined &&

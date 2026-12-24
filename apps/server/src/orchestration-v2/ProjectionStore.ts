@@ -266,9 +266,15 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "limitRecovery"
   | "snoozedUntil"
 > & {
-  /** Set when the latest run is a continuation refused with no later reset, or sent ahead of one. */
+  /**
+   * Set when the latest run is a continuation refused with no later reset, or sent early and
+   * refused with its source's reset. One that reports another reset worked and met a new limit.
+   */
   readonly refusedContinuationOfRunId?: RunId;
 };
+
+// Providers report the same reset a second or so apart.
+const SAME_RESET_MS = 60_000;
 
 export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
   readonly latestRunModel: string;
@@ -7653,7 +7659,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
-                    (${refusedContinuation} OR ${standingResetOf("r")} IS NOT NULL)
+                    (
+                      ${refusedContinuation}
+                      OR ABS(julianday(json_extract(item.payload_json, '$.failure.resetAt'))
+                        - julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))) * 86400000 < ${SAME_RESET_MS}
+                    )
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
@@ -7689,6 +7699,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (summary.lastErrorClass !== "usage_limit") continue;
           const refusedSource =
             !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
+          const repeatsSourceReset =
+            row.standing_reset_at !== null &&
+            summary.usageLimitResetAt != null &&
+            Math.abs(Date.parse(summary.usageLimitResetAt) - Date.parse(row.standing_reset_at)) <
+              SAME_RESET_MS;
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
@@ -7703,7 +7718,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ))
                 : summary.usageLimitResetAt,
             ...(row.continuation_of_run_id === null ||
-            (refusedSource === null && row.standing_reset_at === null)
+            (refusedSource === null && !repeatsSourceReset)
               ? {}
               : { refusedContinuationOfRunId: RunId.make(row.continuation_of_run_id) }),
             latestRunId: RunId.make(row.run_id),

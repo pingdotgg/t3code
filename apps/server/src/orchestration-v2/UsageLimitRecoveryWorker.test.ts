@@ -185,6 +185,11 @@ it.effect.each([
     readings: [[100], [0]],
     refusedWithoutReset: true,
   },
+  {
+    name: "resumes early again when the resumed run uses up the new allowance",
+    readings: [[100], [0]],
+    newLimit: true,
+  },
   { name: "waits while the window stays near its limit", readings: [[100], [99]], waits: true },
   { name: "waits when the readings miss the limit", readings: [[40], [41]], waits: true },
   {
@@ -192,7 +197,7 @@ it.effect.each([
     readings: [[100, 100], [0]],
     waits: true,
   },
-])("a thread armed until the reset $name", ({ readings, refusedWithoutReset, waits }) =>
+])("a thread armed until the reset $name", ({ readings, refusedWithoutReset, newLimit, waits }) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
@@ -312,12 +317,14 @@ it.effect.each([
         ],
       });
       yield* hitLimit(run);
-      yield* orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("early-refill:arm"),
-        threadId,
-        limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: true },
-      });
+      const arm = (runId: RunId, armedResetAt: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`early-refill:arm:${runId}`),
+          threadId,
+          limitRecovery: { runId, resetAt: armedResetAt, autoResume: true, snooze: true },
+        });
+      yield* arm(run.id, resetAt);
       yield* Layer.build(UsageLimitRecoveryWorker.layer);
       yield* TestClock.adjust("1 minute");
       for (const usedPercents of readings) yield* read(usedPercents);
@@ -326,7 +333,20 @@ it.effect.each([
       if (waits) return;
       assert.isNull(thread.snoozedUntil);
 
-      yield* hitLimit(runs[1]!, refusedWithoutReset ? null : resetAt);
+      if (newLimit) {
+        yield* TestClock.adjust("1 hour");
+        const newResetAt = DateTime.formatIso(DateTime.add(now, { hours: 6 }));
+        yield* hitLimit(runs[1]!, newResetAt);
+        yield* arm(runs[1]!.id, newResetAt);
+        yield* read([100]);
+        yield* read([0]);
+        assert.lengthOf((yield* getThread).runs, 3);
+        return;
+      }
+
+      // Codex reports the same reset a second apart.
+      const repeatedResetAt = DateTime.formatIso(DateTime.add(now, { hours: 4, seconds: 1 }));
+      yield* hitLimit(runs[1]!, refusedWithoutReset ? null : repeatedResetAt);
       // Another refill does not start a second early try.
       yield* read([100]);
       yield* read([1]);
