@@ -213,6 +213,17 @@ function withText(
   return event;
 }
 
+const BROWSER_COMPLETE = "::browser-complete";
+const BROWSER_COMPLETE_PATTERN = /^\s*::browser-complete\{[^}\n]*\}?\s*$/;
+
+// OpenAI's Computer Use plugin has agents send this as a whole message after each stretch of
+// work. It signals the client that the activity ended and is not part of the reply.
+function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
+  if (BROWSER_COMPLETE_PATTERN.test(text)) return true;
+  const partial = streaming ? text.trim() : "";
+  return partial !== "" && BROWSER_COMPLETE.startsWith(partial);
+}
+
 /**
  * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A snapshot
  * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
@@ -249,6 +260,7 @@ export function makeAssistantStreamingFilter(
       return { delivered: null };
     const message = streamedMessage(event);
     if (!message) return { delivered: event };
+    if (isBrowserComplete(message)) return { delivered: null };
     const key = `${event.type}:${message.id}`;
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
