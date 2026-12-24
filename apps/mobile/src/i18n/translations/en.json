@@ -4345,7 +4345,6 @@
     ]
   ],
   "113b1ebbf6d4e2c6": "Days before auto-settle",
-  "9a835a956650e76e": "Worktree branch naming",
   "bb45f1f3e73b1a88": "Mixed",
   "17e45d6cdbbb63c0": [
     "Use ",
@@ -4363,9 +4362,7 @@
     ". Leave empty for no prefix."
   ],
   "b61b6fd318d4cd4c": "No prefix",
-  "ac0bb99e78eb6a77": "Save prefix",
   "6694fc0d5c150db5": "Append instructions to the naming prompt.",
-  "b8a24f3edd6bceda": "Mixed. Enter instructions for all selected targets.",
   "44ee1be42114cad0": [
     "Use ",
     [
@@ -4373,7 +4370,6 @@
     ],
     " followed by the issue ID and a short description."
   ],
-  "4852645639b5285a": "Save instructions",
   "2766377be360c044": "Could not save settings",
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
@@ -23340,7 +23336,6 @@
   "a28a72ca7a62c2a7": "Could not start the review guide.",
   "74676ac4a7cd9524": "Branch prefix",
   "ea59a37d51ad7dd7": "Branch naming instructions",
-  "2bc57a197d6e6d26": "Append instructions to the naming prompt.",
   "e476c7992bc7bd3e": "Reclaim database space",
   "28a7fc63df8afd24": "These databases still hold space freed by history cleanup.",
   "627edeaa6c3ac7d9": "These databases still hold space freed by history cleanup. If a machine shows a command, run it there. It restarts the background service. Quit the desktop app first if it hosts the environment.",
@@ -29336,5 +29331,10 @@
   "524038341a5d085a": "Until it merges or closes",
   "bc2c491bd598d957": "Submodules",
   "2e35cccc2cbb9a4c": "Mixed · Set off",
-  "fc6bbc6194054549": "Mixed · Set on"
+  "fc6bbc6194054549": "Mixed · Set on",
+  "0be2686d17dacbba": "Branch names",
+  "d41fb0dadf136bab": "Prefix",
+  "266641e4b8366fbf": "A new location does not move existing worktrees.",
+  "ca4242f5bc7cfca0": "Naming",
+  "fba4433547143c66": "Location"
 }

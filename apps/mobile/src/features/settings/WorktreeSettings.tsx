@@ -6,9 +6,13 @@ import {
   worktreeCleanupAgeLabel,
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
-import type { ServerSettingsPatch, WorktreeCleanupRules } from "@t3tools/contracts/settings";
+import type {
+  BranchNamingMode,
+  ServerSettingsPatch,
+  WorktreeCleanupRules,
+} from "@t3tools/contracts/settings";
 import { type Msg, msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useState } from "react";
+import type { ReactNode } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { ListInputRow } from "../../components/ui/ListInputRow";
@@ -17,63 +21,107 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import type { WorktreeTexts } from "./useWorktreeTexts";
 
-/** The typed location, saved from the header or on leaving the page. */
-export function useWorktreeLocation(props: {
-  /** Names what the text is saved to: another selection drops what was typed for the last one. */
-  readonly targetsKey: string;
-  /** Null when the targets differ. */
-  readonly saved: string | null;
-  readonly write: (patch: ServerSettingsPatch) => void;
-}) {
-  const { targetsKey, saved, write } = props;
-  const [draft, setDraft] = useState<{
-    readonly targetsKey: string;
-    readonly over: string | null;
-    readonly text: string;
-  } | null>(null);
-  const typed =
-    draft !== null && draft.targetsKey === targetsKey && draft.over === saved ? draft.text : null;
-  const changed = typed !== null && typed.trim() !== saved;
-  const save = () => {
-    if (changed) write({ worktreesDirectory: typed.trim() });
-  };
-  const saveOnLeave = useEffectEvent(save);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves the typed location to server settings when the page unmounts
-  useEffect(() => () => saveOnLeave(), []);
-  return {
-    text: typed ?? saved ?? "",
-    mixed: saved === null,
-    changed,
-    setText: (text: string) => setDraft({ targetsKey, over: saved, text }),
-    save,
-  };
-}
-
-export function WorktreeLocationSection(props: {
-  readonly location: ReturnType<typeof useWorktreeLocation>;
-  readonly managed: string | undefined;
+/** The folder new worktrees go in, as a row. */
+export function WorktreeLocationRow(props: {
+  readonly field: ReturnType<WorktreeTexts["field"]>;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
-  const { location } = props;
+  return (
+    <ListInputRow
+      label={gt({ context: "folder new worktrees go in" })`Location`}
+      accessibilityLabel={gt`Worktree location`}
+      keyboard="verbatim"
+      value={props.field.text}
+      onChangeText={props.field.setText}
+      placeholder={
+        props.field.mixed
+          ? gt({ context: "values differ across targets" })`Mixed`
+          : gt({ context: "worktrees go in the T3 home folder" })`Default`
+      }
+      disabled={props.disabled}
+    />
+  );
+}
+
+/** The ways to name a branch; the page's menu explains each. */
+export const BRANCH_NAMING_CHOICES: ReadonlyArray<{
+  readonly mode: BranchNamingMode;
+  readonly label: string | Msg;
+  readonly description: string | Msg;
+}> = [
+  {
+    mode: "static",
+    label: msg("Static prefix"),
+    description: msg("Add your prefix to the generated branch name."),
+  },
+  {
+    mode: "semantic",
+    label: msg("Semantic prefix"),
+    description: msg`Let the model choose ${{ examples: "feat/, fix/, refactor/" }}, or another prefix.`,
+  },
+  {
+    mode: "custom",
+    label: msg("Custom instructions"),
+    description: msg("Generate the complete name with no added prefix or suffix."),
+  },
+];
+
+/** How branches are named, with the text only the chosen way uses. */
+export function BranchNamesSection(props: {
+  readonly children: ReactNode;
+  readonly mode: BranchNamingMode | null;
+  readonly texts: WorktreeTexts;
+  readonly managed: string | undefined;
+  /** Per setting, since a policy can lock one and leave the other to the user. */
+  readonly disabled: Readonly<Record<"prefix" | "instructions", boolean>>;
+}) {
+  const gt = useGT();
+  const { mode, texts } = props;
+  const mixed = gt({ context: "values differ across targets" })`Mixed`;
+  const prefix = texts.field("branchNamePrefix");
+  const instructions = texts.field("branchNameInstructions");
   return (
     <SettingsSection
-      title={gt`Worktree location`}
-      footer={props.managed ?? gt`Existing worktrees stay where they are.`}
+      separated
+      title={gt`Branch names`}
+      footer={
+        props.managed ??
+        (mode === "static"
+          ? gt`Use ${{ short: "t3" }} or ${{ slash: "t3/" }} for ${{ example: "t3/add-search" }}. Leave empty for no prefix.`
+          : mode === "custom"
+            ? gt`Append instructions to the naming prompt.`
+            : undefined)
+      }
     >
-      <ListInputRow
-        accessibilityLabel={gt`Worktree location`}
-        keyboard="verbatim"
-        value={location.text}
-        onChangeText={location.setText}
-        placeholder={
-          location.mixed
-            ? gt({ context: "values differ across targets" })`Mixed`
-            : gt({ context: "worktrees go in the T3 home folder" })`Default`
-        }
-        disabled={props.disabled}
-      />
+      {props.children}
+      {mode === "static" ? (
+        <ListInputRow
+          label={gt({ context: "text before a branch name" })`Prefix`}
+          accessibilityLabel={gt`Branch prefix`}
+          keyboard="verbatim"
+          value={prefix.text}
+          onChangeText={prefix.setText}
+          placeholder={prefix.mixed ? mixed : gt`No prefix`}
+          disabled={props.disabled.prefix}
+        />
+      ) : null}
+      {mode === "custom" ? (
+        <ListInputRow
+          accessibilityLabel={gt`Branch naming instructions`}
+          multiline
+          value={instructions.text}
+          onChangeText={instructions.setText}
+          placeholder={
+            instructions.mixed
+              ? mixed
+              : gt`Use ${{ prefix: "julius/" }} followed by the issue ID and a short description.`
+          }
+          disabled={props.disabled.instructions}
+        />
+      ) : null}
     </SettingsSection>
   );
 }
@@ -158,18 +206,15 @@ export function WorktreeCleanupSection(props: {
       <SettingsSelectRow
         label={label}
         value={saved === undefined ? mixed : m(worktreeCleanupAgeLabel(saved))}
-        actions={
-          disabledFor(rule)
-            ? []
-            : [
-                ...worktreeCleanupAges(rule, saved ?? null).map((days) => ({
-                  id: String(days),
-                  title: m(worktreeCleanupAgeLabel(days)),
-                  state: days === saved ? ("on" as const) : ("off" as const),
-                })),
-                { id: OTHER_AGE, title: gt({ context: "enter another number of days" })`Other…` },
-              ]
-        }
+        disabled={disabledFor(rule)}
+        actions={[
+          ...worktreeCleanupAges(rule, saved ?? null).map((days) => ({
+            id: String(days),
+            title: m(worktreeCleanupAgeLabel(days)),
+            state: days === saved ? ("on" as const) : ("off" as const),
+          })),
+          { id: OTHER_AGE, title: gt({ context: "enter another number of days" })`Other…` },
+        ]}
         onSelect={(id) => {
           if (id === OTHER_AGE) askForAge(saved == null ? "" : String(saved));
           else save({ [rule]: id === "null" ? null : Number(id) });
@@ -186,6 +231,7 @@ export function WorktreeCleanupSection(props: {
       : managed(...Object.keys(rules).map((rule) => `storageCleanup.${rule}`)));
   return (
     <SettingsSection
+      separated
       title={title}
       footer={
         lock ??
@@ -198,15 +244,12 @@ export function WorktreeCleanupSection(props: {
         <SettingsSelectRow
           label={gt`Cleanup rules`}
           value={projectMode === null ? mixed : m(PROJECT_MODES[projectMode])}
-          actions={
-            props.disabled || managed("worktreeCleanup") !== undefined
-              ? []
-              : (["inherit", "off", "custom"] as const).map((mode) => ({
-                  id: mode,
-                  title: m(PROJECT_MODES[mode]),
-                  state: mode === projectMode ? ("on" as const) : ("off" as const),
-                }))
-          }
+          disabled={props.disabled || managed("worktreeCleanup") !== undefined}
+          actions={(["inherit", "off", "custom"] as const).map((mode) => ({
+            id: mode,
+            title: m(PROJECT_MODES[mode]),
+            state: mode === projectMode ? ("on" as const) : ("off" as const),
+          }))}
           onSelect={(mode) => {
             if (mode === "inherit") props.onInherit();
             else if (mode === "off") write({ worktreeCleanup: { mode: "off" } });
@@ -214,39 +257,35 @@ export function WorktreeCleanupSection(props: {
           }}
         />
       ) : null}
-      {showsRules ? (
-        <>
-          {toggle("worktreeOnDelete", gt`With deleted threads`)}
-          {toggle("worktreeOnMerge", gt`After merging`)}
-          {toggle("worktreeUnchanged", gt`Without changes`)}
-          {age("worktreeAfterDays", gt`Thread inactive`)}
-          {cleanup.offersSettled ? age("worktreeSettledAfterDays", gt`Thread settled`) : null}
-          {cleanup.offersKeepWhen ? (
-            <SettingsSelectRow
-              label={gt`Keep if it has`}
-              value={
-                isMixed("worktreeKeepWhen")
-                  ? mixed
-                  : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label)
-              }
-              actions={
-                disabledFor("worktreeKeepWhen")
-                  ? []
-                  : Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label }]) => ({
-                      id,
-                      title: m(label),
-                      state:
-                        !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen
-                          ? ("on" as const)
-                          : ("off" as const),
-                    }))
-              }
-              onSelect={(id) =>
-                save({ worktreeKeepWhen: id as WorktreeCleanupRules["worktreeKeepWhen"] })
-              }
-            />
-          ) : null}
-        </>
+      {showsRules ? toggle("worktreeOnDelete", gt`With deleted threads`) : null}
+      {showsRules ? toggle("worktreeOnMerge", gt`After merging`) : null}
+      {showsRules ? toggle("worktreeUnchanged", gt`Without changes`) : null}
+      {showsRules ? age("worktreeAfterDays", gt`Thread inactive`) : null}
+      {showsRules && cleanup.offersSettled
+        ? age("worktreeSettledAfterDays", gt`Thread settled`)
+        : null}
+      {showsKeep ? (
+        <SettingsSelectRow
+          label={gt`Keep if it has`}
+          value={
+            isMixed("worktreeKeepWhen")
+              ? mixed
+              : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label)
+          }
+          disabled={disabledFor("worktreeKeepWhen")}
+          actions={Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label, description }]) => ({
+            id,
+            title: m(label),
+            subtitle: m(description),
+            state:
+              !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen
+                ? ("on" as const)
+                : ("off" as const),
+          }))}
+          onSelect={(id) =>
+            save({ worktreeKeepWhen: id as WorktreeCleanupRules["worktreeKeepWhen"] })
+          }
+        />
       ) : null}
     </SettingsSection>
   );

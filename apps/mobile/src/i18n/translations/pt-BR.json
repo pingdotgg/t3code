@@ -4361,7 +4361,6 @@
     ]
   ],
   "113b1ebbf6d4e2c6": "Dias antes de concluir automaticamente",
-  "9a835a956650e76e": "Nomes de branch dos worktrees",
   "bb45f1f3e73b1a88": "Misto",
   "17e45d6cdbbb63c0": [
     "Use ",
@@ -4379,9 +4378,7 @@
     ". Deixe vazio para não usar prefixo."
   ],
   "b61b6fd318d4cd4c": "Sem prefixo",
-  "ac0bb99e78eb6a77": "Save prefix",
   "6694fc0d5c150db5": "Append instructions to the naming prompt.",
-  "b8a24f3edd6bceda": "Misto. Informe instruções para todos os destinos selecionados.",
   "44ee1be42114cad0": [
     "Use ",
     [
@@ -4389,7 +4386,6 @@
     ],
     " seguido do ID da issue e de uma descrição curta."
   ],
-  "4852645639b5285a": "Save instructions",
   "2766377be360c044": "Não foi possível salvar as configurações",
   "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
   "fcfd9931dae568c4": "Conecte um ambiente para alterar as configurações dele.",
@@ -23371,7 +23367,6 @@
   "a28a72ca7a62c2a7": "Não foi possível iniciar o guia de revisão.",
   "74676ac4a7cd9524": "Prefixo do branch",
   "ea59a37d51ad7dd7": "Instruções para nomear branches",
-  "2bc57a197d6e6d26": "Acrescenta instruções ao prompt de nomenclatura.",
   "e476c7992bc7bd3e": "Recuperar espaço do banco de dados",
   "28a7fc63df8afd24": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico.",
   "627edeaa6c3ac7d9": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico. Se uma máquina mostrar um comando, execute-o nela. Isso reinicia o serviço em segundo plano. Feche o app desktop antes se ele hospedar o ambiente.",
@@ -29376,5 +29371,10 @@
   "524038341a5d085a": "Até ser mesclado ou fechado",
   "bc2c491bd598d957": "Submódulos",
   "2e35cccc2cbb9a4c": "Misto · Desativar",
-  "fc6bbc6194054549": "Misto · Ativar"
+  "fc6bbc6194054549": "Misto · Ativar",
+  "0be2686d17dacbba": "Nomes de branches",
+  "d41fb0dadf136bab": "Prefixo",
+  "266641e4b8366fbf": "Mudar o local não move os worktrees existentes.",
+  "ca4242f5bc7cfca0": "Formato",
+  "fba4433547143c66": "Local"
 }

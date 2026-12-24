@@ -4894,7 +4894,6 @@
     ]
   ],
   "113b1ebbf6d4e2c6": "Dni przed automatycznym dokańczaniem",
-  "9a835a956650e76e": "Nazewnictwo gałęzi worktree",
   "bb45f1f3e73b1a88": "Mieszane",
   "17e45d6cdbbb63c0": [
     "Użyj ",
@@ -4912,9 +4911,7 @@
     ". Zostaw puste, aby nie używać prefiksu."
   ],
   "b61b6fd318d4cd4c": "Bez prefiksu",
-  "ac0bb99e78eb6a77": "Save prefix",
   "6694fc0d5c150db5": "Append instructions to the naming prompt.",
-  "b8a24f3edd6bceda": "Mieszane. Wpisz instrukcje dla wszystkich wybranych celów.",
   "44ee1be42114cad0": [
     "Użyj ",
     [
@@ -4922,7 +4919,6 @@
     ],
     ", po którym nastąpi ID zgłoszenia i krótki opis."
   ],
-  "4852645639b5285a": "Save instructions",
   "2766377be360c044": "Nie udało się zapisać ustawień",
   "1a4a8e845b1c3a17": "Wybierz projekt z checkoutem na połączonym środowisku.",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
@@ -28510,7 +28506,6 @@
   "a28a72ca7a62c2a7": "Nie udało się uruchomić przewodnika przeglądu.",
   "74676ac4a7cd9524": "Prefiks gałęzi",
   "ea59a37d51ad7dd7": "Instrukcje nazewnictwa gałęzi",
-  "2bc57a197d6e6d26": "Dołącz instrukcje do prompta nazewnictwa.",
   "e476c7992bc7bd3e": "Odzyskaj miejsce w bazie danych",
   "28a7fc63df8afd24": "Te bazy danych wciąż zajmują przestrzeń zwolnioną przez czyszczenie historii.",
   "627edeaa6c3ac7d9": "Te bazy danych wciąż zajmują miejsce zwolnione przez czyszczenie historii. Jeśli przy maszynie widać polecenie, uruchom je na niej. Uruchamia ono ponownie usługę w tle. Najpierw zamknij aplikację desktopową, jeśli to ona hostuje to środowisko.",
@@ -35440,5 +35435,10 @@
   "524038341a5d085a": "Do scalenia lub zamknięcia",
   "bc2c491bd598d957": "Submoduły",
   "2e35cccc2cbb9a4c": "Mieszane · Wyłącz",
-  "fc6bbc6194054549": "Mieszane · Włącz"
+  "fc6bbc6194054549": "Mieszane · Włącz",
+  "0be2686d17dacbba": "Nazwy gałęzi",
+  "d41fb0dadf136bab": "Prefiks",
+  "266641e4b8366fbf": "Nowa lokalizacja nie przenosi istniejących worktree.",
+  "ca4242f5bc7cfca0": "Nazewnictwo",
+  "fba4433547143c66": "Lokalizacja"
 }

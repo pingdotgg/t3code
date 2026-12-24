@@ -4325,7 +4325,6 @@
     ]
   ],
   "113b1ebbf6d4e2c6": "Tage bis zum automatischen Erledigen",
-  "9a835a956650e76e": "Benennung von Worktree-Branches",
   "bb45f1f3e73b1a88": "Gemischt",
   "17e45d6cdbbb63c0": [
     "Verwende ",
@@ -4343,9 +4342,7 @@
     ". Leer lassen für kein Präfix."
   ],
   "b61b6fd318d4cd4c": "Kein Präfix",
-  "ac0bb99e78eb6a77": "Save prefix",
   "6694fc0d5c150db5": "Append instructions to the naming prompt.",
-  "b8a24f3edd6bceda": "Gemischt. Gib Anweisungen für alle ausgewählten Ziele ein.",
   "44ee1be42114cad0": [
     "Verwende ",
     [
@@ -4353,7 +4350,6 @@
     ],
     ", gefolgt von der Issue-ID und einer kurzen Beschreibung."
   ],
-  "4852645639b5285a": "Save instructions",
   "2766377be360c044": "Einstellungen konnten nicht gespeichert werden",
   "1a4a8e845b1c3a17": "Wähle ein Projekt mit einem Checkout in einer verbundenen Umgebung.",
   "fcfd9931dae568c4": "Verbinde eine Umgebung, um ihre Einstellungen zu ändern.",
@@ -23292,7 +23288,6 @@
   "a28a72ca7a62c2a7": "Der Review-Leitfaden konnte nicht gestartet werden.",
   "74676ac4a7cd9524": "Branch-Präfix",
   "ea59a37d51ad7dd7": "Anweisungen zur Branch-Benennung",
-  "2bc57a197d6e6d26": "Anweisungen an den Prompt für die Namensgebung anhängen.",
   "e476c7992bc7bd3e": "Datenbankspeicher zurückgewinnen",
   "28a7fc63df8afd24": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde.",
   "627edeaa6c3ac7d9": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Zeigt ein Rechner einen Befehl, führe ihn dort aus. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
@@ -29253,5 +29248,10 @@
   "524038341a5d085a": "Bis er gemergt oder geschlossen wird",
   "bc2c491bd598d957": "Submodule",
   "2e35cccc2cbb9a4c": "Gemischt · Ausschalten",
-  "fc6bbc6194054549": "Gemischt · Einschalten"
+  "fc6bbc6194054549": "Gemischt · Einschalten",
+  "0be2686d17dacbba": "Branch-Namen",
+  "d41fb0dadf136bab": "Präfix",
+  "266641e4b8366fbf": "Ein neuer Speicherort verschiebt vorhandene Worktrees nicht.",
+  "ca4242f5bc7cfca0": "Benennung",
+  "fba4433547143c66": "Speicherort"
 }

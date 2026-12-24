@@ -4350,7 +4350,6 @@
     ]
   ],
   "113b1ebbf6d4e2c6": "Jours avant la clôture automatique",
-  "9a835a956650e76e": "Nommage des branches de worktree",
   "bb45f1f3e73b1a88": "Mixte",
   "17e45d6cdbbb63c0": [
     "Utilisez ",
@@ -4368,9 +4367,7 @@
     ". Laissez vide pour aucun préfixe."
   ],
   "b61b6fd318d4cd4c": "Aucun préfixe",
-  "ac0bb99e78eb6a77": "Save prefix",
   "6694fc0d5c150db5": "Append instructions to the naming prompt.",
-  "b8a24f3edd6bceda": "Mixte. Saisissez des instructions pour toutes les cibles sélectionnées.",
   "44ee1be42114cad0": [
     "Utiliser ",
     [
@@ -4378,7 +4375,6 @@
     ],
     " suivi de l’ID de l’issue et d’une courte description."
   ],
-  "4852645639b5285a": "Save instructions",
   "2766377be360c044": "Impossible d’enregistrer les paramètres",
   "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "fcfd9931dae568c4": "Connectez un environnement pour modifier ses paramètres.",
@@ -23254,7 +23250,6 @@
   "a28a72ca7a62c2a7": "Impossible de démarrer le guide de revue.",
   "74676ac4a7cd9524": "Préfixe de branche",
   "ea59a37d51ad7dd7": "Instructions de nommage des branches",
-  "2bc57a197d6e6d26": "Ajoute des instructions au prompt de nommage.",
   "e476c7992bc7bd3e": "Récupérer l’espace de la base de données",
   "28a7fc63df8afd24": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique.",
   "627edeaa6c3ac7d9": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique. Si une machine affiche une commande, lancez-la sur cette machine. Elle redémarre le service en arrière-plan. Quittez d’abord l’app de bureau si elle héberge l’environnement.",
@@ -29256,5 +29251,10 @@
   "524038341a5d085a": "Jusqu’à sa fusion ou sa fermeture",
   "bc2c491bd598d957": "Sous-modules",
   "2e35cccc2cbb9a4c": "Mixte · Désactiver",
-  "fc6bbc6194054549": "Mixte · Activer"
+  "fc6bbc6194054549": "Mixte · Activer",
+  "0be2686d17dacbba": "Noms de branches",
+  "d41fb0dadf136bab": "Préfixe",
+  "266641e4b8366fbf": "Changer l’emplacement ne déplace pas les worktrees existants.",
+  "ca4242f5bc7cfca0": "Format",
+  "fba4433547143c66": "Emplacement"
 }

@@ -19,12 +19,20 @@ it("changes one cleanup rule and keeps the others in effect", () => {
     },
   };
 
+  // Another client changed a rule since these settings were read.
+  const current: ServerSettings = {
+    ...settings,
+    worktreeCleanup: {
+      mode: "custom",
+      rules: { ...resolveWorktreeCleanup(settings, null), worktreeAfterDays: 7 },
+    },
+  };
   const saved = applyServerSettingsPatch(
-    settings,
+    current,
     environmentWorktreeCleanupPatch(settings, { storageCleanup: { worktreeOnMerge: true } }),
   );
   expect(resolveWorktreeCleanup(saved, null)).toMatchObject({
-    worktreeAfterDays: 30,
+    worktreeAfterDays: 7,
     worktreeOnMerge: true,
   });
   expect(

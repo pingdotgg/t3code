@@ -4352,7 +4352,6 @@
     ]
   ],
   "113b1ebbf6d4e2c6": "Dagar innan automatisk markering som klar",
-  "9a835a956650e76e": "Namngivning av worktree-grenar",
   "bb45f1f3e73b1a88": "Blandat",
   "17e45d6cdbbb63c0": [
     "Använd ",
@@ -4370,9 +4369,7 @@
     ". Lämna tomt för inget prefix."
   ],
   "b61b6fd318d4cd4c": "Inget prefix",
-  "ac0bb99e78eb6a77": "Save prefix",
   "6694fc0d5c150db5": "Append instructions to the naming prompt.",
-  "b8a24f3edd6bceda": "Blandat. Ange instruktioner för alla valda mål.",
   "44ee1be42114cad0": [
     "Använd ",
     [
@@ -4380,7 +4377,6 @@
     ],
     " följt av ärendets id och en kort beskrivning."
   ],
-  "4852645639b5285a": "Save instructions",
   "2766377be360c044": "Kunde inte spara inställningarna",
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
   "fcfd9931dae568c4": "Anslut en miljö för att ändra dess inställningar.",
@@ -23324,7 +23320,6 @@
   "a28a72ca7a62c2a7": "Kunde inte starta granskningsguiden.",
   "74676ac4a7cd9524": "Grenprefix",
   "ea59a37d51ad7dd7": "Instruktioner för grennamngivning",
-  "2bc57a197d6e6d26": "Lägg till instruktioner i namngivningsprompten.",
   "e476c7992bc7bd3e": "Återta databasutrymme",
   "28a7fc63df8afd24": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning.",
   "627edeaa6c3ac7d9": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Om en dator visar ett kommando kör du det där. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
@@ -29330,5 +29325,10 @@
   "524038341a5d085a": "Tills den slås ihop eller stängs",
   "bc2c491bd598d957": "Submoduler",
   "2e35cccc2cbb9a4c": "Blandat · Slå av",
-  "fc6bbc6194054549": "Blandat · Slå på"
+  "fc6bbc6194054549": "Blandat · Slå på",
+  "0be2686d17dacbba": "Grennamn",
+  "d41fb0dadf136bab": "Prefix",
+  "266641e4b8366fbf": "En ny plats flyttar inte befintliga worktrees.",
+  "ca4242f5bc7cfca0": "Namngivning",
+  "fba4433547143c66": "Plats"
 }
