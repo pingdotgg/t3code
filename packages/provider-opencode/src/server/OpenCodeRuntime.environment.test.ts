@@ -20,6 +20,15 @@ describe("resolveOpenCodeServerPassword", () => {
   });
 });
 
+const layerRuntime = OpenCodeRuntime.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      OpenCodeServerLedger.OpenCodeServerLedger,
+      OpenCodeServerLedger.OpenCodeServerLedger.of({ track: () => Effect.succeed(Effect.void) }),
+    ),
+  ),
+);
+
 describe("startOpenCodeServerProcess", () => {
   it.effect("gives a server started without a configured password a generated one", () =>
     Effect.gen(function* () {
@@ -49,22 +58,35 @@ describe("startOpenCodeServerProcess", () => {
             verify: () => Effect.succeed("1.0.0"),
           }),
         ),
-        Effect.provide(
-          OpenCodeRuntime.layer.pipe(
-            Layer.provide(
-              Layer.succeed(
-                OpenCodeServerLedger.OpenCodeServerLedger,
-                OpenCodeServerLedger.OpenCodeServerLedger.of({
-                  track: () => Effect.succeed(Effect.void),
-                }),
-              ),
-            ),
-          ),
-        ),
+        Effect.provide(layerRuntime),
       );
 
       expect(server.serverPassword).toMatch(/^[\w-]{43}$/);
       expect(yield* fs.readFileString(receivedPath)).toBe(server.serverPassword);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("reports a server that a signal ends while it starts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-signal-" });
+      const binaryPath = path.join(tempDir, "opencode");
+      yield* fs.writeFileString(binaryPath, "#!/bin/sh\necho starting >&2\nkill -KILL $$\n");
+      yield* fs.chmod(binaryPath, 0o755);
+
+      // The start timeout never elapses on the test clock, so only the exit can end the wait.
+      const error = yield* OpenCodeRuntime.OpenCodeRuntime.pipe(
+        Effect.flatMap((runtime) =>
+          runtime.startOpenCodeServerProcess({ binaryPath, directory: tempDir, port: 4096 }),
+        ),
+        Effect.flip,
+        Effect.provide(layerRuntime),
+      );
+
+      expect(error.detail).toBe(
+        "OpenCode server exited before startup completed (Process interrupted due to receipt of signal: 'SIGKILL').\n\nstderr:\nstarting",
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
