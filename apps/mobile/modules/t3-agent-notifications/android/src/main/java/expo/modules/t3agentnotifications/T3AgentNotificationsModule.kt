@@ -27,10 +27,14 @@ class T3AgentNotificationsModule : Module() {
     }
 
     AsyncFunction("deliveredNotificationGroups") {
-      appContext.reactContext?.let { AgentNotifications.deliveredNotificationGroups(it) } ?: emptyArray()
+      appContext.reactContext?.let(AgentNotifications::deliveredNotificationGroups) ?: emptyArray()
     }
 
-    Function("dismissReadNotifications") { environmentId: String, threadId: String, readThrough: Double ->
+    Function("dismissReadNotifications") {
+        environmentId: String,
+        threadId: String,
+        readThrough: Double
+      ->
       appContext.reactContext?.let {
         AgentNotifications.dismissReadNotifications(it, environmentId, threadId, readThrough)
       }

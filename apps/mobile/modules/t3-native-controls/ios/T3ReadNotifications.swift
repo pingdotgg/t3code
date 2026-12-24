@@ -35,7 +35,7 @@ public enum T3ReadNotifications {
           withJSONObject: [environmentId, threadId], options: .withoutEscapingSlashes
         )
       else { return nil }
-      return String(decoding: group, as: UTF8.self)
+      return String(bytes: group, encoding: .utf8)
     }
   }
 

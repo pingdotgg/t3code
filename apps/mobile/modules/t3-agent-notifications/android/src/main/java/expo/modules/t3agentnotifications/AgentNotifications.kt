@@ -220,9 +220,10 @@ object AgentNotifications {
       val reads = threadTimes(prefs.getString("threadReadTimes", null))
       if (threadTimes(members).allRead(reads)) return false
     }
-    val group = data["alert_group"]?.takeIf { it.isNotBlank() } ?: return true
-    val at = data["updated_at"]?.toLongOrNull() ?: return true
-    return advanceThreadTime(prefs, "threadAlertTimes", group, at) != null
+    val group = data["alert_group"]
+    val at = data["updated_at"]?.toLongOrNull()
+    return group.isNullOrBlank() || at == null ||
+      advanceThreadTime(prefs, "threadAlertTimes", group, at) != null
   }
 
   private fun alertMembers(data: Map<String, String>): String? {
@@ -238,7 +239,12 @@ object AgentNotifications {
       threadTimes(it.notification.extras.getString("alert_members")).keys
     }.toTypedArray()
 
-  fun dismissReadNotifications(context: Context, environmentId: String, threadId: String, readThrough: Double) {
+  fun dismissReadNotifications(
+    context: Context,
+    environmentId: String,
+    threadId: String,
+    readThrough: Double
+  ) {
     val group = JSONArray().put(environmentId).put(threadId).toString().replace("\\/", "/")
     dismissRead(context, group, readThrough.toLong())
   }
@@ -279,7 +285,8 @@ object AgentNotifications {
     if (at < (times.remove(group) ?: Long.MIN_VALUE)) return null
     if (times.size >= 64) times.remove(times.keys.first())
     times[group] = at
-    prefs.edit().putString(key, times.entries.joinToString("\n") { "${it.value}\t${it.key}" }).apply()
+    val encoded = times.entries.joinToString("\n") { "${it.value}\t${it.key}" }
+    prefs.edit().putString(key, encoded).apply()
     return times
   }
 

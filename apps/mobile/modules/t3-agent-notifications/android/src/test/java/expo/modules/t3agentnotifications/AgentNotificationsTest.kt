@@ -221,7 +221,10 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
     assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("t3-agent-alert") })
 
-    assertEquals(setOf(first, second), AgentNotifications.deliveredNotificationGroups(context).toSet())
+    assertEquals(
+      setOf(first, second),
+      AgentNotifications.deliveredNotificationGroups(context).toSet(),
+    )
     AgentNotifications.dismissReadNotifications(context, "env", "one", 42.0)
     assertEquals(2, manager.activeNotifications.size)
     AgentNotifications.dismissReadNotifications(context, "env", "two", 43.0)
