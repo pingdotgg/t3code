@@ -1,4 +1,8 @@
-import { balanceNewThread, newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
+import {
+  balanceDraft,
+  newThreadPlacementAtom,
+  projectMachines,
+} from "@t3tools/client-runtime/load-balancing";
 import {
   projectHasReadyProvider,
   resolveNewThreadProject,
@@ -55,12 +59,23 @@ export function readNewThreadProject(project: EnvironmentProject): EnvironmentPr
   return target;
 }
 
-/** The checkout of `project` a draft the app placed there should move to; see balanceNewThread. */
+/** Whether a draft of `project` can pick its machine on its own: it is on, and there are several. */
+export const offersAutoBalance = (
+  project: EnvironmentProject,
+  projects: ReadonlyArray<EnvironmentProject>,
+  enabled: boolean,
+): boolean =>
+  enabled &&
+  projectMachines({ project, projects, grouping: readMobileProjectGroupingSettings() }).size > 1;
+
+/** The checkout of `project` that draft should move to; see balanceDraft. */
 export const balanceNewTask = (
+  draftId: string,
   project: EnvironmentProject,
   provider: ProviderInstanceId | undefined,
 ): Promise<EnvironmentProject | null> =>
-  balanceNewThread({
+  balanceDraft({
+    draftId,
     registry: appAtomRegistry,
     server: serverEnvironment,
     project,

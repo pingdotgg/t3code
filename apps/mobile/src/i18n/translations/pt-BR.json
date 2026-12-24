@@ -9044,5 +9044,13 @@
   "000f723dab4e0e40": ["Importando ", ["number"], " de ", ["total"]],
   "525603dc416d480d": [["number"], " não importados"],
   "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " thread adicionada"], "other": [["count"], " threads adicionadas"] }]],
-  "b93f87aed0f7e667": [["number"], " selecionados"]
+  "b93f87aed0f7e667": [["number"], " selecionados"],
+  "c9cebcbb002b8170": "Manter os anexos nesta máquina",
+  "57c5c4fe882f1167": "Remova os anexos antes de escolher o roteamento automático e depois anexe-os na máquina selecionada.",
+  "e7fa4b36cd271dda": "Balanceamento automático",
+  "36a3e7febd54104c": "Verificando as máquinas…",
+  "8dd709b3f5480f2a": "Máquina menos ocupada",
+  "4d30492b2a57572e": "Movido para uma máquina menos ocupada",
+  "87acec7c6a16d463": "O projeto ainda está carregando. Envie de novo para começar lá.",
+  "22058f3072bf495b": "Novas threads começam na máquina do projeto com mais CPU e memória livres."
 }

@@ -9080,5 +9080,13 @@
   "000f723dab4e0e40": ["Importando ", ["number"], " de ", ["total"]],
   "525603dc416d480d": [["number"], " sin importar"],
   "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " hilo añadido"], "other": [["count"], " hilos añadidos"] }]],
-  "b93f87aed0f7e667": [["number"], " seleccionados"]
+  "b93f87aed0f7e667": [["number"], " seleccionados"],
+  "c9cebcbb002b8170": "Mantener los adjuntos en esta máquina",
+  "57c5c4fe882f1167": "Quita los adjuntos antes de elegir el enrutamiento automático y adjúntalos en la máquina seleccionada.",
+  "e7fa4b36cd271dda": "Equilibrio automático",
+  "36a3e7febd54104c": "Comprobando máquinas…",
+  "8dd709b3f5480f2a": "Máquina menos ocupada",
+  "4d30492b2a57572e": "Movido a una máquina menos ocupada",
+  "87acec7c6a16d463": "Todavía está cargando el proyecto. Envía de nuevo para empezar allí.",
+  "22058f3072bf495b": "Los hilos nuevos empiezan en la máquina del proyecto con más CPU y memoria libres."
 }

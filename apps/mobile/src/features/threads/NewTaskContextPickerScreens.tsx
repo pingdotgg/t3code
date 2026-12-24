@@ -1,4 +1,5 @@
 import { clockOptions } from "@t3tools/client-runtime/clock-format";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
@@ -234,7 +235,9 @@ export function NewTaskEnvironmentPickerRouteScreen() {
             void Haptics.selectionAsync();
             void onSetEnvironmentPinned(environment.environmentId, !environment.isPinned);
           }}
-          selected={flow.selectedEnvironmentId === environment.environmentId}
+          selected={
+            !flow.autoBalance.auto && flow.selectedEnvironmentId === environment.environmentId
+          }
           title={environment.environmentLabel}
         />
       ))}
@@ -254,6 +257,32 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           }}
           showsVerticalScrollIndicator={false}
         >
+          {flow.autoBalance.offered ? (
+            <PickerSurface>
+              <ListChoiceRow
+                icon="point.3.connected.trianglepath.dotted"
+                label={gt`Auto balance`}
+                description={
+                  flow.autoBalance.checking ? gt`Checking machines…` : gt`Least busy machine`
+                }
+                oneLine
+                selected={flow.autoBalance.auto}
+                disabled={flow.switchingToEnvironmentId !== null}
+                onPress={() => {
+                  if (flow.attachments.length > 0) {
+                    Dialog.alert(
+                      gt`Keep attachments on this machine`,
+                      gt`Remove attachments before choosing automatic routing, then attach them on the selected machine.`,
+                    );
+                    return;
+                  }
+                  void Haptics.selectionAsync();
+                  flow.chooseAutoBalance();
+                  navigation.goBack();
+                }}
+              />
+            </PickerSurface>
+          ) : null}
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">

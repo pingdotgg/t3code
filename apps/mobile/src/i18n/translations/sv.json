@@ -8840,5 +8840,13 @@
   "000f723dab4e0e40": ["Importerar ", ["number"], " av ", ["total"]],
   "525603dc416d480d": [["number"], " importerades inte"],
   "c9cef4440eaf38d6": [["count", "plural", { "one": [["count"], " tråd tillagd"], "other": [["count"], " trådar tillagda"] }]],
-  "b93f87aed0f7e667": [["number"], " valda"]
+  "b93f87aed0f7e667": [["number"], " valda"],
+  "c9cebcbb002b8170": "Behåll bilagorna på den här datorn",
+  "57c5c4fe882f1167": "Ta bort bilagorna innan du väljer automatisk routning och bifoga dem sedan på den valda datorn.",
+  "e7fa4b36cd271dda": "Balansera automatiskt",
+  "36a3e7febd54104c": "Kontrollerar datorer…",
+  "8dd709b3f5480f2a": "Minst belastade datorn",
+  "4d30492b2a57572e": "Flyttad till en mindre belastad dator",
+  "87acec7c6a16d463": "Projektet läses fortfarande in. Skicka igen för att starta där.",
+  "22058f3072bf495b": "Nya trådar startar på projektets dator med mest ledig CPU och minne."
 }

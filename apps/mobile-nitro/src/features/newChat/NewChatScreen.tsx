@@ -1,8 +1,14 @@
-import { newThreadPlacementAtom } from "@t3tools/client-runtime/load-balancing";
+import {
+  adoptNewThreadPlacement,
+  draftBalanceAtom,
+  newThreadPlacementAtom,
+} from "@t3tools/client-runtime/load-balancing";
 import { ensureLayoutCommandsApproved } from "@t3tools/client-runtime/worktree-layout-approval";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -34,9 +40,13 @@ import {
   setNewChatTarget,
 } from "../../state/composerDrafts.ts";
 import { showWorktreeCommands } from "../settings/worktreeCommandsSheet.tsx";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   balanceNewChat,
+  copyNewChatSettings,
+  defaultWorkspaceMode,
+  pickBalancedProject,
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
@@ -49,7 +59,11 @@ import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -89,6 +103,52 @@ function WorkspaceIcon(props: { readonly worktree: boolean }) {
       </View>
     </View>
   );
+}
+
+interface SendTarget {
+  readonly project: EnvironmentProject;
+  readonly draft: NewChatDraft;
+  readonly workspaceMode: "local" | "worktree";
+  readonly currentBranch: string | null;
+  readonly isGitRepo: boolean;
+  readonly tracksGitRepositories: boolean;
+}
+
+/** What starting `draft` on another machine's checkout needs to know, or null if it can't be read. */
+async function readSendTarget(
+  draft: NewChatDraft,
+  project: EnvironmentProject,
+): Promise<SendTarget | null> {
+  const { environmentId } = project;
+  const refs = await executeAtomQuery(
+    appAtomRegistry,
+    vcsEnvironment.listRefs({ environmentId, input: { cwd: project.workspaceRoot, limit: 100 } }),
+    { reportFailure: false, signal: AbortSignal.timeout(5_000) },
+  );
+  if (refs._tag === "Failure") return null;
+  const tracksGitRepositories = (project.trackedFolders?.length ?? 0) > 0;
+  const isGitRepo = refs.value.isRepo;
+  const currentBranch =
+    refs.value.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const workspaceMode =
+    isGitRepo || tracksGitRepositories
+      ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
+      : "local";
+  return {
+    project,
+    draft: {
+      ...draft,
+      environmentId,
+      projectId: project.id,
+      workspaceMode,
+      baseBranch: refs.value.refs.find((branch) => branch.isDefault)?.name ?? currentBranch,
+    },
+    workspaceMode,
+    currentBranch,
+    isGitRepo,
+    tracksGitRepositories,
+  };
 }
 
 function NewChatContent(props: { readonly draft: NewChatDraft }) {
@@ -157,15 +217,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const placed =
     screenFocused &&
     placement !== null &&
-    placement.checking !== true &&
     placement.environmentId === draft.environmentId &&
     placement.projectId === draft.projectId;
-  const balance = useEffectEvent(() => {
-    if (project !== null && !isScratchDraft) void balanceNewChat(draft.threadId, project);
+  const adoptPlacement = useEffectEvent(() => {
+    if (project === null || isScratchDraft) return;
+    if (adoptNewThreadPlacement(appAtomRegistry, draft.threadId, project)) {
+      void balanceNewChat(draft.threadId, project);
+    }
   });
   // Asks the project's machines how busy they are once a draft the app placed is open.
   useEffect(() => {
-    if (placed) balance();
+    if (placed) adoptPlacement();
   }, [placed]);
 
   const projectId = project?.id;
@@ -290,10 +352,11 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
   };
 
-  // A project may set its worktrees up with its own commands, which need a yes to their text first.
-  const approveWorktreeCommands = async (): Promise<string | false | null> => {
+  // Where the send goes instead, when another machine has more room by then.
+  const sendTargetRef = useRef<SendTarget | null>(null);
+  const prepareSend = async (): Promise<string | false | null> => {
+    sendTargetRef.current = null;
     if (
-      workspaceMode !== "worktree" ||
       environmentId === null ||
       project === null ||
       submitting ||
@@ -301,6 +364,22 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       !readEnvironmentReady(environmentId)
     )
       return null;
+    if (appAtomRegistry.get(draftBalanceAtom(draft.threadId)).auto) {
+      const target = await pickBalancedProject(draft.threadId, project);
+      sendTargetRef.current = target === null ? null : await readSendTarget(draft, target);
+    }
+    return approveWorktreeCommands(
+      sendTargetRef.current?.project ?? project,
+      sendTargetRef.current?.workspaceMode ?? workspaceMode,
+    );
+  };
+  // A project may set its worktrees up with its own commands, which need a yes to their text first.
+  const approveWorktreeCommands = async (
+    project: EnvironmentProject,
+    workspaceMode: "local" | "worktree",
+  ): Promise<string | false | null> => {
+    if (workspaceMode !== "worktree") return null;
+    const { environmentId } = project;
     const approval = await ensureLayoutCommandsApproved(
       {
         registry: appAtomRegistry,
@@ -308,7 +387,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         environmentId,
         projectId: project.id,
         hasScope: readEnvironmentScope,
-        readManagedPolicy: () => context.config?.managedPolicy,
+        readManagedPolicy: () =>
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.managedPolicy,
         ask: async (commands) => {
           dismissKeyboard();
           const answer = await showWorktreeCommands({
@@ -343,14 +423,27 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
+      const target = sendTargetRef.current;
+      sendTargetRef.current = null;
+      if (target !== null && environmentId !== null) {
+        copyNewChatSettings(draft.threadId, environmentId, target.project.environmentId);
+      }
+      const sent = target?.draft ?? effective;
       const result = await startNewChat({
-        draft: effective,
+        draft: sent,
         text,
         attachments,
         mentions,
-        currentBranch,
-        isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
-        tracksGitRepositories: context.tracksGitRepositories,
+        currentBranch: target === null ? currentBranch : target.currentBranch,
+        isGitRepo:
+          target !== null
+            ? target.isGitRepo
+            : isScratchDraft
+              ? false
+              : branchList === null && !ready
+                ? null
+                : isGitRepo,
+        tracksGitRepositories: target?.tracksGitRepositories ?? context.tracksGitRepositories,
       });
       if (result.failure !== null) {
         setSubmitting(false);
@@ -360,13 +453,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         }
         return result.failure;
       }
-      if (result.queued || environmentId === null) {
+      if (result.queued || sent.environmentId === null) {
         navigation.goBack();
       } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         dismissKeyboard();
         navigation.replace("Thread", {
-          environmentId,
+          environmentId: sent.environmentId,
           threadId: draft.threadId,
           title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
@@ -654,7 +747,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
-          beforeSend={approveWorktreeCommands}
+          beforeSend={prepareSend}
           onSend={send}
         />
       )}
