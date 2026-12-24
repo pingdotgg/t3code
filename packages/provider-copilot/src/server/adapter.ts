@@ -35,6 +35,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -471,6 +472,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -500,6 +502,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           Effect.provideService(AgentScope, agentScope),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.timeout(OPEN_TIMEOUT),
         );
       const { trackAgent } = host;
@@ -2246,7 +2249,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         return Effect.undefined;
       };
 
+      const endShells = ({ session }: ThreadState) =>
+        session === null
+          ? Effect.void
+          : copilotCall("tasks.end", () => session.endShells()).pipe(
+              Effect.timeout(INTERRUPT_TIMEOUT_MS),
+              Effect.ignore({ log: true }),
+            );
+
       const stopBackgroundWork = Effect.fnUntraced(function* (state: ThreadState) {
+        yield* endShells(state);
         yield* settleAgents(state, "interrupted");
         yield* cancelTasks(state, [...state.shells.keys()]);
         yield* dropWake(state);
@@ -2257,6 +2269,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const { session } = state;
         const ids = [...state.agents.keys(), ...state.shells.keys()];
         if (session === null || ids.length === 0) return;
+        yield* endShells(state);
         const unconfirmed = yield* Effect.filter(
           ids,
           (id) => stopTask(state, id).pipe(Effect.isFailure),
@@ -2775,6 +2788,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 });
 
 export type CopilotAdapterDriverEnv =
+  | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | Path.Path
   | IdAllocator.IdAllocatorV2

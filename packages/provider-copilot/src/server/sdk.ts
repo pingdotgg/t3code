@@ -7,6 +7,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { AgentScope, createScopeStopper, trackAgentProcess } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 export const COPILOT_PROVIDER = ProviderDriverKind.make("githubCopilot");
 
@@ -145,6 +148,8 @@ export interface CopilotSessionHandle {
   readonly todos: () => Promise<ReadonlyArray<CopilotTodo>>;
   readonly tasks: () => Promise<ReadonlyArray<CopilotTask>>;
   readonly cancelTask: (id: string) => Promise<boolean>;
+  /** Ends every running command with what it started. Only Windows needs this before a cancel. */
+  readonly endShells: () => Promise<void>;
   /** Drops `eventId` and everything after it from the conversation. */
   readonly truncate: (eventId: string) => Promise<void>;
   readonly compact: () => Promise<boolean>;
@@ -340,7 +345,29 @@ const projectAgentServers = (agents: SdkAgents): ReadonlyArray<string> => [
   ),
 ];
 
-function sessionHandle(session: SdkSession): CopilotSessionHandle {
+type EndProcessTree = (pid: number) => Promise<void>;
+
+function sessionHandle(
+  session: SdkSession,
+  endProcessTree: EndProcessTree | undefined,
+): CopilotSessionHandle {
+  // Copilot ends only the shell. What a Microsoft Store PowerShell started then keeps running, and
+  // its processes cannot be found once the shell is gone.
+  const endShells = async (id?: string) => {
+    if (endProcessTree === undefined) return;
+    // A failure here must not keep the stop itself from being sent.
+    const { tasks } = await session.rpc.tasks.list().catch(() => ({ tasks: [] }));
+    await Promise.all(
+      tasks.flatMap((task) =>
+        task.type === "shell" &&
+        task.status === "running" &&
+        task.pid !== undefined &&
+        (id === undefined || task.id === id)
+          ? [endProcessTree(task.pid)]
+          : [],
+      ),
+    );
+  };
   let withholding = false;
   const withholdAgentServers = async () => {
     withholding = true;
@@ -351,7 +378,10 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
   return {
     sessionId: session.sessionId,
     send: (message) => session.send(message),
-    abort: () => session.abort(),
+    abort: async () => {
+      await endShells();
+      await session.abort();
+    },
     interruptAnswer: async () => {
       await session.rpc.interruptMainTurn({});
     },
@@ -449,7 +479,15 @@ function sessionHandle(session: SdkSession): CopilotSessionHandle {
     withholdAgentServers,
     todos: async () => (await session.rpc.plan.readSqlTodos()).rows,
     tasks: async () => (await session.rpc.tasks.list()).tasks,
-    cancelTask: async (id) => (await session.rpc.tasks.cancel({ id })).cancelled,
+    cancelTask: async (id) => {
+      await endShells(id);
+      const { cancelled } = await session.rpc.tasks.cancel({ id });
+      if (cancelled || endProcessTree === undefined) return cancelled;
+      // Ending the shell can finish the task before Copilot is asked to cancel it.
+      const { tasks } = await session.rpc.tasks.list();
+      return !tasks.some((task) => task.id === id && task.status === "running");
+    },
+    endShells: () => endShells(),
     truncate: async (eventId) => {
       await session.rpc.history.truncate({ eventId });
     },
@@ -530,6 +568,22 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       ),
   );
   yield* copilotCall("start", () => client.start());
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const endProcessTree: EndProcessTree | undefined =
+    (yield* HostProcess.Platform) === "win32"
+      ? (pid) =>
+          spawner
+            .exitCode(
+              ChildProcess.make(windowsSystem32Path(input.environment, "taskkill.exe"), [
+                "/PID",
+                String(pid),
+                "/T",
+                "/F",
+              ]),
+            )
+            .pipe(Effect.ignore({ log: true }), runPromise)
+      : undefined;
   const handle: CopilotClientHandle = {
     ping: async () => {
       await client.ping();
@@ -564,9 +618,12 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     projectAgentServers: async (cwd) =>
       projectAgentServers((await client.rpc.agents.discover({ projectPaths: [cwd] })).agents),
     createSession: async (options) =>
-      sessionHandle(await client.createSession(underCompanyPolicy(options))),
+      sessionHandle(await client.createSession(underCompanyPolicy(options)), endProcessTree),
     resumeSession: async (sessionId, options) =>
-      sessionHandle(await client.resumeSession(sessionId, underCompanyPolicy(options))),
+      sessionHandle(
+        await client.resumeSession(sessionId, underCompanyPolicy(options)),
+        endProcessTree,
+      ),
     forkSession: async (sessionId, toEventId) =>
       (
         await client.rpc.sessions.fork({
@@ -594,7 +651,7 @@ export class CopilotSdk extends Context.Reference<{
   ) => Effect.Effect<
     CopilotClientHandle,
     CopilotSdkError,
-    FileSystem.FileSystem | Path.Path | Scope.Scope
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope
   >;
 }>("@t3tools/provider-copilot/server/CopilotSdk", {
   defaultValue: () => ({ open: openClient }),
