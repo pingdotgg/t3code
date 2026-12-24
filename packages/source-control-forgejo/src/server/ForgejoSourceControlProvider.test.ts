@@ -1685,9 +1685,6 @@ it.effect(
   "reports TLS certificate, transport error codes, and timeouts for fj API requests",
   () => {
     const token = "fj-secret-token";
-    const tlsCause = Object.assign(new Error("unable to verify the first certificate"), {
-      code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-    });
     const refusedCause = Object.assign(new Error("connect ECONNREFUSED"), {
       code: "ECONNREFUSED",
     });
@@ -1738,21 +1735,24 @@ it.effect(
       );
 
     return Effect.gen(function* () {
-      const untrustedCert = yield* runScenario((request) =>
-        Effect.fail(
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({
-              request,
-              cause: new TypeError("fetch failed", { cause: tlsCause }),
+      for (const code of ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT"]) {
+        const tlsCause = Object.assign(new Error("unable to verify the certificate"), { code });
+        const untrustedCert = yield* runScenario((request) =>
+          Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new TypeError("fetch failed", { cause: tlsCause }),
+              }),
             }),
-          }),
-        ),
-      );
-      assert.strictEqual(
-        untrustedCert.detail,
-        "Forgejo TLS certificate is not trusted (UNABLE_TO_VERIFY_LEAF_SIGNATURE). If this server uses a private CA, add that CA to NODE_EXTRA_CA_CERTS.",
-      );
-      assert.isUndefined(untrustedCert.cause);
+          ),
+        );
+        assert.strictEqual(
+          untrustedCert.detail,
+          `Forgejo TLS certificate is not trusted (${code}). If this server uses a private CA, add that CA to NODE_EXTRA_CA_CERTS.`,
+        );
+        assert.isUndefined(untrustedCert.cause);
+      }
 
       const refused = yield* runScenario((request) =>
         Effect.fail(
