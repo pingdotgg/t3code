@@ -559,6 +559,8 @@ function CloudRowShell(props: {
   readonly traceId: string | null;
   readonly value: boolean;
   readonly disabled: boolean;
+  /** Ignores taps while the switch already shows the new value. */
+  readonly saving?: boolean;
   readonly onValueChange: (enabled: boolean) => void;
   readonly pinned?: boolean;
   readonly onTogglePinned?: () => void;
@@ -631,6 +633,7 @@ function CloudRowShell(props: {
       <Switch
         value={props.value}
         disabled={props.disabled}
+        saving={props.saving === true}
         accessibilityTitle={props.label}
         onChange={props.onValueChange}
       />
@@ -736,6 +739,8 @@ function availablePresentation(
 function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
   const m = useMessages();
   const { entry } = props;
+  // Until the environment moves to the connected ones, or fails.
+  const [connecting, setConnecting] = useState(false);
   const presented = availablePresentation(entry, m);
   const status = Option.getOrNull(entry.status);
   return (
@@ -748,20 +753,22 @@ function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
       statusText={presented.statusText}
       failed={presented.error !== null && presented.phase !== "unsupported"}
       traceId={presented.traceId}
-      value={false}
+      value={connecting}
+      saving={connecting}
       disabled={presented.phase === "unsupported"}
       onValueChange={(enabled) => {
-        if (!enabled) return;
+        if (!enabled || connecting) return;
+        setConnecting(true);
         void connectRelayEnvironment(
           entry.environment.environmentId,
           entry.environment.label,
-        ).catch(
-          (error: unknown) =>
-            void showAlert(
-              mNow(msg("Could not connect")),
-              error instanceof Error ? error.message : String(error),
-            ),
-        );
+        ).catch((error: unknown) => {
+          setConnecting(false);
+          void showAlert(
+            mNow(msg("Could not connect")),
+            error instanceof Error ? error.message : String(error),
+          );
+        });
       }}
     />
   );

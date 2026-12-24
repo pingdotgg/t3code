@@ -58,6 +58,8 @@ const NativeSwitch = registerView("SwitchView", () => new SwitchView(), {
 const LAYOUT = Platform.OS === "ios" ? { width: 63, height: 28 } : { width: 52, height: 31 };
 /** By then the switch has finished moving to what the user picked. */
 const SETTLE_MS = 300;
+/** A row that stays disabled for longer is not saving, so the switch tells how it stands. */
+const LONGEST_SAVE_MS = 30_000;
 
 /** The platform's switch. In a list that reuses rows, its row needs a `key` so it starts at its value. */
 export function Switch(props: {
@@ -73,27 +75,39 @@ export function Switch(props: {
   readonly accessibilityTitle: string;
   /** The track while on, for a switch whose look is its own. */
   readonly trackColor?: string;
-  readonly onChange: (value: boolean) => void;
+  /** The switch waits for a promise before it moves back. */
+  readonly onChange: (value: boolean) => unknown;
 }) {
   const theme = useTheme();
   const { value, onChange } = props;
+  const busy = props.disabled === true || props.saving === true;
   const view = useRef<SwitchView | null>(null);
-  const latest = useRef({ value, onChange });
+  const latest = useRef({ value, busy, onChange });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useLayoutEffect(() => {
-    latest.current = { value, onChange };
+    latest.current = { value, busy, onChange };
   });
   useEffect(() => () => clearTimeout(timer.current), []);
   const ref = useCallback((next: SwitchView | null) => {
     view.current = next;
     if (next === null) return;
     next.setOnChange((picked) => {
-      latest.current.onChange(picked);
       // A change that was refused leaves the value as it was, so nothing else moves the switch back.
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => {
-        if (view.current !== null) view.current.value = latest.current.value;
-      }, SETTLE_MS);
+      let running = true;
+      const deadline = performance.now() + LONGEST_SAVE_MS;
+      const settle = () => {
+        if ((running || latest.current.busy) && performance.now() < deadline) wait();
+        else if (view.current !== null) view.current.value = latest.current.value;
+      };
+      const wait = () => {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(settle, SETTLE_MS);
+      };
+      const done = () => {
+        running = false;
+      };
+      void Promise.resolve(latest.current.onChange(picked)).then(done, done);
+      wait();
     });
     return () => {
       view.current = null;
