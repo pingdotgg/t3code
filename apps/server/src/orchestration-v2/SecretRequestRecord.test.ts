@@ -419,6 +419,18 @@ it.effect(
         creationSource: "server",
         scheduledTaskId: ScheduledTaskId.make("task:scheduled-secret"),
       });
+      // The late answer to an earlier question says nothing about the secret.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("question-answer-while-secret"),
+        threadId: seeded.threadId,
+        messageId: MessageId.make("async-answer:earlier-question"),
+        text: "Use Postgres?\nYes",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: seeded.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
       assert.equal((yield* seeded.readCard(promotedCard))?.secretStatus, "pending");
 
       const queuedRun = (yield* orchestrator.getThreadProjection(seeded.threadId)).runs.find(
