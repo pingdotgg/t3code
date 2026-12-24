@@ -2,13 +2,16 @@ import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { t3Platform } from "../platform/native.ts";
 import { decodeDataImageUri, decodeInlineSvgDataUrl, isInlineSvgDataUrl } from "./dataImageUri.ts";
+import { loadSavedSvg } from "./savedSvg.ts";
 import { rasterizeSvg } from "./uikit.ts";
 
 // Nitro's Image takes no URL, only bytes or bundled images, so remote and data URLs are loaded here.
 // One loader per URL: rows that scroll back in reuse it, and native code caches its decode.
 const loaders = new Map<string, ImageLoader>();
 const svgLoaders = new Map<string, ImageLoader>();
+const savedSvgLoaders = new Map<string, ImageLoader>();
 const ICO_URL =
   /^data:image\/(?:x-icon|vnd\.microsoft\.icon|ico)[;,]|^https?:[^?#]*\.ico(?:$|[?#])/i;
 const MAX_LOADERS = 300;
@@ -90,6 +93,38 @@ export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): Imag
     { allowCaching: true },
   );
   svgLoaders.set(key, loader);
+  return loader;
+}
+
+/**
+ * An SVG icon from a public URL, kept as a file in the cache folder: one loader for every view of
+ * it, which draws the saved copy before the network answers. Not for a private image.
+ */
+export function savedSvgIconLoaderFor(url: string, pixelSize: number): ImageLoader {
+  const cached = savedSvgLoaders.get(url);
+  if (cached !== undefined) return cached;
+  if (savedSvgLoaders.size >= MAX_SVG_LOADERS) {
+    savedSvgLoaders.delete(savedSvgLoaders.keys().next().value!);
+  }
+  const path = `svg-icons/${encodeURIComponent(url)}`;
+  const loader = new ImageLoader(
+    () =>
+      loadSavedSvg({
+        read: () => t3Platform().readCacheFile(path),
+        write: (svg) => t3Platform().writeCacheFile(path, svg),
+        download: async () => {
+          const response = await fetch(url);
+          if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+          const svg = await response.text();
+          // A captive portal answers 200 with its own page, which must not replace the icon.
+          if (!svg.includes("<svg")) throw new Error("Image response was not an SVG");
+          return svg;
+        },
+        rasterize: (svg) => rasterizeSvg(svg, pixelSize),
+      }),
+    { allowCaching: true },
+  );
+  savedSvgLoaders.set(url, loader);
   return loader;
 }
 

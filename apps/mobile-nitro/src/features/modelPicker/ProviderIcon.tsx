@@ -9,7 +9,7 @@ import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
-import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { imageLoaderFor, savedSvgIconLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
 
@@ -26,6 +26,8 @@ function boxLayout(size: number) {
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
+// The largest slot, the model picker's 24 pt rail, at 3x.
+const ACP_ICON_PIXEL_SIZE = 72;
 
 function isSvgIconUrl(url: string): boolean {
   try {
@@ -71,11 +73,13 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   if (acpIconUrl !== null) {
     // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
     const loader = isSvgIconUrl(acpIconUrl)
-      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
+      ? savedSvgIconLoaderFor(acpIconUrl, ACP_ICON_PIXEL_SIZE)
       : imageLoaderFor(acpIconUrl);
     return (
       <Image
         image={loader}
+        // One decode for every slot size, so a slot of a new size draws it in its first frame.
+        decodeSize="original"
         resizeMode="contain"
         layout={sizeLayout}
         style={acpImageStyle(theme.foreground, props.opacity)}
