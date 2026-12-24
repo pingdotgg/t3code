@@ -8604,8 +8604,5 @@
   "29da9c9ab2dbdeee": ["Mixed · credential rejected on ", ["environment"]],
   "1b9a5a786ad1eb56": ["Connects it on ", ["environments"]],
   "ea86390a27cd7d7f": "Other accounts",
-  "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
-  "c795fc8d513ff584": "Model not saved",
-  "41cac572ea32b8f2": [["environment"], " doesn't have this model. Pick another one."],
-  "0d673477030ed83e": [["environment"], " doesn't have this model. Pick one environment with the filter, or another model."]
+  "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]]
 }
