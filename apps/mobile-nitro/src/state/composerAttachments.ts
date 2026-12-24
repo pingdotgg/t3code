@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -18,30 +20,32 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
   m4aRecordingName,
   type SelectableAudioModel,
   voiceMessageDuration,
 } from "@t3tools/shared/speech";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   type ChatFileAttachment,
   type ChatImageAttachment,
-  type EnvironmentId,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -329,7 +333,7 @@ function createRegistry() {
     environmentId: (request) => request.environmentId,
     // Android's uploader waits only 10 seconds for an answer. On a slow line, several photos at
     // once take longer than that, and none of them ever counts as uploaded.
-    concurrencyPerEnvironment: 1,
+    concurrencyPerEnvironment: Platform.OS === "ios" ? ATTACHMENT_UPLOADS_PER_ENVIRONMENT : 1,
     address: ({ environmentId }) =>
       Option.getOrUndefined(
         appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
@@ -671,7 +675,17 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   };
 }
 
-/** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
+const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
+
+/** The iOS editor stages a pasted document as `<uuid>-<name>` and a pasted image as `pasted-<uuid>.<extension>`. */
+function pastedFileName(stagedName: string): string | null {
+  return STAGED_PASTED_FILE_NAME.exec(stagedName)?.[1] ?? null;
+}
+
+/**
+ * apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks,
+ * and documents pasted from other iOS apps join it as files.
+ */
 export const addPastedImages = trackImport(importPastedImages);
 
 async function importPastedImages(
@@ -685,7 +699,12 @@ async function importPastedImages(
   },
   isCurrent: () => boolean,
 ): Promise<void> {
-  const title = mNow(msg("Could not paste images"));
+  const pastesFiles = input.fileURLs.some(
+    (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
+  );
+  const title = pastesFiles
+    ? mNow(msg("Could not attach file"))
+    : mNow(msg("Could not paste images"));
   const fail = (message: string) => {
     // Cancel the held send before trackImport releases the draft.
     input.onFailure();
@@ -710,26 +729,36 @@ async function importPastedImages(
   const rejected: PickedAttachment[] = [];
   const problems: string[] = [];
   if (input.fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  const failedFiles = result.failedNames.flatMap((name) => pastedFileName(name) ?? []);
   if (
     input.providerFailed ||
-    result.failedNames.length > 0 ||
-    result.attachments.length < files.length
+    result.failedNames.length > failedFiles.length ||
+    result.attachments.length + failedFiles.length < files.length
   ) {
     problems.push(mNow(unreadable));
   }
+  for (const name of failedFiles) problems.push(mNow(msg`Could not read '${{ name }}'.`));
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
-    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+    const name = pastedFileName(picked.name) ?? picked.name;
+    const limit =
+      kind === "image"
+        ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        : clampFileAttachmentUploadBytes(maxUploadBytes ?? 0);
+    const problem =
+      kind === "file" && maxUploadBytes === undefined
+        ? mNow(msg("This server does not support file attachments."))
+        : picked.sizeBytes > limit
+          ? fileAttachmentTooLargeMessage(name, limit, mNow)
+          : null;
+    if (problem !== null) {
       rejected.push(picked);
-      const problem = fileAttachmentTooLargeMessage(
-        picked.name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        mNow,
-      );
       if (!problems.includes(problem)) problems.push(problem);
       continue;
     }
-    accepted.push({ ...picked, kind, id: randomUUID() });
+    accepted.push({ ...picked, name, kind, id: randomUUID() });
   }
   const current = readDraftAttachments(input.key);
   const available = Math.max(0, draftLimit - current.length);
@@ -817,14 +846,46 @@ async function importPastedText(
   return true;
 }
 
+const HTML_PREVIEW_COPIES = "attachment-previews/draft-html";
+
+/** Quick Look reads undeclared UTF-8 HTML as Windows-1252 unless it starts with a byte order mark. */
+async function draftPreviewPaths(
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<Array<string>> {
+  const isHtml = (attachment: DraftAttachment) => filePreviewKind(attachment) === "html";
+  if (Platform.OS !== "ios" || !attachments.some(isHtml)) {
+    return attachments.map((attachment) => attachment.path);
+  }
+  // Quick Look reports no dismissal, so the copies stay until the next HTML preview.
+  await t3Platform()
+    .removeCacheFiles(HTML_PREVIEW_COPIES)
+    .catch(() => undefined);
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      if (!isHtml(attachment)) return attachment.path;
+      try {
+        const bytes = await t3Platform().readCacheFileBytes(attachment.path);
+        const html = decodeUndeclaredUtf8Html(bytes);
+        if (html === null) return attachment.path;
+        const copy = `${HTML_PREVIEW_COPIES}/${attachment.id}.html`;
+        await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
+        return copy;
+      } catch {
+        return attachment.path;
+      }
+    }),
+  );
+}
+
 /** apps/mobile's draft attachment preview: Quick Look over the draft's files, from `id`. */
-export function previewDraftAttachments(
+export async function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
-): void {
+): Promise<void> {
+  const paths = await draftPreviewPaths(attachments);
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
-    attachments.map((attachment) => attachment.path),
+    paths,
     attachments.map((attachment) =>
       voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
     ),

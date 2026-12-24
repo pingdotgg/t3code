@@ -5,7 +5,8 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import {
   findSearchTokenRanges,
   splitSearchText,
@@ -38,23 +39,38 @@ const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
 
-function makeLineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
+function makeLineLayout(
+  isTitleLine: boolean,
+  reservesWrappedTitle: boolean,
+  first: boolean,
+  inset: boolean,
+) {
   return {
     flexDirection: "row" as const,
     alignItems: isTitleLine ? ("flex-start" as const) : ("center" as const),
     gap: 8,
     marginTop: first ? 0 : 4,
     // A kept line holds its height even when it has nothing to show.
-    minHeight: isTitleLine ? TITLE_LINE_HEIGHT : METADATA_LINE_HEIGHT,
+    minHeight: isTitleLine
+      ? reservesWrappedTitle
+        ? TITLE_LINE_HEIGHT * 2
+        : TITLE_LINE_HEIGHT
+      : METADATA_LINE_HEIGHT,
     paddingLeft: inset ? PROJECT_ICON_SIZE + 8 : 0,
   };
 }
 
-function lineLayout(isTitleLine: boolean, first: boolean, inset: boolean) {
-  const key = (isTitleLine ? 4 : 0) + (first ? 2 : 0) + (inset ? 1 : 0);
+function lineLayout(
+  isTitleLine: boolean,
+  reservesWrappedTitle: boolean,
+  first: boolean,
+  inset: boolean,
+) {
+  const key =
+    (isTitleLine ? 8 : 0) + (reservesWrappedTitle ? 4 : 0) + (first ? 2 : 0) + (inset ? 1 : 0);
   let layout = lineLayouts.get(key);
   if (layout === undefined) {
-    layout = makeLineLayout(isTitleLine, first, inset);
+    layout = makeLineLayout(isTitleLine, reservesWrappedTitle, first, inset);
     lineLayouts.set(key, layout);
   }
   return layout;
@@ -189,6 +205,7 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
@@ -296,7 +313,7 @@ export function renderThreadRowToken(
         />
       );
     case "projectName":
-      if (!content.project?.title) return null;
+      if (!content.projectDisplayName) return null;
       return (
         <Text
           fontSize={13}
@@ -307,7 +324,7 @@ export function renderThreadRowToken(
           ellipsizeMode="tail"
           style={dimStyle}
         >
-          {content.project.title}
+          {content.projectDisplayName}
         </Text>
       );
     case "environment": {
@@ -485,6 +502,10 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
+  // Same height reserves a wrapping title's second line so short and long titles match.
+  const reservesWrappedTitle =
+    layout.keepLines.length > 0 &&
+    layout[titleLine].some((token) => token.id === "title" && token.form === "wrap");
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -575,6 +596,7 @@ export function ThreadRowLines(props: {
             <View
               layout={lineLayout(
                 isTitleLine,
+                isTitleLine && reservesWrappedTitle,
                 first,
                 hasLeadingProjectIcon && lineIndex > titleLineIndex,
               )}

@@ -1,12 +1,8 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import {
-  AuthAccessTokenType,
-  connectDeviceVerificationCode,
-  type ClientConnectionMethod,
-  EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+import { AuthAccessTokenType, connectDeviceVerificationCode } from "@t3tools/contracts/auth";
+import { type ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { RelayEnvironmentConnectScope } from "@t3tools/contracts/relay";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -143,6 +139,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
+const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
@@ -209,6 +206,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
   const tokenLock = yield* Semaphore.make(1);
+  const startedAt = yield* Clock.monotonicTimeNanos;
   const directTokenLocks = yield* KeyedLock.make<string>();
   let tokenCacheVersion = 0;
   const tokenCacheVersions = new Map<EnvironmentId, number>();
@@ -354,12 +352,20 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
 
   // A missing identity before the attempt captures one means the cloud session
-  // is still loading, not a sign-out. Only a captured identity that goes away
-  // or changes is evidence of one.
+  // has not loaded, not a sign-out, so both errors stay transient and retry.
+  // Only a captured identity that goes away or changes is evidence of one.
   const sessionPending = () =>
     new ConnectionTransientError({
       reason: "session-pending",
       ...translatableDetail(msg("Waiting for the T3 Connect sign-in to load.")),
+    });
+
+  const signInMissing = () =>
+    new ConnectionTransientError({
+      reason: "session-pending",
+      hop: "device",
+      failureCause: "sign_in_missing",
+      ...translatableDetail(msg("The T3 Connect sign-in did not load.")),
     });
 
   const assertSession = Effect.fnUntraced(function* (
@@ -484,7 +490,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
-      return yield* sessionPending();
+      const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
+      return yield* elapsed < CLOUD_SESSION_LOAD_GRACE_NANOS ? sessionPending() : signInMissing();
     }
     const identity = session.value;
     const thumbprint = yield* signer.thumbprint.pipe(
