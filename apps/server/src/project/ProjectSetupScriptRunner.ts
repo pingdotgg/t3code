@@ -264,7 +264,9 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
+      // One submission: a script fish cannot parse must not take the sentinel down with it. Unlike `eval`,
+      // `source` checks the whole script before running any of it; psub leaves stdin on the terminal.
+      return `source (printf '%b' '${encodePosixScript(command.replace(/\r\n/g, "\n"))}' | psub); printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -670,8 +672,10 @@ export const make = Effect.gen(function* () {
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
+            // Fish redraws typed keys word by word, which would leak the wrapper into the setup output.
             data:
-              shell === "ready" && completionShell === "posix"
+              shell === "ready" &&
+              (completionShell === "posix" || (completionShell === "fish" && observe !== undefined))
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
