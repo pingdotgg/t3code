@@ -1,19 +1,8 @@
 import * as Query from "effect/ui/Query";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  type EnvironmentAccessLists,
-  environmentAccessLists,
-} from "@t3tools/client-runtime/environment-access";
-import {
-  AuthAccessReadScope,
-  AuthAccessWriteScope,
-  AuthClientMetadata,
-  AuthConnectDevice,
-  AuthConnectDeviceRequest,
-  AuthEnvironmentScope,
-  ServerAuthSessionMethod,
-} from "@t3tools/contracts/auth";
-import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { environmentAccessLists } from "@t3tools/client-runtime/environment-access";
+import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
@@ -21,45 +10,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { AgentsAccessTag, AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
+import {
+  AccessLists,
+  AgentsAccessTag,
+  AgentsEnvironmentTag,
+} from "../../domain/settings/AgentsModel.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
-
-const AccessPairingLink = Schema.Struct({
-  id: Schema.String,
-  scopes: Schema.Array(AuthEnvironmentScope),
-  subject: Schema.String,
-  label: Schema.optionalKey(Schema.String),
-  createdAt: Schema.String,
-  expiresAt: Schema.String,
-  connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
-});
-
-const AccessClientSession = Schema.Struct({
-  sessionId: AuthSessionId,
-  subject: Schema.String,
-  scopes: Schema.Array(AuthEnvironmentScope),
-  method: ServerAuthSessionMethod,
-  client: AuthClientMetadata,
-  issuedAt: Schema.String,
-  expiresAt: Schema.String,
-  lastConnectedAt: Schema.NullOr(Schema.String),
-  connected: Schema.Boolean,
-  current: Schema.Boolean,
-  proofKeyThumbprint: Schema.optionalKey(Schema.String),
-});
-
-/** client-runtime's `EnvironmentAccessLists`, which keeps the keys and scopes the matrix needs. */
-export const AccessLists = Schema.Struct({
-  pairingLinks: Schema.Array(AccessPairingLink),
-  connectDeviceRequests: Schema.Array(AccessPairingLink),
-  clientSessions: Schema.Array(AccessClientSession),
-  connectDevices: Schema.NullOr(Schema.Array(AuthConnectDevice)),
-});
-type ListsMatch<A extends EnvironmentAccessLists> = A;
-export type AccessLists = ListsMatch<typeof AccessLists.Type>;
 
 /** What client-runtime's `AccessEnvironment` is made of, read for one environment. */
 export const AccessMember = Schema.Struct({

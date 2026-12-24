@@ -1,5 +1,14 @@
 import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
-import { AuthClientMetadataDeviceType, AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentAccessLists } from "@t3tools/client-runtime/environment-access";
+import {
+  AuthClientMetadata,
+  AuthClientMetadataDeviceType,
+  AuthConnectDevice,
+  AuthConnectDeviceRequest,
+  AuthEnvironmentScope,
+  AuthMcpClientAccess,
+  ServerAuthSessionMethod,
+} from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SecretProviderConfig, ServerSettings } from "@t3tools/contracts/settings";
@@ -204,10 +213,46 @@ export const AgentsConnectDevice = Schema.Struct({
 });
 export type AgentsConnectDevice = typeof AgentsConnectDevice.Type;
 
+const AccessPairingLink = Schema.Struct({
+  id: Schema.String,
+  scopes: Schema.Array(AuthEnvironmentScope),
+  subject: Schema.String,
+  label: Schema.optionalKey(Schema.String),
+  createdAt: Schema.String,
+  expiresAt: Schema.String,
+  connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
+});
+
+const AccessClientSession = Schema.Struct({
+  sessionId: AuthSessionId,
+  subject: Schema.String,
+  scopes: Schema.Array(AuthEnvironmentScope),
+  method: ServerAuthSessionMethod,
+  client: AuthClientMetadata,
+  issuedAt: Schema.String,
+  expiresAt: Schema.String,
+  lastConnectedAt: Schema.NullOr(Schema.String),
+  connected: Schema.Boolean,
+  current: Schema.Boolean,
+  proofKeyThumbprint: Schema.optionalKey(Schema.String),
+});
+
+/** client-runtime's `EnvironmentAccessLists`, which keeps the keys and scopes the matrix needs. */
+export const AccessLists = Schema.Struct({
+  pairingLinks: Schema.Array(AccessPairingLink),
+  connectDeviceRequests: Schema.Array(AccessPairingLink),
+  clientSessions: Schema.Array(AccessClientSession),
+  connectDevices: Schema.NullOr(Schema.Array(AuthConnectDevice)),
+});
+type ListsMatch<A extends EnvironmentAccessLists> = A;
+export type AccessLists = ListsMatch<typeof AccessLists.Type>;
+
 export const AgentsAccess = Schema.Struct({
   pairingLinks: Schema.Array(AgentsPairingLink),
   clientSessions: Schema.Array(AgentsClientSession),
   connectDevices: Schema.Array(AgentsConnectDevice),
+  /** The snapshot as client-runtime lists it, for the shared rules; null without one. */
+  lists: Schema.NullOr(AccessLists),
 });
 export type AgentsAccess = typeof AgentsAccess.Type;
 

@@ -93,6 +93,9 @@ import {
   AgentsAccessTag,
 } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsAccess } from "../../queries/settings/GetAgentsAccess.ts";
+import { GetDeviceKey } from "../../queries/settings/GetAccessAcrossEnvironments.ts";
+import { canRevokeOtherClients } from "@t3tools/client-runtime/environment-access";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import type { SessionGrantsResult } from "./connections/connectionsData.ts";
@@ -1539,6 +1542,7 @@ const AuthorizedClients = (
   grants: SessionGrantsResult | null,
   network: DesktopNetworkAccess | null,
   broadcasting: boolean,
+  deviceKey: string | null,
   m: Messages,
 ) => {
   const canRead = grantsScope(grants, AuthAccessReadScope);
@@ -1637,10 +1641,10 @@ const AuthorizedClients = (
                     Button(h, {
                       size: "xs-multiline",
                       variant: "destructive-outline",
+                      // Other T3 Connect devices count too: they sign in again without a session.
                       disabled:
                         model.revoking !== null ||
-                        (value !== null &&
-                          !value.clientSessions.some((session) => !session.current)),
+                        !canRevokeOtherClients(canRead ? (value?.lists ?? null) : null, deviceKey),
                       onPress: AccessSettingsMessage.PressedRevoke({
                         action: "revokeOtherClientSessions",
                         id: "",
@@ -1836,6 +1840,7 @@ export const AccessSettings = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
     client: { query: LiveClientSettings, args: () => ({}), restore: false },
+    deviceKey: { query: GetDeviceKey, args: () => ({}) },
     // The MCP URL row prefers the T3 Connect tunnel's address for the backend this app runs.
     linkState: {
       query: GetCloudLinkState,
@@ -2271,8 +2276,17 @@ export const AccessSettings = Html.component({
         AuthorizedClients(
           h,
           access,
-          // The 1 s tick runs only while the clients or a new link show; else the app clock.
-          { ...model, nowMs: Math.max(model.nowMs, appClockMs(h.reads.now)) },
+          // The 1 s tick runs only while the clients or a new link show; else the app clock. The
+          // server stamps expiry and connection times, so they are read against its clock.
+          {
+            ...model,
+            nowMs: ((nowMs) =>
+              model.environment === null
+                ? nowMs
+                : toServerClock(model.environment.environmentId, nowMs))(
+              Math.max(model.nowMs, appClockMs(h.reads.now)),
+            ),
+          },
           grants,
           Option.getOrNull(AsyncResult.value(h.queries.network)),
           // apps/web counts a broadcast as on until the settings load.
@@ -2280,6 +2294,7 @@ export const AccessSettings = Html.component({
             onNone: () => true,
             onSome: (settings) => settings.broadcastMode,
           }),
+          Option.getOrNull(AsyncResult.value(h.queries.deviceKey)),
           m,
         ),
         model.reveal === null
@@ -2331,6 +2346,7 @@ export const AccessSettings = Html.component({
       SetEnvironmentPinned.layer,
       GetAgentsAccess.layer,
       GetSessionGrants.layer,
+      GetDeviceKey.layer,
       LiveClientSettings.layer,
       GetDesktopNetworkAccess.layer,
       LiveServerUpdate.layer,

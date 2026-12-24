@@ -170,8 +170,13 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
   });
   const othersRevokes = serve(ctx, endpoints.auth.endpoints.revokeOtherClients, () => {
     const kept = snapshot.clientSessions.filter((session) => session.current);
-    const revokedCount = snapshot.clientSessions.length - kept.length;
-    change({ ...snapshot, clientSessions: kept });
+    // The server spares only the device whose key signed the asking session.
+    const keptKeys = new Set(kept.flatMap(({ proofKeyThumbprint: key }) => key ?? []));
+    const devices = snapshot.connectDevices ?? [];
+    const keptDevices = devices.filter((device) => keptKeys.has(device.proofKeyThumbprint));
+    const revokedCount =
+      snapshot.clientSessions.length - kept.length + devices.length - keptDevices.length;
+    change({ ...snapshot, clientSessions: kept, connectDevices: keptDevices });
     return Effect.succeed({ revokedCount });
   });
   const browserPairings = serve(ctx, endpoints.auth.endpoints.browserSession, ({ body }) => {

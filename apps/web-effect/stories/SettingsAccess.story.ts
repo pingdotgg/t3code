@@ -12,7 +12,7 @@ import { AppRoute } from "../src/routes.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
-import { clientSession } from "../testkit/server/Access.ts";
+import { clientSession, connectDevice } from "../testkit/server/Access.ts";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
 
@@ -226,4 +226,36 @@ it.effect("a session without a device key is revoked on its own environment", ()
     const servers = yield* PlayServers;
     assert.lengthOf(servers.primary.access.clientRevokes, 1);
   }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
+  "another T3 Connect device's approval is something left for Revoke others to revoke",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(Locator.text("Authorized clients"));
+      yield* play.click(HtmlLocator.role("button", { name: "Revoke others" }));
+      yield* play.click(
+        Locator.inside(
+          HtmlLocator.role("alertdialog"),
+          HtmlLocator.role("button", { name: "Revoke" }),
+        ),
+      );
+      yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
+      assert.lengthOf((yield* PlayServers).primary.access.othersRevokes, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/access",
+            primary: {
+              access: {
+                connectDevices: [connectDevice("phone-key", "Phone", "2026-11-28T00:00:00Z")],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );

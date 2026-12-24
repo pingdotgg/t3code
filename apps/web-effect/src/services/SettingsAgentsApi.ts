@@ -1,3 +1,4 @@
+import { environmentAccessLists } from "@t3tools/client-runtime/environment-access";
 import { AuthOtherClientSessionsRevokeResult } from "@t3tools/contracts/environmentHttp";
 import {
   AuthPairingCredentialResult,
@@ -386,6 +387,7 @@ function describeConnectClient(client: AuthClientMetadata | undefined): string |
 
 function projectAccess(snapshot: AuthAccessSnapshot): AgentsAccess {
   return {
+    lists: environmentAccessLists(snapshot),
     pairingLinks: snapshot.pairingLinks.map((link) => ({
       id: link.id,
       label: link.label ?? null,
@@ -753,7 +755,12 @@ const make = Effect.gen(function* () {
 
   const access = Effect.map(accessSnapshot, (snapshot) =>
     snapshot === null
-      ? ({ pairingLinks: [], clientSessions: [], connectDevices: [] } satisfies AgentsAccess)
+      ? ({
+          pairingLinks: [],
+          clientSessions: [],
+          connectDevices: [],
+          lists: null,
+        } satisfies AgentsAccess)
       : projectAccess(snapshot),
   );
 
