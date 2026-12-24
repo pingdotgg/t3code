@@ -113,6 +113,7 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderEnvironmentsRouteScreen } from "./features/settings/SettingsProviderEnvironmentsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { SettingsSecretsRouteScreen } from "./features/settings/SettingsSecretsRouteScreen";
 import { SettingsProviderRouteScreen } from "./features/settings/SettingsProviderRouteScreen";
 import { AccountRouteScreen, AccountSheetHost } from "./features/layout/account-presentation";
 import { SettingsAccessClientRouteScreen } from "./features/settings/access/SettingsAccessClientRouteScreen";
@@ -206,6 +207,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
+  SettingsSecrets: msg("Secrets"),
   SettingsProviderEnvironments: msg("Account"),
   SettingsProvider: msg({ context: "settings page of one coding agent provider" })`Provider`,
   SettingsEnvironmentMaintenance: msg("Maintenance"),
@@ -342,6 +344,11 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsSecrets: createNativeStackScreen({
+    screen: SettingsSecretsRouteScreen,
+    linking: "settings/secrets",
     options: settingsPage(),
   }),
   SettingsProviderEnvironments: createNativeStackScreen({

@@ -55,6 +55,7 @@ import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./Schedule
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
+import { SecretProviderScreen, SecretsScreen } from "./SecretsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
@@ -235,6 +236,17 @@ export function SettingsTab() {
         component={ProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="Secrets"
+        component={SecretsScreen}
+        getId={() => "Secrets"}
+        options={{ title: m(msg("Secrets")) }}
+      />
+      <SettingsStack.Screen
+        name="SecretProvider"
+        component={SecretProviderScreen}
+        options={{ title: m(msg("Secrets")) }}
       />
       <SettingsStack.Screen
         name="ProviderEnvironments"

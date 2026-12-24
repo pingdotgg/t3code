@@ -20,8 +20,10 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { SecretProviderDialog } from "./SecretProviderDialog";
-import { classifySecretProvider } from "./SecretProviderDialog.logic";
-import { secretProviderUses } from "./SecretsSettings.logic";
+import {
+  classifySecretProvider,
+  secretProviderUses,
+} from "@t3tools/client-runtime/secret-providers";
 import {
   classifyProviderEnvironmentAccess,
   resolveRemoteOperateAccess,
