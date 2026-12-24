@@ -10,10 +10,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import {
-  buildAcpInlineMediaBlocks,
-  findModelConfigOption,
-} from "@t3tools/provider-acp/server/runtimeModel";
+import { buildAcpInlineMediaBlocks } from "@t3tools/provider-acp/server/promptAttachments";
+import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -27,7 +25,7 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
   input: Omit<AcpRegistryConfigurationProbeInput, "cwd"> & {
-    readonly resolveAttachmentPath?: ((attachment: ChatAttachment) => string | null) | undefined;
+    readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
   },
 ) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -91,15 +89,13 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           yield* runtime.setSessionModel(model);
         }
       }
-      const mediaBlocks =
-        input.resolveAttachmentPath && request.attachments?.length
-          ? yield* buildAcpInlineMediaBlocks({
-              attachments: request.attachments,
-              resolveAttachmentPath: input.resolveAttachmentPath,
-              promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
-              decodeVoice,
-            })
-          : [];
+      const mediaBlocks = yield* buildAcpInlineMediaBlocks({
+        // A new worktree's agent waits for its branch name, so only background titles carry media.
+        attachments: request.operation === "generateThreadTitle" ? request.attachments : undefined,
+        resolveAttachmentPath: input.resolveAttachmentPath,
+        promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
+        decodeVoice,
+      });
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime
         .prompt({ prompt: [{ type: "text", text: request.prompt }, ...mediaBlocks] })

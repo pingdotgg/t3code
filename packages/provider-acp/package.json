@@ -12,6 +12,7 @@
     "./server/mcpOverAcpBridge": "./src/server/mcpOverAcpBridge.ts",
     "./server/nativeLogging": "./src/server/nativeLogging.ts",
     "./server/posixProcessTree": "./src/server/posixProcessTree.ts",
+    "./server/promptAttachments": "./src/server/promptAttachments.ts",
     "./server/runtimeModel": "./src/server/runtimeModel.ts",
     "./server/sessionConfig": "./src/server/sessionConfig.ts",
     "./server/stderr": "./src/server/stderr.ts",

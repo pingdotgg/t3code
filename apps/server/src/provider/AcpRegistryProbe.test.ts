@@ -429,6 +429,7 @@ describe("ACP Registry probe", () => {
         instanceId,
         settings: decodeSettings({ source: "local", commandPath: "/nonexistent/acp-mock-agent" }),
         environment: process.env,
+        resolveAttachmentPath: () => null,
       });
       const failure = yield* brokenTextGeneration
         .generateThreadTitle({
@@ -470,6 +471,7 @@ describe("ACP Registry probe", () => {
         makeAcpRegistryTextGeneration({
           instanceId,
           settings: localMockSettings,
+          resolveAttachmentPath: () => null,
           environment: {
             ...process.env,
             T3_ACP_SESSION_LIFECYCLE: "1",

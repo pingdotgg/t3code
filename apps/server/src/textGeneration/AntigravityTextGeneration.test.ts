@@ -287,7 +287,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     path,
     profileDirectory,
     projectDirectory,
-    attachmentsDir,
     resolveAttachment,
     sessionBase,
     brainDirectory,

@@ -595,10 +595,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   return blocks;
 });
 
-/**
- * Inline image and audio blocks for helper prompts (such as title generation) where unreadable
- * or oversized attachments should be skipped instead of failing the request.
- */
+/** Media for text generation, which skips an unreadable or oversized attachment instead of failing. */
 export const buildAntigravityInlineMediaBlocks = Effect.fn("buildAntigravityInlineMediaBlocks")(
   function* (input: {
     readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
@@ -629,34 +626,16 @@ export const buildAntigravityInlineMediaBlocks = Effect.fn("buildAntigravityInli
 
       const attachmentPath = input.resolveAttachmentPath(attachment);
       if (!attachmentPath) continue;
-      const info = yield* fileSystem.stat(attachmentPath).pipe(Effect.orElseSucceed(() => null));
-      if (!info || info.type !== "File") continue;
-
-      const size = Number(info.size);
-      const limit = image
-        ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        : ANTIGRAVITY_MAX_AUDIO_ATTACHMENT_BYTES;
-      if (
-        size <= 0 ||
-        size > limit ||
-        inlineMediaBytes + size > ANTIGRAVITY_MAX_HELPER_INLINE_MEDIA_BYTES
-      ) {
-        continue;
-      }
-
+      const limit = Math.min(
+        image ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES : ANTIGRAVITY_MAX_AUDIO_ATTACHMENT_BYTES,
+        ANTIGRAVITY_MAX_HELPER_INLINE_MEDIA_BYTES - inlineMediaBytes,
+      );
       const bytes = yield* fileSystem.stream(attachmentPath, { bytesToRead: limit + 1 }).pipe(
         Stream.runCollect,
         Effect.map((chunks) => Buffer.concat(chunks)),
         Effect.orElseSucceed(() => null),
       );
-      if (
-        !bytes ||
-        bytes.length === 0 ||
-        bytes.length > limit ||
-        inlineMediaBytes + bytes.length > ANTIGRAVITY_MAX_HELPER_INLINE_MEDIA_BYTES
-      ) {
-        continue;
-      }
+      if (!bytes?.length || bytes.length > limit) continue;
 
       if (image) {
         const detectedMimeType = imageMimeTypeFromBytes(bytes);

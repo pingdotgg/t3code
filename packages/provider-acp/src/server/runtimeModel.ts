@@ -26,7 +26,6 @@ import {
   type AcpSessionSetupResponse,
 } from "./sessionConfig.ts";
 export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
-export { buildAcpInlineMediaBlocks } from "./promptAttachments.ts";
 
 export interface AcpToolCallState {
   readonly toolCallId: string;

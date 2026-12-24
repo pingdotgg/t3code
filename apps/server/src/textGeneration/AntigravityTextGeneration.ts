@@ -61,7 +61,7 @@ type AntigravityTextRuntime = Pick<
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
-  readonly resolveAttachmentPath?: ((attachment: ChatAttachment) => string | null) | undefined;
+  readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
@@ -255,15 +255,12 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
-            const mediaBlocks =
-              options.resolveAttachmentPath && input.attachments?.length
-                ? yield* buildAntigravityInlineMediaBlocks({
-                    attachments: input.attachments,
-                    resolveAttachmentPath: options.resolveAttachmentPath,
-                    promptCapabilities:
-                      started.initializeResult.agentCapabilities?.promptCapabilities,
-                  }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
-                : [];
+            const mediaBlocks = yield* buildAntigravityInlineMediaBlocks({
+              // A new worktree's agent waits for its branch name, so only background titles carry media.
+              attachments: operation === "generateThreadTitle" ? input.attachments : undefined,
+              resolveAttachmentPath: options.resolveAttachmentPath,
+              promptCapabilities: started.initializeResult.agentCapabilities?.promptCapabilities,
+            }).pipe(Effect.provideService(FileSystem.FileSystem, fs));
             const prompt = runtime.prompt({
               prompt: [
                 {

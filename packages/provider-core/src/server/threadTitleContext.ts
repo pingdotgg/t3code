@@ -20,7 +20,7 @@ const isAutomatedNotice = (message: ThreadTitleMessage) =>
   isCompactionCommandMessage(message) ||
   (message.role === "user" && message.createdBy === "agent" && message.creationSource === "server");
 
-// The title model cannot hear a recording, so it is named for what it is, not its file name.
+// Most title models cannot hear a recording, so it is named for what it is, not its file name.
 export const VOICE_MESSAGE = "voice message (not transcribed)";
 const MAX_CONTEXT = 8_000;
 const MAX_MESSAGE = 2_000;

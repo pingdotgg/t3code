@@ -7,7 +7,7 @@ import {
   isProviderNativeImageAttachment,
 } from "@t3tools/provider-core/server/attachmentPrompt";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { hasM4aHeader } from "@t3tools/shared/m4a";
+import { hasM4aHeader, type makeVoiceDecoder } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,10 +18,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 // Five minutes of 16 kHz mono PCM16 fits in 10 MiB. Larger files stay path-only.
 const ACP_MAX_AUDIO_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
-export type AcpVoiceDecoder = (
-  audio: Uint8Array,
-  maxBytes: number,
-) => Effect.Effect<Option.Option<Uint8Array>>;
+type VoiceDecoder = Effect.Success<typeof makeVoiceDecoder>;
 
 function hasWavAudio(bytes: Buffer): boolean {
   const riffSize = bytes.readUInt32LE(4);
@@ -50,8 +47,8 @@ export const buildAcpAudioAttachmentBlocks = Effect.fn("buildAcpAudioAttachmentB
   function* (input: {
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
-    readonly decodeVoice: AcpVoiceDecoder;
-    readonly includePathLabels?: boolean | undefined;
+    readonly decodeVoice: VoiceDecoder;
+    readonly includePathLabels: boolean;
   }): Effect.fn.Return<ReadonlyArray<EffectAcpSchema.ContentBlock>, never, FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
     const blocks: Array<EffectAcpSchema.ContentBlock> = [];
@@ -107,15 +104,12 @@ export const buildAcpAudioAttachmentBlocks = Effect.fn("buildAcpAudioAttachmentB
   },
 );
 
-/**
- * Inline image and audio blocks for ACP text-generation helpers where unreadable or oversized
- * attachments should be skipped instead of failing the request.
- */
+/** Media for text generation, which skips an unreadable or oversized attachment instead of failing. */
 export const buildAcpInlineMediaBlocks = Effect.fn("buildAcpInlineMediaBlocks")(function* (input: {
   readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
   readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
   readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
-  readonly decodeVoice: AcpVoiceDecoder;
+  readonly decodeVoice: VoiceDecoder;
 }): Effect.fn.Return<ReadonlyArray<EffectAcpSchema.ContentBlock>, never, FileSystem.FileSystem> {
   if (!input.attachments?.length) return [];
   const fileSystem = yield* FileSystem.FileSystem;
@@ -126,10 +120,6 @@ export const buildAcpInlineMediaBlocks = Effect.fn("buildAcpInlineMediaBlocks")(
       if (!isProviderNativeImageAttachment(attachment)) continue;
       const path = input.resolveAttachmentPath(attachment);
       if (path === null) continue;
-      const info = yield* fileSystem.stat(path).pipe(Effect.orElseSucceed(() => null));
-      if (!info || info.type !== "File") continue;
-      const size = Number(info.size);
-      if (size <= 0 || size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) continue;
       const bytes = yield* fileSystem
         .stream(path, { bytesToRead: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1 })
         .pipe(
@@ -137,9 +127,7 @@ export const buildAcpInlineMediaBlocks = Effect.fn("buildAcpInlineMediaBlocks")(
           Effect.map((chunks) => Buffer.concat(chunks)),
           Effect.orElseSucceed(() => null),
         );
-      if (!bytes || bytes.length === 0 || bytes.length > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-        continue;
-      }
+      if (!bytes?.length || bytes.length > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) continue;
       blocks.push({
         type: "image",
         data: bytes.toString("base64"),
