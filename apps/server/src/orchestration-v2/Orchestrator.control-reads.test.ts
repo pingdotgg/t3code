@@ -1909,21 +1909,6 @@ it.effect("an interrupted task dismisses only its own question, without reading 
       events: [
         {
           ...event,
-          id: EventId.make("event:earlier-run"),
-          type: "run.created",
-          runId: earlierRunId,
-          payload: {
-            ...run,
-            id: earlierRunId,
-            ordinal: run.ordinal + 1,
-            rootNodeId: earlierNodeId,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          },
-        },
-        {
-          ...event,
           id: EventId.make("event:earlier-node"),
           type: "node.updated",
           runId: earlierRunId,
