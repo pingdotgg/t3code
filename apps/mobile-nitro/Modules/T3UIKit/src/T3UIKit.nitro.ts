@@ -224,6 +224,17 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
+   * The system color picker (iOS only), without opacity, starting at `color` or at none when that is
+   * empty. Reports each color as `#rrggbb` while the user tries them, then once that it closed.
+   */
+  pickColor(
+    title: string,
+    color: string,
+    onChange: (color: string) => void,
+    onClose: () => void,
+  ): void;
+
+  /**
    * apps/mobile's toast: `message`, an optional `actionTitle` button, swipe to dismiss. Showing
    * another replaces it without its `onDismiss`. `inSidebar` keeps it in a visible sidebar column.
    */
