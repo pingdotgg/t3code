@@ -375,6 +375,49 @@ it.each([
   },
 );
 
+it.each([
+  {
+    from: "a New worktree draft",
+    draft: { envMode: "worktree", workspaceExplicit: true },
+    branch: "main",
+  },
+  { from: "a Local draft", draft: { envMode: "local" }, branch: null },
+  {
+    from: "a draft on an existing worktree",
+    draft: { envMode: "worktree", worktreePath: "/workspace/existing" },
+    branch: null,
+  },
+] as const)(
+  "sends $from to a machine without readable branches on base $branch",
+  async ({ draft, branch }) => {
+    const { a, b, draftId, input, store } = fanoutSetup();
+    resources.getProjectFileQueryAtom.mockReturnValue(
+      projectFileAtom('{"defaultThreadEnvMode":"worktree"}'),
+    );
+    store.setDraftThreadContext(draftId, {
+      ...draft,
+      branch: "main",
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: a,
+    });
+    const prepared = vi.fn();
+    await using screen = await render(
+      <Harness
+        input={{ ...input, draftThread: store.getDraftSession(draftId) }}
+        onPrepared={prepared}
+      />,
+    );
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(prepared).toHaveBeenCalledWith(true));
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: b,
+      envMode: "worktree",
+      worktreePath: null,
+      branch,
+    });
+  },
+);
+
 it("sends a fresh draft when the picker fills its base during the wait", async () => {
   const { a, draftId, input, store } = fanoutSetup();
   store.clearDraftThread(draftId);
