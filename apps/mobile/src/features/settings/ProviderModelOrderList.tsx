@@ -162,7 +162,9 @@ export function ProviderModelOrderList(props: {
           contentInsetAdjustmentBehavior="never"
           data={rows}
           extraData={{ drag, dragged, rowHeight, headerHeight }}
-          keyExtractor={(row) => (row.kind === "header" ? row.group : row.item.model.slug)}
+          keyExtractor={(row) =>
+            row.kind === "header" ? `group:${row.group}` : `model:${row.item.model.slug}`
+          }
           getFixedItemSize={(row) => (row.kind === "header" ? headerHeight : rowHeight)}
           // Rows hold their drag gesture, so each keeps its own view, also when it scrolls away.
           recycleItems={false}

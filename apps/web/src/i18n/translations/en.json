@@ -9003,7 +9003,7 @@
   "ce06f2664d54ec51": ["Model slugs must be ", ["max"], " characters or less."],
   "90c8a3431ca24c6e": "That custom model is already saved.",
   "14ce896054d6b8ed": "Close while it's being saved?",
-  "51bf8f787263e7f5": "It's still saved once that finishes.",
+  "6d742512a8304825": "Closing doesn't stop it. You'll see a message if it fails.",
   "c7e606cf784c839f": "Filter models",
   "9a2449c6baaee57c": "Enable all",
   "6b1b2a61ea19e415": "Disable all",

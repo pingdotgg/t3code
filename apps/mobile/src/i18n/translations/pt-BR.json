@@ -3045,7 +3045,7 @@
   "ce06f2664d54ec51": ["Os slugs de modelo devem ter no máximo ", ["max"], " caracteres."],
   "90c8a3431ca24c6e": "Esse modelo personalizado já está salvo.",
   "14ce896054d6b8ed": "Fechar enquanto está sendo salvo?",
-  "51bf8f787263e7f5": "Ele ainda será salvo quando isso terminar.",
+  "6d742512a8304825": "Fechar não interrompe. Você verá uma mensagem se falhar.",
   "178bd873eaeb52d1": "Ativado",
   "bb037186150844ec": "Desativado",
   "3f8d665962f5a2a4": "Não adicionado",

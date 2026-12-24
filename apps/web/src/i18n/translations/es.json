@@ -9534,7 +9534,7 @@
   "ce06f2664d54ec51": ["Los slugs de modelo deben tener ", ["max"], " caracteres o menos."],
   "90c8a3431ca24c6e": "Ese modelo personalizado ya está guardado.",
   "14ce896054d6b8ed": "¿Cerrar mientras se guarda?",
-  "51bf8f787263e7f5": "Se guardará igualmente cuando termine.",
+  "6d742512a8304825": "Cerrar no lo detiene. Verás un mensaje si falla.",
   "c7e606cf784c839f": "Filtrar modelos",
   "9a2449c6baaee57c": "Activar todos",
   "6b1b2a61ea19e415": "Desactivar todos",

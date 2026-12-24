@@ -490,7 +490,7 @@ export const customModelCloseQuestion = (
   saving
     ? {
         title: msg("Close while it's being saved?"),
-        message: msg("It's still saved once that finishes."),
+        message: msg("Closing doesn't stop it. You'll see a message if it fails."),
         stay: msg("Keep open"),
         leave: msg("Close"),
       }

@@ -20,6 +20,8 @@ import type { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
 /** What the models page under the form knows now, which the form saves through. */
 export interface CustomModelPage {
+  /** The provider the page is about. */
+  readonly key: string;
   readonly connected: boolean;
   readonly driver: ProviderDriverKind;
   readonly environmentLabel: string;

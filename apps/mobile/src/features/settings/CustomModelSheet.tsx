@@ -65,6 +65,7 @@ export function CustomModelSheet(props: {
   const [sent, setSent] = useState<CustomModelDefinition | null>(null);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(true);
+  const left = useRef(false);
   const [optionKey, setOptionKey] = useState<string | null>(null);
   const [choiceKey, setChoiceKey] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
@@ -86,7 +87,10 @@ export function CustomModelSheet(props: {
     setProblem(next);
     scroll.current?.scrollToSection(next.field === "options" ? optionsTop.current : 0);
   };
-  const store = async (next: ReadonlyArray<CustomModelDefinition>) => {
+  const store = async (
+    next: ReadonlyArray<CustomModelDefinition>,
+    sending: CustomModelDefinition | null = sent,
+  ) => {
     if (!props.connected) {
       fail({
         kind: "problem",
@@ -99,16 +103,15 @@ export function CustomModelSheet(props: {
       fail({ kind: "problem", field: "form", text: m(props.lock) });
       return false;
     }
+    setSent(sending);
     setSaving(true);
     setProblem(null);
     const { saved, error } = await props.onSave([...next]);
     setSaving(false);
     if (!saved) {
-      fail({
-        kind: "problem",
-        field: "form",
-        text: error ?? gt`The connection dropped before this finished.`,
-      });
+      const text = error ?? gt`The connection dropped before this finished.`;
+      if (left.current) Dialog.alert(gt`Could not update provider instance`, text);
+      else fail({ kind: "problem", field: "form", text });
     }
     return saved;
   };
@@ -119,8 +122,7 @@ export function CustomModelSheet(props: {
       fail(settled);
       return;
     }
-    setSent(settled.sent);
-    if (await store(settled.customModels)) setOpen(false);
+    if (await store(settled.customModels, settled.sent)) setOpen(false);
   };
   const remove = (slug: string) => store(customModels.filter((entry) => entry.slug !== slug));
   // The environment can change while the question is open, and again during the save.
@@ -332,7 +334,10 @@ export function CustomModelSheet(props: {
                 {
                   text: m(question.leave),
                   style: "destructive",
-                  onPress: () => setOpen(false),
+                  onPress: () => {
+                    left.current = true;
+                    setOpen(false);
+                  },
                 },
               ])
           : undefined

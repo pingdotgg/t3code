@@ -120,7 +120,7 @@ interface NoticeText {
 function ModelsNotice({ title, description, error }: NoticeText) {
   const gt = useGT();
   return (
-    <SettingsScreen title={gt`Models`}>
+    <SettingsScreen title={gt`Models`} search={null}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -323,7 +323,7 @@ function ModelList(props: {
     ];
   });
   return (
-    <SettingsScreen title={gt`Models`} {...(search === undefined ? {} : { search })}>
+    <SettingsScreen title={gt`Models`} search={search ?? null}>
       <LegendList
         renderScrollComponent={NativeScrollView}
         className="flex-1"

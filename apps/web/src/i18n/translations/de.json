@@ -9781,7 +9781,7 @@
   "ce06f2664d54ec51": ["Modell-Slugs dürfen höchstens ", ["max"], " Zeichen lang sein."],
   "90c8a3431ca24c6e": "Dieses benutzerdefinierte Modell ist bereits gespeichert.",
   "14ce896054d6b8ed": "Während des Speicherns schließen?",
-  "51bf8f787263e7f5": "Das Speichern wird trotzdem abgeschlossen.",
+  "6d742512a8304825": "Das Schließen bricht es nicht ab. Falls es fehlschlägt, siehst du eine Meldung.",
   "c7e606cf784c839f": "Modelle filtern",
   "9a2449c6baaee57c": "Alle aktivieren",
   "6b1b2a61ea19e415": "Alle deaktivieren",

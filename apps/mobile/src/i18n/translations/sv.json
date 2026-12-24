@@ -3039,7 +3039,7 @@
   "ce06f2664d54ec51": ["Modell-slugs får vara högst ", ["max"], " tecken."],
   "90c8a3431ca24c6e": "Den anpassade modellen är redan sparad.",
   "14ce896054d6b8ed": "Stänga medan det sparas?",
-  "51bf8f787263e7f5": "Det sparas ändå när det är klart.",
+  "6d742512a8304825": "Att stänga avbryter det inte. Du får ett meddelande om det misslyckas.",
   "178bd873eaeb52d1": "På",
   "bb037186150844ec": "Av",
   "3f8d665962f5a2a4": "Inte tillagd",

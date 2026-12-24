@@ -9590,7 +9590,7 @@
   "ce06f2664d54ec51": ["Les slugs de modèle doivent comporter ", ["max"], " caractères au maximum."],
   "90c8a3431ca24c6e": "Ce modèle personnalisé est déjà enregistré.",
   "14ce896054d6b8ed": "Fermer pendant l’enregistrement ?",
-  "51bf8f787263e7f5": "L’enregistrement se terminera quand même.",
+  "6d742512a8304825": "La fermeture ne l’interrompt pas. Un message s’affichera en cas d’échec.",
   "c7e606cf784c839f": "Filtrer les modèles",
   "9a2449c6baaee57c": "Tout activer",
   "6b1b2a61ea19e415": "Tout désactiver",
