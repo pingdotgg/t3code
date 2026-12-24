@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   liveQuestionRequestIds,
   type OrchestrationV2DomainEvent,
@@ -28,12 +28,8 @@ const releasableSessionId = ({ responseCapability }: OrchestrationV2RuntimeReque
     ? responseCapability.providerSessionId
     : undefined;
 
-const canHoldQueue = (event: OrchestrationV2DomainEvent) =>
-  event.type === "run.created" || event.type === "run.updated"
-    ? event.payload.status === "queued" && event.payload.queueHeld !== true
-    : event.type === "runtime-request.updated" &&
-      event.payload.status === "pending" &&
-      releasableSessionId(event.payload) !== undefined;
+const isReleasable = (request: OrchestrationV2RuntimeRequest | undefined) =>
+  request?.status === "pending" && releasableSessionId(request) !== undefined;
 
 /**
  * A live question keeps its turn running until someone answers, and everything queued behind the
@@ -68,7 +64,11 @@ export const layer = Layer.effectDiscard(
       const session = yield* sessions.get(providerSessionId);
       if (Option.isNone(session)) return;
       const { node } = yield* projections.getRuntimeResponseContext(threadId, request.id);
-      yield* eventSink.write({
+      const converted = yield* eventSink.write({
+        // Claude can withdraw the question without the thread lock, and a withdrawn one stays closed.
+        onlyIf: projections
+          .getRuntimeRequest(threadId, request.id)
+          .pipe(Effect.map(isReleasable), Effect.orDie),
         events: [
           {
             id: yield* idAllocator.allocate.event({ threadId }),
@@ -81,6 +81,7 @@ export const layer = Layer.effectDiscard(
           },
         ],
       });
+      if (converted.length === 0) return;
       yield* session.value.respondToRuntimeRequest({
         requestId: request.id,
         feedback: UNANSWERED_QUESTION,
@@ -108,6 +109,28 @@ export const layer = Layer.effectDiscard(
         }
       }
     });
+
+    // Known from the events alone, so queueing a message reads nothing unless a question is open.
+    // Complete without a seed: a live question never outlives the server process that asked it.
+    const openQuestions = new Map<ThreadId, Set<RuntimeRequestId>>();
+    const canHoldQueue = (event: OrchestrationV2DomainEvent) => {
+      if (event.type === "run.created" || event.type === "run.updated") {
+        return (
+          event.payload.status === "queued" &&
+          event.payload.queueHeld !== true &&
+          openQuestions.has(event.threadId)
+        );
+      }
+      if (event.type !== "runtime-request.updated") return false;
+      const open = openQuestions.get(event.threadId) ?? new Set();
+      if (isReleasable(event.payload)) {
+        openQuestions.set(event.threadId, open.add(event.payload.id));
+        return true;
+      }
+      open.delete(event.payload.id);
+      if (open.size === 0) openQuestions.delete(event.threadId);
+      return false;
+    };
 
     const releases = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
