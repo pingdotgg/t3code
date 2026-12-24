@@ -752,10 +752,11 @@ const imgAttach = (hex: string, name: string, mimeType = "image/png") =>
 const setMcpSession = (
   mcp: McpProviderSessions.McpProviderSessions["Service"],
   tools?: Parameters<typeof mcp.set>[0]["tools"],
+  id = threadId,
 ) =>
   mcp.set({
     environmentId: EnvironmentId.make("environment:opencode2-adapter"),
-    threadId,
+    threadId: id,
     providerSessionId: "mcp:opencode2-adapter",
     providerInstanceId: instanceId,
     endpoint: "http://127.0.0.1:3773/mcp",
@@ -3200,6 +3201,78 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(names[0], "t3-code-63abb5df2b188bdd");
         assert.equal(yield* t3McpServerName(threadId), server);
       }),
+  );
+
+  it.effect("gives threads in different directories the same MCP server names", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      const namesFor = Effect.fnUntraced(function* (id: ThreadId, cwd: string) {
+        yield* Effect.addFinalizer(() => mcp.clear(id));
+        yield* setMcpSession(
+          mcp,
+          {
+            servers: [
+              {
+                name: "docs",
+                transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "docs",
+          },
+          id,
+        );
+        const names = new Set<string>();
+        const adapter = yield* openCode2ReplayAdapter(
+          [
+            ...opening,
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ location: { directory: cwd } }),
+            ),
+            ...openRequests(),
+            ...activeSeq(),
+            ...req("session.update", "<any>"),
+            ...req("mcp.add", "<any>"),
+            ...req("mcp.add", "<any>"),
+            ...req("mcp.list", "<any>", { location: { directory: cwd }, data: [] }),
+            ...req("session.instructions.entry.put", "<any>"),
+            ...promptSeq(),
+            execOk(),
+            ...req("mcp.remove", "<any>"),
+            ...req("mcp.remove", "<any>"),
+          ],
+          {
+            beforeResponse: (path) =>
+              Effect.sync(() => {
+                const name = /\/mcp\/([^/]+)$/.exec(path)?.[1];
+                if (name !== undefined) names.add(name);
+              }),
+          },
+        );
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: id,
+          providerSessionId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy("full-access", cwd),
+        });
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now, { appThreadId: id }),
+        });
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+        return [...names].toSorted();
+      }, Effect.scoped);
+
+      const first = yield* namesFor(ThreadId.make("thread:first"), "/work/first");
+      const second = yield* namesFor(ThreadId.make("thread:second"), "/work/second");
+      assert.lengthOf(first, 2);
+      // OpenCode prints the names near the top of its system prompt, so a name that differs
+      // per thread ends the prefix the model provider can reuse from its prompt cache.
+      assert.deepEqual(second, first);
+    }),
   );
 
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
