@@ -633,9 +633,13 @@ export function IssueDetailPanel({
     refreshIssueLists(environmentId);
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
-    const focusHeld = active === document.body || titleFormRef.current?.contains(active) === true;
-    if (patch.title !== undefined && focusHeld) cancelEditing("title");
-    else setEditing(null);
+    const titleForm = titleFormRef.current;
+    const focusHeld = active === document.body || titleForm?.contains(active) === true;
+    if (patch.title !== undefined && titleForm !== null && focusHeld) cancelEditing("title");
+    else {
+      const saved = patch.title === undefined ? "body" : "title";
+      setEditing((current) => (current === saved ? null : current));
+    }
   };
 
   const moveTo = async (state: string) => {
