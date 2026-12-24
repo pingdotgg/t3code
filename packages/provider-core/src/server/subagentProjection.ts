@@ -340,6 +340,14 @@ export function subagentResultForRun(
   return result;
 }
 
+const NO_ASSISTANT_RESULT = "Child task completed without an assistant result.";
+
+/** Whether a delegated result only says that the child completed without a reply. */
+export function isEmptySubagentResult(result: string): boolean {
+  // A note about the executed model can precede it.
+  return result.endsWith(NO_ASSISTANT_RESULT);
+}
+
 function resultOfRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
   run: OrchestrationV2Run,
@@ -396,7 +404,7 @@ function resultOfRun(
       run,
       report ??
         (run.status === "completed"
-          ? "Child task completed without an assistant result."
+          ? NO_ASSISTANT_RESULT
           : `Child task ended with status ${run.status}.`),
     );
   const executedModel = latestProviderTurnForAttempt(

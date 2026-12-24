@@ -1212,6 +1212,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
+  /** The delegated task whose child ran again to make this one. */
+  followUpOfTaskId: Schema.optional(NodeId),
   status: Schema.Literals([
     "idle",
     "pending",

@@ -350,9 +350,35 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
+  it.effect("[#32279] a restart that cuts an unanswered delivery sends it again", () => {
+    const parent = Thread.ref("unanswered-delivery-parent");
+    const child = Thread.ref("unanswered-delivery-child");
+    return autoContinueStory(
+      Story.runningTurn(parent, "delegate a check"),
+      Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.turnStarts(parent, /CHECKS_PASSED/),
+      Story.reconcile("startup"),
+      Story.turnStarts(parent, /Continue where you left off/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, /CHECKS_PASSED/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect("[#32279] a self-started follow-up repeating the last result does not wake", () => {
     const parent = Thread.ref("repeat-result-parent");
     const child = Thread.ref("repeat-result-child");
+    const wakeChild = (summary: string) =>
+      Thread.queue(child, summary, {
+        createdBy: "agent",
+        creationSource: "server",
+        notification: { source: { kind: "background_task" }, outcome: "completed", summary },
+      });
     return autoContinueStory(
       Story.runningTurn(parent, "delegate a check"),
       Story.when(Thread.delegate(parent, "run checks", { as: child, completionWake: "always" })),
@@ -364,21 +390,36 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       // The child's own background command wakes it, and it repeats its answer.
-      Story.when(
-        Thread.queue(child, "Background command finished", {
-          createdBy: "agent",
-          creationSource: "server",
-          notification: {
-            source: { kind: "background_task" },
-            outcome: "completed",
-            summary: "Background command finished",
-          },
-        }),
-      ),
+      Story.when(wakeChild("Background command finished")),
       Story.turnStarts(child, /Background command finished/),
       Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
       Story.emit(Provider.turnCompleted(child)),
       Story.runs(parent, ["completed", "completed"]),
+
+      // It wakes again and says nothing.
+      Story.when(wakeChild("Second command finished")),
+      Story.turnStarts(child, /Second command finished/),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.runs(parent, ["completed", "completed"]),
+
+      // A new reply wakes the parent and names the task it follows.
+      Story.when(wakeChild("Third command finished")),
+      Story.turnStarts(child, /Third command finished/),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_FAILED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(
+        parent,
+        /a follow-up of task node:delegated-task:\S+ after its child ran again:\nCHECKS_FAILED/,
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // The parent asked for this one, so the same reply still wakes it.
+      Story.when(Thread.send(child, "check again")),
+      Story.turnStarts(child, "check again"),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_FAILED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /CHECKS_FAILED/),
+      Story.emit(Provider.turnCompleted(parent)),
     );
   });
 
