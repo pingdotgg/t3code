@@ -8080,7 +8080,6 @@
   "25872c25fdab97ea": "Editar acción",
   "beb87ea1e0d728a0": "Test",
   "14af72129535df2e": "Ejecutar por sí sola",
-  "7f9379a1b489d543": "Por proyecto puede ejecutarse una acción al crear un worktree y otra cuando se resuelve un hilo. Esta ocupa su lugar.",
   "222fa1974e495546": "Al crear un worktree",
   "35004845f54b6564": "El agente la espera",
   "8c4fd3fdfe491f8e": "Cuando se resuelve un hilo",
@@ -8089,5 +8088,11 @@
   "3f6cb0b1ed8d1cb2": "La app de escritorio puede abrir esta dirección en su navegador cuando se ejecuta la acción.",
   "ba0beddb7e917a38": "Abrir automáticamente",
   "d4fe46eeed688750": "Eliminar acción",
-  "6122526b8479a6bd": "No se guardaron las acciones"
+  "6122526b8479a6bd": "No se guardaron las acciones",
+  "ee6b1f7b7cfc72c4": "Reemplaza cualquier otra acción que se ejecute entonces.",
+  "4e8bad9d8e67b461": "¿Reemplazar la versión más reciente?",
+  "61a47d1ff8870dc3": "Esta acción se cambió en otro lugar mientras la editabas.",
+  "a13749293c57c228": "Descartar mis cambios",
+  "44b35526644a4fe0": "Reemplazar",
+  "9a943ea650fab64b": "Acción no eliminada por completo"
 }

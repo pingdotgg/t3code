@@ -8692,7 +8692,6 @@
   "25872c25fdab97ea": "Edytuj akcję",
   "beb87ea1e0d728a0": "Testuj",
   "14af72129535df2e": "Uruchamiaj automatycznie",
-  "7f9379a1b489d543": "W projekcie jedna akcja może działać dla nowego worktree i jedna po dokończeniu wątku. Ta zajmie jej miejsce.",
   "222fa1974e495546": "Przy tworzeniu worktree",
   "35004845f54b6564": "Agent na nią czeka",
   "8c4fd3fdfe491f8e": "Gdy wątek zostanie dokończony",
@@ -8701,5 +8700,11 @@
   "3f6cb0b1ed8d1cb2": "Aplikacja na komputer może otworzyć ten adres w swojej przeglądarce, gdy akcja działa.",
   "ba0beddb7e917a38": "Otwieraj automatycznie",
   "d4fe46eeed688750": "Usuń akcję",
-  "6122526b8479a6bd": "Akcje niezapisane"
+  "6122526b8479a6bd": "Akcje niezapisane",
+  "ee6b1f7b7cfc72c4": "Zastępuje każdą inną akcję uruchamianą w tym momencie.",
+  "4e8bad9d8e67b461": "Zastąpić nowszą wersję?",
+  "61a47d1ff8870dc3": "Ta akcja została zmieniona gdzie indziej podczas edycji.",
+  "a13749293c57c228": "Odrzuć moje zmiany",
+  "44b35526644a4fe0": "Zastąp",
+  "9a943ea650fab64b": "Akcja nie została całkowicie usunięta"
 }

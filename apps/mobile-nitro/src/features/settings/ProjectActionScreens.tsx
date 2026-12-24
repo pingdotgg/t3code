@@ -3,8 +3,8 @@ import {
   completeProjectAction,
   EMPTY_PROJECT_ACTION_INPUT,
   PROJECT_ACTION_ICONS,
-  projectActionFromFile,
   type ProjectActionInput,
+  projectActionChangedSince,
   projectActionInput,
   projectActionTiming,
 } from "@t3tools/client-runtime/project-actions";
@@ -24,10 +24,10 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirm, dismissKeyboard } from "../../ui/uikit.ts";
+import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { projectScriptMenuIcon } from "../terminal/terminalMenu.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
-import { ProblemRow } from "./ProblemRow.tsx";
+import { ProblemRow, showReason } from "./ProblemRow.tsx";
 import { useProjectSettings } from "./ProjectIconScreens.tsx";
 import { useProjectActions } from "./useProjectActions.ts";
 
@@ -44,6 +44,7 @@ export function ProjectActionsSection(props: {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const actions = useProjectActions(props.members);
   const locked = actions.lock !== null;
+  const blocked = locked || actions.saving;
   const open = (rowKey: string | null) =>
     navigation.push("ProjectAction", { groupKey: props.groupKey, rowKey });
   const restore = async () => {
@@ -76,7 +77,7 @@ export function ProjectActionsSection(props: {
               ? {}
               : { detail: row.targets.map((target) => props.labelOf(target) ?? "").join(", ") })}
             chevron
-            disabled={locked}
+            disabled={blocked}
             onPress={() => open(row.key)}
           />
         );
@@ -86,7 +87,7 @@ export function ProjectActionsSection(props: {
         icon="plus"
         title={m(msg("Add action"))}
         chevron
-        disabled={locked}
+        disabled={blocked}
         onPress={() => open(null)}
       />
       {actions.importable.length > 0 && !locked ? (
@@ -94,7 +95,7 @@ export function ProjectActionsSection(props: {
           key="import"
           scripts={actions.importable}
           busy={actions.saving}
-          onImport={(script) => actions.importAction(projectActionFromFile(script))}
+          onImport={actions.importAction}
         />
       ) : null}
       {actions.overridden && !locked ? (
@@ -109,6 +110,7 @@ export function ProjectActionsSection(props: {
       {actions.invalidFile ? (
         <ProblemRow
           key="invalid"
+          icon="exclamationmark.triangle"
           title={m(msg("t3.json is invalid"))}
           reason={m(
             msg("Its actions and icons are ignored. Check the JSON syntax and icon values."),
@@ -170,6 +172,8 @@ interface ActionDraft {
   readonly input: ProjectActionInput;
   /** Set once a new action reached some checkout, so a retry finishes that one. */
   readonly createdId: string | null;
+  /** The saved action as it was when the draft began, to notice a change made elsewhere. */
+  readonly base: ProjectActionInput | null;
 }
 
 /** Each action being edited, kept while the app runs so going back loses nothing. */
@@ -188,7 +192,9 @@ export function ProjectActionScreen() {
   const actions = useProjectActions(project?.members ?? NO_MEMBERS);
   const [draft, setDraft] = useAtom(projectActionDraftAtom(`${groupKey}\n${rowKey ?? ""}`));
   const [error, setError] = useState<string | null>(null);
-  const row = actions.rows.find((entry) => entry.key === rowKey) ?? null;
+  // The fields keep their own text, so discarding a draft draws new ones.
+  const [formKey, setFormKey] = useState(0);
+  const row = rowKey === null ? null : actions.find(rowKey);
   if (project === null || (rowKey !== null && row === null && !actions.saving)) {
     return (
       <SettingsPage>
@@ -200,7 +206,11 @@ export function ProjectActionScreen() {
     draft?.input ?? (row === null ? EMPTY_PROJECT_ACTION_INPUT : projectActionInput(row.script));
   const disabled = actions.saving || actions.lock !== null;
   const update = (patch: Partial<ProjectActionInput>) => {
-    setDraft({ input: { ...input, ...patch }, createdId: draft?.createdId ?? null });
+    setDraft({
+      input: { ...input, ...patch },
+      createdId: draft?.createdId ?? null,
+      base: draft?.base ?? (row === null ? null : projectActionInput(row.script)),
+    });
     setError(null);
   };
   const finish = (failure: string | null) => {
@@ -218,10 +228,30 @@ export function ProjectActionScreen() {
       setError(complete.error);
       return;
     }
+    if (
+      row !== null &&
+      draft?.base != null &&
+      projectActionChangedSince(draft.base, row.script, complete.input)
+    ) {
+      const choice = await showAlert(
+        m(msg("Replace the newer version?")),
+        m(msg("This action was changed somewhere else while you edited it.")),
+        [
+          { title: m(msg("Cancel")), style: "cancel" },
+          { title: m(msg("Discard my changes")) },
+          { title: m(msg("Replace")), style: "destructive" },
+        ],
+      );
+      if (choice === 1) {
+        setDraft(null);
+        setFormKey((key) => key + 1);
+      }
+      if (choice !== 2) return;
+    }
     finish(
       await actions.submit(row, complete.input, {
         id: draft?.createdId ?? null,
-        onCreated: (createdId) => setDraft({ input, createdId }),
+        onCreated: (createdId) => setDraft({ input, createdId, base: null }),
       }),
     );
   };
@@ -233,7 +263,19 @@ export function ProjectActionScreen() {
       confirmText: m(msg("Delete")),
       destructive: true,
     });
-    if (confirmed) finish(await actions.remove(row));
+    if (confirmed) await removeNow(row);
+  };
+  const removeNow = async (target: NonNullable<typeof row>) => {
+    const failure = await actions.remove(target);
+    // The action can be gone with only its shortcut left, so the page may no longer show this.
+    if (failure === null) finish(null);
+    else {
+      await showReason(
+        m(msg("Action not deleted completely")),
+        failure,
+        () => void removeNow(target),
+      );
+    }
   };
   const selectedIcon = PROJECT_ACTION_ICONS.find((icon) => icon.id === input.icon);
   const hasPreview = (input.previewUrl ?? "").trim() !== "";
@@ -249,7 +291,7 @@ export function ProjectActionScreen() {
           onPress: () => void save(),
         }}
       />
-      <SettingsPage lazy>
+      <SettingsPage key={formKey} lazy>
         <GroupedSection
           key="identity"
           separated
@@ -300,11 +342,7 @@ export function ProjectActionScreen() {
         <GroupedSection
           key="timing"
           title={m(msg("Run on its own"))}
-          footer={m(
-            msg(
-              "One action per project can run for a new worktree, and one when a thread settles. This one takes over.",
-            ),
-          )}
+          footer={m(msg("Replaces any other action that runs then."))}
           separated
         >
           <ToggleRow

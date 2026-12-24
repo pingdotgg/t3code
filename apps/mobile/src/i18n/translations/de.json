@@ -8240,7 +8240,6 @@
   "25872c25fdab97ea": "Aktion bearbeiten",
   "beb87ea1e0d728a0": "Test",
   "14af72129535df2e": "Automatisch ausführen",
-  "7f9379a1b489d543": "Pro Projekt kann je eine Aktion für neue Worktrees und für erledigte Threads laufen. Diese übernimmt dann.",
   "222fa1974e495546": "Wenn ein Worktree erstellt wird",
   "35004845f54b6564": "Agent wartet darauf",
   "8c4fd3fdfe491f8e": "Wenn ein Thread erledigt ist",
@@ -8249,5 +8248,11 @@
   "3f6cb0b1ed8d1cb2": "Die Desktop-App kann diese Adresse in ihrem Browser öffnen, wenn die Aktion läuft.",
   "ba0beddb7e917a38": "Automatisch öffnen",
   "d4fe46eeed688750": "Aktion löschen",
-  "6122526b8479a6bd": "Aktionen nicht gespeichert"
+  "6122526b8479a6bd": "Aktionen nicht gespeichert",
+  "ee6b1f7b7cfc72c4": "Ersetzt jede andere Aktion, die dann läuft.",
+  "4e8bad9d8e67b461": "Neuere Version ersetzen?",
+  "61a47d1ff8870dc3": "Diese Aktion wurde woanders geändert, während du sie bearbeitet hast.",
+  "a13749293c57c228": "Meine Änderungen verwerfen",
+  "44b35526644a4fe0": "Ersetzen",
+  "9a943ea650fab64b": "Aktion nicht vollständig gelöscht"
 }

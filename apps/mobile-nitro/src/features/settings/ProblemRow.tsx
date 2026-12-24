@@ -2,6 +2,8 @@ import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { GroupedRow } from "../../ui/Grouped.tsx";
+import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { StatusRow } from "./controls.tsx";
 
@@ -15,7 +17,30 @@ export async function showReason(title: string, reason: string, retry?: () => vo
 }
 
 /** What went wrong in a section, in one line. Tapping it shows the rest. */
-export function ProblemRow({ title, reason }: { readonly title: string; readonly reason: string }) {
+export function ProblemRow({
+  icon,
+  title,
+  reason,
+}: {
+  /** For a section whose rows have icons. */
+  readonly icon?: string;
+  readonly title: string;
+  readonly reason: string;
+}) {
+  const theme = useTheme();
+  if (icon !== undefined) {
+    return (
+      <GroupedRow
+        icon={icon}
+        title={title}
+        tint={theme.danger}
+        subtitle={firstSentence(reason)}
+        subtitleLines={1}
+        chevron
+        onPress={() => void showReason(title, reason)}
+      />
+    );
+  }
   return (
     <StatusRow
       title={title}

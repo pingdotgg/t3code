@@ -8100,7 +8100,6 @@
   "25872c25fdab97ea": "Modifier l’action",
   "beb87ea1e0d728a0": "Test",
   "14af72129535df2e": "Exécution automatique",
-  "7f9379a1b489d543": "Par projet, une action peut s’exécuter pour un nouveau worktree et une autre quand un fil est clos. Celle-ci prend le relais.",
   "222fa1974e495546": "À la création d’un worktree",
   "35004845f54b6564": "L’agent l’attend",
   "8c4fd3fdfe491f8e": "Quand un fil est clos",
@@ -8109,5 +8108,11 @@
   "3f6cb0b1ed8d1cb2": "L’app de bureau peut ouvrir cette adresse dans son navigateur quand l’action s’exécute.",
   "ba0beddb7e917a38": "Ouvrir automatiquement",
   "d4fe46eeed688750": "Supprimer l’action",
-  "6122526b8479a6bd": "Actions non enregistrées"
+  "6122526b8479a6bd": "Actions non enregistrées",
+  "ee6b1f7b7cfc72c4": "Remplace toute autre action qui s’exécute alors.",
+  "4e8bad9d8e67b461": "Remplacer la version plus récente ?",
+  "61a47d1ff8870dc3": "Cette action a été modifiée ailleurs pendant votre édition.",
+  "a13749293c57c228": "Abandonner mes modifications",
+  "44b35526644a4fe0": "Remplacer",
+  "9a943ea650fab64b": "Action pas entièrement supprimée"
 }

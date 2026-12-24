@@ -8044,7 +8044,6 @@
   "25872c25fdab97ea": "Editar ação",
   "beb87ea1e0d728a0": "Testar",
   "14af72129535df2e": "Executar automaticamente",
-  "7f9379a1b489d543": "Cada projeto pode ter uma ação para novos worktrees e uma para quando uma thread é concluída. Esta assume o lugar.",
   "222fa1974e495546": "Quando um worktree é criado",
   "35004845f54b6564": "O agente espera por ela",
   "8c4fd3fdfe491f8e": "Quando uma thread é concluída",
@@ -8053,5 +8052,11 @@
   "3f6cb0b1ed8d1cb2": "O app desktop pode abrir este endereço no navegador dele quando a ação é executada.",
   "ba0beddb7e917a38": "Abrir automaticamente",
   "d4fe46eeed688750": "Excluir ação",
-  "6122526b8479a6bd": "Ações não salvas"
+  "6122526b8479a6bd": "Ações não salvas",
+  "ee6b1f7b7cfc72c4": "Substitui qualquer outra ação executada nesse momento.",
+  "4e8bad9d8e67b461": "Substituir a versão mais recente?",
+  "61a47d1ff8870dc3": "Esta ação foi alterada em outro lugar enquanto você a editava.",
+  "a13749293c57c228": "Descartar minhas alterações",
+  "44b35526644a4fe0": "Substituir",
+  "9a943ea650fab64b": "Ação não excluída por completo"
 }

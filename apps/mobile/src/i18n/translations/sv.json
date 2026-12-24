@@ -7840,7 +7840,6 @@
   "25872c25fdab97ea": "Redigera åtgärd",
   "beb87ea1e0d728a0": "Test",
   "14af72129535df2e": "Kör automatiskt",
-  "7f9379a1b489d543": "Varje projekt kan ha en åtgärd för nya worktrees och en för när en tråd markeras som klar. Den här tar över.",
   "222fa1974e495546": "När en worktree skapas",
   "35004845f54b6564": "Agenten väntar på den",
   "8c4fd3fdfe491f8e": "När en tråd markeras som klar",
@@ -7849,5 +7848,11 @@
   "3f6cb0b1ed8d1cb2": "Skrivbordsappen kan öppna adressen i sin webbläsare när åtgärden körs.",
   "ba0beddb7e917a38": "Öppna automatiskt",
   "d4fe46eeed688750": "Ta bort åtgärd",
-  "6122526b8479a6bd": "Åtgärderna sparades inte"
+  "6122526b8479a6bd": "Åtgärderna sparades inte",
+  "ee6b1f7b7cfc72c4": "Ersätter andra åtgärder som körs då.",
+  "4e8bad9d8e67b461": "Ersätta den nyare versionen?",
+  "61a47d1ff8870dc3": "Åtgärden ändrades någon annanstans medan du redigerade den.",
+  "a13749293c57c228": "Släng mina ändringar",
+  "44b35526644a4fe0": "Ersätt",
+  "9a943ea650fab64b": "Åtgärden togs inte bort helt"
 }
