@@ -2278,6 +2278,25 @@ describe("document preview contents", () => {
     URL.revokeObjectURL(page.assets[0]!);
   });
 
+  it("prefers exact EPUB manifest IDs when trimmed keys collide", async () => {
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" a " href="two.xhtml" media-type="application/xhtml+xml"/><item id="" href="wrong.ncx"/></manifest><spine toc=" "><itemref idref="a"/><itemref idref=" a "/></spine></package>',
+      )
+      .file("one.xhtml", "<html><body><p>First</p></body></html>")
+      .file("two.xhtml", "<html><body><p>Second</p></body></html>");
+    archive.file(
+      "wrong.ncx",
+      '<navMap><navPoint><navLabel>Wrong</navLabel><content src="two.xhtml"/></navPoint></navMap>',
+    );
+    const book = await openEpub(archive);
+    expect((await book.page(0)).html).toContain("First");
+    expect((await book.page(1)).html).toContain("Second");
+    expect(book.contents).toEqual([]);
+  });
+
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {
     const reversedList = '<ol reversed="reversed"><li>First</li><li>Second</li><li>Third</li></ol>';
     const metadata = Buffer.alloc(65_537);

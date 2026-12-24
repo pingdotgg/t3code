@@ -637,9 +637,19 @@ export async function openEpub(archive: JSZip) {
   if (!refs.length || refs.length > 4096) throw new PreviewError({ code: "epub-chapter-count" });
 
   // The XML parser keeps the whitespace around IDs and references, so both sides are trimmed.
-  const manifest = new Map(
-    find(packageRoot, "item").map((item) => [item.attrs.id?.trim(), item.attrs]),
-  );
+  const manifest = new Map(find(packageRoot, "item").map((item) => [item.attrs.id, item.attrs]));
+  // Keep distinct entries for exact matches. Only use trimmed IDs as a fallback.
+  const aliases = new Map<string, string>();
+  for (const id of manifest.keys()) {
+    const key = id?.trim();
+    if (id && key && id !== key) aliases.set(key, id);
+  }
+  function manifestId(ref: string | undefined) {
+    const key = ref?.trim();
+    if (!key) return undefined;
+    if (ref && manifest.has(ref)) return ref;
+    return manifest.has(key) ? key : aliases.get(key);
+  }
   const media = new Map<string, string>();
   const spineSources = new Map<
     string,
@@ -654,9 +664,8 @@ export async function openEpub(archive: JSZip) {
         id &&
         (xhtmlTypes.has(mime) || mime === "image/svg+xml" || Object.values(images).includes(mime))
       ) {
-        const overlay = item["media-overlay"]
-          ? manifest.get(item["media-overlay"].trim())
-          : undefined;
+        const overlayId = manifestId(item["media-overlay"]);
+        const overlay = overlayId ? manifest.get(overlayId) : undefined;
         const narrationPath =
           overlay?.["media-type"] === "application/smil+xml"
             ? localPath(archive, rootfile, overlay.href ?? "")
@@ -675,7 +684,7 @@ export async function openEpub(archive: JSZip) {
         break;
       }
       visited.add(id);
-      id = manifest.get(id)?.fallback?.trim();
+      id = manifestId(manifest.get(id)?.fallback);
     }
     for (const id of visited) spineSources.set(id, source);
     return source;
@@ -685,7 +694,7 @@ export async function openEpub(archive: JSZip) {
   );
   const fixed = layout ? text(layout).trim() === "pre-paginated" : false;
   const chapters = refs.flatMap(({ attrs }) => {
-    const idref = attrs.idref?.trim();
+    const idref = manifestId(attrs.idref);
     const source = resolveSpineSource(idref);
     if (!source) return [];
     const properties = attrs.properties?.split(/\s+/) ?? [];
@@ -755,7 +764,8 @@ export async function openEpub(archive: JSZip) {
     chapterTitles[location.index] ??= title;
   }
   const nav = [...manifest.values()].find((item) => item.properties?.split(/\s+/).includes("nav"));
-  const ncx = spine?.attrs.toc ? manifest.get(spine.attrs.toc.trim()) : undefined;
+  const tocId = manifestId(spine?.attrs.toc);
+  const ncx = tocId ? manifest.get(tocId) : undefined;
   for (const item of [nav, ncx]) {
     const path = item && localPath(archive, rootfile, item.href ?? "");
     if (!path) continue;
