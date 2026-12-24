@@ -8,6 +8,7 @@ import {
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { browsePlatform } from "@t3tools/client-runtime/state/projects";
 import {
   type AtomCommandResult,
   runAtomCommand,
@@ -50,13 +51,6 @@ export interface AddProjectEnvironment {
   readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
 }
 
-function platformFromOs(os: string | null | undefined): string {
-  if (os === "windows") return "Win32";
-  if (os === "darwin") return "MacIntel";
-  if (os === "linux") return "Linux";
-  return "";
-}
-
 export const addProjectEnvironmentsAtom = Atom.make((get) => {
   const enabled = get(workspaceConnections.environmentsAtom).filter(
     (environment) => environment.isEnabled,
@@ -73,7 +67,7 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
         return {
           environmentId: environment.environmentId,
           label: environment.environmentLabel,
-          platform: platformFromOs(config?.environment.platform.os),
+          platform: browsePlatform(config?.environment.platform.os),
           baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
           newProjectsRoot: config?.newProjectsRoot ?? null,
           connectionState: environment.connectionState,

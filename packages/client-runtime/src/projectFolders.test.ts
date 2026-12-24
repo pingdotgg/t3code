@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTrackedFolderInput } from "./trackedFolders.logic";
+import { resolveTrackedFolderInput } from "./projectFolders.ts";
 
 describe("resolveTrackedFolderInput", () => {
   it.each([

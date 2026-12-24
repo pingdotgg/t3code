@@ -38,6 +38,7 @@ import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { PairingLinkScreen } from "./PairingLinkScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectActionScreen } from "./ProjectActionScreens.tsx";
+import { ProjectFolderScreen } from "./ProjectFolderScreens.tsx";
 import { ProjectIconFileScreen, ProjectIconScreen } from "./ProjectIconScreens.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import {
@@ -387,6 +388,11 @@ export function SettingsTab() {
         name="ProjectAction"
         component={ProjectActionScreen}
         options={{ title: m(msg("Action")) }}
+      />
+      <SettingsStack.Screen
+        name="ProjectFolder"
+        component={ProjectFolderScreen}
+        options={{ title: m(msg("Add folder")) }}
       />
       <SettingsStack.Screen
         name="ProjectIcon"
