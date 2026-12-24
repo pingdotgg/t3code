@@ -3938,6 +3938,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ),
         ),
         Effect.repeat({
+          times: RECONNECT_ATTEMPTS,
           schedule: RECOVERY_BACKOFF,
           until: (result) => result.status !== "pending",
         }),
