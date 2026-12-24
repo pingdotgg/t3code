@@ -200,5 +200,6 @@
       "DISABLE_COMMIT_PAUSING_MECHANISM": true,
       "ENABLE_SHARED_ELEMENT_TRANSITIONS": false
     }
-  }
+  },
+  "description": "disposable-ci-verify"
 }
