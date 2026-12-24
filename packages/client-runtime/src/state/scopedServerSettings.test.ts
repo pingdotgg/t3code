@@ -2,14 +2,19 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { SettingsTarget } from "./settings-environment-filter";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
+  planAutoSettleSettingsSync,
+  planServerSettingsWrites,
   resolveMobileSettingsTargets,
+  type ScopedMobileSettingsTarget,
+  toggleSettingsEnvironment,
   uniformMobileSetting,
-} from "./settings-scoped-server";
+} from "./scopedServerSettings.ts";
+
+type Environment = ScopedMobileSettingsTarget["environment"];
 
 const firstId = "first" as EnvironmentId;
 const secondId = "second" as EnvironmentId;
@@ -52,14 +57,16 @@ describe("mobile usage-limit settings across environments", () => {
   );
 });
 
-function environment(environmentId: EnvironmentId, settings: ServerSettings): SettingsTarget {
+function environment(environmentId: EnvironmentId, settings: ServerSettings): Environment {
   return {
     environmentId,
+    label: environmentId,
+    connection: { phase: "connected" },
     serverConfig: {
       settings,
       environment: { capabilities: { projectSettingsOverrides: true } },
     },
-  } as SettingsTarget;
+  } as unknown as Environment;
 }
 
 describe("mobile project settings scope", () => {
@@ -135,7 +142,7 @@ describe("managed settings across environments", () => {
         ...environment(secondId, DEFAULT_SERVER_SETTINGS).serverConfig,
         managedPolicy: { organization: "Example Corp", lockedSettings: ["storageCleanup"] },
       },
-    } as SettingsTarget;
+    } as unknown as Environment;
     const targets = resolveMobileSettingsTargets(
       [environment(firstId, DEFAULT_SERVER_SETTINGS), managed],
       null,
@@ -149,5 +156,55 @@ describe("managed settings across environments", () => {
     );
     expect(managedSettingReason(targets, ["defaultAutoPull"])).toBeUndefined();
     expect(managedSettingReason(targets.slice(0, 1), ["storageCleanup"])).toBeUndefined();
+  });
+});
+
+describe("the environments a setting is written to", () => {
+  it("leaves the auto-settle settings out where they can't be saved", () => {
+    const offline = {
+      ...environment(secondId, DEFAULT_SERVER_SETTINGS),
+      connection: { phase: "connecting" },
+    } as Environment;
+    const targets = resolveMobileSettingsTargets(
+      [environment(firstId, DEFAULT_SERVER_SETTINGS), offline],
+      null,
+    );
+    const patch = { snoozeLimitedThreads: true, defaultAutoPull: true };
+
+    expect(planServerSettingsWrites(targets, false, patch)).toEqual([
+      { environmentId: firstId, patch },
+      { environmentId: secondId, patch: { defaultAutoPull: true } },
+    ]);
+  });
+
+  it("copies only the auto-settle settings to the environments that differ", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sidebarAutoSettleAfterDays: 7,
+      sidebarAutoSettleOnMerge: true,
+    };
+    const other = {
+      environmentId: secondId,
+      label: "Other",
+      settings: { ...settings, sidebarAutoSettleAfterDays: null },
+    };
+
+    const plan = planAutoSettleSettingsSync({ environmentId: firstId, settings }, [
+      { environmentId: firstId, label: "Reference", settings },
+      other,
+    ]);
+    expect(plan.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
+    expect(plan.mismatches).toEqual([other]);
+  });
+
+  it("keeps offline environments selected from All", () => {
+    const all = [firstId, secondId, "third" as EnvironmentId].map((environmentId) => ({
+      environmentId,
+    }));
+    const connected = all.filter(({ environmentId }) => environmentId !== secondId);
+
+    const selected = toggleSettingsEnvironment(null, connected, firstId, all);
+    expect(selected).toEqual(new Set([secondId, "third"]));
+    expect(toggleSettingsEnvironment(selected, connected, firstId, all)).toBeNull();
   });
 });
