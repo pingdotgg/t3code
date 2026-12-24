@@ -400,6 +400,54 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("[#5024] a resume refused for unreviewed hooks keeps the native conversation", () => {
+    const thread = Thread.ref("hooks-need-review");
+    const detail = "Codex hooks need your review.";
+    const resume = Story.call(Provider.resumeThread, {
+      threadId: thread,
+      nativeThreadId: `native:codex:${thread}`,
+    });
+    return scripted(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Establish conversation")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(thread, "Establish conversation"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.streamEnded(thread)),
+
+      Story.when(Thread.send(thread, "Before review")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+      resume,
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("hooks-need-review"),
+            cause: Object.assign(new Error(detail), { _tag: "CodexHooksNeedReviewError" }),
+          }),
+      ),
+      Story.runs(thread, ["completed", "failed"]),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(turnItems.findLast((item) => item.type === "error")?.failure?.message, detail);
+      }),
+
+      Story.when(Thread.send(thread, "After review")),
+      resume,
+      Story.succeed(Provider.resumeThread),
+      Story.turnStarts(thread, /After review$/),
+      Story.projection(thread, ({ providerThreads }) => {
+        assert.deepEqual(
+          providerThreads.map((item) => item.nativeThreadRef?.nativeId),
+          [`native:codex:${thread}`],
+        );
+      }),
+    );
+  });
+
   it.effect("[PR #15784] drops stale startup work after stop", () => {
     const thread = Thread.ref("stale-start-stop");
     return scripted(

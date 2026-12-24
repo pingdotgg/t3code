@@ -56,6 +56,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -712,6 +713,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
+    readonly homePath?: string;
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -728,7 +730,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     : baseServerConfig;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
-    settings: DEFAULT_CODEX_SETTINGS,
+    settings: { ...DEFAULT_CODEX_SETTINGS, homePath: options.homePath ?? "" },
     environment: {},
     clientFactory: {
       open: () =>
@@ -2970,18 +2972,20 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #5024 Codex skips hooks nobody has approved, and the thread ran without saying so
+  // regression: #5024 Codex skips hooks nobody has approved, and the thread ran without them
   it.effect.each(["untrusted", "modified"] as const)(
-    "tells the user when Codex skips an enabled %s hook",
-    (trustStatus) =>
+    "sends nothing to Codex until the user has reviewed an enabled %s hook",
+    (status) =>
       Effect.gen(function* () {
-        const { harness } = yield* openCodexHarness({
-          scenario: `codex-hook-review-${trustStatus}`,
+        let trustStatus: "untrusted" | "modified" | "trusted" = status;
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: `codex-hook-review-${status}`,
+          homePath: "/home/me/.codex-work",
           ensureThread: false,
           client: {
             onRequest: (method, _params, _controller, defaultHandle) =>
               method === "hooks/list"
-                ? Effect.succeed({
+                ? Effect.sync(() => ({
                     data: [
                       {
                         cwd: "/workspace",
@@ -3005,28 +3009,35 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                         ],
                       },
                     ],
-                  })
+                  }))
                 : defaultHandle(),
-            onTurnStart: ({ threadId, turnId, controller }) =>
-              controller.completeTurn({ threadId, turnId, status: "completed" }),
           },
         });
-        const exit = yield* harness.ensureThread({ threadId: harness.defaultThreadId }).pipe(
-          Effect.flatMap((thread) => thread.turn("work")),
-          Effect.exit,
+        const sent = (...methods: ReadonlyArray<string>) =>
+          controller.requests().filter(({ method }) => methods.includes(method)).length;
+        const start = harness.ensureThread({ threadId: harness.defaultThreadId });
+
+        const refusal = yield* Effect.flip(start);
+        const { message } = makeProviderFailure({ cause: refusal });
+        assert.include(message, "/hooks");
+        // Approvals in another Codex home do not count for this instance.
+        assert.include(message, "/home/me/.codex-work");
+        assert.equal(sent("thread/start", "turn/start"), 0);
+
+        trustStatus = "trusted";
+        const thread = yield* start;
+        yield* thread.turn("work");
+        assert.equal(sent("thread/start"), 1);
+        assert.equal(sent("turn/start"), 1);
+
+        // A hook changed since then also stops the next load of the conversation, and a fork of it.
+        trustStatus = status;
+        assert.include(
+          makeProviderFailure({ cause: yield* Effect.flip(thread.resume()) }).message,
+          "/hooks",
         );
-        const shown = [
-          ...harness
-            .turnItems()
-            .flatMap((item) =>
-              item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
-            ),
-          ...(Exit.isFailure(exit) ? [Cause.pretty(exit.cause)] : []),
-        ];
-        assert.isTrue(
-          shown.some((text) => /hook/i.test(text)),
-          "neither a notice nor a refusal mentions the skipped hook",
-        );
+        yield* Effect.flip(thread.fork());
+        assert.equal(sent("thread/resume", "thread/fork"), 0);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

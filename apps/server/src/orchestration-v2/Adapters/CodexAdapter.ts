@@ -649,6 +649,23 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
   }
 }
 
+/** Codex skips an enabled hook until the user approves its current definition. */
+class CodexHooksNeedReviewError extends Schema.TaggedError<CodexHooksNeedReviewError>()(
+  "CodexHooksNeedReviewError",
+  {
+    count: Schema.Number,
+    events: Schema.Array(Schema.String),
+    /** Set when plain `codex` would open another home, whose approvals do not count here. */
+    homePath: Schema.optional(Schema.String),
+  },
+) {
+  override get message() {
+    const subject = this.count === 1 ? "1 hook that is" : `${this.count} hooks that are`;
+    const home = this.homePath ? ` with CODEX_HOME set to ${this.homePath}` : "";
+    return `Codex would skip ${subject} new or changed and not approved yet (${this.events.join(", ")}), so your message was not sent. Run codex${home} in this project's folder in a terminal, approve or disable hooks in /hooks, then send your message again.`;
+  }
+}
+
 function codexMcpAppResourceUri(item: CodexDynamicToolItem): string | undefined {
   if (item.type !== "mcpToolCall") return undefined;
   const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? item.appContext?.resourceUri;
@@ -1898,20 +1915,6 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   defaultCompactLimit: false,
 };
 
-/** Codex runs an enabled hook only once the user has approved its current definition. */
-function codexSkippedHooksMessage(
-  hooks: ReadonlyArray<CodexSchema.V2HookMetadata>,
-): string | undefined {
-  const skipped = hooks.filter(
-    ({ enabled, trustStatus }) =>
-      enabled && (trustStatus === "untrusted" || trustStatus === "modified"),
-  );
-  if (skipped.length === 0) return undefined;
-  const events = [...new Set(skipped.map(({ eventName }) => eventName))].join(", ");
-  const subject = skipped.length === 1 ? "1 hook that is" : `${skipped.length} hooks that are`;
-  return `Codex skipped ${subject} new or changed and not approved yet (${events}). To approve hooks, run codex in this project's folder in a terminal, enter /hooks, then start a new thread here.`;
-}
-
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(config: {
   readonly mcp_servers?: unknown;
@@ -2888,6 +2891,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
+        // Codex reads hook approvals when it loads a thread, so a loaded thread needs no check.
+        const requireReviewedHooks = Effect.fn("CodexAdapter.requireReviewedHooks")(function* (
+          cwd: string | null | undefined,
+        ) {
+          const { data } = yield* ensureInitialized.pipe(
+            Effect.andThen(client.request("hooks/list", { cwds: cwd == null ? [] : [cwd] })),
+            // A Codex without hooks/list has no approvals to wait for.
+            Effect.catch(() =>
+              Effect.logDebug("Codex hooks read failed.").pipe(Effect.as({ data: [] })),
+            ),
+            withAppServerDeadline("hooks/list"),
+          );
+          const unreviewed = data
+            .flatMap(({ hooks }) => hooks)
+            .filter(
+              ({ enabled, trustStatus }) =>
+                enabled && (trustStatus === "untrusted" || trustStatus === "modified"),
+            );
+          if (unreviewed.length === 0) return;
+          return yield* new CodexHooksNeedReviewError({
+            count: unreviewed.length,
+            events: [...new Set(unreviewed.map(({ eventName }) => eventName))],
+            homePath: (resolvedRuntime?.config ?? adapterOptions.settings).homePath || undefined,
+          });
+        });
+        /** For a load that a prompt follows. Both reads go out together to keep the load short. */
+        const readMcpServerNamesForPrompt = (cwd: string | null | undefined) =>
+          Effect.all([readMcpServerNames(cwd), requireReviewedHooks(cwd)], {
+            concurrency: "unbounded",
+          }).pipe(Effect.map(([names]) => names));
         // An administrator can allow servers by command, which Codex sees only if it starts them.
         const unmanaged = yield* Effect.cached(
           ensureInitialized.pipe(
@@ -3522,34 +3555,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.withSpan("CodexAdapter.completeProviderRetry"));
         });
 
-        /** The cwd each native thread's hooks were last checked in. */
-        const hooksCheckedCwds = new Map<string, string | null>();
-        const reportSkippedHooks = Effect.fn("CodexAdapter.reportSkippedHooks")(
-          function* (context: ActiveCodexTurnContext, nativeThreadId: string) {
-            const { cwd } = context.input.runtimePolicy;
-            if (hooksCheckedCwds.get(nativeThreadId) === cwd) return;
-            hooksCheckedCwds.set(nativeThreadId, cwd);
-            const { data } = yield* client
-              .request("hooks/list", { cwds: cwd === null ? [] : [cwd] })
-              .pipe(Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE));
-            const message = codexSkippedHooksMessage(data.flatMap((entry) => entry.hooks));
-            if (message === undefined) return;
-            if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) {
-              // The turn ended first, so the next one reports it.
-              hooksCheckedCwds.delete(nativeThreadId);
-              return;
-            }
-            yield* emitSystemNotice(
-              context,
-              `hooks-skipped:${context.providerTurnId}`,
-              "Codex hooks skipped",
-              message,
-              "warning",
-            );
-          },
-          Effect.catch(() => Effect.logDebug("Codex hooks read failed.")),
-        );
-
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
           readonly hasPrompt?: boolean;
@@ -3667,13 +3672,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (input.turnInput.runtimePolicy.cwd !== null) {
             threadCwds.set(input.turnInput.providerThread.id, input.turnInput.runtimePolicy.cwd);
           }
-          if (nativeThreadId != null) {
-            yield* reportMcpStartup(nativeThreadId);
-            // In the background, so no turn waits for a notice few users need.
-            yield* reportSkippedHooks(context, nativeThreadId).pipe(
-              Effect.forkIn(scope, { startImmediately: true }),
-            );
-          }
+          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
           return context;
         });
 
@@ -6960,8 +6959,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
-            // Codex reads hook approvals again when it reloads the thread.
-            hooksCheckedCwds.delete(payload.threadId);
             const closedThread = rootProviderThreads.get(payload.threadId);
             if (closedThread !== undefined) threadCwds.delete(closedThread.id);
             yield* endOrphanTurn(payload.threadId);
@@ -9620,6 +9617,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
+              yield* requireReviewedHooks(turnInput.runtimePolicy.cwd);
               // Only a fresh load drops the removed server's override or changes async compaction.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
@@ -10299,7 +10297,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
-                  readMcpServerNames(threadInput.runtimePolicy.cwd).pipe(
+                  readMcpServerNamesForPrompt(threadInput.runtimePolicy.cwd).pipe(
                     Effect.flatMap((names) =>
                       Effect.all([
                         readThreadMcpSession(
@@ -10377,7 +10375,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
+              const mcpServerNames = yield* readMcpServerNamesForPrompt(
+                threadInput.runtimePolicy?.cwd,
+              );
               const asyncCompaction = yield* backgroundCompactionEnabled;
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
@@ -11810,7 +11810,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (threadInput) {
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
+              const mcpServerNames = yield* readMcpServerNamesForPrompt(
+                threadInput.runtimePolicy?.cwd,
+              );
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
               const mcpSession = yield* readThreadMcpSession(
                 threadInput.targetThreadId,
