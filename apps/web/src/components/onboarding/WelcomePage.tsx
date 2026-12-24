@@ -1,9 +1,22 @@
+import {
+  groupOnboardingProjects,
+  IMPORT_PERMISSION_MESSAGE,
+  IMPORT_SCAN_LIMIT_MESSAGE,
+  IMPORT_SOURCE_NAMES,
+  importProject,
+  importSourceNames,
+  isNewOnboardingProject,
+  onboardingProjectKey,
+  type OnboardingProjectGroup,
+  partitionOnboardingProjects,
+  type ProjectImportAttempts,
+  type ProjectImportCandidate,
+  resolveOnboardingLandingProject,
+  splitOnboardingProjectPath,
+} from "@t3tools/client-runtime/project-import";
 import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type AgentSessionProjectCandidate,
-  AgentSessionSource,
-} from "@t3tools/contracts/agentSessions";
+import { AgentSessionSource } from "@t3tools/contracts/agentSessions";
 import {
   AuthProvidersManageScope,
   AuthRelayReadScope,
@@ -11,12 +24,7 @@ import {
   AuthTerminalOperateScope,
   AuthOrchestrationOperateScope,
 } from "@t3tools/contracts/auth";
-import {
-  type EnvironmentId,
-  type ProjectId,
-  CommandId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
@@ -45,7 +53,7 @@ import {
   SmartphoneIcon,
   TerminalIcon,
 } from "lucide-react";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
@@ -60,16 +68,6 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
-import {
-  groupOnboardingProjects,
-  partitionOnboardingProjects,
-  onboardingProjectKey,
-  resolveOnboardingLandingProject,
-  isNewOnboardingProject,
-  resolveOnboardingProjectId,
-  type OnboardingProjectGroup,
-  splitOnboardingProjectPath,
-} from "../../onboarding/projectImport.logic";
 import { resolveOnboardingProviderLoginCommand } from "../../onboarding/providerReadiness.logic";
 import {
   groupWelcomeAgents,
@@ -136,10 +134,6 @@ import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const AGENT_ONBOARDING_THREAD_ID = ThreadId.make("onboarding-agent-setup");
-const SCAN_LIMIT_MESSAGE = msg(
-  "Scan limit reached. Some projects or conversations may be missing.",
-);
-
 /**
  * First-run page for one computer: its agents, the projects found in agent history, and the
  * phone app. Every part is optional except one ready agent to start chatting.
@@ -1106,7 +1100,7 @@ function ProjectsSection({
     return scan.data?.truncated ? (
       <WelcomeSection title={gt`Projects`}>
         <p className="text-xs leading-10 text-muted-foreground" role="status">
-          {m(SCAN_LIMIT_MESSAGE)}
+          {m(IMPORT_SCAN_LIMIT_MESSAGE)}
         </p>
       </WelcomeSection>
     ) : null;
@@ -1220,7 +1214,7 @@ function ProjectsSection({
       ) : null}
       {scan.data?.truncated ? (
         <p className="pl-8 text-xs text-muted-foreground" role="status">
-          {m(SCAN_LIMIT_MESSAGE)}
+          {m(IMPORT_SCAN_LIMIT_MESSAGE)}
         </p>
       ) : null}
       {scan.error !== null ? (
@@ -1641,8 +1635,6 @@ function AgentInstallTerminal({
   );
 }
 
-const IMPORT_PERMISSION_MESSAGE = msg("This connection cannot import projects or thread history.");
-
 // Creates the selected projects, then imports each one's agent history. Owns retry state so a
 // second Start resumes instead of recreating projects.
 function useProjectImport({
@@ -1677,9 +1669,7 @@ function useProjectImport({
   const importedProjectsRef = useRef(new Map<string, ScopedProjectRef>());
   const projectsWithImportedHistoryRef = useRef(new Map<string, ScopedProjectRef>());
   const lastImportSelectionRef = useRef<ReadonlyArray<string>>([]);
-  const projectAttemptsRef = useRef(
-    new Map<string, { readonly projectId: ProjectId; readonly commandId: CommandId }>(),
-  );
+  const projectAttemptsRef = useRef<ProjectImportAttempts>(new Map());
   const importGenerationRef = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bumps the import generation on mount and unmount so in-flight imports drop stale results
@@ -1690,15 +1680,18 @@ function useProjectImport({
     };
   }, []);
 
-  const { available: candidates, recent: recentActive } = partitionOnboardingProjects(
-    scans.flatMap((scan) =>
+  const partitions = scans.map((scan) =>
+    partitionOnboardingProjects(
       (scan.data?.candidates ?? []).map((candidate) => ({
         ...candidate,
         environmentId: scan.environmentId,
         key: onboardingProjectKey(scan.environmentId, candidate.path),
       })),
+      Date.parse(scan.data?.scannedAt ?? ""),
     ),
   );
+  const candidates = partitions.flatMap((partition) => partition.available);
+  const recentActive = partitions.flatMap((partition) => partition.recent);
   // Projects already in T3 Code stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
@@ -1803,67 +1796,33 @@ function useProjectImport({
           return false;
         }
         if (importedProjects.has(candidate.key)) continue;
-        let projectId = resolveOnboardingProjectId(readProjects(), environmentId, candidate);
-        if (projectId === null) {
-          let attempt = projectAttempts.get(candidate.key);
-          if (attempt === undefined) {
-            const nextProjectId = newProjectId();
-            attempt = {
-              projectId: nextProjectId,
-              commandId: CommandId.make(`onboarding:project:create:${nextProjectId}`),
-            };
-            projectAttempts.set(candidate.key, attempt);
-          }
-          projectId = attempt.projectId;
-          const result = await createProject({
-            environmentId,
-            input: {
-              projectId,
-              commandId: attempt.commandId,
-              title: candidate.title,
-              workspaceRoot: candidate.path,
-              createWorkspaceRootIfMissing: false,
-              defaultModelSelection: null,
-            },
-          });
-          if (importGeneration !== importGenerationRef.current) return false;
-          if (result._tag !== "Success") {
-            if (!isAtomCommandInterrupted(result)) {
-              projectAttempts.delete(candidate.key);
-              refreshEnvironments.add(environmentId);
-            }
-            continue;
-          }
-        }
-
-        if (!hasAccess()) {
+        const outcome = await importProject({
+          candidate,
+          projects: readProjects(),
+          attempts: projectAttempts,
+          newProjectId,
+          commands: { createProject, importThreads },
+          canContinue: () => importGeneration === importGenerationRef.current && hasAccess(),
+        });
+        if (importGeneration !== importGenerationRef.current) return false;
+        if (outcome.status === "stopped") {
           stopForDeniedAccess();
           return false;
         }
-        const threadImportResult = await importThreads({
-          environmentId,
-          input: { projectId, expectedWorkspaceRoot: candidate.path },
-        });
-        if (importGeneration !== importGenerationRef.current) return false;
-        if (threadImportResult._tag === "Success") {
-          importedThreads.set(
-            candidate.key,
-            (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
-          );
-          skippedThreadCount += threadImportResult.value.skippedCount;
-          if (threadImportResult.value.importedCount > 0) {
-            projectsWithImportedHistoryRef.current.set(
-              candidate.key,
-              scopeProjectRef(environmentId, projectId),
-            );
-          }
-          if (threadImportResult.value.skippedCount === 0) {
-            importedProjectsCount += 1;
-            importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
-          }
-        } else if (!isAtomCommandInterrupted(threadImportResult)) {
-          projectAttempts.delete(candidate.key);
-          refreshEnvironments.add(environmentId);
+        if (outcome.status === "failed") refreshEnvironments.add(environmentId);
+        if (outcome.status !== "imported") continue;
+        importedThreads.set(
+          candidate.key,
+          (importedThreads.get(candidate.key) ?? 0) + outcome.importedCount,
+        );
+        skippedThreadCount += outcome.skippedCount;
+        const projectRef = scopeProjectRef(environmentId, outcome.projectId);
+        if (outcome.importedCount > 0) {
+          projectsWithImportedHistoryRef.current.set(candidate.key, projectRef);
+        }
+        if (outcome.skippedCount === 0) {
+          importedProjectsCount += 1;
+          importedProjects.set(candidate.key, projectRef);
         }
       }
       return true;
@@ -1930,10 +1889,7 @@ function useProjectImport({
   };
 }
 
-type ImportCandidate = AgentSessionProjectCandidate & {
-  readonly environmentId: EnvironmentId;
-  readonly key: string;
-};
+type ImportCandidate = ProjectImportCandidate;
 
 function ImportCandidateList({
   candidates,
@@ -2135,22 +2091,13 @@ function ImportCandidateRow({
   );
 }
 
-const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
-  claudeAgent: "Claude Code",
-  codex: "Codex",
-  pi: "Pi",
-};
 // The scan reads only agents that are turned on, so name only those.
 function useImportSourcesLabel(environmentId: EnvironmentId) {
   const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
-  const sources = AgentSessionSource.literals.filter((source) =>
-    providers?.some((provider) => provider.enabled && provider.driver === source),
-  );
+  const sources = importSourceNames(providers);
   return {
     count: sources.length,
-    label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
-      sources.map((source) => IMPORT_SOURCE_NAMES[source]),
-    ),
+    label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(sources),
   };
 }
 

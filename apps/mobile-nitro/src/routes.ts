@@ -56,6 +56,7 @@ export type AddProjectRoutes = {
     readonly subdirectory?: string;
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
+  AddProjectImport: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
 };
 

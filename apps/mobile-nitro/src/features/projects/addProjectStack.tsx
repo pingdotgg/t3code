@@ -14,6 +14,7 @@ import {
   AddProjectRepositoryScreen,
   AddProjectScreen,
 } from "./AddProjectScreens.tsx";
+import { ImportProjectsScreen } from "./ImportProjectsScreen.tsx";
 
 // Only its Screen is used: React Navigation reads any navigator's Screen elements, so the Chats
 // and Settings stacks both hold this flow.
@@ -48,6 +49,11 @@ export function addProjectScreens(m: MessageResolver) {
         name="AddProjectLocal"
         component={AddProjectLocalScreen}
         options={{ title: m(msg("Local folder")) }}
+      />
+      <AddProjectStack.Screen
+        name="AddProjectImport"
+        component={ImportProjectsScreen}
+        options={{ title: m(msg("Import projects")) }}
       />
       <AddProjectStack.Screen
         name="AddProjectNew"
