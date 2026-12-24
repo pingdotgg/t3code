@@ -177,13 +177,19 @@ function StatusIcon(h: H, status: IconStatus, percent: number | null) {
   }
 }
 
-/** apps/web's SidebarUpdateReleaseNotes, read-only: links live in Settings → About. */
-function ReleaseNotes(h: H, state: DesktopUpdateState, m: M, now: number) {
+/**
+ * apps/web's SidebarUpdateReleaseNotes, read-only: links live in Settings → About. `embedded`
+ * sits in a dialog that already scrolls and sets the width.
+ */
+function ReleaseNotes(h: H, state: DesktopUpdateState, m: M, now: number, embedded = false) {
   const version = downloadedVersionOf(state);
   const releasedAt = state.releaseNotes.find((note) => note.version === version)?.releasedAt;
   return h.div
     .class(
-      "flex max-h-[min(28rem,calc(100vh-6rem))] w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-y-auto text-left text-pretty",
+      "flex flex-col text-left text-pretty",
+      embedded
+        ? ""
+        : "max-h-[min(28rem,calc(100vh-6rem))] w-fit max-w-[min(24rem,calc(100vw-2rem))] overflow-y-auto",
     )
     .children(
       h.div.children(
@@ -618,6 +624,10 @@ export const SidebarUpdatePill = Html.component({
         m,
         version: everything.plan.version,
         serversOnly: everything.localUpdateVersion === null,
+        releaseNotes:
+          everything.localUpdateVersion !== null && state !== null && state.releaseNotes.length > 0
+            ? [ReleaseNotes(h, state, m, appClockMs(h.reads.now), true)]
+            : null,
         providerCount: everything.plan.providerCount,
         rows: everything.plan.rows,
         running: model.running,
