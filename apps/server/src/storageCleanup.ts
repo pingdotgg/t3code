@@ -1277,29 +1277,39 @@ const make = Effect.gen(function* () {
     return packages.length === 0 ? caches : [packages, ...caches];
   });
 
-  // Remembers folders that had to stay, so the hourly sweep does not walk them again.
+  // A delete that was cut short left its rest here (see `removeRebuildableFolders`).
+  const holdsCutDelete = (folder: string) =>
+    fs.readDirectory(folder).pipe(
+      Effect.map((names) => names.some((name) => name.startsWith(".removing-"))),
+      Effect.orElseSucceed(() => true),
+    );
+  // Remembers folders that had to stay, so the hourly sweep does not walk them again until the
+  // thread is used. A manual run always looks.
   const keptRebuildable = new Map<string, string>();
   /** The rebuildable folders worth deleting, with the space each frees when it could be measured. */
   const measureRebuildable = Effect.fn("StorageCleanup.measureRebuildable")(function* (
     root: string,
     rules: WorktreeCleanupRules,
+    activityAt: number,
+    trigger: StorageCleanupReport["trigger"],
   ) {
     const chosen = new Map<string, number | null>();
-    // A lock asks Git to leave the worktree alone, and removal honors it.
-    if (yield* fs.exists(path.join(yield* worktreeAdminDir(root), "locked"))) return chosen;
     for (const group of yield* rebuildableFolders(root, rules)) {
-      const fingerprint = (yield* Effect.forEach(group, (folder) =>
+      const modified = yield* Effect.forEach(group, (folder) =>
         Effect.map(
           fs.stat(folder),
           ({ mtime }) => `${folder}:${Option.getOrNull(mtime)?.getTime()}`,
         ),
-      )).join("\0");
-      if (keptRebuildable.get(group[0]!) === fingerprint) continue;
+      );
+      const fingerprint = [activityAt, ...modified].join("\0");
+      if (trigger === "automatic" && keptRebuildable.get(group[0]!) === fingerprint) continue;
       const measured = yield* Effect.forEach(group, (folder) =>
         measureWorktree(root, "plain-folder", undefined, folder),
       );
       const total = measured.reduce((sum, { bytes }) => sum + (bytes ?? Infinity), 0);
-      if (measured.some(({ reason }) => reason !== null) || total < REBUILDABLE_MIN_BYTES)
+      const worthIt =
+        total >= REBUILDABLE_MIN_BYTES || (yield* Effect.filter(group, holdsCutDelete)).length > 0;
+      if (!worthIt || measured.some(({ reason }) => reason !== null))
         keptRebuildable.set(group[0]!, fingerprint);
       else group.forEach((folder, index) => chosen.set(folder, measured[index]!.bytes));
     }
@@ -2195,6 +2205,8 @@ const make = Effect.gen(function* () {
           const blocked = Effect.fnUntraced(function* (fresh: boolean) {
             return (
               (yield* worktreePathReason(checkoutPath)) !== null ||
+              // A lock asks Git to leave the worktree alone, and removal honors it.
+              (yield* fs.exists(path.join(yield* worktreeAdminDir(checkoutPath), "locked"))) ||
               (yield* blockedSinceCheck(fresh)) !== null ||
               (yield* settingsChangedSinceCheck)
             );
@@ -2204,7 +2216,7 @@ const make = Effect.gen(function* () {
             const root = yield* fs.realPath(checkoutPath);
             const head = git.resolveCommit({ cwd: root, revision: "HEAD" });
             const before = (yield* head).commitSha;
-            const chosen = yield* measureRebuildable(root, settings);
+            const chosen = yield* measureRebuildable(root, settings, activityAt, trigger);
             if (chosen.size === 0) return null;
             return yield* withWorkspaceLease(
               worktreePath,
@@ -2212,8 +2224,19 @@ const make = Effect.gen(function* () {
                 // The walk takes time: a turn may have started, or a file may have entered Git.
                 if ((yield* blocked(true)) || (yield* head).commitSha !== before) return null;
                 const current = new Set((yield* rebuildableFolders(root, settings)).flat());
-                if (![...chosen.keys()].every((folder) => current.has(folder))) return null;
-                yield* removeWorktreeRebuildableFolders(root, [...chosen.keys()]);
+                const folders = [...chosen.keys()];
+                if (!folders.every((folder) => current.has(folder))) return null;
+                const whole = yield* Effect.filter(folders, (folder) =>
+                  Effect.map(holdsCutDelete(folder), (cut) => !cut),
+                );
+                yield* removeWorktreeRebuildableFolders(root, folders).pipe(
+                  // Once it starts deleting, a delete that fails still took the install.
+                  Effect.tapError(() =>
+                    Effect.map(Effect.filter(whole, holdsCutDelete), (cut) => {
+                      for (const folder of cut) freedNames.add(path.basename(folder));
+                    }),
+                  ),
+                );
                 yield* Effect.logInfo("storage cleanup freed a kept worktree", {
                   threadId: thread.id,
                   folders: chosen.size,

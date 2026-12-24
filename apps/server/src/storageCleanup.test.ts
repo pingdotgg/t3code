@@ -4051,8 +4051,8 @@ describe("worktrees kept for local changes", () => {
     runCleanupTest(
       Effect.gen(function* () {
         let walks = 0;
-        const { service, fs, repo, worktree, command, notices } = yield* installedFixture(() =>
-          Effect.sync(() => walks++),
+        const { service, fs, repo, worktree, command, notices, activate } = yield* installedFixture(
+          () => Effect.sync(() => walks++),
         );
         const outside = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-outside-" });
         yield* fs.writeFileString(`${outside}/mine.txt`, "mine\n");
@@ -4095,15 +4095,27 @@ describe("worktrees kept for local changes", () => {
           { threadId: "thread-1", message: expect.stringContaining("node_modules and target") },
         ]);
 
+        // What stays is remembered: the hourly sweep does not walk it again.
         walks = 0;
-        expect((yield* service.runNow).entries.find(({ path }) => path === worktree)).toEqual({
+        yield* activate(Stream.empty);
+        const [repeat] = yield* service.reports.pipe(
+          Stream.filter((next) => next?.trigger === "automatic"),
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        expect(repeat?.entries.find(({ path }) => path === worktree)).toEqual({
           ...entry,
           reason: "Has uncommitted changes (3 files)",
           bytesFreed: undefined,
         });
-        // What stays is remembered: the next sweep does not walk it again.
         expect(walks).toBe(0);
         expect(notices()).toHaveLength(1);
+
+        // A delete that was cut short is finished, however little is left.
+        yield* fs.makeDirectory(`${worktree}/node_modules/.removing-abc123`, { recursive: true });
+        yield* fs.writeFileString(`${worktree}/node_modules/.removing-abc123/tool.js`, "tool\n");
+        yield* service.runNow;
+        expect(yield* present(fs, worktree, ["node_modules", ...kept])).toEqual(kept);
       }),
     ),
   );
@@ -4111,7 +4123,8 @@ describe("worktrees kept for local changes", () => {
   it.live.each([
     ["a terminal opens during the walk", "has uncommitted changes", ["node_modules", "target"]],
     ["every ignored file counts as local", "has uncommitted changes", ["target"]],
-    ["the user locked it", "has uncommitted changes", ["node_modules", "target"]],
+    ["the user locks it during the walk", "has uncommitted changes", ["node_modules", "target"]],
+    ["a repository appears in it during the walk", "could not delete", ["node_modules", "target"]],
     ["one install folder cannot be emptied", "could not delete", ["node_modules", "target"]],
   ] as const)("when %s, keeps what that protects", ([protection, reason, protectedFolders]) =>
     runCleanupTest(
@@ -4124,8 +4137,12 @@ describe("worktrees kept for local changes", () => {
           onWalk = fixture.openTerminal({ cwd: worktree, worktreePath: null });
         else if (protection === "every ignored file counts as local")
           fixture.setPolicy("any-local-files");
-        else if (protection === "the user locked it")
-          yield* command(repo, ["worktree", "lock", worktree]);
+        else if (protection === "the user locks it during the walk")
+          onWalk = command(repo, ["worktree", "lock", worktree]).pipe(Effect.ignore);
+        else if (protection === "a repository appears in it during the walk")
+          onWalk = fs
+            .makeDirectory(`${worktree}/node_modules/clone/.git`, { recursive: true })
+            .pipe(Effect.ignore);
         else yield* fs.chmod(readOnly, 0o555);
 
         const report = yield* service.runNow.pipe(

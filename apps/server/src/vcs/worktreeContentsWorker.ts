@@ -68,6 +68,16 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   const fs = unpatchedFs();
   const asides: string[] = [];
   const moved: Array<{ readonly from: string; readonly to: string }> = [];
+  const links: string[] = [];
+  const collectLinks = (directory: string) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const target = NodePath.join(directory, entry.name);
+      if (entry.isSymbolicLink()) links.push(target);
+      else if (!entry.isDirectory()) continue;
+      else if (entry.name === ".git") throw new Error(`'${directory}' is a Git repository`);
+      else collectLinks(target);
+    }
+  };
   try {
     for (const folder of folders) {
       const names = fs.readdirSync(folder);
@@ -81,23 +91,21 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
         moved.push(entry);
       }
     }
+    // The last look before anything is deleted: a clone made since the folders were measured.
+    for (const aside of asides) collectLinks(aside);
   } catch (cause) {
     for (const { from, to } of moved.toReversed()) fs.renameSync(to, from);
     for (const aside of asides) fs.rmdirSync(aside);
     throw cause;
   }
   // See removeWorktreeContents: moved junctions point nowhere, and rmSync can stop at them.
-  const unlinkLinks = (directory: string) => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const target = NodePath.join(directory, entry.name);
-      if (entry.isDirectory()) unlinkLinks(target);
-      else if (entry.isSymbolicLink()) fs.unlinkSync(target);
-    }
-  };
+  for (const link of links) fs.unlinkSync(link);
   for (const [index, folder] of folders.entries()) {
-    unlinkLinks(asides[index]!);
-    fs.rmSync(asides[index]!, { recursive: true, force: true, maxRetries: 3 });
-    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
-    if (fs.existsSync(folder)) throw new Error(`'${folder}' is still there after deleting it`);
+    const aside = asides[index]!;
+    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+    // Anything written since the move is not what was measured, so it stays with its folder.
+    if (fs.readdirSync(folder).every((name) => name === "CACHEDIR.TAG"))
+      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
   }
 }

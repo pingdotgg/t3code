@@ -99,10 +99,10 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
 
 export class RebuildableFoldersRemovalError extends Schema.TaggedError<RebuildableFoldersRemovalError>()(
   "RebuildableFoldersRemovalError",
-  { worktreePath: Schema.String, detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  { worktreePath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Could not delete installed packages and build output: ${this.detail}`;
+    return "Could not delete installed packages and build output";
   }
 }
 
@@ -110,8 +110,7 @@ export class RebuildableFoldersRemovalError extends Schema.TaggedError<Rebuildab
 export const removeWorktreeRebuildableFolders = Effect.fn(
   "WorktreeRemoval.removeRebuildableFolders",
 )(function* (worktreePath: string, folders: ReadonlyArray<string>) {
-  const failed = (cause: unknown) =>
-    new RebuildableFoldersRemovalError({ worktreePath, detail: "the worker did not run", cause });
+  const failed = (cause: unknown) => new RebuildableFoldersRemovalError({ worktreePath, cause });
   const failure = yield* runRemovalWorker(
     ["__remove-rebuildable-folders"],
     yield* encodeFolders(folders).pipe(Effect.orDie),
@@ -120,12 +119,7 @@ export const removeWorktreeRebuildableFolders = Effect.fn(
     // Synchronous spawn throws arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failed(cause))),
   );
-  if (failure !== undefined)
-    return yield* new RebuildableFoldersRemovalError({
-      worktreePath,
-      // Node prints the throwing source line first; the error itself follows.
-      detail: /^(?:\w*Error)\b.*$/m.exec(failure)?.[0] ?? failure,
-    });
+  if (failure !== undefined) return yield* failed(failure);
 });
 
 /**
