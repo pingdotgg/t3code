@@ -1,6 +1,7 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentAuthCredentialFailureReason } from "@t3tools/contracts/environmentHttp";
 import { type DesktopBridge, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -20,8 +21,11 @@ function visit(path: string): Disposable {
   };
 }
 
-/** A desktop-local backend whose first session was replaced by another desktop-bootstrap exchange. */
-function stubBackendWithReplacedFirstSession(id: string) {
+/** A desktop-local backend that refuses every session, giving `credentialFailureReason`. */
+function stubBackendRefusingSessions(
+  id: string,
+  credentialFailureReason: EnvironmentAuthCredentialFailureReason,
+) {
   const tickets: Array<string | null> = [];
   let exchanges = 0;
   let primaryBearer: string | undefined;
@@ -81,6 +85,7 @@ function stubBackendWithReplacedFirstSession(id: string) {
         _tag: "EnvironmentAuthInvalidError",
         code: "auth_invalid",
         reason: "invalid_credential",
+        credentialFailureReason,
         traceId: "trace-test",
       },
       { status: 401 },
@@ -100,28 +105,52 @@ describe("connectionAtomRuntime", () => {
   it.each([
     ["WSL beside Windows", "wsl:test"],
     ["WSL only", PRIMARY_LOCAL_ENVIRONMENT_ID],
-  ])("signs in again after the backend revokes a desktop-local session: %s", async (_name, id) => {
+  ])(
+    "signs in again after another sign-in replaced a desktop-local session: %s",
+    async (_name, id) => {
+      using _timers = fakeTimers();
+      using backend = stubBackendRefusingSessions(id, "session_replaced");
+      const registry = AtomRegistry.make();
+      using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
+      await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-1"));
+      await vi.advanceTimersByTimeAsync(120_000);
+      await vi.waitFor(() =>
+        expect(new Set(backend.tickets).size, "distinct bearers presented").toBeGreaterThan(1),
+      );
+
+      // This backend refuses every bearer, as when another copy of the app keeps signing in.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(new Set(backend.tickets).size, "bearers without a user request").toBe(2);
+
+      void runAtomCommand(
+        registry,
+        environmentCatalog.retryNow,
+        EnvironmentId.make("environment-wsl"),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-3"));
+    },
+  );
+
+  it.each([
+    ["WSL beside Windows", "wsl:test"],
+    ["WSL only", PRIMARY_LOCAL_ENVIRONMENT_ID],
+  ])("stays signed out after someone revokes a desktop-local session: %s", async (_name, id) => {
     using _timers = fakeTimers();
-    using backend = stubBackendWithReplacedFirstSession(id);
+    using backend = stubBackendRefusingSessions(id, "session_revoked");
     const registry = AtomRegistry.make();
     using _mounted = { [Symbol.dispose]: registry.mount(connectionAtomRuntime) };
     await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-1"));
-    await vi.advanceTimersByTimeAsync(120_000);
-    await vi.waitFor(() =>
-      expect(new Set(backend.tickets).size, "distinct bearers presented").toBeGreaterThan(1),
-    );
-
-    // This backend refuses every bearer, as when another copy of the app keeps signing in.
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(new Set(backend.tickets).size, "bearers without a user request").toBe(2);
-
+    await vi.advanceTimersByTimeAsync(30_000);
+    const beforeRetry = backend.tickets.length;
     void runAtomCommand(
       registry,
       environmentCatalog.retryNow,
       EnvironmentId.make("environment-wsl"),
     );
-    await vi.advanceTimersByTimeAsync(10_000);
-    await vi.waitFor(() => expect(backend.tickets).toContain("Bearer bearer-3"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.waitFor(() => expect(backend.tickets.length).toBeGreaterThan(beforeRetry));
+    expect(new Set(backend.tickets)).toEqual(new Set(["Bearer bearer-1"]));
   });
 
   it("connects to no environment on the guest page", async () => {

@@ -1009,19 +1009,20 @@ export const make = Effect.gen(function* () {
   const reconcileLock = yield* Semaphore.make(1);
   let appliedPlatformRegistrations: ReadonlyArray<PlatformConnectionRegistration> | undefined;
   const reportRefusedPlatformCredential = Effect.fnUntraced(function* (
-    environmentId: EnvironmentId,
+    registration: PlatformConnectionRegistration,
     options: { readonly requested: boolean },
   ) {
-    const registration = appliedPlatformRegistrations?.find(
-      (registration) => registration.target.environmentId === environmentId,
+    const scope = (yield* SubscriptionRef.get(serviceScopes)).get(
+      registration.target.environmentId,
     );
-    const scope = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
-    if (registration === undefined || scope === undefined) return;
+    if (scope === undefined) return;
     const { phase, lastFailure } = yield* SubscriptionRef.get(scope.supervisor.state);
     if (
       phase === "blocked" &&
       lastFailure?.reason === "authentication" &&
       isHostCredentialRefusal(lastFailure) &&
+      // Someone ended this session on purpose; signing in again would undo that.
+      lastFailure.failureCause !== "session_revoked" &&
       platformSource.credentialRefused !== undefined &&
       (yield* platformSource.credentialRefused(registration, options))
     ) {
@@ -1038,7 +1039,7 @@ export const make = Effect.gen(function* () {
       // Only on a repeat: right after a new bearer, the failure shown is still the old one's.
       yield* Effect.forEach(
         platformRegistrations,
-        ({ target }) => reportRefusedPlatformCredential(target.environmentId, { requested: false }),
+        (registration) => reportRefusedPlatformCredential(registration, { requested: false }),
         { discard: true },
       );
       return;
@@ -1308,7 +1309,13 @@ export const make = Effect.gen(function* () {
   );
 
   const retryNow = (environmentId: EnvironmentId) =>
-    reportRefusedPlatformCredential(environmentId, { requested: true }).pipe(
+    Effect.forEach(
+      appliedPlatformRegistrations?.filter(
+        ({ target }) => target.environmentId === environmentId,
+      ) ?? [],
+      (registration) => reportRefusedPlatformCredential(registration, { requested: true }),
+      { discard: true },
+    ).pipe(
       Effect.andThen(acquireSupervisor(environmentId)),
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),

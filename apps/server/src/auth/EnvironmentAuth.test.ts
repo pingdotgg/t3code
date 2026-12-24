@@ -689,6 +689,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         );
         expect(pairedSession.subject).toBe("one-time-token");
         expect(active.map((entry) => entry.sessionId)).toContain(pairedSession.sessionId);
+
+        const failureReason = (token: string) =>
+          serverAuth.authenticateHttpRequest(makeBearerRequest(token)).pipe(
+            Effect.flip,
+            Effect.map((error) =>
+              error._tag === "ServerAuthInvalidCredentialError"
+                ? error.credentialFailureReason
+                : error._tag,
+            ),
+          );
+        expect(yield* failureReason(first.access_token)).toBe("session_replaced");
+
+        // A deliberate revoke must read as one, also once the desktop has signed in again.
+        yield* TestClock.adjust("1 second");
+        yield* serverAuth.revokeSession(secondSession.sessionId);
+        expect(yield* failureReason(first.access_token)).toBe("session_revoked");
+        expect(yield* failureReason(second.access_token)).toBe("session_revoked");
+        yield* TestClock.adjust("1 second");
+        yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          undefined,
+          requestMetadata,
+        );
+        expect(yield* failureReason(second.access_token)).toBe("session_revoked");
       }).pipe(
         Effect.provide(
           layerEnvironmentAuth({

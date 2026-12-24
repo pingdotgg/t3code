@@ -168,6 +168,8 @@ export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.T
 export const EnvironmentAuthCredentialFailureReason = Schema.Literals([
   "session_expired",
   "session_revoked",
+  // A later desktop sign-in took this session's place; nobody ended it on purpose.
+  "session_replaced",
 ]);
 export type EnvironmentAuthCredentialFailureReason =
   typeof EnvironmentAuthCredentialFailureReason.Type;

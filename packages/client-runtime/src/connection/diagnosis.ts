@@ -121,6 +121,7 @@ function headline(
     case "session_expired":
       return resolve(msg`This device's session on ${{ host }} expired`);
     case "session_revoked":
+    case "session_replaced":
       return resolve(msg`This device's access to ${{ host }} was revoked`);
     case "missing_credential":
       return resolve(msg`T3 Code on ${{ host }} did not receive this device's sign-in`);
@@ -239,6 +240,7 @@ function steps(
             ),
       ];
     case "session_revoked":
+    case "session_replaced":
       return [
         relayPath
           ? resolve(
@@ -378,6 +380,7 @@ function helpSection(
     case "approval_pending":
     case "session_expired":
     case "session_revoked":
+    case "session_replaced":
     case "missing_credential":
     case "dpop_proof_rejected":
     case "not_linked":

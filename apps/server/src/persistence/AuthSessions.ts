@@ -82,6 +82,12 @@ export const RevokeAuthSessionInput = Schema.Struct({
 });
 export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 
+export const WasAuthSessionReplacedInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  now: Schema.DateTimeUtcFromString,
+});
+export type WasAuthSessionReplacedInput = typeof WasAuthSessionReplacedInput.Type;
+
 export const ExtendAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   expiresAt: Schema.DateTimeUtcFromString,
@@ -124,6 +130,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly getById: (
       input: GetAuthSessionByIdInput,
     ) => Effect.Effect<Option.Option<AuthSessionRecord>, AuthSessionRepositoryError>;
+    /** True when `createReplacingActive` ended this session and a session in its place is active. */
+    readonly wasReplaced: (
+      input: WasAuthSessionReplacedInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     readonly listActive: (
       input: ListActiveAuthSessionsInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionRecord>, AuthSessionRepositoryError>;
@@ -316,6 +326,33 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  // A replacement stamps the old session's end with the new one's start. Revoking the new one
+  // ends the claim, so a deliberate revoke is never reported as a replacement.
+  const replacedSessionRows = SqlSchema.findAll({
+    Request: WasAuthSessionReplacedInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, now }) =>
+      sql`
+        SELECT ended.session_id AS "sessionId"
+        FROM auth_sessions AS ended
+        WHERE ended.session_id = ${sessionId}
+          AND EXISTS (
+            SELECT 1 FROM auth_sessions AS successor
+            WHERE successor.session_id <> ended.session_id
+              AND successor.subject = ended.subject
+              AND successor.method = ended.method
+              AND successor.issued_at = ended.revoked_at
+          )
+          AND EXISTS (
+            SELECT 1 FROM auth_sessions AS active
+            WHERE active.subject = ended.subject
+              AND active.method = ended.method
+              AND active.revoked_at IS NULL
+              AND active.expires_at > ${now}
+          )
+      `,
+  });
+
   const listActiveSessionRows = SqlSchema.findAll({
     Request: ListActiveAuthSessionsInput,
     Result: AuthSessionRawDbRow,
@@ -494,6 +531,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const wasReplaced: AuthSessionRepository["Service"]["wasReplaced"] = (input) =>
+    replacedSessionRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.wasReplaced:query",
+          "AuthSessionRepository.wasReplaced:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const listActive: AuthSessionRepository["Service"]["listActive"] = (input) =>
     listActiveSessionRows(input).pipe(
       NodeSqliteClient.readOnly,
@@ -597,6 +646,7 @@ export const make = Effect.gen(function* () {
     createReplacingActive,
     createIfAbsent,
     getById,
+    wasReplaced,
     listActive,
     revoke,
     extend,

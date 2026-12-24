@@ -150,6 +150,8 @@ export class SessionTokenRevokedError extends Schema.TaggedError<SessionTokenRev
   {
     sessionId: AuthSessionId,
     revokedAt: Schema.DateTimeUtc,
+    /** A later sign-in took its place, and that session is still active. */
+    replaced: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -905,9 +907,19 @@ const make = Effect.gen(function* () {
         return yield* new UnknownSessionTokenError({ sessionId: claims.sid });
       }
       if (row.value.revokedAt !== null) {
+        const replaced =
+          row.value.subject === "desktop-bootstrap" &&
+          (yield* authSessions
+            .wasReplaced({ sessionId: claims.sid, now: observedAt })
+            .pipe(
+              Effect.mapError(
+                (cause) => new SessionCredentialVerificationError({ sessionId: claims.sid, cause }),
+              ),
+            ));
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
+          ...(replaced ? { replaced } : {}),
         });
       }
       if (!rowHoldsDeadline && claims.exp <= observedAt.epochMilliseconds) {

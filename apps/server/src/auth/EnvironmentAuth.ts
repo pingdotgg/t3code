@@ -771,6 +771,7 @@ const sessionCredentialFailureReason = (
     case "WebSocketSessionExpiredError":
       return "session_expired";
     case "SessionTokenRevokedError":
+      return cause.replaced === true ? "session_replaced" : "session_revoked";
     case "WebSocketSessionRevokedError":
       return "session_revoked";
     default:

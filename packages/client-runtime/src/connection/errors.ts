@@ -257,14 +257,17 @@ function mapEnvironmentAuthInvalidError(
       failureCause: "session_expired",
     });
   }
-  if (error.credentialFailureReason === "session_revoked") {
+  if (
+    error.credentialFailureReason === "session_revoked" ||
+    error.credentialFailureReason === "session_replaced"
+  ) {
     return new ConnectionBlockedError({
       reason: "authentication",
       ...translatableDetail(msg("The environment session was revoked.")),
       traceId: error.traceId,
       hop: "server",
       via,
-      failureCause: "session_revoked",
+      failureCause: error.credentialFailureReason,
     });
   }
   const failureCause =

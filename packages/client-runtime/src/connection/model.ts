@@ -89,6 +89,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "clock_skew",
   "session_expired",
   "session_revoked",
+  "session_replaced",
   "missing_credential",
   "dpop_proof_rejected",
   "not_linked",

@@ -36,7 +36,10 @@ export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<P
         msg("This environment session has expired. Refresh the page or pair this device again."),
       ];
     }
-    if (this.cause.credentialFailureReason === "session_revoked") {
+    if (
+      this.cause.credentialFailureReason === "session_revoked" ||
+      this.cause.credentialFailureReason === "session_replaced"
+    ) {
       return [
         msg("This environment session was revoked. Pair this device again to restore access."),
       ];
