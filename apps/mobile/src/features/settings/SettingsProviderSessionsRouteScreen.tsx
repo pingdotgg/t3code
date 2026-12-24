@@ -14,7 +14,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { StaticScreenProps } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -23,6 +23,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -233,35 +234,35 @@ function SessionRow(props: {
     ? gt({ context: "verb" })`Import`
     : gt({ context: "verb, opens a link" })`Open`;
   const disabled = busy || (needsImport && !props.canImport);
+  // The whole row is one press target, so a long press for the menu can't also press a button.
   const row = (
-    <MatrixListRow
-      title={name}
-      note={{ tone: "muted", text: line }}
-      oneLine
-      trailing={
-        busy ? (
-          <View className="size-11 items-center justify-center">
-            <AppActivityIndicator colorClassName="accent-icon" />
-          </View>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${label}, ${name}`}
-            accessibilityState={{ disabled }}
-            disabled={disabled}
-            className="min-h-11 justify-center px-3 active:opacity-60 disabled:opacity-45"
-            onPress={() => {
-              if (needsImport) props.onImport();
-              else if (threadId !== null) props.onOpen(threadId);
-            }}
-          >
-            <Text textRole="body" className="text-primary-text">
-              {label}
-            </Text>
-          </Pressable>
-        )
-      }
-    />
+    <RowPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${name}, ${line}`}
+      accessibilityState={{ disabled, busy }}
+      className="active:opacity-60"
+      onPress={() => {
+        if (disabled) return;
+        if (needsImport) props.onImport();
+        else if (threadId !== null) props.onOpen(threadId);
+      }}
+    >
+      <MatrixListRow
+        title={name}
+        note={{ tone: "muted", text: line }}
+        oneLine
+        {...(busy
+          ? {
+              trailing: (
+                <View className="size-11 items-center justify-center">
+                  <AppActivityIndicator colorClassName="accent-icon" />
+                </View>
+              ),
+            }
+          : { action: label })}
+        dimmed={!busy && disabled}
+      />
+    </RowPressable>
   );
   return props.canDelete && !busy ? (
     <Menu

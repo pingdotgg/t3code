@@ -44,7 +44,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -329,10 +329,15 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
+  const openPage = async (page: string) => {
+    if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the sign-in page.")));
+    }
+  };
   const openSignInPage = async (page: string) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    openUrl(page);
+    await openPage(page);
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -449,7 +454,7 @@ export function ProviderAccount(props: {
       return result;
     });
     if (!sent) return;
-    if (accepted) openUrl(page);
+    if (accepted) await openPage(page);
     else setError(m(msg("The authentication request expired.")));
   };
   const removableMethods = canRemoveMethod ? methods.filter(({ canRemove }) => canRemove) : [];
