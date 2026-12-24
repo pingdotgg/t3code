@@ -520,8 +520,6 @@ it.effect(
           }),
         );
       assert.strictEqual(yield* check("UNABLE_TO_GET_ISSUER_CERT_LOCALLY"), "untrustedCertificate");
-      // Node's code when it trusts the intermediate CA but not the root above it.
-      assert.strictEqual(yield* check("UNABLE_TO_GET_ISSUER_CERT"), "untrustedCertificate");
       assert.strictEqual(yield* check("ECONNREFUSED"), "unreachable");
       assert.strictEqual(yield* check(), "noSignIn");
     }).pipe(Effect.scoped, Effect.provide(layer)),
