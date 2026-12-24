@@ -1,9 +1,5 @@
 import type { EnvironmentTheme } from "@t3tools/contracts/server";
-import {
-  createVividThemeColors,
-  getDefaultThemeColors,
-  toCanonicalThemeColor,
-} from "@t3tools/shared/themeColors";
+import { createVividThemeColors, toCanonicalThemeColor } from "@t3tools/shared/themeColors";
 import { isReservedThemeId } from "@t3tools/shared/themeFile";
 import {
   THEME_COLOR_ROLES,
@@ -12,6 +8,7 @@ import {
   type ThemeColors,
 } from "@t3tools/shared/themePalettes";
 
+import { standardPaintedThemeColors } from "../../lib/contextChips.ts";
 import type { CoreThemeDefinition } from "./CoreThemes.ts";
 
 // apps/web's publishedThemeDefinitions (themePalette.ts). Generating colors needs culori, so this
@@ -40,7 +37,8 @@ function publishedColors(
   const base =
     appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
       ? createVividThemeColors(appearance, theme.canvas, theme.accent)
-      : getDefaultThemeColors(appearance);
+      : // The standard theme as the app paints it; the default palette is purple.
+        standardPaintedThemeColors(appearance);
   return { ...base, ...colorOverrides(colors ?? {}) };
 }
 

@@ -65,10 +65,17 @@ const CONTRAST = 5;
 const MESSAGE_VARIABLE = "--context-chip-message";
 const INVALID_VARIABLE = "--context-chip-invalid";
 
-// The standard theme as index.css paints it, which differs from its palette on these surfaces.
+// Roles where index.css visibly differs from the shared palette mobile uses: the message
+// bubbles, and the true black dark canvas, chrome, toolbar and terminal.
 const STANDARD_PAINTED: Record<ThemeAppearance, Partial<ThemeColors>> = {
   light: { messageSurface: "#ebebed" },
-  dark: { canvas: "#000000", messageSurface: "#1e1e1e" },
+  dark: {
+    canvas: "#000000",
+    chrome: "#000000",
+    toolbar: "#000000",
+    terminalBackground: "#000000",
+    messageSurface: "#1e1e1e",
+  },
 };
 
 export const standardPaintedThemeColors = (appearance: ThemeAppearance): ThemeColors => ({
