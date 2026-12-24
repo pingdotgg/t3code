@@ -1,3 +1,4 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -1086,6 +1087,7 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const symbolOf = useEnvironmentSymbol();
   const feedback = props.projectSelected
     ? []
     : props.targets.filter(
@@ -1105,7 +1107,7 @@ function MaintenanceSections(props: {
           {props.targets.map((target) => (
             <GroupedRow
               key={target.environmentId}
-              icon="server.rack"
+              icon={symbolOf(target.environmentId)}
               title={target.label}
               detail={m(msg("Server and provider updates"))}
               chevron
