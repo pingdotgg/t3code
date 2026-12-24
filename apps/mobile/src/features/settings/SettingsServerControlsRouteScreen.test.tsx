@@ -1,16 +1,19 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { WorktreeTexts } from "./useWorktreeTexts";
+
 const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
-    branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
+    worktree: { texts: null as WorktreeTexts | null },
+    selects: new Map<string, (id: string) => void>(),
     updateSettings: vi.fn(),
     alert: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
@@ -124,17 +127,21 @@ vi.mock("./components/SettingsSwitchRow", () => ({
   ),
 }));
 vi.mock("./WorktreeSettings", () => ({
-  useWorktreeLocation: () => ({ changed: false }),
+  BRANCH_NAMING_CHOICES: [{ mode: "custom", label: "Custom", description: "" }],
+  BranchNamesSection: (props: { children: ReactNode; texts: WorktreeTexts }) => {
+    mocks.worktree.texts = props.texts;
+    return props.children;
+  },
   WorktreeCleanupSection: () => null,
-  WorktreeLocationSection: () => null,
+  WorktreeLocationRow: () => null,
 }));
-vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
-vi.mock("./components/BranchNamingSettings", () => ({
-  BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
-    mocks.branchNaming.onChange = props.onChange;
+vi.mock("./components/SettingsSelectRow", () => ({
+  SettingsSelectRow: (props: { label: string; onSelect: (id: string) => void }) => {
+    mocks.selects.set(props.label, props.onSelect);
     return null;
   },
 }));
+vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: mocks.targets,
@@ -196,13 +203,14 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
-  it("sends a draft saved during a pending write once that write settles", async () => {
+  it("sends text saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);
     act(() => root.render(<SettingsWorktreesRouteScreen />));
 
-    act(() => mocks.branchNaming.onChange({ branchNamingMode: "custom" }));
-    act(() => mocks.branchNaming.onChange({ branchNameInstructions: "Use issue IDs." }));
+    act(() => mocks.selects.get("Naming")!("custom"));
+    act(() => mocks.worktree.texts!.field("branchNameInstructions").setText("Use issue IDs."));
+    act(() => mocks.worktree.texts!.save());
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
 
     await act(async () => pending.resolve(AsyncResult.success(undefined)));
@@ -213,6 +221,20 @@ describe("SettingsServerControlsRouteScreen", () => {
       input: {
         patch: { branchNamingMode: "custom", branchNameInstructions: "Use issue IDs." },
       },
+    });
+  });
+
+  // regression: #18381 branch naming text saves when you leave the screen
+  it("saves everything typed in one patch when the screen closes", async () => {
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    act(() => mocks.worktree.texts!.field("branchNamePrefix").setText("feat/"));
+    act(() => mocks.worktree.texts!.field("branchNameInstructions").setText("New rules."));
+    await act(async () => root.unmount());
+    root = createRoot(container);
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { branchNamePrefix: "feat/", branchNameInstructions: "New rules." } },
     });
   });
 

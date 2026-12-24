@@ -6,9 +6,13 @@ import {
   worktreeCleanupAgeLabel,
   worktreeCleanupAges,
 } from "@t3tools/client-runtime/worktree-cleanup-settings";
-import type { ServerSettingsPatch, WorktreeCleanupRules } from "@t3tools/contracts/settings";
+import type {
+  BranchNamingMode,
+  ServerSettingsPatch,
+  WorktreeCleanupRules,
+} from "@t3tools/contracts/settings";
 import { type Msg, msg } from "gt-i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -16,68 +20,108 @@ import { type MenuItem, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { FieldRow, StatusRow, ToggleRow, ValueRow } from "./controls.tsx";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
+import type { WorktreeTexts } from "./useWorktreeTexts.ts";
 
-/** The typed location, saved from the header or on leaving the page. */
-export function useWorktreeLocation(props: {
-  /** Names what the text is saved to: another selection drops what was typed for the last one. */
-  readonly targetsKey: string;
-  /** Null when the targets differ. */
-  readonly saved: string | null;
-  readonly write: (patch: ServerSettingsPatch) => void;
-}) {
-  const { targetsKey, saved, write } = props;
-  const [draft, setDraft] = useState<{
-    readonly targetsKey: string;
-    readonly over: string | null;
-    readonly text: string;
-  } | null>(null);
-  const typed =
-    draft !== null && draft.targetsKey === targetsKey && draft.over === saved ? draft.text : null;
-  const changed = typed !== null && typed.trim() !== saved;
-  const save = () => {
-    if (changed) write({ worktreesDirectory: typed.trim() });
-  };
-  const saveRef = useRef(save);
-  useLayoutEffect(() => {
-    saveRef.current = save;
-  });
-  useEffect(() => () => saveRef.current(), []);
-  return {
-    /** Remounts the field, which holds its own text, when what it edits changes. */
-    fieldKey: `${targetsKey}:${saved ?? "mixed"}`,
-    /** What the field starts with: typed text outlives a dropped connection. */
-    text: typed ?? saved ?? "",
-    mixed: saved === null,
-    changed,
-    setText: (text: string) => setDraft({ targetsKey, over: saved, text }),
-    save,
-  };
-}
-
-export function WorktreeLocationSection(props: {
-  readonly location: ReturnType<typeof useWorktreeLocation>;
-  readonly managed: string | undefined;
+/** The folder new worktrees go in, as a row. */
+export function WorktreeLocationRow(props: {
+  readonly field: ReturnType<WorktreeTexts["field"]>;
   readonly disabled: boolean;
 }) {
   const m = useMessages();
-  const { location } = props;
+  const { field } = props;
   return (
-    <GroupedSection
-      title={m(msg("Worktree location"))}
-      footer={props.managed ?? m(msg("Existing worktrees stay where they are."))}
-    >
-      <FieldRow
-        key={location.fieldKey}
-        defaultValue={location.text}
-        placeholder={
-          location.mixed
-            ? m(msg({ context: "values differ across targets" })`Mixed`)
-            : m(msg({ context: "worktrees go in the T3 home folder" })`Default`)
-        }
-        verbatim
-        disabled={props.disabled}
-        onChange={location.setText}
-      />
+    <FieldRow
+      key={field.fieldKey}
+      label={m(msg({ context: "folder new worktrees go in" })`Location`)}
+      defaultValue={field.text}
+      placeholder={
+        field.mixed
+          ? m(msg({ context: "values differ across targets" })`Mixed`)
+          : m(msg({ context: "worktrees go in the T3 home folder" })`Default`)
+      }
+      verbatim
+      disabled={props.disabled}
+      onChange={field.setText}
+    />
+  );
+}
+
+/** The ways to name a branch; the page's menu explains each. */
+export const BRANCH_NAMING_CHOICES: ReadonlyArray<{
+  readonly value: BranchNamingMode;
+  readonly title: string | Msg;
+  readonly description: string | Msg;
+}> = [
+  {
+    value: "static",
+    title: msg("Static prefix"),
+    description: msg("Add your prefix to the generated branch name."),
+  },
+  {
+    value: "semantic",
+    title: msg("Semantic prefix"),
+    description: msg`Let the model choose ${{ examples: "feat/, fix/, refactor/" }}, or another prefix.`,
+  },
+  {
+    value: "custom",
+    title: msg("Custom instructions"),
+    description: msg("Generate the complete name with no added prefix or suffix."),
+  },
+];
+
+/** How branches are named, with the text only the chosen way uses. */
+export function BranchNamesSection(props: {
+  readonly children: ReactNode;
+  readonly mode: BranchNamingMode | null;
+  readonly texts: WorktreeTexts;
+  readonly managed: string | undefined;
+  /** Per setting, since a policy can lock one and leave the other to the user. */
+  readonly disabled: Readonly<Record<"prefix" | "instructions", boolean>>;
+}) {
+  const m = useMessages();
+  const { mode, texts } = props;
+  const mixed = m(msg({ context: "values differ across targets" })`Mixed`);
+  const prefix = texts.field("branchNamePrefix");
+  const instructions = texts.field("branchNameInstructions");
+  const footer =
+    props.managed ??
+    (mode === "static"
+      ? m(
+          msg`Use ${{ short: "t3" }} or ${{ slash: "t3/" }} for ${{ example: "t3/add-search" }}. Leave empty for no prefix.`,
+        )
+      : mode === "custom"
+        ? m(msg("Append instructions to the naming prompt."))
+        : undefined);
+  return (
+    <GroupedSection title={m(msg("Branch names"))} {...(footer === undefined ? {} : { footer })}>
+      {props.children}
+      {mode === "static" ? (
+        <FieldRow
+          key={`prefix:${prefix.fieldKey}`}
+          label={m(msg({ context: "text before a branch name" })`Prefix`)}
+          defaultValue={prefix.text}
+          placeholder={prefix.mixed ? mixed : m(msg("No prefix"))}
+          verbatim
+          disabled={props.disabled.prefix}
+          onChange={prefix.setText}
+        />
+      ) : null}
+      {mode === "custom" ? (
+        <FieldRow
+          key={`instructions:${instructions.fieldKey}`}
+          defaultValue={instructions.text}
+          placeholder={
+            instructions.mixed
+              ? mixed
+              : m(
+                  msg`Use ${{ prefix: "julius/" }} followed by the issue ID and a short description.`,
+                )
+          }
+          multiline
+          disabled={props.disabled.instructions}
+          onChange={instructions.setText}
+        />
+      ) : null}
     </GroupedSection>
   );
 }
@@ -248,9 +292,10 @@ export function WorktreeCleanupSection(props: {
             isMixed("worktreeKeepWhen")
               ? mixed
               : m(WORKTREE_KEEP_WHEN[rules.worktreeKeepWhen].label),
-            Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label }]) => ({
+            Object.entries(WORKTREE_KEEP_WHEN).map(([id, { label, description }]) => ({
               id,
               title: m(label),
+              subtitle: m(description),
               on: !isMixed("worktreeKeepWhen") && id === rules.worktreeKeepWhen,
             })),
             disabledFor("worktreeKeepWhen"),

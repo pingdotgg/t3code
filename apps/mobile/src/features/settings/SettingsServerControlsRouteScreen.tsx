@@ -29,11 +29,11 @@ import {
 } from "../threads/thread-settings-options";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
-import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
@@ -49,10 +49,12 @@ import {
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import {
-  useWorktreeLocation,
+  BRANCH_NAMING_CHOICES,
+  BranchNamesSection,
   WorktreeCleanupSection,
-  WorktreeLocationSection,
+  WorktreeLocationRow,
 } from "./WorktreeSettings";
+import { useWorktreeTexts } from "./useWorktreeTexts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -315,6 +317,43 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  /** One setting with a few choices: its value, and a menu that explains each of them. */
+  const choiceRow = <K extends keyof ServerSettings>(
+    key: K,
+    label: string,
+    choices: ReadonlyArray<{
+      readonly mode: ServerSettings[K];
+      readonly label: string | Msg;
+      readonly description: string | Msg;
+      readonly disabledReason?: string;
+    }>,
+  ) => {
+    const selected = isMixed(key)
+      ? undefined
+      : choices.find((choice) => choice.mode === reference?.settings[key]);
+    const offered = choices.filter((choice) => choice.mode !== null || !projectSelected);
+    return (
+      <SettingsSelectRow
+        label={label}
+        value={
+          selected ? m(selected.label) : gt({ context: "values differ across targets" })`Mixed`
+        }
+        actions={offered.map((choice) => ({
+          id: String(choice.mode),
+          title: m(choice.label),
+          subtitle: choice.disabledReason ?? m(choice.description),
+          state: choice === selected ? "on" : "off",
+          attributes: { disabled: choice.disabledReason !== undefined },
+        }))}
+        disabled={disabledFor(key)}
+        onSelect={(id) => {
+          const choice = offered.find(({ mode }) => String(mode) === id);
+          if (choice) write({ [key]: choice.mode } as ServerSettingsPatch);
+        }}
+      />
+    );
+  };
+
   // Older environments always use the T3 home folder.
   const offersLocation =
     props.page === "worktrees" &&
@@ -323,9 +362,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.worktreesDirectory === true,
     );
-  const location = useWorktreeLocation({
+  const texts = useWorktreeTexts({
     targetsKey,
-    saved: uniform("worktreesDirectory"),
+    saved: {
+      worktreesDirectory: uniform("worktreesDirectory"),
+      branchNamePrefix: uniform("branchNamePrefix"),
+      branchNameInstructions: uniform("branchNameInstructions"),
+    },
     write,
   });
 
@@ -333,14 +376,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     <SettingsScreen
       title={m(PAGE_TITLES[props.page])}
       menus={[environmentMenu]}
-      {...(offersLocation && location.changed
+      {...(texts.changed
         ? {
             confirm: {
               label: gt`Save`,
               loading: pendingWrites > 0,
               onPress: () => {
                 Keyboard.dismiss();
-                location.save();
+                texts.save();
               },
             },
           }
@@ -623,26 +666,54 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "worktrees" ? (
               <>
-                <SettingsSection title={gt`New worktrees`}>
+                <SettingsSection
+                  title={gt`New worktrees`}
+                  footer={
+                    managed(
+                      "worktreeSubmodules",
+                      ...(offersLocation ? ["worktreesDirectory"] : []),
+                    ) ??
+                    (offersLocation
+                      ? gt`A new location does not move existing worktrees.`
+                      : undefined)
+                  }
+                >
                   <SettingsSwitchRow
-                    icon="arrow.triangle.branch"
                     label={gt`Start from remote`}
-                    subtitle={managedSubtitle(
-                      "newWorktreesStartFromOrigin",
-                      gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`,
-                    )}
+                    subtitle={
+                      managed("newWorktreesStartFromOrigin") ?? gt`Otherwise from the local branch`
+                    }
                     value={uniform("newWorktreesStartFromOrigin")}
                     disabled={disabledFor("newWorktreesStartFromOrigin")}
                     onValueChange={(value) => write({ newWorktreesStartFromOrigin: value })}
                   />
+                  {choiceRow("worktreeSubmodules", gt`Submodules`, SUBMODULE_CHOICES)}
+                  {offersLocation ? (
+                    <WorktreeLocationRow
+                      field={texts.field("worktreesDirectory")}
+                      disabled={disabledFor("worktreesDirectory")}
+                    />
+                  ) : null}
                 </SettingsSection>
-                {offersLocation ? (
-                  <WorktreeLocationSection
-                    location={location}
-                    managed={managed("worktreesDirectory")}
-                    disabled={disabledFor("worktreesDirectory")}
-                  />
-                ) : null}
+                <BranchNamesSection
+                  mode={uniform("branchNamingMode")}
+                  texts={texts}
+                  managed={managed(
+                    "branchNamingMode",
+                    "branchNamePrefix",
+                    "branchNameInstructions",
+                  )}
+                  disabled={{
+                    prefix: disabledFor("branchNamePrefix"),
+                    instructions: disabledFor("branchNameInstructions"),
+                  }}
+                >
+                  {choiceRow(
+                    "branchNamingMode",
+                    gt({ context: "how branch names are made" })`Naming`,
+                    BRANCH_NAMING_CHOICES,
+                  )}
+                </BranchNamesSection>
                 <WorktreeCleanupSection
                   targets={displayTargets}
                   projectSelected={projectSelected}
@@ -650,44 +721,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   managed={managed}
                   write={write}
                   onInherit={() => clearProjectOverrides(["worktreeCleanup"])}
-                />
-                <SettingsSection
-                  title={gt`Worktree submodules`}
-                  footer={managed("worktreeSubmodules")}
-                  trailing={
-                    pendingWrites === 0 && isMixed("worktreeSubmodules") ? (
-                      <MixedValuesLabel projectSelected={projectSelected} />
-                    ) : null
-                  }
-                >
-                  {SUBMODULE_CHOICES.filter(
-                    (choice) => choice.mode !== null || !projectSelected,
-                  ).map((choice, index) => (
-                    <SettingsChoiceRow
-                      key={choice.mode ?? "inherit"}
-                      label={m(choice.label)}
-                      description={m(choice.description)}
-                      selected={
-                        !isMixed("worktreeSubmodules") &&
-                        uniform("worktreeSubmodules") === choice.mode
-                      }
-                      separated={index > 0}
-                      disabled={disabledFor("worktreeSubmodules")}
-                      onPress={() => write({ worktreeSubmodules: choice.mode })}
-                    />
-                  ))}
-                </SettingsSection>
-                <BranchNamingSettings
-                  key={targetsKey}
-                  mode={uniform("branchNamingMode")}
-                  prefix={uniform("branchNamePrefix")}
-                  instructions={uniform("branchNameInstructions")}
-                  disabled={{
-                    mode: disabledFor("branchNamingMode"),
-                    prefix: disabledFor("branchNamePrefix"),
-                    instructions: disabledFor("branchNameInstructions"),
-                  }}
-                  onChange={write}
                 />
               </>
             ) : null}
