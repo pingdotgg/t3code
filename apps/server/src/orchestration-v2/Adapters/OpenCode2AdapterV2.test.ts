@@ -2049,16 +2049,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       returnedRunning(tool.id),
     ];
   };
-  const childReport = (inboxID: string, text: string, description = "Sleep") =>
+  const childReport = (inboxID: string, text: string, description = "Sleep", state = "completed") =>
     event("session.inbox.enqueued", {
       inboxID,
       sessionID: SESSION,
       item: {
         type: "synthetic",
         payload: {
-          text: `<subagent sessionID="${CHILD}" state="completed" description="${description}">\n${text}\n</subagent>`,
+          text: `<subagent sessionID="${CHILD}" state="${state}" description="${description}">\n${text}\n</subagent>`,
           description,
-          metadata: { source: "subagent", childID: CHILD, agent: "General", state: "completed" },
+          metadata: { source: "subagent", childID: CHILD, agent: "General", state },
         },
         delivery: "steer",
       },
@@ -2335,6 +2335,80 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       });
       yield* watch.until(() => watch.calls.get("Again")?.status === "completed");
       assert.deepEqual(watch.calls.get("Again"), { status: "completed", result: "SECOND_OK" });
+    }),
+  );
+
+  const stoppedReport = childReport("msg_report", "Subagent cancelled", "Sleep", "cancelled");
+  it.effect.each([
+    {
+      when: "with the next message",
+      afterStop: [execInt(CHILD), stoppedReport],
+      next: [
+        delivered("msg_report"),
+        ...callAgain({ background: true }),
+        execStart(CHILD),
+        execOk(),
+        execOk(CHILD),
+        childReport("msg_report_2", "AGAIN_OK"),
+        execStart(),
+        delivered("msg_report_2"),
+      ],
+      again: ["completed"],
+    },
+    {
+      when: "after a call that joined the stopped run",
+      afterStop: [],
+      next: [
+        ...callAgain({ background: true }),
+        execOk(),
+        execInt(CHILD),
+        stoppedReport,
+        execStart(),
+        ...interruptSeq(),
+        execInt(),
+        execStart(),
+      ],
+      again: ["interrupted"],
+    },
+  ])("tells a stopped subagent's old report from its next run when it comes $when", (row) =>
+    Effect.gen(function* () {
+      const offered = yield* Deferred.make<string | null>();
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        ...interruptSeq(CHILD),
+        ...row.afterStop,
+        ...interruptSeq(),
+        execInt(),
+        ...promptSeq(),
+        execStart(),
+        ...row.next,
+      ]).pipe(
+        Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+          offer: (request) => Deferred.succeed(offered, request.detail).pipe(Effect.asVoid),
+          take: Effect.never,
+        }),
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) => event.subagent.childThreadId !== null,
+      );
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* thread.turn("go ahead");
+      const detail = yield* Deferred.await(offered);
+      if (row.again.includes("completed")) assert.include(detail, "AGAIN_OK");
+      else assert.isNull(detail);
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        ({ subagent }) => subagent.title === "Again" && subagent.status !== "running",
+      );
+      const latest = new Map(
+        harness
+          .eventsOf("subagent.updated")
+          .map((event) => [event.subagent.id, event.subagent.status]),
+      );
+      assert.deepEqual([...latest.values()], ["interrupted", ...row.again]);
     }),
   );
 
