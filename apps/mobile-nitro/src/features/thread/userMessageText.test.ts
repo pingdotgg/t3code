@@ -1,8 +1,48 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { userMessageMarkdown } from "./userMessageText.ts";
+import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+
+import { userMessageMarkdown, withoutAssistantCitations } from "./userMessageText.ts";
 
 const markdown = (text: string) => userMessageMarkdown(text, text);
+
+const citation = (text: string, comment?: string) =>
+  `[Assistant quote](${formatAssistantCitationHref({
+    version: 1,
+    environmentId: "env" as never,
+    threadId: "thread" as never,
+    messageId: "message" as never,
+    text,
+    start: 0,
+    end: text.length,
+    prefix: "",
+    suffix: "",
+    ...(comment === undefined ? {} : { comment }),
+  })})`;
+
+describe("withoutAssistantCitations", () => {
+  it("keeps only the typed text, because the bubble shows each citation as a chip", () => {
+    expect(withoutAssistantCitations(`${citation("fixture")} next`)).toBe("next");
+    expect(
+      withoutAssistantCitations(`first ${citation("a")} then ${citation("b", "why")} last`),
+    ).toBe("first then last");
+    expect(withoutAssistantCitations(citation("only"))).toBe("");
+    expect(withoutAssistantCitations("no [link](https://example.com) here")).toBe(
+      "no [link](https://example.com) here",
+    );
+  });
+
+  it("leaves no empty first line where a chip had a line to itself", () => {
+    expect(withoutAssistantCitations(`${citation("a")} \nwhy?`)).toBe("why?");
+    expect(withoutAssistantCitations(`${citation("a")}\n\n  indented`)).toBe("  indented");
+    expect(withoutAssistantCitations(`first\n${citation("a")}\nlast`)).toBe("first\n\nlast");
+  });
+
+  it("is what a markdown bubble renders too", () => {
+    const source = `${citation("fixture")} see https://example.com`;
+    expect(userMessageMarkdown(source, "see https://example.com")).toBe("see https://example.com");
+  });
+});
 
 describe("userMessageMarkdown", () => {
   it("leaves text without links or markdown to the plain text node", () => {
