@@ -466,7 +466,10 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const readWorktreeLocalChanges = async (environmentId: EnvironmentId, worktreePath: string) => {
-    const result = await refreshVcsStatus({ environmentId, input: { cwd: worktreePath } });
+    const result = await refreshVcsStatus({
+      environmentId,
+      input: { cwd: worktreePath, localOnly: true },
+    });
     // An omitted status carries no file list, so it is as unknown as a failed read.
     const status = result._tag === "Success" && !("omitted" in result.value) ? result.value : null;
     return summarizeWorktreeLocalChanges(status);
