@@ -5,10 +5,14 @@ import {
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
-  issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
+import {
+  type MatrixEnvironment,
+  writeToEnvironments,
+} from "@t3tools/client-runtime/environment-matrix";
+import { issueTrackerSaveFailure } from "@t3tools/client-runtime/issue-tracker-hosts";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
@@ -25,6 +29,7 @@ import { hasSourceControlHostSettings } from "@t3tools/client-runtime/source-con
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type {
   SourceControlProviderKind,
   SourceControlSignInPrompt,
@@ -33,9 +38,8 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
-import { useNavigation, useRoute } from "nitro-ui-navigation";
-import type { StackNavigationProp } from "nitro-ui-navigation";
+import { useRef, useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -48,20 +52,18 @@ import { issueTrackerEnvironment, sourceControlEnvironment } from "../../state/s
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, confirmAlert, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage, TextBlock } from "./controls.tsx";
 import {
   type SettingsTarget,
   settingsTargetsAtom,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
+import { IssueTrackerAccounts, IssueTrackerOverview } from "./IssueTrackerList.tsx";
 import { SourceControlHostSections } from "./SourceControlProviderList.tsx";
 import { SourceControlAccountSections } from "./SourceControlAccounts.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
-
-type Navigation = StackNavigationProp<SettingsRoutes>;
 
 function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
   const result = useAtomValue(atom);
@@ -101,81 +103,6 @@ export function Mark(props: {
       layout={{ width: size, height: size }}
       {...(mark.tinted ? { style: { tintColor: theme.icon } } : {})}
     />
-  );
-}
-
-/** One integration in a list: a status dot, its state and its own page. */
-function IntegrationRow(props: {
-  readonly icon: ReactNode;
-  readonly label: string;
-  readonly detail?: string | null;
-  readonly description: string;
-  readonly ready: boolean;
-  readonly onPress?: () => void;
-}) {
-  const theme = useTheme();
-  const summary = (
-    <View layout={{ gap: 2 }}>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View
-          layout={{ width: 7, height: 7 }}
-          style={{ background: props.ready ? theme.online : theme.iconMuted, cornerRadius: 3.5 }}
-        />
-        {props.icon}
-        <Text
-          fontSize={16}
-          fontWeight="bold"
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-        >
-          {props.label}
-        </Text>
-        {props.detail ? (
-          <Text
-            fontSize={12}
-            color={theme.secondary}
-            numberOfLines={1}
-            iosRenderer="core-text"
-            layout={{ flexShrink: 1 }}
-          >
-            {props.detail}
-          </Text>
-        ) : null}
-      </View>
-      <Text fontSize={12} color={theme.secondary} numberOfLines={2}>
-        {props.description}
-      </Text>
-    </View>
-  );
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 14,
-        paddingBottom: 14,
-      }}
-    >
-      {props.onPress ? (
-        <Pressable onPress={props.onPress} layout={{ flex: 1 }}>
-          {summary}
-        </Pressable>
-      ) : (
-        <View layout={{ flex: 1 }}>{summary}</View>
-      )}
-      {props.onPress ? (
-        <Pressable
-          onPress={props.onPress}
-          layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-        >
-          <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
-        </Pressable>
-      ) : null}
-    </View>
   );
 }
 
@@ -259,49 +186,6 @@ function ActionLine(props: {
       tint={tint}
       {...(props.disabled === true ? {} : { onPress: props.onPress })}
     />
-  );
-}
-
-/** The issue trackers of an environment, where its server has them. */
-export function IssueTrackerSection(props: { readonly target: SettingsTarget }) {
-  const navigation = useNavigation<Navigation>();
-  const m = useMessages();
-  const { environmentId } = props.target;
-  const query = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
-  const trackers = (query.data?.trackers ?? []).flatMap((tracker) => [
-    tracker,
-    ...(query.data?.accounts ?? []).filter((account) => account.tracker === tracker.tracker),
-  ]);
-  if (trackers.length === 0) {
-    return query.error ? (
-      <GroupedSection title={m(msg("Issue trackers"))} footer={query.error}>
-        <ActionLine icon="arrow.clockwise" title={m(msg("Try again"))} onPress={query.refresh} />
-      </GroupedSection>
-    ) : null;
-  }
-  return (
-    <GroupedSection title={m(msg("Issue trackers"))}>
-      {trackers.map((tracker) => (
-        <IntegrationRow
-          key={`${tracker.tracker}-${tracker.accountId ?? ""}`}
-          icon={<Mark mark={`tracker-${tracker.tracker}`} fallback="circle.dashed" />}
-          label={
-            tracker.workspace
-              ? `${tracker.displayName} · ${tracker.workspace}`
-              : tracker.displayName
-          }
-          description={issueTrackerSummary(tracker, issueTrackerBindings(query.data), m)}
-          ready={tracker.connected && tracker.account !== null}
-          onPress={() =>
-            navigation.push("IssueTracker", {
-              environmentId,
-              tracker: tracker.tracker,
-              ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
-            })
-          }
-        />
-      ))}
-    </GroupedSection>
   );
 }
 
@@ -783,37 +667,42 @@ function SourceControlHostFieldsForm(props: {
   );
 }
 
-export function IssueTrackerScreen() {
-  const params = useRoute().params as SettingsRoutes["IssueTracker"];
+/** One tracker account on one environment: its credential and the projects that read it. */
+function IssueTrackerSettings(props: SettingsRoutes["IssueTracker"]) {
   const m = useMessages();
-  const { environmentId } = params;
+  const { environmentId, accountId } = props;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const query = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
   const canEdit = useAtomValue(issueTrackerEnvironment.connect.permissionAtom(environmentId));
   const tracker = [...(query.data?.trackers ?? []), ...(query.data?.accounts ?? [])].find(
-    (entry) => entry.tracker === params.tracker && entry.accountId === params.accountId,
+    (entry) => entry.tracker === props.tracker && entry.accountId === accountId,
   );
   const disabled = !canWrite || !canEdit;
-  if (!environment || !tracker) {
-    return (
-      <SettingsPage lazy>
-        <Unavailable />
-      </SettingsPage>
-    );
-  }
+  if (!environment || !tracker) return <Unavailable />;
+  const environments = [
+    {
+      environmentId,
+      label: environment.label,
+      machine: resolveEnvironmentMachineKind(environment.serverConfig),
+      online: true,
+    },
+  ];
+  const added =
+    accountId === undefined
+      ? (query.data?.accounts ?? []).filter((account) => account.tracker === props.tracker)
+      : [];
   const bindings = issueTrackerBindings(query.data);
   const usable = tracker.connected && tracker.account !== null;
   const canAddAccount =
-    params.accountId === undefined &&
-    (tracker.connected ||
-      (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
+    accountId === undefined &&
+    (tracker.connected || added.length > 0) &&
     environment.serverConfig.environment.capabilities.issueTrackerAccounts === true;
   return (
-    <SettingsPage lazy>
+    <>
       <Note>{issueTrackerSummary(tracker, bindings, m)}</Note>
       <IssueTrackerCredentialForm
         title={tracker.credential.label}
-        environmentId={environmentId}
+        environments={environments}
         tracker={tracker}
         disabled={disabled}
       />
@@ -827,32 +716,69 @@ export function IssueTrackerScreen() {
           disabled={disabled}
         />
       ) : null}
+      <IssueTrackerAccounts environmentId={environmentId} accounts={added} />
       {canAddAccount ? (
         <IssueTrackerCredentialForm
           title={m(msg("Another account"))}
           footer={m(msg`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`)}
-          environmentId={environmentId}
+          environments={environments}
           tracker={tracker}
           disabled={disabled}
           addAccount
         />
       ) : null}
-    </SettingsPage>
+    </>
   );
 }
 
 /** The credential for one tracker, with what replaces, removes or creates it. */
-function IssueTrackerCredentialForm(props: {
+
+/** One tracker for everything the Settings filter selects. */
+export function IssueTrackerOverviewScreen() {
+  const { tracker } = useRoute().params as SettingsRoutes["IssueTrackerOverview"];
+  const { selectedTargets } = useSettingsScopeFilter();
+  const [only, ...others] = selectedTargets;
+  return (
+    <SettingsPage lazy>
+      {only === undefined ? (
+        <Unavailable />
+      ) : others.length === 0 ? (
+        <IssueTrackerSettings
+          key={only.environmentId}
+          environmentId={only.environmentId}
+          tracker={tracker}
+        />
+      ) : (
+        <IssueTrackerOverview tracker={tracker} environments={selectedTargets} />
+      )}
+    </SettingsPage>
+  );
+}
+
+export function IssueTrackerScreen() {
+  const params = useRoute().params as SettingsRoutes["IssueTracker"];
+  return (
+    <SettingsPage lazy>
+      <IssueTrackerSettings {...params} />
+    </SettingsPage>
+  );
+}
+
+/**
+ * The credential for one tracker, with what replaces, removes or creates it. It is saved on every
+ * environment given; only a tracker that isn't connected takes more than one.
+ */
+export function IssueTrackerCredentialForm(props: {
   readonly title: string;
   readonly footer?: string;
-  readonly environmentId: EnvironmentId;
+  readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly tracker: IssueTrackerConnection;
   readonly disabled: boolean;
   /** Saves the credential as a new account instead of replacing this one's. */
   readonly addAccount?: boolean;
 }) {
   const m = useMessages();
-  const { environmentId, tracker } = props;
+  const { environments, tracker } = props;
   const fields = tracker.credential.fields ?? [];
   const initialDrafts = props.addAccount ? {} : (tracker.fields ?? {});
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(initialDrafts);
@@ -864,36 +790,45 @@ function IssueTrackerCredentialForm(props: {
     if (token !== null && !complete) return;
     setBusy(true);
     setFailure(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      issueTrackerEnvironment.connect,
-      {
-        environmentId,
-        input: {
-          tracker: tracker.tracker,
-          token,
-          ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
-          ...(token === null || fields.length === 0
-            ? {}
-            : {
-                fields: Object.fromEntries(
-                  fields.map((field) => [field.key, drafts[field.key]!.trim()]),
-                ),
-              }),
+    const outcome = await writeToEnvironments(environments, ({ environmentId }) =>
+      runAtomCommand(
+        appAtomRegistry,
+        issueTrackerEnvironment.connect,
+        {
+          environmentId,
+          input: {
+            tracker: tracker.tracker,
+            token,
+            ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
+            ...(token === null || fields.length === 0
+              ? {}
+              : {
+                  fields: Object.fromEntries(
+                    fields.map((field) => [field.key, drafts[field.key]!.trim()]),
+                  ),
+                }),
+          },
         },
-      },
-      { reportFailure: false },
+        { reportFailure: false },
+      ),
     );
     setBusy(false);
-    if (!AsyncResult.isFailure(result)) {
-      if (props.addAccount) {
-        setDrafts({});
-        setGeneration((value) => value + 1);
-      }
-      return;
-    }
-    const error = squashAtomCommandFailure(result);
-    setFailure(issueTrackerConnectFailure(error) ?? mNow(msg("The request failed.")));
+    const reason = issueTrackerSaveFailure(outcome, mNow);
+    setFailure(reason);
+    if (reason !== null || !props.addAccount) return;
+    setDrafts({});
+    setGeneration((value) => value + 1);
+  };
+  const disconnect = async () => {
+    const confirmed = await confirmAlert({
+      title: m(msg`Disconnect ${{ tracker: tracker.displayName }}?`),
+      message: m(
+        msg`This removes the credential and its project links from ${{ environment: environments[0]!.label }}.`,
+      ),
+      confirmTitle: m(msg("Disconnect")),
+      destructive: true,
+    });
+    if (confirmed) await submit(null);
   };
   const helpUrl = tracker.credential.helpUrl;
   const locked = props.disabled || busy;
@@ -944,7 +879,7 @@ function IssueTrackerCredentialForm(props: {
             title={m(msg("Disconnect"))}
             destructive
             disabled={locked}
-            onPress={() => void submit(null)}
+            onPress={() => void disconnect()}
           />
         ) : null}
       </GroupedSection>

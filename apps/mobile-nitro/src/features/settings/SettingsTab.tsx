@@ -57,6 +57,7 @@ import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import {
+  IssueTrackerOverviewScreen,
   IssueTrackerScreen,
   SourceControlHostScreen,
   SourceControlProviderScreen,
@@ -103,6 +104,7 @@ const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
+const StandardIssueTrackerOverviewScreen = standardSettings(IssueTrackerOverviewScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
@@ -333,6 +335,11 @@ export function SettingsTab() {
             sourceControlClients.find(route.params.kind)?.label ??
             m(msg({ context: "settings page of one source control provider" })`Provider`),
         })}
+      />
+      <SettingsStack.Screen
+        name="IssueTrackerOverview"
+        component={StandardIssueTrackerOverviewScreen}
+        options={({ route }) => ({ title: route.params.name })}
       />
       <SettingsStack.Screen
         name="IssueTracker"

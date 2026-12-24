@@ -10,7 +10,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentServerConfig } from "./connection/presentation.ts";
-import type { MatrixEnvironment } from "./environmentMatrix.ts";
+import { type MatrixEnvironment, oddCellOut } from "./environmentMatrix.ts";
 import { isSourceControlProviderOffered } from "./operations/projects.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -117,17 +117,14 @@ export const sourceControlHostState = (
 export function sourceControlHostStatus({ cells }: SourceControlHostRow, resolve: M): string {
   const [first] = cells;
   if (first === undefined) return "";
-  const byState = new Map<HostState, SourceControlHostCell[]>();
-  for (const cell of cells) byState.set(cell.state, [...(byState.get(cell.state) ?? []), cell]);
-  if (byState.size === 1) {
+  if (cells.every(({ state }) => state === first.state)) {
     return cells.every(({ account }) => account === first.account)
       ? sourceControlHostState(first, resolve)
       : resolve(STATE_TEXT[first.state]);
   }
   // What it still needs somewhere says more than where it works.
-  const odd = [...byState.values()].filter((group) => group.length === 1).map(([cell]) => cell!);
-  const differing = odd.find(({ state }) => state !== "ready") ?? odd[0];
-  if (byState.size === 2 && differing !== undefined) {
+  const differing = oddCellOut(cells, "ready");
+  if (differing !== undefined) {
     const environment = differing.environment.label;
     switch (differing.state) {
       case "ready":
@@ -146,7 +143,7 @@ export function sourceControlHostStatus({ cells }: SourceControlHostRow, resolve
     }
   }
   return resolve(
-    msg`Mixed · signed in on ${{ count: byState.get("ready")?.length ?? 0 }} of ${{ total: cells.length }}`,
+    msg`Mixed · signed in on ${{ count: cells.filter(({ state }) => state === "ready").length }} of ${{ total: cells.length }}`,
   );
 }
 

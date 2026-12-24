@@ -41,7 +41,7 @@ import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoi
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import { IssueTrackerSection } from "./components/IssueTrackerSection";
+import { IssueTrackerList } from "./components/IssueTrackerList";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
 import { SourceControlProviderList } from "./components/SourceControlProviderList";
@@ -573,7 +573,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 {projectSelected ? null : (
                   <SourceControlProviderList environments={selectedTargets} />
                 )}
-                {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
+                {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
                 {projectSelected ? (
                   <ProjectAccountSection
                     targets={targets}

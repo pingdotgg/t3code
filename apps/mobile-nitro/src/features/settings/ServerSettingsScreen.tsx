@@ -78,7 +78,7 @@ import { saveSettingsWrites } from "./saveSettingsWrites.ts";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlProviderList } from "./SourceControlProviderList.tsx";
-import { IssueTrackerSection } from "./SourceControlScreens.tsx";
+import { IssueTrackerList } from "./IssueTrackerList.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -696,7 +696,6 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const firstTarget = selectedTargets[0] ?? null;
   const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
 
   return (
@@ -914,10 +913,7 @@ export function ServerSettingsScreen() {
         {page === "source-control" ? (
           <>
             {projectSelected ? null : <SourceControlProviderList environments={selectedTargets} />}
-            {!projectSelected &&
-            firstTarget?.serverConfig.environment.capabilities.issues === true ? (
-              <IssueTrackerSection target={firstTarget} />
-            ) : null}
+            {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
             {projectSelected ? (
               <ProjectAccountSection
                 targets={targets}
