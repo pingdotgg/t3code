@@ -1,9 +1,34 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
+/* The terminal surface builds its DOM with utility classes from the shared package. */
+@source "../../../packages/terminal-ghostty/src";
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
 @property --resizable-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Base UI writes these on every scroll step. It stops their inheritance in other engines, but in
+   WebKit each step restyled all content. Only the viewport itself reads them. */
+@property --scroll-area-overflow-x-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-area-overflow-x-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-area-overflow-y-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --scroll-area-overflow-y-end {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
@@ -249,6 +274,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* The voice level's bars grow in once when its capsule appears. */
+  --animate-voice-level-in: voice-level-in 240ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -384,6 +411,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       stroke-dashoffset: 12;
     }
   }
+  @keyframes voice-level-in {
+    from {
+      opacity: 0;
+      scale: 1 0.2;
+    }
+  }
   @keyframes status-ping {
     /* Burst first (immediate feedback for click ripples), then hold
        invisible for the rest of the cycle. Mirrors animate-ping's
@@ -401,10 +434,42 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
+   opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
+   as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
+   browsers do not know that syntax and skip it. */
+@utility truncate {
+  &:not([dir], code, pre, .font-mono, body :is([dir], code, pre, .font-mono) *) {
+    unicode-bidi: plaintext;
+    text-overflow: ellipsis ellipsis;
+  }
+}
+@layer base {
+  [class*="line-clamp-"]:not(
+    [dir],
+    code,
+    pre,
+    .font-mono,
+    body :is([dir], code, pre, .font-mono) *
+  ) {
+    unicode-bidi: plaintext;
+  }
+}
+
+@utility glass-backdrop {
+  -webkit-backdrop-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+  backdrop-filter: var(
+    --glass-backdrop-filter,
+    blur(var(--glass-blur)) saturate(var(--glass-saturation))
+  );
+}
+
 @utility surface-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
@@ -419,8 +484,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent)
     ),
     color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
 
   &[data-variant="error"] {
     --alert-glass-tint: var(--destructive);
@@ -473,6 +537,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
+   selectors never match the dark variant, so these keep the colours text matches really show. */
+[data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
+[data-thread-find-highlights] [data-markdown-math="display"][data-thread-find-match="match"] > svg {
+  color: var(--app-theme-search-match-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(--app-theme-search-match-background, oklch(0.915 0.11 85));
+}
+
+[data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="active"],
+[data-thread-find-highlights]
+  [data-markdown-math="display"][data-thread-find-match="active"]
+  > svg {
+  color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
+  background-color: var(
+    --app-theme-search-match-active-background,
+    oklch(0.774202 0.151946 74.331)
+  );
+}
+
 /* Read aloud keeps the text's own colour, so it stays legible under find matches on either theme.
    The tokens carry the theme because a highlight selector cannot take the dark variant. */
 :root[data-read-aloud-highlights] ::highlight(t3-read-aloud-block) {
@@ -500,8 +583,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dialog-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  @apply glass-backdrop;
   border-color: color-mix(
     in srgb,
     color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
@@ -527,8 +609,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility dialog-backdrop {
   background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(4px));
+  backdrop-filter: var(--glass-backdrop-filter, blur(4px));
 
   @variant dark {
     background: color-mix(in srgb, var(--background) 64%, transparent);
@@ -545,8 +627,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--dropdown-glass-surface) 18%,
     color-mix(in srgb, var(--dropdown-glass-surface) var(--glass-opacity), transparent)
   );
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
+  backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
   border: 1px solid
     color-mix(
       in srgb,
@@ -641,35 +723,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
-  }
-}
-
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-}
-
 @utility visible-animate-spin {
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
@@ -752,6 +805,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   margin-inline-start: var(--live-activity-focus-width);
 }
 
+@utility live-tool-shine {
+  & > .live-activity-focus {
+    width: calc(100% + var(--live-activity-focus-width));
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 2.25rem,
+      transparent var(--live-activity-focus-width)
+    );
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black 2.25rem,
+      transparent var(--live-activity-focus-width)
+    );
+  }
+
+  .live-activity-focus-aligned {
+    /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
+    width: calc(100% - var(--live-activity-focus-width));
+    margin-inline: 0;
+    margin-left: var(--live-activity-focus-width);
+  }
+}
+
 @property --assistant-citation-highlight-opacity {
   syntax: "<number>";
   inherits: true;
@@ -764,12 +842,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   [data-citation-highlighted] ::highlight(t3-assistant-citation) {
     background-color: color-mix(
       in oklab,
-      var(--primary) calc(var(--assistant-citation-highlight-opacity) * 100%),
+      var(--assistant-citation-highlight-color)
+        calc(var(--assistant-citation-highlight-opacity) * var(--assistant-citation-highlight-peak)),
       transparent
     );
   }
   body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
-    background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+    background-color: color-mix(
+      in oklab,
+      var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),
+      transparent
+    );
   }
   :root {
     /* Keep the original T3 Code artwork palettes as the defaults. Built-in
@@ -833,6 +916,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
   body {
     @apply text-foreground relative;
+  }
+}
+
+/* Focus rings are box-shadows, which forced colors removes. Unlayered so it beats layered outline-none. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid;
   }
 }
 
@@ -1263,6 +1353,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* Read aloud: a soft wash on the block being read and a strong one on the spoken word. */
   --read-aloud-block: color-mix(in srgb, var(--info) 9%, transparent);
   --read-aloud-word: color-mix(in srgb, var(--info) 32%, transparent);
+  --assistant-citation-highlight-color: var(--primary);
+  --assistant-citation-highlight-peak: 45%;
   /* Messages from a guest link, and the sidebar Request status. */
   --guest: var(--color-fuchsia-500);
   --guest-foreground: var(--color-fuchsia-600);
@@ -1322,6 +1414,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --info-foreground: var(--color-blue-400);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
+    @supports (color: oklch(from white min(l, 0.62) c h)) {
+      --assistant-citation-highlight-color: oklch(from var(--primary) min(l, 0.62) c h);
+      --assistant-citation-highlight-peak: 80%;
+    }
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
@@ -1866,12 +1962,24 @@ body {
   :where(svg.lucide[stroke-width="2"]) {
     stroke-width: 1.75;
   }
+
+  /* Chromium 151-153 reshapes edited text from a reused prefix, so ligatures
+     like `->` lose their shaft once a space follows. Non-zero word-spacing
+     forces a full reshape; see .composer-tiptap.ProseMirror. */
+  :where(input, textarea) {
+    word-spacing: 0.01px;
+  }
 }
 
 html,
 body {
   min-height: calc(100svh + env(safe-area-inset-top));
   overscroll-behavior: none;
+}
+
+/* Chromium applies the root overscroll policy to nested scroll bounce. */
+html.electron {
+  overscroll-behavior-y: contain;
 }
 
 body {
@@ -2003,6 +2111,12 @@ code {
 }
 
 .drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
+/* A fullscreen window cannot move, and drag regions there trigger stray pointermove
+   events on no-drag controls (electron/electron#55100). */
+[data-window-fullscreen] .drag-region {
   -webkit-app-region: initial;
 }
 
@@ -2485,8 +2599,9 @@ code {
   padding-inline-start: 0;
 }
 
+/* Keep small end padding so overhanging or italic glyphs are not clipped by the scroll viewport. */
 .chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
+  padding-inline-end: 0.4em;
 }
 
 .chat-markdown thead th {
@@ -2721,9 +2836,12 @@ code {
   margin: 0;
 }
 
-.composer-tiptap:focus,
-.composer-tiptap .ProseMirror:focus {
-  outline: none;
+/* Forced colors keeps the shared :focus-visible outline, the editor's only focus cue there. */
+@media (forced-colors: none) {
+  .composer-tiptap:focus,
+  .composer-tiptap .ProseMirror:focus {
+    outline: none;
+  }
 }
 
 .composer-tiptap :not(pre) > code {
@@ -2746,6 +2864,15 @@ code {
 /* Delimiters of source restored by undo or redo, once the caret leaves it. */
 .composer-rich-marker-hidden {
   display: none;
+}
+
+/* Chromium paints the caret before a wrapped chip on the chip's line. An empty
+   inline box keeps it beside the preceding text. Selected chips need a single
+   box for their outline or range highlight. */
+.composer-tiptap
+  span.react-renderer:not(.ProseMirror-selectednode, .composer-chip-range-selected)::before {
+  content: "";
+  display: inline-block;
 }
 
 /* Selected chips (node selection from arrowing into or clicking a chip). */

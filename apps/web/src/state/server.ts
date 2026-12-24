@@ -1,14 +1,13 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-  type EnvironmentTheme,
-  type ServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerLifecycleLegacyThreadMigrationPayload,
-  type ServerLifecycleWelcomePayload,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentTheme,
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerLifecycleLegacyThreadMigrationPayload,
+  ServerLifecycleWelcomePayload,
+  ServerProvider,
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   AVAILABLE_CONNECTION_STATE,
   presentConnectionState,
@@ -19,22 +18,21 @@ import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
-import {
-  connectionAtomRuntime,
-  WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
-} from "../connection/runtime";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import { type ProviderUpdateCandidate } from "@t3tools/client-runtime/provider-update-all";
+import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
-  ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
   omitRefreshedProviders: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
@@ -85,13 +83,41 @@ export const primaryServerConfigAtom = Atom.make(
   (get): ServerConfig | null => get(primaryServerStateAtom).config,
 ).pipe(Atom.withLabel("web-primary-server-config"));
 
-// The config cache can outlive the session and predate an opt-out.
-export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null => {
+// The config cache can outlive the session and predate an opt-out, so nothing is allowed until
+// this session has its own config. From then on the server's current permission counts, so a
+// host that goes from Off to Minimal resumes tracing without a reload.
+const primaryRelayTracingSessionAtom = Atom.make((get) => {
   const environmentId = get(primaryEnvironmentIdAtom);
-  const config =
+  const initial =
     environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
-  return config === null ? null : config.observability.relayTracingAllowed !== false;
-}).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
+  // Only the observability part counts: other parts of the config change without a new session.
+  const live = get(primaryServerConfigAtom)?.observability ?? null;
+  const previous = Option.getOrNull(
+    get.self<{
+      readonly initial: ServerConfig | null;
+      readonly staleLive: ServerConfig["observability"] | null;
+      readonly allowed: boolean | null;
+    }>(),
+  );
+  if (initial === null) return { initial, staleLive: live, allowed: null };
+  // A new session starts from its own config. The live config it finds can be the last value of
+  // the session before, so it counts only after it changes.
+  if (previous?.initial !== initial) {
+    return {
+      initial,
+      staleLive: live,
+      // A live Off counts at once, also when it may be the last value of the session before.
+      allowed:
+        initial.observability.relayTracingAllowed !== false && live?.relayTracingAllowed !== false,
+    };
+  }
+  if (live === null || live === previous.staleLive) return previous;
+  return { initial, staleLive: null, allowed: live.relayTracingAllowed !== false };
+}).pipe(Atom.withLabel("web-primary-relay-tracing-session"));
+
+export const primaryRelayTracingAllowedAtom = Atom.make(
+  (get): boolean | null => get(primaryRelayTracingSessionAtom).allowed,
+).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(
   (get): ServerConfigStreamEvent | null => get(primaryServerStateAtom).latestEvent,
@@ -209,14 +235,78 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
+function sameProviderMaps(
+  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [environmentId, providers] of left) {
+    if (right.get(environmentId) !== providers) return false;
+  }
+  return true;
+}
+
+export const environmentProvidersIgnoringCheckedAtAtom = Atom.family(
+  (environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<ServerProvider> | null => {
+      const providers = get(serverEnvironment.providersValueAtom(environmentId));
+      if (providers === null) return null;
+      return reuseProvidersIgnoringCheckedAt(
+        Option.getOrNull(get.self<ReadonlyArray<ServerProvider> | null>()),
+        providers,
+      );
+    }).pipe(Atom.withLabel(`web-environment-providers-ignoring-checked-at:${environmentId}`)),
+);
+
 export const providersIgnoringCheckedAtAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ServerProvider> =>
-    reuseProvidersIgnoringCheckedAt(
-      Option.getOrNull(get.self<ReadonlyArray<ServerProvider>>()),
-      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
-    ),
+  Atom.make(
+    (get): ReadonlyArray<ServerProvider> =>
+      get(environmentProvidersIgnoringCheckedAtAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
   ).pipe(Atom.withLabel(`web-providers-ignoring-checked-at:${environmentId}`)),
 );
+
+export const primaryServerProvidersIgnoringCheckedAtAtom = Atom.make(
+  (get): ReadonlyArray<ServerProvider> => {
+    const environmentId = get(primaryEnvironmentIdAtom);
+    return environmentId === null
+      ? EMPTY_SERVER_PROVIDERS
+      : get(providersIgnoringCheckedAtAtom(environmentId));
+  },
+).pipe(Atom.withLabel("web-primary-server-providers-ignoring-checked-at"));
+
+const environmentProviderUpdateCandidatesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<ProviderUpdateCandidate> =>
+    reuseProviderUpdateCandidates(
+      Option.getOrNull(get.self<ReadonlyArray<ProviderUpdateCandidate>>()),
+      get(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
+    ),
+  ).pipe(Atom.withLabel(`web-provider-update-candidates:${environmentId}`)),
+);
+
+export const providerUpdateCandidatesByEnvironmentAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    next.set(environmentId, get(environmentProviderUpdateCandidatesAtom(environmentId)));
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderUpdateCandidate>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-provider-update-candidates-by-environment"));
+
+export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
+  const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    const providers = get(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+    if (providers !== null) {
+      next.set(environmentId, providers);
+    }
+  }
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>>(),
+  );
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,

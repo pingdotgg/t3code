@@ -6,18 +6,23 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
+import {
+  agentDelegateWorktrees,
+  agentGitDirectories,
+  agentWorkingDirectories,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
+import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
@@ -26,7 +31,7 @@ import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
-import { readThreadTurnItems } from "../../state/entities";
+import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
@@ -42,10 +47,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
-  const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
-      ? gt`(empty response)`
-      : text;
+  const emptyResponse = !row.message.streaming && text.trim().length === 0;
+  const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
 
   return (
     <>
@@ -71,14 +74,35 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
+              // Adding offsets only at completion replaces static list HTML and clears selections.
+              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
-              agentDirectories={() =>
-                ctx.threadRef && row.projectedItem
-                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                  : []
-              }
+              agentDirectories={() => {
+                const { threadRef, markdownCwd } = ctx;
+                const reply = row.projectedItem;
+                if (!threadRef || !reply || !markdownCwd) return { worked: [] };
+                const items = readThreadTurnItems(threadRef);
+                const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                return {
+                  git: () =>
+                    agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
+                  worked: [
+                    () => visited,
+                    async () =>
+                      agentDelegateWorktrees(
+                        items,
+                        reply,
+                        [markdownCwd, ...visited],
+                        await readEnvironmentThreadsWithFamily(
+                          threadRef.environmentId,
+                          reply.sourceThreadId,
+                        ),
+                      ),
+                  ],
+                };
+              }}
               threadRef={ctx.threadRef ?? undefined}
               isStreaming={Boolean(row.message.streaming)}
               streamingId={row.message.id}
@@ -88,6 +112,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
               onRunShellCommand={ctx.onRunShellCommand}
               onImageExpand={ctx.onImageExpand}
+              mediaSizes={row.message.mediaSizes}
             />
           </AssistantCitationSource>
         </div>
@@ -109,6 +134,26 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         ) : null}
       </div>
     </>
+  );
+}
+
+/** A phone Home Screen widget an agent saved; only the mobile app can place it. */
+export function HomeWidgetTimelineRow() {
+  return (
+    <div className="mx-1 flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-sm">
+      <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" />
+      <div className="min-w-0">
+        <p className="font-medium">
+          <T>Home Screen widget</T>
+        </p>
+        <p className="text-muted-foreground text-xs">
+          <T>
+            Home Screen widgets aren't supported on this platform. The next version of the T3 Code
+            phone app can add this widget.
+          </T>
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -241,7 +286,7 @@ function AssistantMessageMeta({
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         alwaysVisible
           ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
         className,
       )}
     >
@@ -260,7 +305,12 @@ function AssistantMessageMeta({
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
-        <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
+        <ReadAloudButton
+          id={`${ctx.routeThreadKey}:${message.id}`}
+          text={message.text}
+          environmentId={ctx.activeThreadEnvironmentId}
+          windowsDrivePaths={ctx.windowsDrivePaths}
+        />
       )}
       {!message.streaming && (
         <SharedTooltipTrigger
@@ -280,10 +330,10 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   const { threadRef, onReplyToResponse } = ctx;
   if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
 
-  const reply = () => {
+  const reply = (ownerDocument: Document) => {
     // The meta row can sit below trailing tool rows, so the message may be virtualized away.
     const source = [
-      ...document.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+      ...ownerDocument.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
     ].find(
       (element) =>
         element.dataset.assistantCitationSource === message.id &&
@@ -308,7 +358,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
           type="button"
           size="xs"
           variant="ghost-muted"
-          onClick={reply}
+          onClick={(event) => reply(event.currentTarget.ownerDocument)}
           aria-label={gt`Reply to this response`}
         />
       }
@@ -387,6 +437,7 @@ export function HtmlRenderTimelineRow({
   row: Extract<TimelineRow, { kind: "html-render" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const active = use(ThreadFindTimelineContext)?.activeFindMatch?.entryId === row.id;
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
 
@@ -394,13 +445,24 @@ export function HtmlRenderTimelineRow({
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
   return (
-    <div className="html-preview-lane min-w-0 px-1">
+    <div className="html-preview-lane relative min-w-0 px-1">
       <HtmlRenderFrame
         key={row.htmlRender.attachmentId}
         environmentId={ctx.activeThreadEnvironmentId}
         htmlRender={row.htmlRender}
         threadRef={ctx.threadRef ?? undefined}
         onFullscreenChange={onFullscreenChange}
+      />
+      {/* The highlight observer needs a data-thread-find-text node to notice this row mounting. */}
+      <span
+        aria-hidden
+        data-thread-find-text
+        data-thread-find-visual
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-md",
+          active &&
+            "outline-2 outline-(color:--app-theme-search-match-active-background,oklch(0.774202_0.151946_74.331))",
+        )}
       />
     </div>
   );

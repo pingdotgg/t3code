@@ -7,14 +7,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -78,17 +77,19 @@ export function MissingWorkspaceCard(props: {
               })
             }
           />
-          <Button
-            label={m(msg("Continue without project"))}
-            fullWidth
-            onPress={() =>
-              navigation.push("ThreadWorkspace", {
-                environmentId: thread.environmentId,
-                threadId: thread.id,
-                mode: "scratch",
-              })
-            }
-          />
+          {thread.lineage.sideChat !== true ? (
+            <Button
+              label={m(msg("Continue without project"))}
+              fullWidth
+              onPress={() =>
+                navigation.push("ThreadWorkspace", {
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                  mode: "scratch",
+                })
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       <Button
@@ -106,10 +107,11 @@ export function ThreadWorkspaceSheet() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadWorkspace"];
   const { environmentId, threadId, mode } = params;
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+  const thread = useAtomValue(
+    environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
+  );
   const current = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const projects = allProjects.filter(
@@ -150,7 +152,7 @@ export function ThreadWorkspaceSheet() {
       );
       return;
     }
-    if (focused) navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (
@@ -196,24 +198,27 @@ export function ThreadWorkspaceSheet() {
                   paddingBottom: 12,
                 }}
               >
-                <ProjectFavicon
-                  environmentId={project.environmentId}
-                  faviconPath={project.faviconPath}
-                  projectIcon={project.projectIcon}
-                  projectTitle={project.title}
-                  size={20}
-                  workspaceRoot={project.workspaceRoot}
-                />
-                <View layout={{ flex: 1, gap: 2 }}>
-                  <Text
-                    fontSize={15}
-                    fontWeight="medium"
-                    color={theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                  >
-                    {project.title}
-                  </Text>
+                <View layout={{ flex: 1, gap: 4 }}>
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <ProjectFavicon
+                      environmentId={project.environmentId}
+                      faviconPath={project.faviconPath}
+                      projectIcon={project.projectIcon}
+                      projectTitle={project.title}
+                      size={18}
+                      workspaceRoot={project.workspaceRoot}
+                    />
+                    <Text
+                      layout={{ flex: 1 }}
+                      fontSize={15}
+                      fontWeight="medium"
+                      color={theme.foreground}
+                      numberOfLines={1}
+                      iosRenderer="label"
+                    >
+                      {project.title}
+                    </Text>
+                  </View>
                   <Text
                     fontSize={12}
                     color={theme.secondary}
@@ -241,14 +246,14 @@ export function ThreadWorkspaceSheet() {
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 12,
+                gap: 8,
                 paddingLeft: 14,
                 paddingRight: 14,
                 paddingTop: 12,
                 paddingBottom: 12,
               }}
             >
-              <Icon name="folder" size={20} color={theme.iconMuted} />
+              <Icon name="text.bubble" size={18} color={theme.iconMuted} />
               <Text fontSize={15} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
                 {m(msg("No project"))}
               </Text>

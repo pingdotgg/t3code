@@ -1,11 +1,9 @@
-import type {
-  EnvironmentId,
-  ProviderAuthState,
-  ProviderInstallState,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerSettings,
-} from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -13,14 +11,14 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
-import type { Atom } from "effect/reactivity";
-import { msg, T, useGT, useMessages } from "gt-react";
+import type * as Atom from "effect/reactivity/Atom";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { m } from "~/i18n/messages";
-import { isWebUrl } from "../../browser/webUrl";
+import { isWebUrl } from "@t3tools/shared/url";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -131,7 +129,7 @@ export function ReadyMark() {
   );
 }
 
-function commandFailureMessage(result: AtomCommandResult<unknown, unknown>) {
+function commandFailureMessage(result: AtomCommandResult<unknown, unknown>, m: M) {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const cause = squashAtomCommandFailure(result);
   return cause instanceof Error ? (thrownErrorMessage(cause, m) ?? cause.message) : null;
@@ -157,6 +155,7 @@ export function useWelcomeSetup({
   readonly finished: (instanceId: ProviderInstanceId) => boolean;
   readonly onCancel: (instanceId: ProviderInstanceId) => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, QUIET);
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, QUIET);
@@ -288,7 +287,7 @@ export function useWelcomeSetup({
     if (signal.aborted) return false;
     if (result._tag !== "Success") {
       if (!isAtomCommandInterrupted(result)) {
-        const message = commandFailureMessage(result) ?? gt`Could not install.`;
+        const message = commandFailureMessage(result, m) ?? gt`Could not install.`;
         setInstallErrors((current) => withEntry(current, instanceId, message));
       }
       return false;
@@ -403,7 +402,7 @@ export function useWelcomeSetup({
     }
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const message =
-      commandFailureMessage(result) ??
+      commandFailureMessage(result, m) ??
       gt`Could not start sign-in to ${{ agent: agentName(provider) }}.`;
     setSignInErrors((current) => withEntry(current, instanceId, message));
   };
@@ -424,7 +423,7 @@ export function useWelcomeSetup({
     const result = await cancelAuth({ environmentId, input: { instanceId, flowId: state.flowId } });
     return result._tag === "Success" || isAtomCommandInterrupted(result)
       ? null
-      : (commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
+      : (commandFailureMessage(result, m) ?? gt`Could not sign in. Try again.`);
   };
 
   // Resolves true once nothing runs in the app and the agent is still open; a failure shows on the row.
@@ -580,10 +579,7 @@ export function SetupAgentRow({
         : gt({ context: "agent setup status" })`Up next`;
     const detail =
       state === "ready" ? (
-        <span className="inline-flex items-center gap-1.5">
-          <ReadyMark />
-          {provider.auth.label ? <span>· {provider.auth.label}</span> : null}
-        </span>
+        provider.auth.label
       ) : installing ? (
         <InstallProgressText install={install} />
       ) : phase === "done" ? (
@@ -599,7 +595,9 @@ export function SetupAgentRow({
         gt`Not set up`
       );
     const trailing =
-      state === "ready" || waiting ? null : phase === "done" ? (
+      state === "ready" ? (
+        <ReadyMark />
+      ) : waiting ? null : phase === "done" ? (
         settingsLink(
           provider.installed && provider.compatibilityAdvisory?.status === "broken"
             ? gt({ context: "verb, updates an agent CLI" })`Update`
@@ -791,8 +789,18 @@ function StepTitle({ children, done }: { readonly children: ReactNode; readonly 
   );
 }
 
-function StepText({ children }: { readonly children: ReactNode }) {
-  return <p className="mt-0.5 text-muted-foreground">{children}</p>;
+function StepText({
+  children,
+  dir,
+}: {
+  readonly children: ReactNode;
+  readonly dir?: ReturnType<typeof textDirection>;
+}) {
+  return (
+    <p dir={dir} className="mt-0.5 text-muted-foreground">
+      {children}
+    </p>
+  );
 }
 
 function StepActions({ children }: { readonly children: ReactNode }) {
@@ -833,6 +841,7 @@ function StepBody({
   readonly setup: WelcomeSetup;
   readonly onOpenTerminal: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const instanceId = provider.instanceId;
   const name = agentName(provider);
@@ -857,7 +866,7 @@ function StepBody({
     setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
-      setError(commandFailureMessage(result) ?? gt`Could not sign in. Try again.`);
+      setError(commandFailureMessage(result, m) ?? gt`Could not sign in. Try again.`);
     }
     return false;
   };
@@ -951,6 +960,7 @@ function StepBody({
       const running = isInstallRunning(install);
       const startError = setup.installErrors.get(instanceId) ?? null;
       const failed = startError !== null || install?.phase === "failed";
+      const installerNote = vendorInstallerNote(provider, install);
       const command = isFirstClassAgentDriver(provider.driver)
         ? vendorCliInstallCommand(provider.driver, platform)
         : null;
@@ -972,15 +982,18 @@ function StepBody({
               {startError ?? install?.message ?? gt`Could not install.`}
             </p>
           ) : (
-            <StepText>
+            <>
               {running ? (
-                <InstallProgressText install={install} />
+                <StepText>
+                  <InstallProgressText install={install} />
+                </StepText>
               ) : setup.preparing.has(instanceId) ? (
-                gt`Starting the official installer…`
-              ) : (
-                gt`Installs with the official installer.`
-              )}
-            </StepText>
+                <StepText>{gt`Starting the official installer…`}</StepText>
+              ) : null}
+            </>
+          )}
+          {installerNote === null ? null : (
+            <StepText dir={textDirection(m(installerNote))}>{m(installerNote)}</StepText>
           )}
           <StepActions>
             {!running && !setup.preparing.has(instanceId) ? (
@@ -1052,11 +1065,12 @@ function StepBody({
             </p>
           ) : (
             <StepText>
-              {step.status === "verifying"
-                ? gt`Checking your sign-in…`
-                : step.status === "stopped" && !starting
-                  ? gt`Sign-in stopped.`
-                  : gt`Getting the sign-in page ready…`}
+              {step.message ??
+                (step.status === "verifying"
+                  ? gt`Checking your sign-in…`
+                  : step.status === "stopped" && !starting
+                    ? gt`Sign-in stopped.`
+                    : gt`Getting the sign-in page ready…`)}
             </StepText>
           )}
           <StepActions>

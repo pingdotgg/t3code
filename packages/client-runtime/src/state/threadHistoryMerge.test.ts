@@ -3,7 +3,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -111,6 +111,27 @@ describe("threadHistoryMerge", () => {
       [null, ["seam-30"]],
     ]);
     expect(read).toEqual(["a", "b", "c"]);
+  });
+
+  it("hides a gap inside one run while that run's fold is collapsed", () => {
+    const fold = (expanded: boolean) => [
+      { id: "prompt", endOrdinal: 10, run: undefined },
+      { id: "fold", endOrdinal: 90, run: expanded ? undefined : "run-1" },
+    ];
+    const seams = [
+      { seamItemId: "in-run", ordinal: 50, runId: "run-1" },
+      { seamItemId: "jump", ordinal: 60 },
+    ];
+    const place = (expanded: boolean) => [
+      ...historyGapSeamsByRow(
+        seams,
+        fold(expanded),
+        (row) => row.endOrdinal,
+        (row) => row.run,
+      ),
+    ];
+    expect(place(false)).toEqual([["fold", ["jump"]]]);
+    expect(place(true)).toEqual([["fold", ["in-run", "jump"]]]);
   });
 
   it("fills activity around partial messages in canonical order and preserves live edits", () => {

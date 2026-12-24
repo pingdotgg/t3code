@@ -2,24 +2,22 @@ import {
   applyTerminalAttachStreamEvent,
   EMPTY_TERMINAL_SESSION_STATE,
 } from "@t3tools/client-runtime/state/terminal";
-import {
-  EnvironmentId,
-  ThreadId,
-  TerminalProcessChangedError,
-  type ScopedThreadRef,
-  type FilesystemEntryMetadata,
-  type ResolvedKeybindingsConfig,
-  type TerminalSummary,
-} from "@t3tools/contracts";
-import { Cause } from "effect";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FilesystemEntryMetadata } from "@t3tools/contracts/filesystem";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { TerminalProcessChangedError, type TerminalSummary } from "@t3tools/contracts/terminal";
+import * as Cause from "effect/Cause";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { Atom, AsyncResult } from "effect/reactivity";
-import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { GhosttyTerminalSurfaceOptions } from "@t3tools/terminal-ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { extractTerminalLinks } from "../terminal-links";
+import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -27,6 +25,7 @@ const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
+  emitFocusInput: false,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
@@ -87,10 +86,13 @@ const fixture = vi.hoisted(() => ({
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
-const createFakeSurface = (): object =>
+const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
   new Proxy(
     {
       input: document.createElement("textarea"),
+      focus: () => {
+        if (fixture.emitFocusInput) options.onData("\u001b[I");
+      },
       write: (data: string) => fixture.messages.push(data),
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
@@ -106,7 +108,7 @@ const createFakeSurface = (): object =>
         key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
     },
   );
-vi.mock("~/terminal/ghostty/surface", () => ({
+vi.mock("@t3tools/terminal-ghostty/surface", () => ({
   GhosttyTerminalSurface: {
     create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
@@ -115,7 +117,7 @@ vi.mock("~/terminal/ghostty/surface", () => ({
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
-          resolve(createFakeSurface());
+          resolve(createFakeSurface(options));
         });
       }),
   },
@@ -385,6 +387,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
     [other.threadId, "running"],
   ]);
   fixture.pendingSurfaces = [];
+  fixture.emitFocusInput = false;
   fixture.typeIntoSurface = null;
   fixture.pressKey = null;
   fixture.writes = [];
@@ -403,6 +406,21 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
   return { original, other };
 }
+
+it("accepts focus reports when a terminal finishes loading while focused", async () => {
+  const { other: threadRef } = setup();
+  fixture.emitFocusInput = true;
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  const mount = fixture.surfaceMounts.at(-1)!;
+  mount.focus();
+  expect(mount.ownerDocument.activeElement).toBe(mount);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await vi.waitFor(() =>
+    expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
+  );
+});
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
   const { original, other } = setup();
@@ -456,6 +474,40 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     true,
     true,
   ]);
+});
+
+it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const findShortcut = () =>
+    new KeyboardEvent("keydown", {
+      key: "F",
+      code: "KeyF",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+  await act(async () => {
+    fixture.surfaceOptions.at(-1)!.beforeKey(findShortcut());
+  });
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Find in terminal"]')!;
+  await userEvent.type(input, "needle");
+  const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!;
+  next.focus();
+
+  const event = findShortcut();
+  await act(async () => {
+    next.dispatchEvent(event);
+  });
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["needle", 0, 6]);
 });
 
 it("only activates terminal paths confirmed to exist on their environment", async () => {

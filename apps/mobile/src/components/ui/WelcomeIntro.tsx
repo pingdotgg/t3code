@@ -117,7 +117,7 @@ function LayerImage({
   );
 }
 
-type Placement = { x: number; y: number; scale: number };
+type Placement = { y: number; scale: number };
 
 /**
  * Moves the art from where the iOS launch splash drew frame 0 into its slot. It mounts once the
@@ -136,11 +136,7 @@ function SplashLift({
   const style = useAnimatedStyle(() => {
     const lift = splashLift(clock.get());
     return {
-      transform: [
-        { translateX: from.x * lift },
-        { translateY: from.y * lift },
-        { scale: 1 + (from.scale - 1) * lift },
-      ],
+      transform: [{ translateY: from.y * lift }, { scale: 1 + (from.scale - 1) * lift }],
     };
   });
   return <Animated.View style={[{ flex: 1, overflow: "hidden" }, style]}>{children}</Animated.View>;
@@ -152,11 +148,7 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
   const availableHeight = window.height - insets.top - insets.bottom;
   const width = Math.max(
     0,
-    Math.min(
-      window.width - insets.left - insets.right,
-      600,
-      (Math.max(140, availableHeight - 322) * 640) / 380,
-    ),
+    Math.min(window.width, 600, (Math.max(140, availableHeight - 322) * 640) / 380),
   );
   const reduced = useReducedMotion();
   const clock = useSharedValue(reduced ? duration : 0);
@@ -171,13 +163,12 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the slot before the first paint so Welcome's first frame sits exactly on the launch splash.
   useLayoutEffect(() => {
-    // Insets can change while the modal presents (iPhone Duo moves its status bar), which resizes
-    // the slot; the splash does not move, so measure again until the lift starts.
+    // Both frames are centred on the window. The Duo's side rail can change its safe area
+    // during presentation, so only measure the vertical distance to the slot.
     if (reduced || width <= 0 || clock.get() > 0) return;
-    art.current?.measureInWindow((x, y, w, h) => {
+    art.current?.measureInWindow((_, y, w, h) => {
       if (w <= 0) return;
       setFromSplash({
-        x: window.width / 2 - (x + w / 2),
         y: window.height / 2 - (y + h / 2),
         scale: window.width / w,
       });
@@ -217,11 +208,7 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
           <View style={{ flex: 1, overflow: "hidden" }}>{artLayers}</View>
         ) : fromSplash ? (
           // A new placement remounts the lift so its first style is that placement.
-          <SplashLift
-            key={`${fromSplash.x}:${fromSplash.y}:${fromSplash.scale}`}
-            from={fromSplash}
-            clock={clock}
-          >
+          <SplashLift key={`${fromSplash.y}:${fromSplash.scale}`} from={fromSplash} clock={clock}>
             {artLayers}
           </SplashLift>
         ) : null}

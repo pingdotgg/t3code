@@ -1,6 +1,6 @@
 import type { DisplayPage, DisplayPrimitive } from "@betteroffice/docx/layout/render";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { pictureSizes, withIntrinsicTiles } from "./word-document";
+import { pictureSizes, scaleTiledPictures, withIntrinsicTiles } from "./word-document";
 import { createBitmapImageResolver } from "./word-images";
 
 function makePage(primitives: DisplayPrimitive[]): DisplayPage {
@@ -122,5 +122,85 @@ describe("createBitmapImageResolver", () => {
     expect(resolver.vectors(settled).map((request) => request.size)).toEqual([
       { width: 480, height: 480 },
     ]);
+  });
+
+  it("scales capped tiled SVG fills back to intrinsic dimensions without mutating the page", async () => {
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return null;
+        }
+      },
+    );
+    vi.stubGlobal("ImageBitmap", function FakeImageBitmap() {});
+
+    const svgBytes = new TextEncoder().encode('<svg width="4000" height="2000"/>');
+    const resolver = createBitmapImageResolver((token) =>
+      token === "media:0" ? { bytes: svgBytes, mimeType: "image/svg+xml" } : null,
+    );
+    const page = withIntrinsicTiles({
+      ...makePage([
+        {
+          kind: "shape",
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 200,
+          geometryPath: [],
+          fillPaint: {
+            kind: "picture",
+            pictureSrc: "media:0",
+            pictureFillMode: "tile",
+            pictureTile: { scaleX: 0.25, scaleY: 0.25, offsetX: 12 },
+          },
+        },
+      ]),
+      header: {
+        rId: "rIdHeader",
+        kind: "header",
+        y: 0,
+        height: 60,
+        primitives: [
+          {
+            kind: "shape",
+            x: 0,
+            y: 0,
+            w: 200,
+            h: 40,
+            geometryPath: [],
+            fillPaint: { kind: "picture", pictureRelId: "media:0", pictureFillMode: "tile" },
+          },
+        ],
+      },
+    });
+    const bodyTile = page.primitives[0];
+    const tileSource = bodyTile?.kind === "shape" ? bodyTile.fillPaint?.pictureSrc : undefined;
+
+    await resolver.resolve(tileSource!);
+    const [request] = resolver.vectors(new Map());
+    const capped = { width: 2560, height: 1280, close: vi.fn() } as unknown as ImageBitmap;
+    resolver.provide([
+      { asset: request!.asset, bitmap: capped, size: { width: 4000, height: 2000 } },
+    ]);
+
+    const scaled = scaleTiledPictures(page, resolver.tileScale);
+    const scaledBody = scaled.primitives[0];
+    const scaledHeader = scaled.header?.primitives[0];
+
+    expect(scaledBody?.kind === "shape" ? scaledBody.fillPaint?.pictureTile : undefined).toEqual({
+      scaleX: 0.25 * (4000 / 2560),
+      scaleY: 0.25 * (2000 / 1280),
+      offsetX: 12,
+    });
+    expect(
+      scaledHeader?.kind === "shape" ? scaledHeader.fillPaint?.pictureTile : undefined,
+    ).toEqual({
+      scaleX: 4000 / 2560,
+      scaleY: 2000 / 1280,
+    });
+    expect(bodyTile?.kind === "shape" ? bodyTile.fillPaint?.pictureTile?.scaleX : undefined).toBe(
+      0.25,
+    );
   });
 });

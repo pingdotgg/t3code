@@ -3,6 +3,21 @@ import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
+// A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
+export function resolveComposerChipRange(
+  original: string,
+  current: string,
+  { source, start, end }: { readonly source: string; readonly start: number; readonly end: number },
+) {
+  if (original.slice(start, end) !== source) return null;
+  if (current === original) return { current, start, end };
+  const before = current.startsWith(original.slice(0, end));
+  const after = current.endsWith(original.slice(start));
+  if (before === after) return null;
+  const offset = after ? current.length - original.length : 0;
+  return { current, start: start + offset, end: end + offset };
+}
+
 /** The formulas a Markdown parser finds in text, as source offsets. */
 export type FindMathRanges = (
   text: string,
@@ -28,6 +43,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>;
   /** Formulas keep their literal tokens; without it, nothing is read as math. */
   readonly findMath?: FindMathRanges;
+  /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
+  readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -103,6 +120,7 @@ function stripTrailingMentionPunctuation(path: string): string {
 // to the same `)` or whitespace from every mark. A destination that failed there fails the same
 // way for each later link whose destination starts before it, so those are skipped.
 function* fileLinkMatches(text: string) {
+  if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
   let failedThrough = -1;
   for (let match = open.exec(text); match; match = open.exec(text)) {
@@ -165,32 +183,34 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     });
   }
 
-  for (const match of text.matchAll(MENTION_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const quotedPath = match[2];
-    const rawPath = match[3] ?? "";
-    const path =
-      quotedPath !== undefined
-        ? quotedPath.replace(/\\(["\\])/g, "$1")
-        : stripTrailingMentionPunctuation(rawPath);
-    if (
-      !path ||
-      (quotedPath === undefined &&
-        (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
-    ) {
-      continue;
+  if (text.includes("@")) {
+    for (const match of text.matchAll(MENTION_TOKEN_REGEX)) {
+      const fullMatch = match[0];
+      const prefix = match[1] ?? "";
+      const quotedPath = match[2];
+      const rawPath = match[3] ?? "";
+      const path =
+        quotedPath !== undefined
+          ? quotedPath.replace(/\\(["\\])/g, "$1")
+          : stripTrailingMentionPunctuation(rawPath);
+      if (
+        !path ||
+        (quotedPath === undefined &&
+          (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
+      ) {
+        continue;
+      }
+      const start = (match.index ?? 0) + prefix.length;
+      const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+      const end = start + fullMatch.length - prefix.length - trimmed;
+      matches.push({
+        type: "mention",
+        value: path,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
-    const end = start + fullMatch.length - prefix.length - trimmed;
-    matches.push({
-      type: "mention",
-      value: path,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
   }
 
   return matches;
@@ -206,15 +226,23 @@ export function composerMathRanges(
   text: string,
   findMath: FindMathRanges,
   mentions: ReadonlyArray<ComposerInlineToken> = collectMentionTokens(text),
+  contextReferences: ReadonlyArray<{
+    start: number;
+    end: number;
+  }> = collectComposerContextReferences(text),
 ) {
   const links = [
     ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
-    ...collectComposerContextReferences(text),
+    ...contextReferences,
   ];
-  let masked = text;
-  for (const { start, end } of links) {
-    masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
+  let masked = "";
+  let maskedThrough = 0;
+  for (const { start, end } of links.sort((a, b) => a.start - b.start)) {
+    if (end <= maskedThrough) continue;
+    masked += text.slice(maskedThrough, start) + "x".repeat(end - Math.max(start, maskedThrough));
+    maskedThrough = end;
   }
+  masked += text.slice(maskedThrough);
   // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
   // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
   masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
@@ -267,7 +295,12 @@ export function composerMathRanges(
     let wrappedEnd = 0;
     const stands = ranges.every(({ start, end }) => {
       if (!openers.has(end - 1)) {
-        return markedSkills.has(end - 1) || ends.get(start) === end || end <= wrappedEnd;
+        if (markedSkills.has(end - 1) || ends.get(start) === end) return true;
+        // `($x$+$y$)` also pairs `$x$`'s closing `$` with `$y$`'s opening one. A formula has a
+        // letter or digit; the `+` joining two formulas does not.
+        const joinsFormulas =
+          start === wrappedEnd - 1 && !/[\p{L}\p{N}]/u.test(masked.slice(start + 1, end - 1));
+        if (!joinsFormulas) return end <= wrappedEnd;
       }
       wrappedEnd = ends.get(end - 1) ?? 0;
       return wrappedEnd > 0;
@@ -288,22 +321,24 @@ export function collectComposerInlineTokens(
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
-  for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const value = match[2] ?? "";
-    if (!value) {
-      continue;
+  if (/\p{Sc}/u.test(text)) {
+    for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
+      const fullMatch = match[0];
+      const prefix = match[1] ?? "";
+      const value = match[2] ?? "";
+      if (!value) {
+        continue;
+      }
+      const start = (match.index ?? 0) + prefix.length;
+      const end = start + fullMatch.length - prefix.length;
+      matches.push({
+        type: "skill",
+        value,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
-    matches.push({
-      type: "skill",
-      value,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
   }
 
   for (const token of options.preserveTrailingFrom ?? []) {
@@ -324,13 +359,11 @@ export function collectComposerInlineTokens(
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
   const math =
     matches.length > 0 && options.findMath
-      ? composerMathRanges(text, options.findMath, matches)
+      ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
-  const sorted = matches
-    .filter(
-      (match) => !math.some((formula) => match.start < formula.end && match.end > formula.start),
-    )
-    .sort((left, right) => left.start - right.start || right.end - left.end);
+  const sorted = excludeOverlappingRanges(matches, math).sort(
+    (left, right) => left.start - right.start || right.end - left.end,
+  );
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
   for (const token of sorted) {
@@ -341,6 +374,37 @@ export function collectComposerInlineTokens(
     cursor = token.end;
   }
   return resolved;
+}
+
+/** Items that overlap none of the `excluded` ranges, in their original order. */
+export function excludeOverlappingRanges<
+  T extends { readonly start: number; readonly end: number },
+>(
+  items: ReadonlyArray<T>,
+  excluded: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): T[] {
+  if (items.length === 0 || excluded.length === 0) return [...items];
+  const sorted = [...excluded].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of sorted) {
+    const last = merged.at(-1);
+    if (last && range.start < last.end) {
+      if (range.end > last.end) last.end = range.end;
+    } else {
+      merged.push({ start: range.start, end: range.end });
+    }
+  }
+  return items.filter((item) => {
+    let low = 0;
+    let high = merged.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (merged[mid]!.end > item.start) high = mid;
+      else low = mid + 1;
+    }
+    const range = merged[low];
+    return range === undefined || range.start >= item.end;
+  });
 }
 
 /**

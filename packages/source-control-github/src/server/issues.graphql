@@ -46,6 +46,61 @@ query IssueSearch($q: String!, $cursor: String, $rows: Int!) {
   }
 }
 
+fragment IssueCrossReference on CrossReferencedEvent {
+  id
+  createdAt
+  actor {
+    login
+    avatarUrl
+  }
+  source {
+    __typename
+    ... on PullRequest {
+      number
+      title
+      url
+      state
+      isDraft
+      repository {
+        nameWithOwner
+      }
+    }
+    ... on Issue {
+      number
+      url
+      repository {
+        nameWithOwner
+      }
+    }
+  }
+}
+
+fragment PageReactionGroup on ReactionGroup {
+  content
+  viewerHasReacted
+  reactors {
+    totalCount
+  }
+  named: reactors(first: 10) {
+    nodes {
+      ... on User {
+        login
+      }
+      ... on Bot {
+        login
+      }
+      ... on Organization {
+        login
+      }
+      ... on Mannequin {
+        login
+      }
+    }
+  }
+}
+
+# Reactions, the viewer's permissions and the timeline are over a third of a long issue's wait, and
+# only the issue page (`$page`) shows them. Any other reader takes its links from `IssueMentions`.
 fragment IssueDetailFields on Issue {
   ...IssueRow
   assignees(first: 100) {
@@ -70,10 +125,12 @@ fragment IssueDetailFields on Issue {
     }
   }
   body
-  viewerCanUpdate
-  viewerCanClose
-  viewerCanReopen
-  ...Reactions
+  viewerCanUpdate @include(if: $page)
+  viewerCanClose @include(if: $page)
+  viewerCanReopen @include(if: $page)
+  reactionGroups @include(if: $page) {
+    ...PageReactionGroup
+  }
   comments(last: 100) {
     totalCount
     pageInfo {
@@ -89,7 +146,9 @@ fragment IssueDetailFields on Issue {
       body
       createdAt
       url
-      ...Reactions
+      reactionGroups @include(if: $page) {
+        ...PageReactionGroup
+      }
     }
   }
   closedByPullRequestsReferences(first: 20, includeClosedPrs: true) {
@@ -120,7 +179,7 @@ fragment IssueDetailFields on Issue {
       RENAMED_TITLE_EVENT
       CROSS_REFERENCED_EVENT
     ]
-  ) {
+  ) @include(if: $page) {
     nodes {
       __typename
       ... on ClosedEvent {
@@ -204,46 +263,33 @@ fragment IssueDetailFields on Issue {
         }
         currentTitle
       }
-      ... on CrossReferencedEvent {
-        id
-        createdAt
-        actor {
-          login
-          avatarUrl
-        }
-        source {
-          __typename
-          ... on PullRequest {
-            number
-            title
-            url
-            state
-            isDraft
-            repository {
-              nameWithOwner
-            }
-          }
-          ... on Issue {
-            number
-            url
-            repository {
-              nameWithOwner
-            }
-          }
-        }
-      }
+      ...IssueCrossReference
     }
   }
 }
 
-query IssueDetail($owner: String!, $name: String!, $number: Int!) {
+query IssueDetail($owner: String!, $name: String!, $number: Int!, $page: Boolean!) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
-    viewerPermission
+    viewerPermission @include(if: $page)
     issue(number: $number) {
       ...IssueDetailFields
+    }
+  }
+}
+
+# Read beside a brief detail: GitHub resolves one document's fields one after another.
+query IssueMentions($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
+        nodes {
+          __typename
+          ...IssueCrossReference
+        }
+      }
     }
   }
 }
@@ -269,6 +315,7 @@ query IssueComments($owner: String!, $name: String!, $number: Int!, $cursor: Str
           createdAt
           url
           ...Reactions
+          ...Reactors
         }
       }
     }
@@ -480,12 +527,12 @@ query IssueSearchWithStatus($q: String!, $cursor: String, $rows: Int!) {
 }
 
 # One document so an issue read costs a single query against the viewer's GraphQL allowance.
-query IssueDetailWithStatus($owner: String!, $name: String!, $number: Int!) {
+query IssueDetailWithStatus($owner: String!, $name: String!, $number: Int!, $page: Boolean!) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
-    viewerPermission
+    viewerPermission @include(if: $page)
     planningStatuses(first: 50) {
       nodes {
         ...PlanningStatusFields
@@ -493,7 +540,7 @@ query IssueDetailWithStatus($owner: String!, $name: String!, $number: Int!) {
     }
     issue(number: $number) {
       ...IssueDetailFields
-      viewerCanSetStatus
+      viewerCanSetStatus @include(if: $page)
       status {
         ...PlanningStatusFields
       }
@@ -509,10 +556,9 @@ query IssueStatuses($owner: String!, $name: String!, $number: Int!) {
       }
     }
     issue(number: $number) {
-      viewerCanSetStatus
-      status {
-        ...PlanningStatusFields
-      }
+      id
+      state
+      stateReason
     }
   }
 }

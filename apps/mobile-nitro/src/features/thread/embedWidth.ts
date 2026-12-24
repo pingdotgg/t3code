@@ -33,13 +33,19 @@ export function useScreenSize(): { readonly width: number; readonly height: numb
  * Horizontal insets for the thread timeline and composer: clears asymmetric safe areas (sidebar
  * and Duo vertical rail) and centers the reading column when wider than the max content width.
  */
+const SIDE_EDGES = ["left", "right"] as const;
+const NO_EDGES = [] as const;
+
 export function useThreadContentInsets(): {
   readonly left: number;
   readonly right: number;
   readonly contentWidth: number;
 } {
-  const { width } = useScreenSize();
-  const insets = useSafeArea("left", "right");
+  const { width, height } = useScreenSize();
+  // Android portrait has no horizontal system bars or cutouts; skipping left/right safe area
+  // avoids reacting to ScreenAxisTransition's translationX every frame during screen push.
+  const readSideInsets = Platform.OS !== "android" || (height > 0 && width > height);
+  const insets = useSafeArea(...(readSideInsets ? SIDE_EDGES : NO_EDGES));
   const splitExpanded = useIsSplitExpanded();
   return computeThreadContentInsets({
     width,

@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -7,6 +7,7 @@ import {
   hostRightPanel,
   isPreviewFileSurface,
   migratePersistedRightPanelState,
+  openPanelInPlace,
   pullRequestSurface,
   pullRequestSurfaceId,
   withPullRequestUrlHost,
@@ -14,6 +15,8 @@ import {
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
+  showPanelOnPage,
+  startPanelOpen,
   useRightPanelStore,
 } from "./rightPanelStore";
 
@@ -59,6 +62,38 @@ describe("rightPanelStore", () => {
     );
   });
 
+  it("shows a thread's page for what the user opens in its unseen panel, and only for that", () => {
+    const store = useRightPanelStore.getState();
+    const activeId = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id;
+    const startedOnThreadPage = startPanelOpen();
+    let shown = 0;
+    const stop = showPanelOnPage(refA, () => {
+      // The page reads the panel as it navigates, so the open is stored by now.
+      expect(activeId()).toBeDefined();
+      shown += 1;
+    });
+
+    store.openThread(refA, ThreadId.make("subagent"));
+    expect(shown).toBe(1);
+    // Asking for the tab that is already active still has to show it.
+    store.openThread(refA, ThreadId.make("subagent"));
+    expect(shown).toBe(2);
+    startPanelOpen()(() => store.openFile(refA, "src/late.ts"));
+    expect(shown).toBe(3);
+
+    store.openFile(refB, "src/other-thread.ts");
+    store.closeSurface(refA, "file:src/late.ts");
+    openPanelInPlace(() => store.openFile(refA, "src/reopened.ts"));
+    startedOnThreadPage(() => store.openFile(refA, "src/slow.ts"));
+    expect(activeId()).toBe("file:src/slow.ts");
+    expect(shown).toBe(3);
+
+    stop();
+    store.openFile(refA, "src/after.ts");
+    expect(shown).toBe(3);
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({
@@ -101,7 +136,7 @@ describe("rightPanelStore", () => {
       "device:nucbox:emulator-5580",
       "device:macmini:ios-1",
     ]);
-    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test");
+    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test", "Device");
     store.openDevice(refA, android);
     state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(state.surfaces).toHaveLength(2);
@@ -143,6 +178,30 @@ describe("rightPanelStore", () => {
         (surface) => surface.kind === "device",
       ),
     ).toBe(true);
+  });
+
+  it("closes a stopped device's tabs in that environment without dismissing them", () => {
+    const store = useRightPanelStore.getState();
+    const target = {
+      hostId: "nucbox",
+      deviceId: "emulator-5580",
+      name: "Pixel",
+      platform: "android",
+    } as const;
+    const otherEnv = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-A"));
+    for (const ref of [refA, refB, otherEnv]) store.openDevice(ref, target);
+    store.closeStoppedDevice("env-1", target);
+    const deviceIds = (ref: typeof refA) =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.map(
+        (surface) => surface.id,
+      );
+    expect([deviceIds(refA), deviceIds(refB), deviceIds(otherEnv)]).toEqual([
+      [],
+      [],
+      ["device:nucbox:emulator-5580"],
+    ]);
+    store.openDevice(refA, target, true);
+    expect(deviceIds(refA)).toEqual(["device:nucbox:emulator-5580"]);
   });
 
   const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;
@@ -414,6 +473,37 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     expect(panel.surfaces.map((surface) => surface.id)).toEqual(["thread:child", "diff"]);
     expect(panel.activeSurfaceId).toBe("thread:child");
+  });
+
+  // regression: #56014 a starting subagent switched an active side chat to the Subagents tab
+  it("keeps an active side chat in front when subagents are offered proactively", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side"));
+    const revisionAtTurnStart = store.getUserActionRevision(refA);
+    store.openProactive(refA, { kind: "subagents", key: "c1" }, revisionAtTurnStart);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "thread:side",
+    );
+  });
+
+  it("adds the subagents tab behind an active side chat, and in front of one that shows no composer", () => {
+    const store = useRightPanelStore.getState();
+    store.openThread(refA, ThreadId.make("side"));
+    const revision = store.getUserActionRevision(refA);
+    expect(store.openProactive(refA, { kind: "subagents", key: "c1" }, revision)).toBe(true);
+    const behind = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(behind.surfaces.map((surface) => surface.id)).toEqual(["thread:side", "subagents"]);
+    expect(behind.activeSurfaceId).toBe("thread:side");
+
+    store.closeSurface(refA, "subagents");
+    store.openProactive(
+      refA,
+      { kind: "subagents", key: "c1,c2", activeThreadYields: true },
+      store.getUserActionRevision(refA),
+    );
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "subagents",
+    );
   });
 
   // regression: a Source PR in a GitHub checkout opened as a GitHub PR "not found"
@@ -752,6 +842,28 @@ describe("rightPanelStore", () => {
         },
       ],
     });
+  });
+
+  it("settles a file's line reveal only for the request that made it", () => {
+    const fileSurface = () => {
+      const surface = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      if (surface?.kind !== "file") return expect.unreachable();
+      return surface;
+    };
+    useRightPanelStore.getState().openFile(refA, "README.md", 12);
+    const stale = fileSurface().revealRequestId;
+    useRightPanelStore.getState().openFile(refA, "README.md", 30);
+
+    useRightPanelStore.getState().settleFileReveal(refA, "README.md", stale);
+    expect(fileSurface().revealLine).toBe(30);
+
+    useRightPanelStore
+      .getState()
+      .settleFileReveal(refA, "README.md", fileSurface().revealRequestId);
+    expect(fileSurface()).toMatchObject({ relativePath: "README.md", revealLine: null });
   });
 
   it("tracks one surface per pull request", () => {
