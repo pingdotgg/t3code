@@ -65,8 +65,11 @@ interface Owner {
   lostConnection: boolean;
   /** Where the transfer sends to. */
   address: string | undefined;
-  /** Completed when the environment is connected at another address than the transfer's. */
-  moved: Deferred.Deferred<void>;
+  /**
+   * Completed when the environment is connected at another address than the transfer's, with
+   * whether it had to reconnect for that.
+   */
+  moved: Deferred.Deferred<boolean>;
   /** Counts progress reports, to tell a stalled transfer from a running one. */
   reports: number;
 }
@@ -138,8 +141,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
 
   /** Ends once the transfer has to start over at the environment's new address. */
   const stranded = Effect.fnUntraced(function* (owner: Owner, isLost: () => boolean) {
-    yield* Deferred.await(owner.moved);
-    if (owner.lostConnection) return;
+    if (yield* Deferred.await(owner.moved)) return;
     let reports: number;
     do {
       reports = owner.reports;
@@ -262,7 +264,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
     const address = options.address?.(request);
     return address !== undefined && address !== owner.address;
   };
-  function syncUploads(requests: ReadonlyArray<Request>, retryKey?: string) {
+  function syncUploads(requests: ReadonlyArray<Request>, retryKey?: string, wasLost = lost) {
     if (disposed) return;
     requested = requests;
     const keys = new Map(requests.map((request) => [options.key(request), request]));
@@ -276,7 +278,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
         }
         owner.lostConnection = true;
       } else if (owner?.started && hasMoved(owner, request)) {
-        Deferred.doneUnsafe(owner.moved, Exit.void);
+        Deferred.doneUnsafe(owner.moved, Exit.succeed(wasLost.has(options.environmentId(request))));
       }
       if (!synced.has(id)) synced.set(id, holdUpload(new UploadKey(id, request, id === retryKey)));
     }
@@ -306,8 +308,9 @@ export function createAttachmentUploadRegistry<Request>(options: {
      * their own request. The others start on the next connection.
      */
     sync(requests: ReadonlyArray<Request>, disconnected: ReadonlySet<EnvironmentId> = new Set()) {
+      const wasLost = lost;
       lost = disconnected;
-      syncUploads(requests);
+      syncUploads(requests, undefined, wasLost);
     },
     invalidate,
     restart,

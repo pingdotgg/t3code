@@ -200,6 +200,9 @@ describe("attachment upload registry", () => {
       const local = request("video");
       queue.sync([local]);
       const send = yield* Effect.forkChild(queue.upload(local), { startImmediately: true });
+      // A drop that came back at the same address does not count against the later live move.
+      queue.sync([local], new Set([environmentId]));
+      queue.sync([local]);
       address = "http://lan";
       queue.sync([local]);
       // The old route still carries the bytes, so the transfer goes on.
