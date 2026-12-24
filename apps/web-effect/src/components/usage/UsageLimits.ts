@@ -138,18 +138,12 @@ const AccountName = (h: H, m: M, account: LimitAccount, className: string) =>
           .children(AccountChip(h, m, account.email))
       : h.span.class(className).children(providerLabel(account.driver));
 
-/** The pace tick sits in a gap cut from the track, clamped so it stays inside at 0% and 100%. */
-const paceMark = (timeLeft: number | null) => {
-  if (timeLeft === null) return null;
-  const at = `clamp(3px, ${timeLeft}%, calc(100% - 3px))`;
-  const left = `calc(${at} - 3px)`;
-  const right = `calc(${at} + 3px)`;
-  return {
-    tick: `left:${at}`,
-    gap: `clip-path:polygon(-1px -1px, ${left} -1px, ${left} calc(100% + 1px), ${right} calc(100% + 1px), ${right} -1px, calc(100% + 1px) -1px, calc(100% + 1px) calc(100% + 1px), -1px calc(100% + 1px))`,
-    track: `background-color:transparent;background-image:linear-gradient(to right, var(--color-muted) ${left}, transparent ${left}, transparent ${right}, var(--color-muted) ${right})`,
-  };
-};
+/**
+ * The pace mark: a notch at the bar's top and bottom edges, clear of the label in the middle,
+ * clamped so it stays inside at 0% and 100%.
+ */
+const paceMark = (timeLeft: number | null) =>
+  timeLeft === null ? null : { tick: `left:clamp(3px, ${timeLeft}%, calc(100% - 3px))` };
 
 const Row = (h: H, label: string, value: string) =>
   h.div
@@ -354,7 +348,7 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
         popover
           .trigger({ element: h.button.attr("type", "button") })
           .attr("aria-label", label)
-          .attr("style", `grid-column:${index};grid-row:1;${mark?.track ?? ""}`)
+          .attr("style", `grid-column:${index};grid-row:1`)
           .class(
             "relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8",
           )
@@ -364,39 +358,38 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
               .class("absolute inset-0 overflow-hidden rounded-md")
               .children(
                 h.div
-                  .class("absolute inset-0")
-                  .attr("style", mark?.gap)
+                  .attr("style", `width:${displayed}%`)
+                  .class("absolute inset-y-0 left-0 overflow-hidden rounded-md")
                   .children(
                     h.div
-                      .attr("style", `width:${displayed}%`)
-                      .class("absolute inset-y-0 left-0 overflow-hidden rounded-md")
-                      .children(
-                        h.div
-                          .attr("style", `background-color:${color}`)
-                          .class("absolute inset-0 opacity-35"),
-                        showUsed && showRefillHatch && displayed > 0
-                          ? h.div
-                              .attr("aria-hidden", "true")
-                              .attr(
-                                "style",
-                                `width:${(hatchWidth / displayed) * 100}%;${hatchPattern}`,
-                              )
-                              .class("absolute inset-y-0 right-0 opacity-20")
-                          : null,
-                      ),
-                    !showUsed && showRefillHatch
+                      .attr("style", `background-color:${color}`)
+                      .class("absolute inset-0 opacity-35"),
+                    showUsed && showRefillHatch && displayed > 0
                       ? h.div
-                          .attr("style", `width:${hatchWidth}%;${hatchPattern}`)
+                          .attr("aria-hidden", "true")
+                          .attr("style", `width:${(hatchWidth / displayed) * 100}%;${hatchPattern}`)
                           .class("absolute inset-y-0 right-0 opacity-20")
                       : null,
                   ),
+                !showUsed && showRefillHatch
+                  ? h.div
+                      .attr("style", `width:${hatchWidth}%;${hatchPattern}`)
+                      .class("absolute inset-y-0 right-0 opacity-20")
+                  : null,
+                ...(mark === null
+                  ? []
+                  : (["top", "bottom"] as const).map((edge) =>
+                      h.span
+                        .key(edge)
+                        .attr("style", mark.tick)
+                        .class(
+                          edge === "top"
+                            ? "absolute top-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px"
+                            : "absolute bottom-0 flex h-1 w-1.5 -translate-x-1/2 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                        )
+                        .children(h.span.class("h-full w-0.5 rounded-full bg-foreground")),
+                    )),
               ),
-            mark
-              ? h.span
-                  .attr("aria-hidden", "true")
-                  .attr("style", mark.tick)
-                  .class("absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground")
-              : null,
             h.span
               .attr("aria-hidden", "true")
               .class(
