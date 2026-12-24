@@ -101,8 +101,6 @@ interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
   readonly sshTunnelClaim?: string;
   readonly adopt?: number;
-  /** Skips an environment removed on this device. */
-  readonly unlessRemoved?: boolean;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
@@ -112,6 +110,8 @@ export class EnvironmentRegistry extends Context.Service<
     readonly entries: SubscriptionRef.SubscriptionRef<
       ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
     >;
+    /** Environments removed on this device and not registered again since. */
+    readonly removed: SubscriptionRef.SubscriptionRef<ReadonlyArray<EnvironmentId>>;
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
@@ -124,8 +124,6 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
-    /** Environments removed on this device and not registered again since. */
-    readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
@@ -313,6 +311,7 @@ export const make = Effect.gen(function* () {
   );
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
+  const removedIds = yield* SubscriptionRef.make(yield* storage.listRemoved);
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
@@ -709,12 +708,6 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        if (
-          options?.unlessRemoved === true &&
-          (yield* storage.listRemoved).includes(environmentId)
-        ) {
-          return false;
-        }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
         const sameAddress = findRouteToSameAddress(existing, incoming);
         const pairing = options?.directPairing;
@@ -755,6 +748,9 @@ export const make = Effect.gen(function* () {
         );
         yield* forgetLastConnectedRoute(environmentId);
         yield* installEntryLocked(entry);
+        yield* SubscriptionRef.update(removedIds, (ids) =>
+          ids.filter((id) => id !== environmentId),
+        );
         return true;
       }),
     );
@@ -1040,6 +1036,7 @@ export const make = Effect.gen(function* () {
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
+    yield* SubscriptionRef.update(removedIds, (ids) => [...ids, environmentId]);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1281,6 +1278,7 @@ export const make = Effect.gen(function* () {
       );
       // The next sign-in adds every account environment again, removed ones included.
       if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
+      yield* SubscriptionRef.set(removedIds, []);
     },
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
@@ -1465,10 +1463,10 @@ export const make = Effect.gen(function* () {
 
   return EnvironmentRegistry.of({
     entries,
+    removed: removedIds,
     networkStatus,
     start,
     register,
-    listRemoved: storage.listRemoved.pipe(Effect.orElseSucceed(() => [])),
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,

@@ -38,11 +38,15 @@ export function* enabledEnvironmentIds(
   }
 }
 
-/** The user switched this environment off or removed it; one this device never had is not off. */
+/**
+ * The user switched this environment off or removed it, or the catalog is still loading and cannot
+ * tell. One this device never had is not off.
+ */
 export function environmentTurnedOff(
   catalog: EnvironmentCatalogState,
   environmentId: EnvironmentIdType,
 ): boolean {
+  if (!catalog.isReady) return true;
   const entry = catalog.entries.get(environmentId);
   return entry === undefined ? catalog.removed?.includes(environmentId) === true : !entry.enabled;
 }
@@ -80,11 +84,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
   const catalogAtom = runtime.atom(
     Stream.unwrap(
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.map((registry) =>
-          SubscriptionRef.changes(registry.entries).pipe(
-            Stream.mapEffect((entries) =>
-              Effect.map(registry.listRemoved, (removed) => ({ isReady: true, entries, removed })),
-            ),
+        Effect.map(({ entries, removed }) =>
+          Stream.merge(SubscriptionRef.changes(entries), SubscriptionRef.changes(removed)).pipe(
+            // Read together, so an environment is never gone before it counts as removed.
+            Stream.map(() => ({
+              isReady: true,
+              entries: SubscriptionRef.getUnsafe(entries),
+              removed: SubscriptionRef.getUnsafe(removed),
+            })),
+            Stream.changesWith((a, b) => a.entries === b.entries && a.removed === b.removed),
           ),
         ),
       ),

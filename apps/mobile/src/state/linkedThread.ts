@@ -72,8 +72,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairingUrl, quiet);
   const [state, setState] = useState<LinkedEnvironmentConnectState>({ phase: "idle" });
-  /** `unasked` leaves a machine the user removed meanwhile alone. */
-  const connect = async (options?: { readonly unasked?: boolean }) => {
+  const connect = async () => {
     setState({ phase: "connecting" });
     const outcome = await connectLinkedEnvironment({
       label: target.label,
@@ -94,7 +93,6 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         const result = await pair({
           pairingUrl: buildPairingUrl(host, pairingCode),
           expectedEnvironmentId: target.environmentId,
-          unlessRemoved: options?.unasked === true,
         });
         return result._tag === "Success";
       },

@@ -103,13 +103,16 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
   );
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const [openPressed, setOpenPressed] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const handoff = thread.handoff;
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
-  const connectedThere =
-    moved !== null && presentations.get(moved.environmentId)?.connection.phase === "connected";
+  const phaseThere = moved && presentations.get(moved.environmentId)?.connection.phase;
+  const connectedThere = phaseThere === "connected";
+  const openFailed =
+    openPressed && ["offline", "reconnecting", "error", "unsupported"].includes(phaseThere ?? "");
   const connection = useConnectLinkedEnvironment({
     viaEnvironmentId: thread.environmentId,
     environmentId: moved?.environmentId ?? thread.environmentId,
@@ -138,10 +141,20 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       });
       return;
     }
+    if (openFailed) {
+      latestRef.current.navigation.push("LinkedThread", {
+        viaEnvironmentId: thread.environmentId,
+        environmentId: current.environmentId,
+        threadId: current.threadId,
+        label: current.label,
+        title: latestRef.current.title,
+      });
+      return () => setOpenPressed(false);
+    }
     if (followTried.has(current.environmentId)) return;
     followTried.add(current.environmentId);
-    void latestRef.current.connection.connect({ unasked: true });
-  }, [movedId, connectedThere, screenFocused, turnedOff]);
+    void latestRef.current.connection.connect();
+  }, [movedId, connectedThere, openFailed, screenFocused, turnedOff, thread.environmentId]);
 
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
@@ -185,9 +198,12 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
     // The read-only view has no way to connect, so this press brings a removed machine back.
     if (turnedOff && !catalog.entries.has(handoff.environmentId)) {
       followTried.add(handoff.environmentId);
+      setOpenPressed(true);
       const outcome = await connection.connect();
+      // The effect above opens the thread, or the read-only view if the connection fails.
       if (outcome.type === "connected" || !navigation.isFocused()) return;
     }
+    setOpenPressed(false);
     navigation.push("LinkedThread", {
       viaEnvironmentId: thread.environmentId,
       environmentId: handoff.environmentId,
@@ -203,7 +219,7 @@ function ThreadHandoffCardContent(props: { readonly thread: EnvironmentThreadShe
       : handoff.state === "departing"
         ? m(msg`Moving to ${{ machine }}…`)
         : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
+          ? connection.state.phase === "connecting" || (openPressed && phaseThere === "connecting")
             ? m(msg`Connecting to ${{ machine }}…`)
             : m(msg`This thread continues on ${{ machine }}`)
           : m(msg`Could not move to ${{ machine }}`);

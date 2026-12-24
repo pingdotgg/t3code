@@ -60,11 +60,7 @@ export function LinkedThreadPage(props: {
         surface={surface}
         visible
         // A machine removed here or switched off waits for "Connect to interact".
-        autoConnect={
-          props.autoConnect === true &&
-          catalog.isReady &&
-          !environmentTurnedOff(catalog, environmentId)
-        }
+        autoConnect={props.autoConnect === true && !environmentTurnedOff(catalog, environmentId)}
         renderHeader={(title) => (
           <WorkspacePageHeader electron={isElectron} className="relative bg-background">
             <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
