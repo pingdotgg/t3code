@@ -59,7 +59,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 ## Custom models and defaults
 
 - **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
-- **Custom models**: Add unlisted models in **Settings → Providers → Models** (web and desktop; not supported for Antigravity, which uses its account catalog).
+- **Custom models**: Add unlisted models under **Models** on a provider's page in **Settings → Providers** (not supported for Antigravity, which uses its account catalog).
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
 ```json
@@ -135,8 +135,9 @@ your environment isn't reachable over HTTPS or on this computer, OpenRouter show
 back into T3 Code instead.
 
 **Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page, where you can search models and filter them by
-language. The list starts filtered to your language, so clear the filter to see every model.
+Download a model once from the same settings page. After a T3 Code update, the first playback
+may need an internet connection to update the speech engine. It reuses your downloaded models.
+The list starts filtered to your language, so clear the filter to see every model.
 Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
 Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
 and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
