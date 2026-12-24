@@ -29,7 +29,7 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { liveStepTurns } from "../workflows/WorkflowStore.ts";
+import { adoptStepTurn } from "../workflows/WorkflowStore.ts";
 import {
   restartContinuationBlocked,
   restartContinuationRun,
@@ -453,29 +453,13 @@ export const make = Effect.gen(function* () {
       const systemMessageIds = new Set(
         queuedMessages
           .filter(
-            (message) => message.createdBy === "system" && message.creationSource === "server",
+            (message) =>
+              message.createdBy === "system" &&
+              message.creationSource === "server" &&
+              message.scheduledTaskId === undefined,
           )
           .map((message) => message.id),
       );
-      const systemRunIds = continueAfterRestart
-        ? unstartedRuns
-            .filter((run) => systemMessageIds.has(run.userMessageId))
-            .map((run) => run.id)
-        : [];
-      const workflowRunIds =
-        systemRunIds.length === 0
-          ? new Set<string>()
-          : yield* liveStepTurns(systemRunIds).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderRuntimeRecoveryError({
-                    operation: "read-projections",
-                    threadId: projection.thread.id,
-                    cause,
-                  }),
-              ),
-            );
       const resendCandidates = continueAfterRestart
         ? unstartedRuns.filter((run) => {
             if (retryableMessageIds.has(run.userMessageId)) {
@@ -489,7 +473,8 @@ export const make = Effect.gen(function* () {
                 pendingRequests.length === 0
               );
             }
-            // Nobody reviews a delegated, agent-sent, scheduled or workflow prompt.
+            // Nobody reviews a delegated, agent-sent, scheduled or workflow prompt. Of the system's,
+            // only one a workflow step claims below is sent again.
             return queuedMessages.some(
               (message) =>
                 message.id === run.userMessageId &&
@@ -497,7 +482,7 @@ export const make = Effect.gen(function* () {
                 message.delegatedCompletion === undefined &&
                 (message.scheduledTaskId !== undefined ||
                   message.creationSource === "mcp" ||
-                  workflowRunIds.has(run.id)),
+                  systemMessageIds.has(message.id)),
             );
           })
         : [];
@@ -550,6 +535,25 @@ export const make = Effect.gen(function* () {
           });
           continue;
         }
+        if (
+          systemMessageIds.has(run.userMessageId) &&
+          !(yield* adoptStepTurn({
+            messageId: run.userMessageId,
+            threadId: projection.thread.id,
+            turnId: run.id,
+          }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          ))
+        )
+          continue;
         resentRuns.push(run);
         resends.push({
           id: `effect:restart-resend:${run.id}:${commandId}`,

@@ -16,7 +16,7 @@ import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHo
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
-import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -4879,6 +4879,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
   it.effect.each([
     { name: "new", outcome: "starting", cancelled: false, recorded: true },
     { name: "continued", outcome: "starting", cancelled: false, recorded: true },
+    { name: "unrecorded", outcome: "starting", cancelled: false, recorded: false },
     { name: "cancelled", outcome: "cancelled", cancelled: true, recorded: true },
     { name: "cancelled-unrecorded", outcome: "cancelled", cancelled: true, recorded: false },
   ] as const)(
@@ -4936,7 +4937,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           idempotencyKey: kind,
           input: {},
         });
-        yield* store.stepStarted(runId, "step", "agent");
+        yield* store.stepStarted(runId, "step", "agent", agentMessageId(step.key));
         const turn = yield* agents.start(step);
         if (recorded) yield* store.stepThread(runId, "step", turn.threadId, null, turn.turnId);
         if (cancelled) yield* store.runEnded(runId, "cancelled", null, null);
@@ -4969,6 +4970,12 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
             ? []
             : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
         );
+        // A cancel after the restart can only stop the turn its step knows.
+        if (!cancelled) {
+          assert.deepEqual(yield* store.runningThreads(runId), [
+            { name: "step", turn: { threadId, turnId: turn.turnId } },
+          ]);
+        }
         assert.deepEqual(yield* agents.start(step), turn);
       }).pipe(
         Effect.provide(
