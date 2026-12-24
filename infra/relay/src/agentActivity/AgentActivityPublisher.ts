@@ -83,6 +83,7 @@ export class AgentActivityPublisher extends Context.Service<
 
 const make = Effect.gen(function* () {
   const rows = yield* AgentActivityRows.AgentActivityRows;
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
   const liveActivities = yield* LiveActivities.LiveActivities;
   const apnsDeliveries = yield* ApnsDeliveries.ApnsDeliveries;
   const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
@@ -224,6 +225,17 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
         });
       }
+      // An agent working there is use even when nobody has connected lately.
+      yield* links
+        .markUsed({
+          environmentId: input.environmentId,
+          environmentPublicKey: input.environmentPublicKey,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not record environment link use", { error: error.message }),
+          ),
+        );
 
       const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
         environmentId: input.environmentId,

@@ -1,0 +1,107 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "f257d6e3-91d7-43d2-a9f4-abb22f0d254e",
+  "prevIds": ["d6bfc09f-e879-4d70-8adc-6969ed1bfa7f"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "link_kind"],
+      "writes": [
+        "s|col|public.relay_environment_links.link_kind",
+        "n|col|public.relay_environment_links.link_kind",
+        "e|col|public.relay_environment_links.link_kind"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_environment_links", "last_used_at"],
+      "writes": [
+        "s|col|public.relay_environment_links.last_used_at",
+        "n|col|public.relay_environment_links.last_used_at",
+        "e|col|public.relay_environment_links.last_used_at"
+      ],
+      "reads": ["n|tbl|public.relay_environment_links", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_environment_links",
+        "idx_relay_environment_links_active_sandbox_last_used"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_environment_links_active_sandbox_last_used",
+        "n|idx|public.idx_relay_environment_links_active_sandbox_last_used",
+        "e|idx|public.idx_relay_environment_links_active_sandbox_last_used",
+        "n|rel|public.idx_relay_environment_links_active_sandbox_last_used"
+      ],
+      "reads": [
+        "n|tbl|public.relay_environment_links",
+        "n|sch|public",
+        "n|col|public.relay_environment_links.last_used_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "link_kind",
+        "type": "varchar(16)",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'manual'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "last_used_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_environment_links",
+        "name": "idx_relay_environment_links_active_sandbox_last_used",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "last_used_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"link_kind\" = 'sandbox' and \"revoked_at\" is null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

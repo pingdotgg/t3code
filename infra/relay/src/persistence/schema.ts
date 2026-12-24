@@ -81,6 +81,14 @@ export const relayEnvironmentLinks = pgTable(
     managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull().default(false),
     holdWebhooksWhileOffline: boolean("hold_webhooks_while_offline").notNull().default(false),
     createdByDeviceId: varchar("created_by_device_id", { length: 191 }),
+    // `sandbox` when an sbxctl control plane made the link (auth/ServiceLink.ts); only those
+    // are unlinked once unused (environments/StaleSandboxLinks.ts).
+    linkKind: varchar("link_kind", { length: 16 })
+      .notNull()
+      .default("manual")
+      .$type<RelayEnvironmentLinkKind>(),
+    // Last link, successful connect or applied publish, written at most hourly.
+    lastUsedAt: varchar("last_used_at", { length: 64 }),
     revokedAt: varchar("revoked_at", { length: 64 }),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
@@ -88,8 +96,13 @@ export const relayEnvironmentLinks = pgTable(
   (table) => [
     primaryKey({ columns: [table.userId, table.environmentId] }),
     index("idx_relay_environment_links_environment").on(table.environmentId, table.revokedAt),
+    index("idx_relay_environment_links_active_sandbox_last_used")
+      .on(table.lastUsedAt)
+      .where(sql`${table.linkKind} = 'sandbox' and ${table.revokedAt} is null`),
   ],
 );
+
+export type RelayEnvironmentLinkKind = "sandbox" | "manual";
 
 export const relayManagedEndpointAllocations = pgTable(
   "relay_managed_endpoint_allocations",

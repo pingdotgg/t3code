@@ -1150,6 +1150,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const runCron = Effect.fn("RelayStory.runCron")(function* () {
     yield* run(RelayRuntime.runRelayCronPrune);
     yield* run(RelayRuntime.runRelayCronAccountDeletions);
+    yield* run(RelayRuntime.runRelayCronStaleSandboxLinks);
     yield* run(RelayRuntime.runRelayCronTunnelReaper);
     yield* drainTunnelReleaseQueue();
     yield* run(RelayRuntime.runRelayCronIdleLiveActivities);

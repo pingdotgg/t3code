@@ -4,6 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import {
+  DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
+  SandboxRetentionDays,
+} from "@t3tools/contracts/sandbox";
 
 export const ApnsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type ApnsEnvironment = typeof ApnsEnvironment.Type;
@@ -15,10 +19,10 @@ const decodeManagedEndpointCleanupMode = Schema.decodeUnknownEffect(ManagedEndpo
 const RELAY_TUNNEL_CLEANUP_MODE = "RELAY_TUNNEL_CLEANUP_MODE";
 const RELAY_LEGACY_TUNNEL_CLEANUP_MODE = "RELAY_LEGACY_TUNNEL_CLEANUP_MODE";
 
-const cleanupModeConfig = (name: string) =>
+const cleanupModeConfig = (name: string, fallback: ManagedEndpointCleanupMode = "off") =>
   Config.String(name).pipe(
-    Config.withDefault("off"),
-    Config.map((value) => value.trim() || "off"),
+    Config.withDefault(fallback),
+    Config.map((value) => value.trim() || fallback),
     Config.mapEffect((value) =>
       decodeManagedEndpointCleanupMode(value).pipe(
         Effect.mapError((error) => new Config.ConfigError(error)),
@@ -29,6 +33,30 @@ const cleanupModeConfig = (name: string) =>
 export const managedEndpointCleanupModeConfig = cleanupModeConfig(RELAY_TUNNEL_CLEANUP_MODE);
 export const legacyManagedEndpointCleanupModeConfig = cleanupModeConfig(
   RELAY_LEGACY_TUNNEL_CLEANUP_MODE,
+);
+
+// Reports without unlinking until a deploy opts in, so the first one shows what it would do.
+export const sandboxLinkCleanupModeConfig = cleanupModeConfig(
+  "RELAY_SANDBOX_LINK_CLEANUP_MODE",
+  "dry-run",
+);
+
+const decodeSandboxLinkRetentionDays = Schema.decodeUnknownEffect(
+  Schema.NumberFromString.pipe(Schema.decodeTo(SandboxRetentionDays)),
+);
+
+// Deploy CI passes an unset repository variable as "", which means the default.
+export const sandboxLinkRetentionDaysConfig = Config.String(
+  "RELAY_SANDBOX_LINK_RETENTION_DAYS",
+).pipe(
+  Config.withDefault(""),
+  Config.mapEffect((value) =>
+    value.trim() === ""
+      ? Effect.succeed(DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS)
+      : decodeSandboxLinkRetentionDays(value.trim()).pipe(
+          Effect.mapError((error) => new Config.ConfigError(error)),
+        ),
+  ),
 );
 
 const RELAY_LEGACY_TUNNEL_GRACE_MINUTES = "RELAY_LEGACY_TUNNEL_GRACE_MINUTES";
@@ -80,6 +108,9 @@ export class RelayConfiguration extends Context.Service<
     readonly managedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyManagedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyTunnelGraceMinutes?: number;
+    /** Unlinks sandbox links unused for `sandboxLinkRetentionDays`; unset is `off`. */
+    readonly sandboxLinkCleanupMode?: ManagedEndpointCleanupMode;
+    readonly sandboxLinkRetentionDays?: number;
     /** Seals cached connector tokens. */
     readonly managedEndpointConnectorTokenKey: Redacted.Redacted<string>;
     readonly t3Chat?: T3ChatSettings;

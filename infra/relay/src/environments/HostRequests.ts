@@ -756,6 +756,7 @@ const make = Effect.gen(function* () {
       const result = yield* linker.link({
         userId: approverUserId,
         request: { proof: input.proof, ...challengeRequest(row) },
+        kind: "manual",
       });
       return {
         cloudUserId: approverUserId,

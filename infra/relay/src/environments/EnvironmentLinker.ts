@@ -25,6 +25,7 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
+import type { RelayEnvironmentLinkKind } from "../persistence/schema.ts";
 
 export class EnvironmentLinkProofExpired extends Schema.TaggedError<EnvironmentLinkProofExpired>()(
   "EnvironmentLinkProofExpired",
@@ -83,6 +84,8 @@ export class EnvironmentLinker extends Context.Service<
     readonly link: (input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
+      /** `sandbox` only for a trusted sbxctl control plane's link (auth/ServiceLink.ts). */
+      readonly kind: RelayEnvironmentLinkKind;
     }) => Effect.Effect<
       {
         readonly environmentId: RelayEnvironmentLinkProofPayload["environmentId"];

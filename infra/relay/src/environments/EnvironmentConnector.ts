@@ -686,6 +686,15 @@ const make = Effect.gen(function* () {
           operation: "connect",
         });
       }
+      // Only a connect the environment answered counts: retries against a gone sandbox must not
+      // keep its link.
+      yield* links
+        .markUsed({ userId: input.userId, environmentId: link.environmentId })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not record environment link use", { error: error.message }),
+          ),
+        );
       return {
         environmentId: link.environmentId,
         endpoint,

@@ -44,6 +44,7 @@ import * as ManagedEndpointConnectorTokens from "./environments/ManagedEndpointC
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
+import * as StaleSandboxLinks from "./environments/StaleSandboxLinks.ts";
 import * as HeldHooks from "./hooks/HeldHooks.ts";
 import * as HookForwarder from "./hooks/HookForwarder.ts";
 import * as RelayHttpApi from "./http/Api.ts";
@@ -109,6 +110,7 @@ export const layerRelayRuntime = Layer.empty.pipe(
       ManagedEndpointReaper.layer,
       HeldHooks.layer,
       AccountDeletion.layer,
+      StaleSandboxLinks.layer,
     ),
   ),
   Layer.provideMerge(ManagedEndpointProvider.layer),
@@ -220,6 +222,18 @@ export const runRelayCronAccountDeletions = AccountDeletion.AccountDeletion.pipe
     Cause.hasInterrupts(cause)
       ? Effect.interrupt
       : Effect.logError("Failed to process account deletions", { cause }),
+  ),
+);
+
+export const runRelayCronStaleSandboxLinks = StaleSandboxLinks.StaleSandboxLinks.pipe(
+  Effect.flatMap((sweeper) => sweeper.sweep.pipe(Effect.timeout("2 minutes"))),
+  Effect.tap((result) =>
+    result.stale > 0 ? Effect.logInfo("Finished unused sandbox link sweep", result) : Effect.void,
+  ),
+  Effect.catchCause((cause) =>
+    Cause.hasInterrupts(cause)
+      ? Effect.interrupt
+      : Effect.logWarning("Failed to sweep unused sandbox links", { cause }),
   ),
 );
 

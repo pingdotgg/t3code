@@ -1186,8 +1186,13 @@ export const layerClientApi = HttpApiBuilder.group(
           function* (args) {
             const { payload } = args;
             yield* appendRelayCredentialResponseHeaders;
-            const { userId } = yield* RelayClientPrincipal;
-            const result = yield* linker.link({ userId, request: payload });
+            const { userId, token } = yield* RelayClientPrincipal;
+            const result = yield* linker.link({
+              userId,
+              request: payload,
+              // The control plane's secret proves who linked, which a host's own claim could not.
+              kind: ServiceLink.isServiceLinkToken(token) ? "sandbox" : "manual",
+            });
             return {
               ok: true,
               cloudUserId: userId,

@@ -127,6 +127,12 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   if the generation is still the one its provisioning returned, and moves it in the same
   transaction, so a teardown claimed after that goes stale. Any other allocation write in between
   fails the link too; the client retries rather than linking to a deleted tunnel.
+- Links an sbxctl control plane makes with the service link secret are sandbox links, and are
+  unlinked like a user unlink once unused (no successful connect or applied publish) for the
+  retention period ([`StaleSandboxLinks.ts`](../../infra/relay/src/environments/StaleSandboxLinks.ts)).
+  Who linked decides, not what the host claims, so a person's own machine is never swept; links
+  from before the relay recorded it were classified once by their `sbx-<name>` label. sbxctl pairs
+  an unlinked sandbox again only when it checks the sandbox's link state, not on every wake.
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 - When Cloudflare refuses a provision because the zone's DNS records or the account's tunnels are

@@ -1,4 +1,8 @@
-import { SandboxNameStyle } from "./sandbox.ts";
+import {
+  DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
+  SandboxConnectionRetentionDays,
+  SandboxNameStyle,
+} from "./sandbox.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -137,19 +141,8 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
-const MIN_SANDBOX_CONNECTION_RETENTION_DAYS = 1;
-const MAX_SANDBOX_CONNECTION_RETENTION_DAYS = 365;
-/** Days a sandbox connection may go unused before it is removed. Null keeps them all. */
-export const SandboxConnectionRetentionDays = Schema.NullOr(
-  Schema.Int.check(
-    Schema.isBetween({
-      minimum: MIN_SANDBOX_CONNECTION_RETENTION_DAYS,
-      maximum: MAX_SANDBOX_CONNECTION_RETENTION_DAYS,
-    }),
-  ),
-);
-export type SandboxConnectionRetentionDays = typeof SandboxConnectionRetentionDays.Type;
-export const DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS: SandboxConnectionRetentionDays = 3;
+
+export { DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS, SandboxConnectionRetentionDays };
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;

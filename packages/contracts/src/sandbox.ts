@@ -10,6 +10,15 @@ export function sandboxNameFromLabel(label: string): string | null {
   return name && name.length > 0 ? name : null;
 }
 
+/** Days a sandbox may go unused before its connection or link is removed. */
+export const SandboxRetentionDays = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 365 }),
+);
+/** Null keeps them all. */
+export const SandboxConnectionRetentionDays = Schema.NullOr(SandboxRetentionDays);
+export type SandboxConnectionRetentionDays = typeof SandboxConnectionRetentionDays.Type;
+export const DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS = 3;
+
 export const SandboxState = Schema.Literals(["awake", "asleep"]);
 export type SandboxState = typeof SandboxState.Type;
 

@@ -37,6 +37,10 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 
 `RELAY_TUNNEL_CLEANUP_MODE` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` accept `off` (default), `dry-run`, or `enabled` and take effect on the next relay deploy (without `force`). Monitor `relay.managed_endpoint_reaper.sweep` spans in Axiom. To stop cleanup during an incident, set the mode to `off` and redeploy the relay.
 
+### Unused sandbox link cleanup
+
+`RELAY_SANDBOX_LINK_CLEANUP_MODE` accepts `off`, `dry-run` (default), or `enabled`; `RELAY_SANDBOX_LINK_RETENTION_DAYS` (default 3) is how long a sandbox link may go unused. Dry-run only counts: check `stale` on `relay.stale_sandbox_links.sweep` spans (and the "Finished unused sandbox link sweep" log) before setting `enabled` and redeploying. Enabled unlinks at most 10 links per 5-minute sweep, each logged as "Unlinked an unused sandbox link".
+
 ## Mobile releases
 
 - **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.

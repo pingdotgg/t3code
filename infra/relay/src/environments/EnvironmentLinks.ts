@@ -9,11 +9,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
+import {
+  relayEnvironmentLinks,
+  relayManagedEndpointAllocations,
+  type RelayEnvironmentLinkKind,
+} from "../persistence/schema.ts";
 import {
   allocationSelection,
   type ManagedEndpointAllocation,
@@ -116,7 +120,28 @@ export class EnvironmentLinkPrunePersistenceError extends Schema.TaggedError<Env
   }
 }
 
+export class EnvironmentLinkUsagePersistenceError extends Schema.TaggedError<EnvironmentLinkUsagePersistenceError>()(
+  "EnvironmentLinkUsagePersistenceError",
+  {
+    operation: Schema.Literals(["mark-used", "count-stale", "list-stale", "revoke-stale"]),
+    environmentId: Schema.optionalKey(Schema.String),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Environment link usage query '${this.operation}' failed`;
+  }
+}
+
+export interface StaleSandboxLink {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly lastUsedAt: string;
+}
+
 export const REVOKED_ENVIRONMENT_LINK_RETENTION_DAYS = 30;
+// Usage only has to be accurate to well inside the retention window, so most uses write nothing.
+const LINK_USAGE_WRITE_INTERVAL_MINUTES = 60;
 const ENVIRONMENT_LINK_PRUNE_BATCH_SIZE = 1_000;
 
 export class EnvironmentLinks extends Context.Service<
@@ -127,7 +152,37 @@ export class EnvironmentLinks extends Context.Service<
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
+      readonly kind: RelayEnvironmentLinkKind;
     }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
+    /**
+     * Records that the environment was used: a client connected to it, or it published agent
+     * activity. Narrowed like `findActiveManagedForEnvironment`. Writes at most hourly per link.
+     */
+    readonly markUsed: (input: {
+      readonly environmentId: string;
+      readonly userId?: string;
+      readonly environmentPublicKey?: string;
+    }) => Effect.Effect<void, EnvironmentLinkUsagePersistenceError>;
+    /** Active sandbox links last used before `before`. */
+    readonly countStaleSandbox: (input: {
+      readonly before: string;
+    }) => Effect.Effect<number, EnvironmentLinkUsagePersistenceError>;
+    readonly listStaleSandbox: (input: {
+      readonly before: string;
+      readonly limit: number;
+    }) => Effect.Effect<ReadonlyArray<StaleSandboxLink>, EnvironmentLinkUsagePersistenceError>;
+    /**
+     * Revokes the link only while it is still an unused sandbox link, so a use or a relink since
+     * it was listed keeps it. Returns the revoked link's key, or null when it was kept.
+     */
+    readonly revokeStaleSandbox: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+      readonly before: string;
+    }) => Effect.Effect<
+      { readonly environmentPublicKey: string } | null,
+      EnvironmentLinkUsagePersistenceError
+    >;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
@@ -205,6 +260,14 @@ export function agentAwarenessDeliveryUserKeyCondition(input: {
   );
 }
 
+// A null last use is never stale: it means no use was recorded, not that there was none.
+const staleSandboxLink = (before: string) =>
+  and(
+    eq(relayEnvironmentLinks.linkKind, "sandbox"),
+    isNull(relayEnvironmentLinks.revokedAt),
+    lt(relayEnvironmentLinks.lastUsedAt, before),
+  );
+
 const linkSelection = {
   environmentId: relayEnvironmentLinks.environmentId,
   environmentLabel: relayEnvironmentLinks.environmentLabel,
@@ -281,6 +344,8 @@ const make = Effect.gen(function* () {
                 liveActivitiesEnabled: request.liveActivitiesEnabled,
                 managedTunnelsEnabled: request.managedTunnelsEnabled,
                 createdByDeviceId: request.deviceId ?? null,
+                linkKind: input.kind,
+                lastUsedAt: now,
                 revokedAt: null,
                 createdAt: now,
                 updatedAt: now,
@@ -297,6 +362,9 @@ const make = Effect.gen(function* () {
                   liveActivitiesEnabled: request.liveActivitiesEnabled,
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
                   createdByDeviceId: request.deviceId ?? null,
+                  // Whoever links last decides: a sandbox someone links by hand is theirs to keep.
+                  linkKind: input.kind,
+                  lastUsedAt: now,
                   revokedAt: null,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
@@ -327,6 +395,101 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+
+    markUsed: Effect.fn("relay.environment_links.mark_used")(function* (input) {
+      const now = yield* DateTime.now;
+      const writtenBefore = DateTime.formatIso(
+        DateTime.subtract(now, { minutes: LINK_USAGE_WRITE_INTERVAL_MINUTES }),
+      );
+      yield* db
+        .update(relayEnvironmentLinks)
+        .set({ lastUsedAt: DateTime.formatIso(now) })
+        .where(
+          and(
+            eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            isNull(relayEnvironmentLinks.revokedAt),
+            input.userId === undefined ? undefined : eq(relayEnvironmentLinks.userId, input.userId),
+            input.environmentPublicKey === undefined
+              ? undefined
+              : eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+            or(
+              isNull(relayEnvironmentLinks.lastUsedAt),
+              lt(relayEnvironmentLinks.lastUsedAt, writtenBefore),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLinkUsagePersistenceError({
+                operation: "mark-used",
+                environmentId: input.environmentId,
+                cause,
+              }),
+          ),
+        );
+    }),
+
+    countStaleSandbox: Effect.fn("relay.environment_links.count_stale_sandbox")(function* (input) {
+      const rows = yield* db
+        .select({ count: count() })
+        .from(relayEnvironmentLinks)
+        .where(staleSandboxLink(input.before))
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentLinkUsagePersistenceError({ operation: "count-stale", cause }),
+          ),
+        );
+      return rows[0]?.count ?? 0;
+    }),
+
+    listStaleSandbox: Effect.fn("relay.environment_links.list_stale_sandbox")(function* (input) {
+      return yield* db
+        .select({
+          userId: relayEnvironmentLinks.userId,
+          environmentId: relayEnvironmentLinks.environmentId,
+          lastUsedAt: sql<string>`${relayEnvironmentLinks.lastUsedAt}`,
+        })
+        .from(relayEnvironmentLinks)
+        .where(staleSandboxLink(input.before))
+        .orderBy(asc(relayEnvironmentLinks.lastUsedAt))
+        .limit(input.limit)
+        .pipe(
+          Effect.mapError(
+            (cause) => new EnvironmentLinkUsagePersistenceError({ operation: "list-stale", cause }),
+          ),
+        );
+    }),
+
+    revokeStaleSandbox: Effect.fn("relay.environment_links.revoke_stale_sandbox")(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+        const revokedAt = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* db
+          .update(relayEnvironmentLinks)
+          .set({ revokedAt, updatedAt: revokedAt })
+          .where(
+            and(
+              eq(relayEnvironmentLinks.userId, input.userId),
+              eq(relayEnvironmentLinks.environmentId, input.environmentId),
+              staleSandboxLink(input.before),
+            ),
+          )
+          .returning({ environmentPublicKey: relayEnvironmentLinks.environmentPublicKey })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentLinkUsagePersistenceError({
+                  operation: "revoke-stale",
+                  environmentId: input.environmentId,
+                  cause,
+                }),
+            ),
+          );
+        return rows[0] ?? null;
+      },
+    ),
 
     listDeliveryUsersForEnvironment: Effect.fn(
       "relay.environment_links.list_delivery_users_for_environment",

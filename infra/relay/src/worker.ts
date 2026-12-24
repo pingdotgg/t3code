@@ -183,6 +183,8 @@ export const layer = Api.make(
     const legacyTunnelGraceMinutes = Option.getOrUndefined(
       yield* RelayConfiguration.legacyTunnelGraceMinutesConfig,
     );
+    const sandboxLinkCleanupMode = yield* RelayConfiguration.sandboxLinkCleanupModeConfig;
+    const sandboxLinkRetentionDays = yield* RelayConfiguration.sandboxLinkRetentionDaysConfig;
     // Endpoint keys and their hashes differ by stage, including in shared accounts.
     const hookRateLimit = yield* Cloudflare.RateLimit("HOOK_RATE_LIMIT", {
       namespaceId: 1001,
@@ -269,6 +271,8 @@ export const layer = Api.make(
         managedEndpointCleanupMode,
         legacyManagedEndpointCleanupMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
+        sandboxLinkCleanupMode,
+        sandboxLinkRetentionDays,
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
         ...(t3ChatLinkSecret
           ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
@@ -550,6 +554,7 @@ export const layer = Api.make(
         [
           RelayRuntime.runRelayCronPrune,
           RelayRuntime.runRelayCronAccountDeletions,
+          RelayRuntime.runRelayCronStaleSandboxLinks,
           Effect.gen(function* () {
             const planetscale =
               Option.isSome(planetscaleMetricsTokenId) && Option.isSome(planetscaleMetricsToken)
