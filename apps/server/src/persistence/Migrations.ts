@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem has no free-space API.
+import * as NodeFSP from "node:fs/promises";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
@@ -590,11 +593,55 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
   Effect.catch(() => Effect.undefined),
 );
 
+export const SQLITE_FULL = 13;
+// Pages the commit itself can still write: SQLite's 2 MB page cache, with headroom.
+const COMMIT_RESERVE_BYTES = 4 * 1024 * 1024;
+
+// A committed migration sits in the WAL until a checkpoint grows the database file by the same pages.
+// Without room for that the WAL can never be emptied, so the disk stays full and every start fails.
+const requireCheckpointRoom = Effect.fn("requireCheckpointRoom")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [db] = yield* sql<{ file: string; bytes: number }>`
+    SELECT file, page_count * page_size AS bytes
+    FROM pragma_database_list, pragma_page_count, pragma_page_size
+    WHERE name = 'main'
+  `;
+  if (!db?.file) return;
+  const shortfall = yield* Effect.promise(() =>
+    Promise.all([NodeFSP.stat(db.file), NodeFSP.statfs(db.file)]).then(
+      ([{ size }, disk]) => {
+        const growth = db.bytes - size;
+        return growth > 0 && disk.bavail * disk.bsize < growth + COMMIT_RESERVE_BYTES;
+      },
+      () => false,
+    ),
+  );
+  if (!shortfall) return;
+  return yield* new SqlError.SqlError({
+    reason: new SqlError.UnknownError({
+      cause: Object.assign(new Error("database or disk is full"), { errcode: SQLITE_FULL }),
+      message: "No room to move this migration from the WAL into the database file",
+      operation: "commit",
+    }),
+  });
+});
+
 const makeMigrationLoader = (throughId?: number): Migrator.Loader<never> =>
   Effect.succeed(
     migrationEntries
       .filter(([id]) => throughId === undefined || id <= throughId)
-      .map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
+      .map(
+        ([id, name, load]) =>
+          [
+            id,
+            name,
+            Effect.promise(load).pipe(
+              Effect.map((migration) =>
+                Effect.tap(migration.default, () => requireCheckpointRoom()),
+              ),
+            ),
+          ] as const,
+      ),
   );
 
 const FIRST_V2_MIGRATION_ID = 55;
@@ -698,6 +745,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
+  const sql = yield* SqlClient.SqlClient;
   const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
@@ -734,6 +782,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         );
       }
       if (index === 0 && prefetch) yield* prefetch;
+      // A failed migration then leaves only its own discarded pages in the WAL, which closing removes.
+      if (latestRecordedId > 0) yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
       executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
     }
   }).pipe(

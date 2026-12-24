@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
+import { databaseDiskFullMessage } from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -77,6 +78,49 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
       ),
     ).toBe(true);
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "names a full disk when an upgrade runs out of room, then finishes once there is room",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-full-" });
+      const dbPath = path.join(tempDir, "state.sqlite");
+      yield* runMigrations({ toMigrationInclusive: 81 }).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+      );
+      // SQLite clamps this to the current size, so the first migration that grows the file gets SQLITE_FULL.
+      const layerFull = Layer.succeed(SqlitePersistence.SqliteClientLayer, (config) =>
+        NodeSqliteClient.layer(config).pipe(
+          Layer.tap((context) =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`PRAGMA max_page_count = 1`;
+            }).pipe(Effect.provide(context)),
+          ),
+        ),
+      );
+
+      const failure = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(layerFull))),
+        Effect.flip,
+      );
+      assert.equal(failure.message, databaseDiskFullMessage(dbPath));
+      assert.isFalse(yield* fs.exists(`${dbPath}-wal`));
+
+      const rows = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql<{ readonly migration_id: number }>`
+        SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id
+      `;
+      }).pipe(Effect.provide(SqlitePersistence.layerFromPath(dbPath)));
+      assert.deepStrictEqual(
+        rows.map((row) => row.migration_id),
+        migrationManifest.map(([id]) => id),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const ownT3Home = Effect.fn(function* () {

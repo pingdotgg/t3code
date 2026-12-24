@@ -6,8 +6,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
+import {
+  databaseDamagedMessage,
+  databaseDiskFullMessage,
+} from "@t3tools/shared/databaseMigrationLog";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import {
@@ -16,6 +21,7 @@ import {
   checkDatabaseFile,
   isDatabaseBusy,
   runMigrations,
+  SQLITE_FULL,
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
@@ -40,13 +46,17 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
 
 // SQLITE_CORRUPT and SQLITE_NOTADB; node:sqlite reports extended codes whose low byte is the primary code.
 const DAMAGED_SQLITE_CODES = new Set([11, 26]);
+const FULL_SQLITE_CODES = new Set([SQLITE_FULL]);
 
-const isDamagedDatabase = (error: SqlError.SqlError): boolean => {
+type OpenError = SqlError.SqlError | Migrator.MigrationError;
+
+// A failed migration keeps SQLite's error deeper in its cause chain.
+const hasSqliteCode = (error: OpenError, codes: ReadonlySet<number>): boolean => {
   const seen = new Set<unknown>();
   let cause: unknown = error.cause;
   while (Predicate.isObject(cause) && !seen.has(cause)) {
     seen.add(cause);
-    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) {
+    if (typeof cause.errcode === "number" && codes.has(cause.errcode & 0xff)) {
       return true;
     }
     cause = cause.cause;
@@ -55,12 +65,12 @@ const isDamagedDatabase = (error: SqlError.SqlError): boolean => {
 };
 
 // Keeps the SqlError type so callers' error channels do not change; the original stays as the cause.
-const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
+const databaseOpenError = (message: string, cause: OpenError) =>
   new SqlError.SqlError({
     reason: new SqlError.UnknownError({
       cause,
       operation: "open",
-      message: `The T3 Code database at ${dbPath} is damaged or is not a SQLite database, so T3 Code cannot start. To recover, quit T3 Code, then move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. T3 Code creates a new database on the next start.`,
+      message,
     }),
   });
 
@@ -161,10 +171,15 @@ const makeLayerFromPath = <E, R>(
     openStartedAtMs = yield* Clock.currentTimeMillis;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
-    const openError = <A>(error: A) =>
-      SqlError.isSqlError(error) && isDamagedDatabase(error)
-        ? damagedDatabaseError(dbPath, error)
+    const openError = <A>(error: A) => {
+      if (!SqlError.isSqlError(error) && !(error instanceof Migrator.MigrationError)) return error;
+      if (hasSqliteCode(error, DAMAGED_SQLITE_CODES)) {
+        return databaseOpenError(databaseDamagedMessage(dbPath), error);
+      }
+      return hasSqliteCode(error, FULL_SQLITE_CODES)
+        ? databaseOpenError(databaseDiskFullMessage(dbPath), error)
         : error;
+    };
     const resolved = yield* fs.realPath(dbPath).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
@@ -200,9 +215,7 @@ const makeLayerFromPath = <E, R>(
         },
       }),
     ).pipe(
-      Layer.catchTag("SqlError", (error) =>
-        Layer.effect(SqlClient.SqlClient, Effect.fail(openError(error))),
-      ),
+      Layer.catch((error) => Layer.effect(SqlClient.SqlClient, Effect.fail(openError(error)))),
     );
   }, Layer.unwrap);
 
