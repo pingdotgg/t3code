@@ -8221,6 +8221,22 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a stopped local command Claude never stored records no cursor", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("/context");
+      const prompt = h.claude.promptUuid(0);
+      yield* h.claude.emitAndWait(F.commandLifecycle(prompt, "started"));
+      const active = yield* h.harness.awaitEventOf("provider_turn.updated");
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: active.providerTurn.id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      assert.notEqual(h.lastProviderTurn().nativeTurnRef?.nativeId, prompt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
   it.effect.each([
     { version: "2.1.324", head: "tool result" },

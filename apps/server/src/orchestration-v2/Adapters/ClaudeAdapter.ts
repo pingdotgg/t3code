@@ -6258,6 +6258,9 @@ interface ActiveClaudeTurnContext {
   // MCP app notes this turn's prompt carries, recorded as delivered only if the turn completes.
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   promptStarted: boolean;
+  // Where a turn stopped before any reply resumes. Null until the prompt starts and once a
+  // compaction or reset leaves the prompt behind.
+  startedPromptCursor: string | null;
   nativeWakeStarted: boolean;
   gatedFramesBeforeEcho: number;
   readonly heldRootFrames: Array<SDKMessage>;
@@ -11769,6 +11772,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        // Claude stores a prompt or skill as it starts, but a local command such as /context only
+        // once it ends, and it cannot resume at an entry it never stored.
+        const stoppedPromptCursor = Effect.fn("ClaudeAdapter.stoppedPromptCursor")(function* (
+          context: ActiveClaudeTurnContext,
+        ) {
+          const cursor = context.startedPromptCursor;
+          const message = context.input.message;
+          if (cursor === null || isCompactionCommandMessage({ role: "user", ...message })) {
+            return null;
+          }
+          if (!message.text.trimStart().startsWith("/")) return cursor;
+          const transcript = yield* readTranscript(context.nativeThreadId, { live: true }).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          return claudeCursorInTranscript(transcript?.entries, cursor).uuid ?? null;
+        });
+
         const finalizeActiveTurn = Effect.fnUntraced(function* (requested: {
           readonly context: ActiveClaudeTurnContext;
           readonly status: Extract<
@@ -12005,6 +12025,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (input.status === "completed" && input.result !== undefined) {
             yield* announceFastMode(input.context, input.result);
+          }
+
+          if (input.status === "interrupted" && input.context.nativeMessageCursor === null) {
+            input.context.nativeMessageCursor = yield* stoppedPromptCursor(input.context);
           }
 
           const threadDisposition = input.threadDisposition ?? "reusable";
@@ -13827,6 +13851,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (message.type === "system" && message.subtype === "compact_boundary")
           ) {
             context.resumableEntryUuid = undefined;
+            context.startedPromptCursor = null;
           }
 
           if (message.type === "assistant" && input.replayed !== true) {
@@ -15312,6 +15337,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             if (lifecycle.state === "started") {
               context.promptStarted = true;
+              context.startedPromptCursor = context.promptUuid;
             }
             // Previously recorded prompt uuids complete without starting a turn.
             if (lifecycle.state === "completed" && !context.promptStarted) {
@@ -17231,6 +17257,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? "confirmed"
                   : "pending",
               promptStarted: false,
+              startedPromptCursor: null,
               nativeWakeStarted: false,
               gatedFramesBeforeEcho: 0,
               heldRootFrames: [],
