@@ -1676,7 +1676,7 @@ private constructor(
           }
           imgUrl != null -> {
             // One wait per image and render, however often the document shows it.
-            val bitmap = imageBitmapCache.get(imgUrl) ?: context.shownImages[imgUrl]
+            val bitmap = context.shownImages[imgUrl]
               ?: requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
             if (bitmap == null) context.missingImages = true else context.images[imgUrl] = bitmap
             sb.append("\uFFFC")
