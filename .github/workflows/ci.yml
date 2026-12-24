@@ -811,6 +811,8 @@ jobs:
             /pnpm-workspace.yaml
             /tsconfig.base.json
             /vite.config.ts
+            /infra/task-cache/src/remoteCache.ts
+            /oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
             /patches/
             /.github/actions/setup-ci-deps/
             /*/package.json
