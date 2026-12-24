@@ -1,3 +1,4 @@
+import { PULL_REQUEST_MERGE_METHOD_LABELS } from "@t3tools/client-runtime/state/setting-inheritance";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canEditPullRequestMaintainerEdits,
@@ -50,11 +51,7 @@ import {
 import { RefreshIcon } from "../ui/refresh-icon";
 import { toastManager } from "../ui/toast";
 import { ActOnEnvironmentPicker, type PerformPullRequestAction } from "./PullRequestDetailActions";
-import {
-  PULL_REQUEST_MERGE_METHOD_LABELS,
-  pullRequestActionMenuHasGroup,
-  readableFailure,
-} from "./pullRequestDetail.logic";
+import { pullRequestActionMenuHasGroup, readableFailure } from "./pullRequestDetail.logic";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";

@@ -1,250 +1,29 @@
-import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
-import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import {
+  formatSettingValue,
+  isProjectScopedSettingKey,
+  pickSettingField,
+  type ProjectOverrideEntry,
+  type SettingField,
+  settingInheritanceLayers,
+  settingValueForLayer,
+} from "@t3tools/client-runtime/state/setting-inheritance";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  globalIdleCompaction,
-  IdleCompactionMode,
-  type ServerSettings,
-} from "@t3tools/contracts/settings";
-import {
-  PROJECT_FILE_BACKED_SETTINGS,
-  type ProjectFileBackedSettingKey,
-} from "@t3tools/contracts/t3ProjectFile";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { CheckIcon, ChevronRightIcon, LayersIcon } from "lucide-react";
 import * as Equal from "effect/Equal";
-import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 
-import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
-import { PULL_REQUEST_MERGE_METHOD_LABELS } from "../pullRequest/pullRequestDetail.logic";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
-import type { ProjectOverrideEntry, ScopedSettingsTarget, SettingField } from "./scopedSettings";
-import {
-  isProjectScopedSettingKey,
-  overrideChangesField,
-  pickSettingField,
-} from "./scopedSettings";
+import type { ScopedSettingsTarget } from "./scopedSettings";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "../../textDirection";
-
-interface InheritanceLayer {
-  readonly key: "project" | "environment" | "t3.json" | "built-in";
-  readonly label: string;
-  readonly value: string;
-  readonly effective: boolean;
-  readonly set: boolean;
-}
-
-const WRITING_STYLE_LABELS: Record<string, string> = {
-  repo_conventions: msg("Repository conventions"),
-  conventional_commits: msg("Conventional Commits"),
-  custom: msg("Custom instructions"),
-};
-
-const AGENT_FEEDBACK_MODE_LABELS: Record<string, string> = {
-  off: msg("Off"),
-  "on-request": msg("When I ask"),
-  auto: msg("Automatic"),
-};
-
-const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
-  balanced: msg("Balanced"),
-  performance: msg("Performance"),
-  "battery-saver": msg("Battery saver"),
-  custom: msg({ context: "background activity power profile" })`Advanced`,
-};
-
-function formatValue(
-  key: keyof ServerSettings,
-  value: unknown,
-  resolve: MessageResolver = mSource,
-): string {
-  if (value === null || value === undefined) {
-    return key === "pullRequestMergeMethod"
-      ? resolve(msg("Last selected"))
-      : key === "sidebarAutoSettleAfterDays"
-        ? resolve(msg("Never"))
-        : key === "defaultModelSelection"
-          ? resolve(msg("Automatic"))
-          : key === "sourceControlWriterModelSelection"
-            ? resolve(msg("Text generation model"))
-            : key === "reviewGuideModelSelection"
-              ? resolve(msg("Source control writer model"))
-              : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? resolve(msg("Inherit"))
-                : resolve(msg("Not set"));
-  }
-  if (typeof value === "boolean") {
-    return value
-      ? resolve(msg({ context: "setting value" })`On`)
-      : resolve(msg({ context: "setting value" })`Off`);
-  }
-  if (typeof value === "number") {
-    return key === "sidebarAutoSettleAfterDays"
-      ? resolve(
-          msg`${plural(
-            { count: value },
-            {
-              one: part`${{ count: value }} day`,
-              other: part`${{ count: value }} days`,
-            },
-          )}`,
-        )
-      : String(value);
-  }
-  if (typeof value === "string") {
-    if (key === "defaultThreadEnvMode" && (value === "local" || value === "worktree")) {
-      return resolveEnvModeLabel(value, resolve);
-    }
-    if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
-      return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);
-    }
-    if (key === "pullRequestMergeMethod" && value in PULL_REQUEST_MERGE_METHOD_LABELS) {
-      return resolve(
-        PULL_REQUEST_MERGE_METHOD_LABELS[value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS],
-      );
-    }
-    if (key === "idleCompaction" || key === "compactIdleThreads") {
-      const mode = IdleCompactionMode.literals.find((candidate) => candidate === value);
-      if (mode) return idleCompactionModeLabel(mode, resolve);
-    }
-    return value === "" ? resolve(msg("Empty")) : value;
-  }
-  if (Array.isArray(value)) {
-    return resolve(
-      msg`${plural(
-        { count: value.length },
-        {
-          one: part`${{ count: value.length }} item`,
-          other: part`${{ count: value.length }} items`,
-        },
-      )}`,
-    );
-  }
-  if (typeof value === "object") {
-    if (key === "backgroundActivity" && "profile" in value && typeof value.profile === "string") {
-      const label = BACKGROUND_ACTIVITY_PROFILE_LABELS[value.profile];
-      return label ? resolve(label) : value.profile;
-    }
-    if ("model" in value && typeof value.model === "string") return value.model;
-    if ("mode" in value && typeof value.mode === "string") {
-      if (key === "worktreeCleanup") {
-        return value.mode === "off"
-          ? resolve(msg({ context: "setting value" })`Off`)
-          : resolve(msg({ context: "setting value" })`Custom`);
-      }
-      if (key === "agentFeedback") {
-        const label = AGENT_FEEDBACK_MODE_LABELS[value.mode];
-        return label ? resolve(label) : value.mode;
-      }
-      return key === "sourceControlWritingStyle"
-        ? (() => {
-            const label = WRITING_STYLE_LABELS[value.mode];
-            return label ? resolve(label) : value.mode;
-          })()
-        : value.mode;
-    }
-  }
-  return resolve(msg({ context: "setting value" })`Custom`);
-}
-
-function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
-  return key === "idleCompaction" || key === "compactIdleThreads"
-    ? globalIdleCompaction(settings)
-    : settings[key];
-}
-
-export function isEnvironmentSettingCustomized(
-  settings: ServerSettings,
-  key: keyof ServerSettings,
-  field?: SettingField,
-): boolean {
-  return !Equal.equals(
-    pickSettingField(settingValueForLayer(settings, key), field),
-    pickSettingField(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key), field),
-  );
-}
-
-/** Matches resolveProjectSettings order. */
-export function settingInheritanceLayers(
-  target: ScopedSettingsTarget,
-  environmentSettings: ServerSettings,
-  key: keyof ServerSettings,
-  resolve: MessageResolver = mSource,
-  field?: SettingField,
-): readonly InheritanceLayer[] {
-  const pick = (value: unknown): unknown => pickSettingField(value, field);
-  const environmentValue = pick(settingValueForLayer(environmentSettings, key));
-  const defaultValue = pick(settingValueForLayer(DEFAULT_SERVER_SETTINGS, key));
-  const keySource = isProjectScopedSettingKey(key) ? target.sources[key] : "environment";
-  const source =
-    keySource === "project" &&
-    !overrideChangesField(
-      target.settings[key],
-      settingValueForLayer(environmentSettings, key),
-      field,
-    )
-      ? "environment"
-      : keySource;
-  const environmentSet = !Equal.equals(environmentValue, defaultValue);
-  const fileBacked = isProjectFileBackedSettingKey(key);
-  const layers: InheritanceLayer[] = [];
-  if (target.projectId !== null && isProjectScopedSettingKey(key)) {
-    layers.push({
-      key: "project",
-      label: resolve(msg("Project")),
-      value:
-        source === "project"
-          ? formatValue(key, pick(target.settings[key]), resolve)
-          : resolve(msg("Inherits")),
-      effective: source === "project",
-      set: source === "project",
-    });
-  }
-  layers.push({
-    key: "environment",
-    label: target.label,
-    value: environmentSet ? formatValue(key, environmentValue, resolve) : resolve(msg("Inherits")),
-    effective: source === "environment" && environmentSet,
-    set: environmentSet,
-  });
-  if (fileBacked && target.projectId !== null) {
-    layers.push({
-      key: "t3.json",
-      label: "t3.json",
-      value:
-        source === "t3.json"
-          ? formatValue(key, pick(target.settings[key]), resolve)
-          : resolve(msg("Inherits")),
-      effective: source === "t3.json",
-      set: source === "t3.json",
-    });
-  }
-  // File-backed defaults come from the resolver, not the schema's decoded null.
-  const builtIn = fileBacked ? pick(PROJECT_FILE_BACKED_SETTINGS[key].builtIn) : defaultValue;
-  layers.push({
-    key: "built-in",
-    label: resolve(msg({ context: "built-in default value" })`Default`),
-    value: formatValue(key, builtIn, resolve),
-    effective: source === "environment" && !environmentSet,
-    set: true,
-  });
-  return layers;
-}
-
-function isProjectFileBackedSettingKey(
-  key: keyof ServerSettings,
-): key is ProjectFileBackedSettingKey {
-  return Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, key);
-}
 
 export type SettingInheritanceState =
   | "default"
@@ -560,7 +339,7 @@ export function SettingInheritance({
                             className="max-w-32 truncate text-muted-foreground tabular-nums"
                           >
                             {isProjectScopedSettingKey(key)
-                              ? formatValue(
+                              ? formatSettingValue(
                                   key,
                                   pickSettingField(
                                     members.find(

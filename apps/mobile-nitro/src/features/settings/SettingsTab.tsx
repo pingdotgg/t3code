@@ -48,6 +48,7 @@ import {
   AddProviderSignInScreen,
 } from "./AddProviderScreens.tsx";
 import { ProviderSecretScreen, ProviderVariableScreen } from "./ProviderSecretScreens.tsx";
+import { SettingSourcesScreen } from "./SettingSourcesScreen.tsx";
 import { ProviderEnvironmentsScreen } from "./ProviderEnvironmentsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
@@ -304,6 +305,12 @@ export function SettingsTab() {
         component={ServerSettingsScreen}
         getId={({ params }) => params.page}
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
+      />
+      <SettingsStack.Screen
+        name="SettingSources"
+        component={SettingSourcesScreen}
+        getId={({ params }) => `${params.page}:${params.setting ?? ""}`}
+        options={{ title: m(msg("Defaults and overrides")) }}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"

@@ -1,3 +1,11 @@
+import {
+  isProjectScopedSettingKey,
+  listProjectOverrides,
+  overrideChangesField,
+  type ProjectOverrideEntry,
+  type SettingField,
+  isEnvironmentSettingCustomized,
+} from "@t3tools/client-runtime/state/setting-inheritance";
 import { SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -30,18 +38,12 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
-  isProjectScopedSettingKey,
-  listProjectOverrides,
-  overrideChangesField,
-  type ProjectOverrideEntry,
   type ScopedSettingsTarget,
   scopedSettingsAreMixed,
   scopedSettingsSource,
-  type SettingField,
 } from "./scopedSettings";
 import { useClearProjectOverrides, useClearScopedSettings } from "./useScopedSettings";
 import {
-  isEnvironmentSettingCustomized,
   SettingInheritance,
   type SettingInheritanceState,
   type SettingOverridingProject,

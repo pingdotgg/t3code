@@ -167,6 +167,7 @@ import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
+import { SettingSourcesRouteScreen } from "./features/settings/SettingSourcesRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
@@ -204,6 +205,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
+  SettingsSources: msg("Defaults and overrides"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsProviderEnvironments: msg("Account"),
@@ -332,6 +334,12 @@ const SETTINGS_SCREENS = {
   SettingsWorktrees: createNativeStackScreen({
     screen: SettingsWorktreesRouteScreen,
     linking: "settings/worktrees",
+    options: settingsPage(),
+  }),
+  SettingsSources: createNativeStackScreen({
+    screen: SettingSourcesRouteScreen,
+    // The list and one of its settings are the same page, one over the other.
+    getId: ({ params }) => `${params.page}:${params.setting ?? ""}`,
     options: settingsPage(),
   }),
   SettingsLabs: createNativeStackScreen({

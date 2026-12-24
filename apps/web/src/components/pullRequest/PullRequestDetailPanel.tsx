@@ -1,3 +1,4 @@
+import { PULL_REQUEST_MERGE_METHOD_LABELS } from "@t3tools/client-runtime/state/setting-inheritance";
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -160,7 +161,6 @@ import {
   buildPullRequestTimeline,
   pullRequestFindingKey,
   pullRequestHandoffLabels,
-  PULL_REQUEST_MERGE_METHOD_LABELS,
   checkoutFailureDescription,
   mergeHeadPin,
   seenPullRequestHead,

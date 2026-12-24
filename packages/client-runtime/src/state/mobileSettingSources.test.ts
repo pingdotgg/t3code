@@ -1,0 +1,112 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { mSource } from "gt-i18n";
+import { expect, it } from "vite-plus/test";
+
+import {
+  clearSettingInProjects,
+  mobileSettingSources,
+  resetSettingWrites,
+  type SourcesTarget,
+  withProjectFiles,
+} from "./mobileSettingSources.ts";
+import type { ProjectGroup } from "./projectGrouping.ts";
+
+const mac = EnvironmentId.make("mac");
+const linux = EnvironmentId.make("linux");
+const app = ProjectId.make("app");
+const target = (
+  environmentId: EnvironmentId,
+  settings: ServerSettings,
+  projectId: ProjectId | null = null,
+): SourcesTarget => ({
+  environment: { environmentId, label: environmentId, serverConfig: { settings } },
+  projectId,
+  ...resolveProjectSettings(settings, projectId),
+});
+const groups = [
+  { label: "App", members: [{ project: { environmentId: mac, id: app } }] },
+] as unknown as ReadonlyArray<ProjectGroup>;
+const settings: ServerSettings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  responseStreamingMode: "turn",
+  projectSettingsOverrides: {
+    [app]: { responseStreamingMode: "paragraph", defaultAutoPull: true },
+    [ProjectId.make("deleted")]: { responseStreamingMode: "paragraph" },
+  },
+};
+const streaming = (targets: ReadonlyArray<SourcesTarget>) =>
+  mobileSettingSources("threads", targets, targets[0]!.projectId !== null, groups, mSource).find(
+    ({ key }) => key === "responseStreamingMode",
+  )!;
+
+it("lists the projects with their own value, and drops one without touching the rest", () => {
+  const source = streaming([target(mac, settings)]);
+  expect(source.note).toMatch(/ · 1 project differs$/);
+  expect(source.projects).toMatchObject([{ projectId: app, label: "App", environment: null }]);
+
+  const [write] = clearSettingInProjects(
+    [target(mac, settings).environment],
+    source.projects,
+    source.key,
+  );
+  const cleared = applyServerSettingsPatch(settings, write!.patch);
+  expect(cleared.projectSettingsOverrides[app]).toEqual({ defaultAutoPull: true });
+  expect(streaming([target(mac, cleared)]).projects).toEqual([]);
+});
+
+it("resets a project to its environment, and an environment to the default", () => {
+  const project = target(mac, settings, app);
+  expect(streaming([project])).toMatchObject({ note: "This project", resettable: true });
+  const followed = applyServerSettingsPatch(
+    settings,
+    resetSettingWrites([project], "responseStreamingMode")[0]!.patch,
+  );
+  expect(streaming([target(mac, followed, app)])).toMatchObject({ resettable: false });
+
+  const customized = {
+    ...DEFAULT_SERVER_SETTINGS,
+    promptSuggestionsEnabled: !DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
+  };
+  expect(
+    resetSettingWrites(
+      [target(mac, customized), target(linux, DEFAULT_SERVER_SETTINGS)],
+      "promptSuggestionsEnabled",
+    ),
+  ).toEqual([
+    {
+      environmentId: mac,
+      patch: { promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled },
+    },
+  ]);
+});
+
+it("shows each place when they disagree, and what a repository's t3.json sets", () => {
+  const other = { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" as const };
+  const [mixed] = mobileSettingSources(
+    "threads",
+    [target(mac, DEFAULT_SERVER_SETTINGS), target(linux, other)],
+    false,
+    [],
+    mSource,
+  );
+  expect(mixed).toMatchObject({ value: null, layers: null });
+  expect(mixed!.places.map(({ label, note }) => [label, note])).toEqual([
+    ["mac", "Default"],
+    ["linux", "linux"],
+  ]);
+
+  const [fromFile] = mobileSettingSources(
+    "threads",
+    withProjectFiles(
+      [target(mac, DEFAULT_SERVER_SETTINGS, app)],
+      new Map([["mac:app", { defaultThreadEnvMode: "worktree" }]]),
+    ),
+    true,
+    groups,
+    mSource,
+  );
+  expect(fromFile).toMatchObject({ value: "New worktree", note: "t3.json", resettable: false });
+});

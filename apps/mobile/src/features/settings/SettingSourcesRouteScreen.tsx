@@ -1,0 +1,264 @@
+import {
+  clearProjectsQuestion,
+  clearSettingInProjects,
+  createProjectFilesAtom,
+  type MobileSourcesPage,
+  mobileSettingSources,
+  type OverridingProject,
+  resetSettingQuestion,
+  resetSettingWrites,
+  type SettingSource,
+  settingSourcesSummary,
+  withProjectFiles,
+} from "@t3tools/client-runtime/state/mobile-setting-sources";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { useAtomValue } from "@effect/atom-react";
+import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { useGT, useMessages } from "gt-react-native";
+import { type ComponentProps, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
+import { ListRow } from "../../components/ui/ListRow";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { projectEnvironment } from "../../state/projects";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { MatrixListRow } from "./components/EnvironmentMatrix";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { pushSettingsPage } from "./settings-navigation";
+import { resolveMobileSettingsTargets } from "./settings-scoped-server";
+import { useSettingsWriter } from "./useSettingsWriter";
+
+const projectFilesAtom = createProjectFilesAtom(projectEnvironment.readFile);
+
+function useSettingSources(page: MobileSourcesPage) {
+  const m = useMessages();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const writeSettings = useSettingsWriter();
+  const [saving, setSaving] = useState(false);
+  const project = projectGroups.find(({ key }) => key === selectedProjectKey);
+  const members =
+    selectedProjectKey === null
+      ? null
+      : (project?.members.map((member) => member.project) ?? []).filter(({ environmentId }) =>
+          selectedTargets.some((target) => target.environmentId === environmentId),
+        );
+  const files = useAtomValue(
+    projectFilesAtom(
+      (members ?? []).map(({ environmentId, id, workspaceRoot }) => [
+        environmentId,
+        id,
+        workspaceRoot,
+      ]),
+    ),
+  );
+  const targets = withProjectFiles(resolveMobileSettingsTargets(selectedTargets, members), files);
+  const projectSelected = members !== null;
+  return {
+    targets,
+    project: projectSelected ? (project?.label ?? null) : null,
+    projectSelected,
+    sources: mobileSettingSources(page, targets, projectSelected, projectGroups, m),
+    canWrite:
+      !saving &&
+      targets.length > 0 &&
+      targets.every(({ environment }) => writable.has(environment.environmentId)),
+    save: async (writes: Parameters<typeof writeSettings>[1]) => {
+      setSaving(true);
+      await writeSettings(targets, writes);
+      setSaving(false);
+    },
+  };
+}
+
+/** On a server settings page, opens where its values come from. */
+export function SettingSourcesRow({ page }: { readonly page: MobileSourcesPage }) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const { sources, projectSelected } = useSettingSources(page);
+  if (sources.length === 0) return null;
+  const summary = settingSourcesSummary(sources, projectSelected);
+  return (
+    <SettingsSection>
+      <ListRow
+        icon="slider.horizontal.3"
+        label={gt`Defaults and overrides`}
+        {...(summary === undefined ? {} : { detail: m(summary) })}
+        onPress={() => pushSettingsPage(navigation, "SettingsSources", { page })}
+      />
+    </SettingsSection>
+  );
+}
+
+/** Where each value of a server settings page comes from, or all about one of them. */
+export function SettingSourcesRouteScreen({
+  route,
+}: StaticScreenProps<{
+  readonly page: MobileSourcesPage;
+  readonly setting?: keyof ServerSettings;
+}>) {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { page, setting } = route.params;
+  const state = useSettingSources(page);
+  const source = state.sources.find(({ key }) => key === setting);
+  // Keeps the title when the setting leaves the selection.
+  const [title, setTitle] = useState(source?.title);
+  if (source !== undefined && source.title !== title) setTitle(source.title);
+  return (
+    <SettingsScreen title={title ?? gt`Defaults and overrides`} menus={[environmentMenu]}>
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        {state.sources.length === 0 || (setting !== undefined && source === undefined) ? (
+          <Text className="px-2 text-base text-foreground-muted">
+            {state.targets.length > 0
+              ? gt`Environment-wide setting. Select All projects to change it.`
+              : state.projectSelected
+                ? gt`Select a project with a checkout on a connected environment.`
+                : gt`Use the filter above to select a connected environment.`}
+          </Text>
+        ) : source === undefined ? (
+          <SettingsSection separated>
+            {state.sources.map(({ key, title: label, value, note }) => (
+              <MatrixListRow
+                key={key}
+                title={label}
+                note={{ tone: "muted", text: note }}
+                oneLine
+                value={value ?? gt`Mixed`}
+                chevron
+                onPress={() =>
+                  pushSettingsPage(navigation, "SettingsSources", { page, setting: key })
+                }
+              />
+            ))}
+          </SettingsSection>
+        ) : (
+          <SourceDetails {...state} source={source} />
+        )}
+      </ScreenScrollView>
+    </SettingsScreen>
+  );
+}
+
+function SourceDetails({
+  source,
+  targets,
+  project,
+  projectSelected,
+  canWrite,
+  save,
+}: ReturnType<typeof useSettingSources> & { readonly source: SettingSource }) {
+  const gt = useGT();
+  const m = useMessages();
+  const { key, layers, places, projects, locked } = source;
+  const disabled = !canWrite || locked !== null;
+  const environments = [
+    ...new Map(
+      targets.map(({ environment }) => [environment.environmentId, environment] as const),
+    ).values(),
+  ];
+  const ask = (
+    question: Pick<Parameters<typeof Dialog.confirm>[0], "title" | "message" | "confirmText">,
+    writes: Parameters<typeof save>[0],
+  ) => void Dialog.confirm({ ...question, destructive: true, onConfirm: () => void save(writes) });
+  const clear = (entries: ReadonlyArray<OverridingProject>) =>
+    ask(
+      clearProjectsQuestion(source, entries, m),
+      clearSettingInProjects(environments, entries, key),
+    );
+  const rows: ReadonlyArray<ComponentProps<typeof MatrixListRow> & { readonly id: string }> =
+    layers === null
+      ? places.map(({ id, label, value, note }) => ({
+          id,
+          title: label,
+          note: { tone: "muted", text: note },
+          value,
+        }))
+      : layers.map((layer) => ({
+          id: layer.key,
+          title: layer.label,
+          value: layer.value,
+          dimmed: !layer.set,
+          ...(layer.effective
+            ? {
+                note: {
+                  tone: "muted" as const,
+                  text: gt({ context: "the value that applies" })`In use`,
+                },
+              }
+            : {}),
+        }));
+  return (
+    <>
+      <SettingsSection
+        separated
+        title={gt`Where the value comes from`}
+        {...(locked === null ? {} : { footer: locked })}
+      >
+        {rows.map(({ id, ...row }) => (
+          <MatrixListRow key={id} oneLine {...row} />
+        ))}
+        {source.resettable ? (
+          <MatrixListRow
+            key="reset"
+            tone="danger"
+            title={projectSelected ? gt`Use the environment's value` : gt`Reset to default`}
+            disabled={disabled}
+            onPress={() =>
+              ask(
+                resetSettingQuestion(
+                  source,
+                  projectSelected ? (project ?? gt`This project`) : null,
+                  environments.map(({ label }) => label),
+                  m,
+                ),
+                resetSettingWrites(targets, key),
+              )
+            }
+          />
+        ) : null}
+      </SettingsSection>
+      {projects.length === 0 ? null : (
+        <SettingsSection separated title={gt`Overridden by`}>
+          {projects.map((entry) => (
+            <MatrixListRow
+              key={`${entry.environmentId}:${entry.projectId}`}
+              title={entry.label}
+              note={{
+                tone: "muted",
+                text: [entry.value, entry.environment].filter(Boolean).join(" · "),
+              }}
+              oneLine
+              action={gt({ context: "verb, drops a setting's own value" })`Reset`}
+              disabled={disabled}
+              onPress={() => clear([entry])}
+            />
+          ))}
+          {projects.length === 1 ? null : (
+            <MatrixListRow
+              key="all"
+              tone="danger"
+              title={gt`Reset all`}
+              disabled={disabled}
+              onPress={() => clear(projects)}
+            />
+          )}
+        </SettingsSection>
+      )}
+    </>
+  );
+}
