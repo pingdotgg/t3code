@@ -56,8 +56,9 @@ function inlineCodeHostPath(
 }
 
 /**
- * The inline code spans whose file the environment says does not exist. A path still being
- * checked, or that cannot be checked now, is not in the set, so its link stays.
+ * The inline code spans whose file the environment cannot find or read, so opening them fails. A
+ * path with no answer yet is not in the set, so its link stays. A path with an answer keeps it
+ * while it is checked again, so its link does not flicker.
  */
 export function createMissingInlineCodeFilesAtom<E>(
   fileMetadata: (target: {

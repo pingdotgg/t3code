@@ -83,6 +83,7 @@ function preparedForRenderer(
   theme: Theme,
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
+  missingFiles?: ReadonlySet<string>,
 ) {
   const preparedText =
     variant === "forge"
@@ -90,7 +91,10 @@ function preparedForRenderer(
       : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
   return {
     preparedText,
-    fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
+    fileLinks:
+      variant === "forge"
+        ? ""
+        : markdownLinksJson(preparedText, fileLinkColor(theme), missingFiles),
     mathJson:
       Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
   };
@@ -290,6 +294,7 @@ const MarkdownText = memo(function MarkdownText(props: {
     theme,
     props.variant,
     props.windowsDrivePaths,
+    props.missingFiles,
   );
   const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
   const {
