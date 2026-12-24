@@ -214,7 +214,7 @@ function withText(
 }
 
 const BROWSER_COMPLETE_START = '::browser-complete{title="';
-const BROWSER_COMPLETE_PATTERN = /^::browser-complete\{title="[^\n]*"\}$/;
+const BROWSER_COMPLETE_PATTERN = /^::browser-complete\{title="(?:[^"\\\n]|\\.)*"\}$/;
 
 // OpenAI's Computer Use plugin has agents send this as a whole message after each stretch of
 // work. It signals the client that the activity ended and is not part of the reply.
