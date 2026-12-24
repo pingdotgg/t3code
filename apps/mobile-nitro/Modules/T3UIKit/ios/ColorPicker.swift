@@ -45,7 +45,11 @@ final class ColorPickerPresenter: NSObject, UIColorPickerViewControllerDelegate,
   }
 
   func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
-    finish()
+    // Reported before the picker is gone: an alert shown now would disappear along with it.
+    DispatchQueue.main.async {
+      guard let transition = viewController.transitionCoordinator else { return self.finish() }
+      transition.animate(alongsideTransition: nil) { _ in self.finish() }
+    }
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
