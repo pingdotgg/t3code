@@ -1405,7 +1405,11 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       // Something shared to this draft while it asked is not part of what was sent.
-      if (readComposerDraft(draftKey).text !== typed || attachmentIds() !== idsBefore) {
+      if (
+        readComposerDraft(draftKey).text !== typed ||
+        attachmentIds() !== idsBefore ||
+        draftImportsPending(draftKey)
+      ) {
         setError(m(msg("Draft changed while preparing this message. Review it and send again.")));
         return;
       }
