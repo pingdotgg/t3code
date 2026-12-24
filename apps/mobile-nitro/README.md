@@ -110,7 +110,8 @@ Release builds compile part of the JavaScript into the binary, so they are not s
   content changed height (flow layout keeps a cell's first size otherwise) and caches text
   measurement and cell portal updates. Native views whose height changes outside a React commit
   (such as the markdown view after an image loads) call `View.invalidateLayout()` /
-  `ViewState.invalidateLayout()`.
+  `ViewState.invalidateLayout()`. It also adds `TextInput.verbatim`, whose generated bindings come
+  from running `nitrogen` in the patched package.
 - Simulator builds: `nitro-ui ios --build-only` passes `CODE_SIGNING_ALLOWED=NO`. That drops
   the simulator's linked entitlements, and Keychain reads then fail with `-34018`. Build with
   xcodebuild instead:

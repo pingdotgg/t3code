@@ -333,10 +333,10 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
  */
 function CustomAnswerField(props: {
   readonly value: string;
+  readonly placeholder: string;
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
-  const m = useMessages();
   const input = useRef<TextInputRef>(null);
   const [initialText] = useState(props.value);
   const nativeText = useRef(props.value);
@@ -357,7 +357,7 @@ function CustomAnswerField(props: {
       ref={input}
       multiline
       defaultValue={initialText}
-      placeholder={m(msg("Or type a custom answer"))}
+      placeholder={props.placeholder}
       onTextChanged={(change) => {
         if (clearing.current) {
           clearing.current = change.markedTextRange !== undefined;
@@ -563,6 +563,11 @@ export function PendingUserInputCard(props: {
                 {question.allowCustomAnswer !== false ? (
                   <CustomAnswerField
                     value={draft?.customAnswer ?? ""}
+                    placeholder={
+                      question.options.length === 0
+                        ? m(msg("Type your answer"))
+                        : m(msg("Or type a custom answer"))
+                    }
                     onChange={(text) =>
                       setUserInputCustomAnswer(props.threadRef, request, question, text)
                     }

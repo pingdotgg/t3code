@@ -53,7 +53,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -73,7 +73,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
+import { ActionRow, Note, SettingsPage, Switch, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import {
@@ -412,57 +412,6 @@ function FormField(props: {
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>
-  );
-}
-
-/** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
-function ValueRow(props: {
-  readonly label: string;
-  readonly value: string;
-  readonly chevron: "down" | "right";
-  readonly onPress?: () => void;
-  readonly menu?: ReactNode;
-  readonly disabled?: boolean;
-}) {
-  const theme = useTheme();
-  const disabled = props.disabled === true;
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-      }}
-      style={{ opacity: disabled ? 0.5 : 1 }}
-    >
-      <Text fontSize={17} color={theme.foreground}>
-        {props.label}
-      </Text>
-      <Text
-        fontSize={15}
-        color={theme.secondary}
-        numberOfLines={1}
-        iosRenderer="label"
-        textAlign="end"
-        layout={{ flex: 1 }}
-      >
-        {props.value}
-      </Text>
-      <Icon
-        name={props.chevron === "down" ? "chevron.down" : "chevron.right"}
-        size={14}
-        color={theme.tertiary}
-      />
-      {disabled ? null : props.menu}
-    </View>
-  );
-  return props.onPress === undefined || disabled ? (
-    content
-  ) : (
-    <Pressable onPress={props.onPress}>{content}</Pressable>
   );
 }
 
