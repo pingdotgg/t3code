@@ -65,7 +65,8 @@ function joinTableScroll(table: MarkdownLongTable, viewport: HTMLElement) {
   if (shared.left !== 0) viewport.scrollLeft = shared.left;
   viewports.add(viewport);
   const onScroll = () => {
-    if (viewport.scrollLeft === shared.left) return;
+    // Browsers snap scroll offsets to device pixels, so a followed part can differ by a fraction.
+    if (Math.abs(viewport.scrollLeft - shared.left) < 1) return;
     shared.left = viewport.scrollLeft;
     for (const other of viewports) if (other !== viewport) other.scrollLeft = shared.left;
   };
@@ -135,10 +136,11 @@ export function MarkdownTable({
   const [copyHost, setCopyHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native scrolling of the viewport, which the parts share
   useEffect(() => {
+    if (!table) return;
     const viewport = containerRef.current?.querySelector<HTMLElement>(
       '[data-slot="scroll-area-viewport"]',
     );
-    return table && viewport ? joinTableScroll(table, viewport) : undefined;
+    return viewport ? joinTableScroll(table, viewport) : undefined;
   }, [table]);
   const {
     copyToClipboard,
@@ -221,50 +223,48 @@ export function MarkdownTable({
         </table>
       </ScrollArea>
       {copyHost && longTable ? createPortal(longTable.render(), copyHost) : null}
+      {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
       {continues ? null : (
-        <>
-          {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
-          <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
-            <Menu>
-              <SharedTooltipTrigger
-                render={
-                  <MenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost-muted"
-                        size="icon-xs"
-                        aria-label={copyLabel}
-                      />
-                    }
-                  />
-                }
-                label={copyLabel}
-              >
-                {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-              </SharedTooltipTrigger>
-              <MenuPopup align="end">
-                <MenuItem onClick={() => handleCopy("markdown")}>
-                  <T>Copy as Markdown</T>
+        <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
+          <Menu>
+            <SharedTooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={copyLabel}
+                    />
+                  }
+                />
+              }
+              label={copyLabel}
+            >
+              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+            </SharedTooltipTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={() => handleCopy("markdown")}>
+                <T>Copy as Markdown</T>
+              </MenuItem>
+              <MenuItem onClick={() => handleCopy("csv")}>
+                <T>Copy as CSV</T>
+              </MenuItem>
+              <MenuItem onClick={() => handleCopy("html")}>
+                <T>Copy as HTML</T>
+              </MenuItem>
+              <MenuItem onClick={handleCopyForChat}>
+                <T>Copy for chat apps</T>
+              </MenuItem>
+              {canCopyPng ? (
+                <MenuItem onClick={handleCopyPng}>
+                  <T>Copy as PNG</T>
                 </MenuItem>
-                <MenuItem onClick={() => handleCopy("csv")}>
-                  <T>Copy as CSV</T>
-                </MenuItem>
-                <MenuItem onClick={() => handleCopy("html")}>
-                  <T>Copy as HTML</T>
-                </MenuItem>
-                <MenuItem onClick={handleCopyForChat}>
-                  <T>Copy for chat apps</T>
-                </MenuItem>
-                {canCopyPng ? (
-                  <MenuItem onClick={handleCopyPng}>
-                    <T>Copy as PNG</T>
-                  </MenuItem>
-                ) : null}
-              </MenuPopup>
-            </Menu>
-          </div>
-        </>
+              ) : null}
+            </MenuPopup>
+          </Menu>
+        </div>
       )}
     </div>
   );
