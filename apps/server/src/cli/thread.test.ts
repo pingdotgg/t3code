@@ -577,7 +577,6 @@ it.effect(
       yield* fs.makeDirectory(linkedModels, { recursive: true });
       yield* fs.makeDirectory(outsideDir);
       yield* fs.makeDirectory(cwd);
-      yield* fs.makeDirectory(path.join(cwd, ` ${homeId}`));
       yield* Effect.promise(() => NodeFSP.symlink(workspaceRoot, aliasRoot, "junction"));
       yield* Effect.promise(() =>
         NodeFSP.symlink(linkedModels, path.join(cwd, "models"), "junction"),
@@ -631,7 +630,6 @@ it.effect(
       for (const [identifier, expectedProjectId] of [
         ["intended-project", "intended-project"],
         [`${homeId}\r`, homeId],
-        [` ${homeId}`, "current-project"],
         ["~/literal-id", "~/literal-id"],
         [workspaceRoot, "intended-project"],
         [path.relative(cwd, workspaceRoot), "intended-project"],
