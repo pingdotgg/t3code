@@ -2,6 +2,9 @@ import { sha256 } from "@noble/hashes/sha2";
 
 export const MACOS_SOCKET_RECLAIM_INTERVAL_MS = 1_000;
 
+/** In the state directory: the process id of the last server the desktop app ended on purpose. */
+export const DESKTOP_STOPPED_SERVER_FILE = "desktop-stopped-server";
+
 export interface DesktopAppControlAddress {
   readonly address: string;
   readonly directory: string | null;

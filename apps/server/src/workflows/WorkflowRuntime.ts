@@ -30,6 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { DESKTOP_STOPPED_SERVER_FILE } from "@t3tools/shared/desktopAppControl";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -39,6 +40,7 @@ import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
+import * as WorkflowStore from "./WorkflowStore.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
 const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
@@ -1069,6 +1071,13 @@ export const layer = Layer.effectContext(
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // On Windows the desktop app cannot ask its server to stop, so it notes that it ended it.
+    yield* fileSystem.readFileString(path.join(config.stateDir, DESKTOP_STOPPED_SERVER_FILE)).pipe(
+      Effect.flatMap((pid) => WorkflowStore.stoppedFor(Number(pid))),
+      Effect.ignore,
+    );
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
       make(

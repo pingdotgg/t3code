@@ -2041,10 +2041,10 @@ it.effect(
         ),
       );
       const { boot, database } = yield* harness();
-      // A planned stop takes back the count its running step holds; a crash leaves it.
+      // A planned stop takes this mark away; a crash leaves it.
       const crashed = Effect.flatMap(
         SqlClient.SqlClient,
-        (sql) => sql`UPDATE workflow_marks SET count = count + 1 WHERE name LIKE 'engine/going/%'`,
+        (sql) => sql`INSERT INTO workflow_marks (run_id, name, count) VALUES ('', 'engine/up', 0)`,
       ).pipe(Effect.provide(database));
       const start = Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;

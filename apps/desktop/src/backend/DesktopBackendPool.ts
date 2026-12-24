@@ -2,6 +2,7 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts/desktopBootstrap";
+import { DESKTOP_STOPPED_SERVER_FILE } from "@t3tools/shared/desktopAppControl";
 import * as NetService from "@t3tools/shared/Net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -284,6 +285,17 @@ export const layer = Layer.effect(
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
+      ...(environment.platform === "win32"
+        ? {
+            onStopping: (pid) =>
+              fileSystem
+                .writeFileString(
+                  environment.path.join(environment.stateDir, DESKTOP_STOPPED_SERVER_FILE),
+                  String(pid),
+                )
+                .pipe(Effect.ignore),
+          }
+        : {}),
       onPreflightFailed: handlePrimaryPreflightFailure,
       onStateDirOwned: (run) =>
         // A WSL primary owns the distro's home, so the desktop home's owner record says nothing about it.

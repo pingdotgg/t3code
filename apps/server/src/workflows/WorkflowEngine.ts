@@ -1546,7 +1546,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Added last, so it runs first: the engine then waits for running steps for longer than an
   // update or a desktop quit lets the server live.
-  yield* Effect.addFinalizer(() => store.actionsStopped);
+  yield* Effect.addFinalizer(() => store.engineDown);
 
   // Steps were registered before this engine existed; now they can reach it.
   link.current = {
