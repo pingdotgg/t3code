@@ -72,6 +72,28 @@ export interface AcpStdio extends Omit<Stdio.Stdio, "stdin"> {
   readonly stdin: Stream.Stream<Uint8Array, PlatformError.PlatformError | AcpError.AcpError>;
 }
 
+interface ResponseObserver {
+  readonly received: () => void;
+  detach?: () => void;
+}
+
+const responseObserver = Context.Reference<ResponseObserver | undefined>(
+  "effect-acp/protocol/ResponseObserver",
+  { defaultValue: () => undefined },
+);
+
+/** Mark a single RPC reply in reader order, before later notifications can run inline. */
+export const onResponseReceived =
+  (received: () => void) =>
+  <A, E, R>(call: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.suspend(() => {
+      const observer: ResponseObserver = { received };
+      return call.pipe(
+        Effect.provideService(responseObserver, observer),
+        Effect.ensuring(Effect.sync(() => observer.detach?.())),
+      );
+    });
+
 export interface AcpPatchedProtocolOptions {
   readonly stdio: AcpStdio;
   readonly terminationError?: Effect.Effect<AcpError.AcpError>;
@@ -423,6 +445,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
 ): Effect.fn.Return<AcpPatchedProtocol, never, Scope.Scope> {
   const parser = makeStrictNdJsonRpcParser();
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
+  const observers = new Map<string, ResponseObserver>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const rawNotifications = yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
   // JSON length of the notifications still in the queue. `incoming` takes one
@@ -520,6 +543,14 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       }
       if (options.testHooks?.onOutgoingWriteAdmitted !== undefined) {
         yield* options.testHooks.onOutgoingWriteAdmitted();
+      }
+      if (message._tag === "Request") {
+        const observer = yield* responseObserver;
+        if (observer !== undefined) {
+          const id = String(message.id);
+          observers.set(id, observer);
+          observer.detach = () => observers.delete(id);
+        }
       }
       yield* Queue.offer(outgoing, {
         payload: encoded,
@@ -865,12 +896,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     return observeIncoming.pipe(Effect.andThen(Queue.offer(serverQueue, message)), Effect.asVoid);
   };
 
-  const forwardToRpcClient = (
+  // This runs for each client response in the protocol reader's span.
+  const forwardToRpcClient = Effect.fnUntraced(function* (
     message: RpcMessage.ResponseChunkEncoded | RpcMessage.ResponseExitEncoded,
-  ) =>
-    isEffectRpcRequestId(message.requestId)
-      ? Queue.offer(clientQueue, message).pipe(Effect.asVoid)
-      : Effect.void;
+  ) {
+    if (!isEffectRpcRequestId(message.requestId)) return;
+    if (message._tag === "Exit") {
+      const observer = observers.get(String(message.requestId));
+      observer?.detach?.();
+      observer?.received();
+    }
+    yield* Queue.offer(clientQueue, message);
+  });
 
   const handleExitEncoded = (message: RpcMessage.ResponseExitEncoded) =>
     Ref.get(extPending).pipe(

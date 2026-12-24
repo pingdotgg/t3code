@@ -1559,10 +1559,15 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
   return isRecord(meta) && meta.isReplay === true;
 }
 
+export interface BufferedSessionConfig {
+  readonly generation: number;
+  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+  readonly model: { readonly generation: number; readonly value: string } | undefined;
+}
+
 export interface SessionLoadGate {
   readonly sessionId: string;
-  readonly candidateModel?: string | undefined;
-  readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+  readonly candidate?: BufferedSessionConfig;
 }
 
 // Persisted rawPayload must not bypass cumulative output limits.
