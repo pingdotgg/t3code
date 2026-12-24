@@ -49,12 +49,15 @@ public final class T3HardwareKeyboardManager {
 
   /// UIKit asks for the key commands on each key press, so nothing has to follow the focus.
   private func focusedPressButton() -> MenuButtonView? {
-    guard let window = keyWindow, !(window.t3FirstResponder is UITextInput) else { return nil }
+    guard let window = keyWindow else { return nil }
     // Full Keyboard Access can move only the accessibility focus.
     let button =
       UIFocusSystem.focusSystem(for: window)?.focusedItem as? MenuButtonView
       ?? UIAccessibility.focusedElement(using: nil) as? MenuButtonView
-    guard let button, !button.showsMenuAsPrimaryAction else { return nil }
+    // Searching the views for the first responder is too slow for every typed key, so it is last.
+    guard let button, !button.showsMenuAsPrimaryAction,
+      !(window.t3FirstResponder is UITextInput)
+    else { return nil }
     return button
   }
 

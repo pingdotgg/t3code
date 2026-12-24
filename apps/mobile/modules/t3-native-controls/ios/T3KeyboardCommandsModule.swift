@@ -83,7 +83,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   /// The marker of the focused question option, on which Return submits. UIKit asks for
   /// `keyCommands` on each key press, so nothing has to follow the focus.
   private func focusedAnswerSubmitId() -> String? {
-    guard let window, !(window.t3FirstResponder is UITextInput) else { return nil }
+    guard let window else { return nil }
     // Full Keyboard Access can move only the accessibility focus.
     let focused = [
       UIFocusSystem.focusSystem(for: window)?.focusedItem as? UIView,
@@ -93,7 +93,8 @@ public final class T3KeyboardCommandsView: ExpoView {
     for case let view? in focused where view.responds(to: nativeId) {
       if let id = view.value(forKey: "nativeId") as? String,
          id.hasPrefix(Self.answerSubmitNativeIdPrefix) {
-        return id
+        // Searching the views for the first responder is too slow for every typed key, so it is last.
+        return window.t3FirstResponder is UITextInput ? nil : id
       }
     }
     return nil
