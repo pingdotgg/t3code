@@ -78,6 +78,9 @@ import {
   holdsReleasableLimit,
   type PlacementBook,
   PlacementBookRef,
+  placementWindow,
+  type PlacementWindow,
+  peerWindowStarts,
   placementCooldownKey,
   placementLimitedUntil,
   placementRefilledSince,
@@ -86,8 +89,11 @@ import {
   recordSessionSample,
   recordUnroutableEntry,
   recordWeeklySample,
+  recordWindowStart,
   releaseDelegateFailure,
+  startsWindow,
 } from "./PlacementBook.ts";
+import { PlacementPeers } from "./PlacementPeerCooldowns.ts";
 import {
   placementHandoverCompactionMessageId,
   placementHeldMoveMessageId,
@@ -288,6 +294,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
   const engine = yield* Orchestrator.OrchestratorV2;
   const eventSink = yield* Effect.serviceOption(EventSink.EventSinkV2);
   const book: PlacementBook = yield* PlacementBookRef;
+  const peers = yield* PlacementPeers;
   const queuedMoves = new Map<ThreadId, QueuedMove>();
   const lock = yield* Semaphore.make(1);
   const handledFailures = new Set<string>();
@@ -1036,20 +1043,22 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (reading === null || session === null) return null;
       // Models of one account can count against windows of their own.
       const key = `${placementAccountKey(selection)}\n${session.id}`;
+      const window =
+        reading.identity === null ? null : placementWindow(reading.identity, session.id);
       if (!session.idle) {
         sessionStarts.delete(key);
+        if (window !== null) recordWindowStart(book, window, null);
         return null;
       }
-      // The usage can show the window late, or never when a gateway sent the request elsewhere.
-      return at < (sessionStarts.get(key) ?? -Infinity) + PLACEMENT_SESSION_MS ||
+      return (window !== null && peerWindowStarts(book, window, at).length > 0) ||
         placementLimitedUntil(book, selection, at) !== null ||
         placementSelectionOutOfUsage(selection, providers, book.sources, at)
         ? null
-        : { ...reading, key };
+        : { ...reading, key, window };
     };
     const start = Effect.fnUntraced(function* (
       { instanceId, model }: ModelSelection,
-      known: PlacementReading & { readonly key: string },
+      known: PlacementReading & { readonly key: string; readonly window: PlacementWindow | null },
     ) {
       const refresh = known.fromHub
         ? usageSources.refresh
@@ -1064,13 +1073,36 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       }
       // A failed refresh leaves the old reading, which can't tell whether the next window runs.
       if (!(reading.checkedAt > known.checkedAt)) return;
+      const { window } = reading;
+      const at = yield* currentTime;
+      // The usage can show a window started here late, or never when a gateway sent the request
+      // elsewhere. Each try reads it again, so the start is forgotten before that window ends.
+      if (
+        at < (sessionStarts.get(known.key) ?? -Infinity) + PLACEMENT_SESSION_MS ||
+        (window !== null && startsWindow(book, window, at))
+      ) {
+        return;
+      }
       const instance = yield* instances.getInstance(instanceId);
       if (instance?.enabled !== true) return;
-      yield* instance.textGeneration.generateThreadTitle({
-        cwd: process.cwd(),
-        message: "Hi",
-        modelSelection: selection,
-      });
+      // The next sweep tries again once the server that starts it instead no longer reports it.
+      if (window !== null && !(yield* peers.claimWindowStart(window))) {
+        sessionStartRetries.delete(known.key);
+        return;
+      }
+      yield* instance.textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Hi",
+          modelSelection: selection,
+        })
+        .pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (window !== null) recordWindowStart(book, window, null);
+            }),
+          ),
+        );
       sessionStarts.set(known.key, yield* currentTime);
       yield* Effect.logInfo("placement.session-started", {
         account: placementAccountKey(selection),

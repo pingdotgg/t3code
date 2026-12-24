@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
@@ -193,10 +193,31 @@ export type PlacementCooldown = typeof PlacementCooldown.Type;
 /** The most cooldowns one exchange carries. */
 export const MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE = 500;
 
+/**
+ * A 5-hour window this server starts with a request of its own, until its usage shows the window
+ * running. Linked environments share these so that only one of them sends that request.
+ */
+export const PlacementWindowStart = Schema.Struct({
+  /** The login and window, as `placementWindow` forms them. */
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /** The login's workspace, where a server knows it: two that differ are two accounts. */
+  workspace: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  until: Schema.DateTimeUtc,
+  /** The server that has not decided yet; of several, the lowest id sends the request. */
+  claimedBy: Schema.optionalKey(EnvironmentId),
+});
+export type PlacementWindowStart = typeof PlacementWindowStart.Type;
+
 /** What linked environments exchange over `/api/peer-link/placement-cooldowns`, each way. */
 export const PlacementCooldownExchange = Schema.Struct({
   cooldowns: Schema.Array(PlacementCooldown).check(
     Schema.isMaxLength(MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE),
+  ),
+  /** Absent from servers that do not share them. */
+  windowStarts: Schema.optionalKey(
+    Schema.Array(PlacementWindowStart).check(
+      Schema.isMaxLength(MAX_PLACEMENT_COOLDOWNS_PER_EXCHANGE),
+    ),
   ),
 });
 export type PlacementCooldownExchange = typeof PlacementCooldownExchange.Type;

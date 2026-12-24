@@ -338,7 +338,20 @@ function accountKey(report: AccountReport): string | null {
   return fingerprint ? `${report.driver}:credential:${fingerprint}` : (report.hubKey ?? null);
 }
 
-const nativeReport = (provider: ServerProvider): AccountReport => ({
+/** Whose account a report is, alike on every machine. */
+export interface AccountIdentity {
+  readonly login: string;
+  /** Not every report of an account knows its workspace. */
+  readonly workspace: string | undefined;
+}
+
+/** Null when the login tells too little. */
+export function accountIdentity(report: AccountReport): AccountIdentity | null {
+  const login = accountKey(report);
+  return login === null ? null : { login, workspace: report.workspaceId };
+}
+
+export const nativeReport = (provider: ServerProvider): AccountReport => ({
   driver: provider.driver,
   email: provider.auth.email,
   workspaceId: provider.auth.workspaceId,
