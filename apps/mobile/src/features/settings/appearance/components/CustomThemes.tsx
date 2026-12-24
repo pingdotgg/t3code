@@ -63,7 +63,7 @@ export function CustomThemeMenu(props: {
         }
         void Dialog.confirm({
           title: gt`Remove “${{ label }}”?`,
-          message: gt`You can add it again from its file.`,
+          message: gt`Its colors are deleted from this device.`,
           confirmText: gt({ context: "verb, removes a theme" })`Remove`,
           destructive: true,
           onConfirm: () => removeCustomTheme(props.theme),
@@ -98,10 +98,14 @@ export function AddThemeCard(props: { readonly disabled: boolean; readonly onCre
       gt`Couldn’t add this theme`,
       errorDisplayMessage(cause, m) ?? gt`That theme file is invalid.`,
     );
+  const saveAdded = (theme: ThemeDefinition) =>
+    void saveCustomTheme(theme, { select: true }).catch(() =>
+      Dialog.alert(gt`Could not save the theme.`),
+    );
   const add = (source: string, fileName: string | null) => {
     const { theme, replaces } = readMobileThemeImport(source, customThemes, m);
     if (!replaces) {
-      saveCustomTheme(theme, { select: true });
+      saveAdded(theme);
       return;
     }
     Dialog.alert(gt`“${{ label: theme.label }}” is already installed`, undefined, [
@@ -110,13 +114,13 @@ export function AddThemeCard(props: { readonly disabled: boolean; readonly onCre
         text: gt`Keep both`,
         onPress: () => {
           try {
-            saveCustomTheme(copyOfInstalledTheme(theme, customThemes, fileName), { select: true });
+            saveAdded(copyOfInstalledTheme(theme, customThemes, fileName));
           } catch (cause) {
             fail(cause);
           }
         },
       },
-      { text: gt`Update existing`, onPress: () => saveCustomTheme(theme, { select: true }) },
+      { text: gt`Update existing`, onPress: () => saveAdded(theme) },
     ]);
   };
   const addFrom = async (source: "file" | "clipboard") => {
@@ -231,11 +235,14 @@ export function ThemeEditorSheet(props: {
       : (initial.appearances[0] ?? "light"),
   );
   const [attempted, setAttempted] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(true);
   const scroll = useRef<SheetFormHandle | null>(null);
-  const problem = attempted ? themeDraftProblem(draft, customThemes) : null;
+  // While it saves, the new theme is already in the list and would clash with its own draft.
+  const problem = attempted && !saving ? themeDraftProblem(draft, customThemes) : null;
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     Keyboard.dismiss();
     setAttempted(true);
     const found = themeDraftProblem(draft, customThemes);
@@ -245,9 +252,12 @@ export function ThemeEditorSheet(props: {
       return;
     }
     try {
-      saveCustomTheme(themeFromDraft(draft, m), { select: draft.editing === null });
+      const theme = themeFromDraft(draft, m);
+      setSaving(true);
+      await saveCustomTheme(theme, { select: draft.editing === null });
       setOpen(false);
     } catch (cause) {
+      setSaving(false);
       Dialog.alert(gt`Could not save the theme.`, errorDisplayMessage(cause, m) ?? undefined);
     }
   };
@@ -271,7 +281,7 @@ export function ThemeEditorSheet(props: {
       open={open}
       onClose={props.onClose}
       onCloseRequest={askToClose}
-      confirm={{ label: gt`Save`, onPress: save }}
+      confirm={{ label: gt`Save`, onPress: () => void save() }}
     >
       <SheetFormScrollView ref={scroll}>
         <ListSection

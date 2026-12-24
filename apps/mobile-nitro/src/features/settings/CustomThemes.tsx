@@ -23,22 +23,39 @@ import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { startThemeEditor } from "./themeEditor.ts";
 
-/** Adds or replaces a theme, and with `select` uses it where it has a palette. */
-export function saveCustomTheme(theme: ThemeDefinition, select: boolean): void {
-  const current = readPreferences();
-  void savePreferences(
-    customThemesPatch(
-      current,
-      withMobileTheme(current.customThemes, theme),
-      select ? theme : undefined,
-    ),
-  );
+/**
+ * Adds or replaces a theme, and with `select` uses it where it has a palette. Rejects when it could
+ * not be stored; the list is then as it was.
+ */
+export async function saveCustomTheme(theme: ThemeDefinition, select: boolean): Promise<void> {
+  const { customThemes, lightThemeId, darkThemeId } = readPreferences();
+  const before = { customThemes, lightThemeId, darkThemeId };
+  try {
+    await savePreferences(
+      customThemesPatch(
+        readPreferences(),
+        withMobileTheme(customThemes, theme),
+        select ? theme : undefined,
+      ),
+    );
+  } catch (cause) {
+    void savePreferences(before).catch(() => undefined);
+    throw cause;
+  }
+}
+
+async function saveAddedTheme(theme: ThemeDefinition) {
+  try {
+    await saveCustomTheme(theme, true);
+  } catch {
+    void showAlert(mNow(msg("Could not save the theme.")), "");
+  }
 }
 
 async function removeCustomTheme(theme: ThemeDefinition) {
   const confirmed = await confirmAlert({
     title: mNow(msg`Remove “${{ label: theme.label }}”?`),
-    message: mNow(msg("You can add it again from its file.")),
+    message: mNow(msg("Its colors are deleted from this device.")),
     confirmTitle: mNow(msg({ context: "verb, removes a theme" })`Remove`),
     destructive: true,
   });
@@ -78,7 +95,7 @@ async function addTheme(source: string, fileName: string | null) {
   const installed = readPreferences().customThemes;
   const { theme, replaces } = readMobileThemeImport(source, installed, mNow);
   if (!replaces) {
-    saveCustomTheme(theme, true);
+    await saveAddedTheme(theme);
     return;
   }
   const choice = await showAlert(mNow(msg`“${{ label: theme.label }}” is already installed`), "", [
@@ -86,14 +103,18 @@ async function addTheme(source: string, fileName: string | null) {
     { title: mNow(msg("Keep both")) },
     { title: mNow(msg("Update existing")) },
   ]);
-  if (choice === 1) saveCustomTheme(copyOfInstalledTheme(theme, installed, fileName), true);
-  else if (choice === 2) saveCustomTheme(theme, true);
+  if (choice === 1) {
+    await saveAddedTheme(copyOfInstalledTheme(theme, installed, fileName));
+  } else if (choice === 2) await saveAddedTheme(theme);
 }
 
 async function addThemeFrom(source: "file" | "clipboard") {
   try {
     if (source === "file") {
-      const file = await pickTextFile(MAX_THEME_FILE_BYTES);
+      const file = await pickTextFile(
+        MAX_THEME_FILE_BYTES,
+        mNow(msg("This file is too large to be a theme.")),
+      );
       if (file !== null) await addTheme(file.text, file.name);
       return;
     }
