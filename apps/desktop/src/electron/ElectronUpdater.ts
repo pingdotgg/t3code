@@ -59,8 +59,8 @@ interface DebUpdaterInternals {
 
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
-// quoting, PATH sanitizing) and runs it asynchronously instead.
-const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
+// quoting, PATH sanitizing) so it can run asynchronously instead.
+const resolveSudoCommand = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
   let resolved: { cmd: string; args: Array<string> } | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
     if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
@@ -72,11 +72,20 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
   }
-  const { cmd, args } = resolved!;
+  return resolved!;
+};
+
+const sudoEnv = (updater: DebUpdaterInternals) => ({
+  ...process.env,
+  PATH: updater.sanitizeEnvPath(process.env.PATH ?? ""),
+});
+
+const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
+  const { cmd, args } = resolveSudoCommand(updater, commandWithArgs);
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
   return new Promise<void>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
-      env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
+      env: sudoEnv(updater),
       shell: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -93,12 +102,8 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   });
 };
 
-const installDebInBackground = async (
-  updater: DebUpdaterInternals,
-  isSilent: boolean,
-  isForceRunAfter: boolean,
-) => {
-  if (updater.quitAndInstallCalled) return;
+// Only the first command is recorded: the runner never throws, so upstream's fallback never runs.
+const debInstallCommand = (updater: DebUpdaterInternals) => {
   const installerPath = updater.installerPath;
   if (installerPath === null || updater.downloadedUpdateHelper?.downloadedFileInfo == null) {
     throw new Error("No update filepath provided, can't quit and install");
@@ -106,7 +111,6 @@ const installDebInBackground = async (
   if (!updater.hasCommand("dpkg") && !updater.hasCommand("apt")) {
     throw new Error("Neither dpkg nor apt command found. Cannot install .deb package.");
   }
-  // Only the first command is recorded: the runner never throws, so upstream's fallback never runs.
   let install: Array<string> | undefined;
   DebUpdater.installWithCommandRunner(
     updater.detectPackageManager(["dpkg", "apt"]) as "dpkg" | "apt",
@@ -116,16 +120,106 @@ const installDebInBackground = async (
     },
     updater._logger,
   );
+  return install!;
+};
+
+interface ApprovedDebInstall {
+  readonly approved: Promise<void>;
+  readonly install: () => Promise<void>;
+  readonly abandon: () => void;
+}
+
+let approvedDebInstall: ApprovedDebInstall | undefined;
+
+// The elevated shell says it was approved, then installs only once it reads a line. Closing its
+// stdin is the one way to call it off that still works after it runs as root, where it can no
+// longer be signalled. Dependency repair shares the shell so it cannot prompt a second time.
+const startDebInstallAwaitingApproval = (
+  updater: DebUpdaterInternals,
+): ApprovedDebInstall | "no-prompt" | "cannot-wait" => {
+  const install = debInstallCommand(updater).join(" ");
+  const command = install.startsWith("dpkg ") ? `${install} || apt-get install -f -y` : install;
+  const { cmd, args } = resolveSudoCommand(updater, [
+    `echo approved && read -r _ && { ${command}; }`,
+  ]);
+  // As root there is no helper and nothing to approve.
+  if (args.length === 0) return "no-prompt";
+  // gksudo, kdesudo and beesu take the command as one quoted string and promise nothing about
+  // stdin, so they cannot be held.
+  if (cmd !== "pkexec" && cmd !== "sudo") return "cannot-wait";
+  updater._logger.info(`Executing: ${cmd} with args: ${args}`);
+  // No shell in between: it would outlive a kill and leave the prompt open. Upstream quotes the
+  // script for one, so the quotes come off.
+  const child = NodeChildProcess.spawn(cmd, [...args.slice(0, -1), args.at(-1)!.slice(1, -1)], {
+    env: sudoEnv(updater),
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  child.stdin.on("error", () => undefined);
+  const closed = new Promise<number | null>((resolve) => {
+    // Also covers a kill refused because the helper already runs as root.
+    child.on("error", (error) => {
+      stderr += String(error);
+      if (child.pid === undefined) resolve(null);
+    });
+    child.once("close", resolve);
+  });
+  const approved = new Promise<void>((resolve, reject) => {
+    let stdout = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+      if (stdout.includes("approved")) resolve();
+    });
+    void closed.then((status) => {
+      updater._logger.warn(stderr);
+      reject(new Error(`Command ${cmd} exited with code ${status} before it was approved`));
+    });
+  });
+  approved.catch(() => undefined);
+  const held: ApprovedDebInstall = {
+    approved,
+    install: async () => {
+      child.stdin.end("\n");
+      const status = await closed;
+      if (status === 0) return;
+      updater._logger.error(stderr);
+      throw new Error(`Command ${cmd} exited with code ${status}`);
+    },
+    abandon: () => {
+      if (approvedDebInstall === held) approvedDebInstall = undefined;
+      child.stdin.end();
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    },
+  };
+  return held;
+};
+
+const installDebInBackground = async (
+  updater: DebUpdaterInternals,
+  isSilent: boolean,
+  isForceRunAfter: boolean,
+) => {
+  if (updater.quitAndInstallCalled) return;
+  const approved = approvedDebInstall;
+  approvedDebInstall = undefined;
+  const install = approved ? undefined : debInstallCommand(updater);
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
-      updater._logger.warn(
-        "dpkg installation failed, trying to fix broken dependencies with apt-get",
-      );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+    if (approved) {
+      await approved.install();
+    } else {
+      await runWithSudoInBackground(updater, install!).catch((error) => {
+        if (install![0] !== "dpkg") throw error;
+        updater._logger.warn(String(error instanceof Error ? error.message : error));
+        updater._logger.warn(
+          "dpkg installation failed, trying to fix broken dependencies with apt-get",
+        );
+        return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+      });
+    }
   } finally {
     updater.quitAndInstallCalled = false;
   }
@@ -181,6 +275,20 @@ export class ElectronUpdaterQuitAndInstallError extends Schema.TaggedError<Elect
   }
 }
 
+export class ElectronUpdaterInstallNotApprovedError extends Schema.TaggedError<ElectronUpdaterInstallNotApprovedError>()(
+  "ElectronUpdaterInstallNotApprovedError",
+  {
+    reason: Schema.Literals(["refused", "timedOut", "needsLocalInstall"]),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `The update install was not approved at the password prompt (${this.reason}).`;
+  }
+}
+
+const REMOTE_APPROVAL_TIMEOUT = "90 seconds";
+
 export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
   {
@@ -198,6 +306,17 @@ export class ElectronUpdater extends Context.Service<
     ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
+    /**
+     * Gets the approval a .deb install needs while the app can still serve its clients, so
+     * `quitAndInstall` does not wait on a person. Closing the scope calls an unused approval off.
+     */
+    readonly approveInstall: (options: {
+      readonly remote: boolean;
+    }) => Effect.Effect<
+      void,
+      ElectronUpdaterQuitAndInstallError | ElectronUpdaterInstallNotApprovedError,
+      Scope.Scope
+    >;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
@@ -359,6 +478,54 @@ export const make = ElectronUpdater.of({
     });
   }),
   prepareInstall: prepareInstall(),
+  approveInstall: Effect.fn("ElectronUpdater.approveInstall")(function* ({ remote }) {
+    if (!(autoUpdater instanceof DebUpdater)) return;
+    const updater = autoUpdater as unknown as DebUpdaterInternals;
+    const channel = autoUpdater.channel;
+    const started = yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => startDebInstallAwaitingApproval(updater),
+        catch: (cause) =>
+          new ElectronUpdaterQuitAndInstallError({
+            channel,
+            isSilent: true,
+            isForceRunAfter: true,
+            cause,
+          }),
+      }),
+      (started) => Effect.sync(() => (typeof started === "string" ? undefined : started.abandon())),
+    );
+    if (started === "no-prompt") return;
+    if (started === "cannot-wait") {
+      // Local installs keep prompting from quitAndInstall, with someone there to answer.
+      if (!remote) return;
+      return yield* new ElectronUpdaterInstallNotApprovedError({
+        reason: "needsLocalInstall",
+        cause: new Error(
+          "The password prompt on this system cannot be asked ahead of the install.",
+        ),
+      });
+    }
+    const approval = Effect.tryPromise({
+      try: () => started.approved,
+      catch: (cause) => new ElectronUpdaterInstallNotApprovedError({ reason: "refused", cause }),
+    });
+    yield* remote
+      ? approval.pipe(
+          Effect.timeoutOrElse({
+            duration: REMOTE_APPROVAL_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new ElectronUpdaterInstallNotApprovedError({
+                  reason: "timedOut",
+                  cause: new Error(`No answer within ${REMOTE_APPROVAL_TIMEOUT}.`),
+                }),
+              ),
+          }),
+        )
+      : approval;
+    approvedDebInstall = started;
+  }),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
     isForceRunAfter,

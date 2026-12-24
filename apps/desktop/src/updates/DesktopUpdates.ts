@@ -246,8 +246,10 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
+    /** `remote` means nobody is known to be at this computer to answer a password prompt. */
     readonly installPrepared: (
       expectedVersion: string,
+      options?: { readonly remote?: boolean },
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -408,6 +410,29 @@ function getAutoUpdateDisabledReason(args: {
   }
   return null;
 }
+
+const installNotApprovedMessage = (
+  reason: ElectronUpdater.ElectronUpdaterInstallNotApprovedError["reason"],
+) => {
+  switch (reason) {
+    case "timedOut":
+      return m(
+        msg("Nobody answered the computer's password prompt in time, so nothing was installed."),
+      );
+    case "needsLocalInstall":
+      return m(
+        msg(
+          "The computer asks for a password to install updates, and it can only be entered there. Install the update from T3 Code on that computer.",
+        ),
+      );
+    case "refused":
+      return m(
+        msg(
+          "The update was not approved at the computer's password prompt, so nothing was installed.",
+        ),
+      );
+  }
+};
 
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly" ? "Nightly" : "Stable";
@@ -1072,7 +1097,7 @@ export const make = Effect.gen(function* () {
   });
 
   let preparingInstall: { error: Option.Option<unknown> } | undefined;
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (expectedVersion: string | undefined, remote: boolean) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -1109,10 +1134,13 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
-        yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
+          // A password prompt can sit unanswered for hours. Ask while the backends and tunnels
+          // still serve clients, and stop them only once the install can no longer wait on anyone.
+          yield* electronUpdater.approveInstall({ remote });
+          yield* Ref.set(desktopState.quitting, true);
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
           const state = yield* Ref.get(updateStateRef);
@@ -1165,6 +1193,16 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            ElectronUpdaterInstallNotApprovedError: Effect.fn(
+              "desktop.updates.handleInstallNotApproved",
+            )(function* (error) {
+              yield* recoverFailedInstall(installNotApprovedMessage(error.reason));
+              yield* logUpdaterWarning(error.message, {
+                errorTag: error._tag,
+                cause: describeUpdateErrorCause(error.cause),
+              });
+              return { accepted: true, completed: false, failed: true };
+            }),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);
@@ -1214,6 +1252,7 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    remote = false,
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1272,7 +1311,10 @@ export const make = Effect.gen(function* () {
         };
       }
     }
-    const result = yield* installDownloadedUpdate(expectedVersion ?? retainedVersion ?? undefined);
+    const result = yield* installDownloadedUpdate(
+      expectedVersion ?? retainedVersion ?? undefined,
+      remote,
+    );
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1791,9 +1833,11 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
-    }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, options) {
+        return installWithExpectedVersion(expectedVersion, options?.remote === true);
+      },
+    ),
   });
 });
 

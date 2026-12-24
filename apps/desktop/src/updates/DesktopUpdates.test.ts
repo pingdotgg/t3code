@@ -683,6 +683,40 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("keeps the backends and tunnels up until the install is approved", () => {
+    const approved = Deferred.makeUnsafe<void>();
+    const asked = Deferred.makeUnsafe<void>();
+    let backendStops = 0;
+    const harness = makeHarness({
+      approveInstall: () =>
+        Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(approved))),
+      stopBackend: Effect.sync(() => {
+        backendStops += 1;
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktopState = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const install = yield* Effect.forkChild(updates.install);
+        yield* Deferred.await(asked);
+        assert.equal(backendStops, 0);
+        assert.deepEqual(harness.installSteps, []);
+        assert.isFalse(yield* Ref.get(desktopState.quitting));
+
+        yield* Deferred.succeed(approved, undefined);
+        assert.isTrue((yield* Fiber.join(install)).accepted);
+        assert.equal(backendStops, 1);
+        assert.deepEqual(harness.installSteps, ["closeSshTunnels", "quitAndInstall"]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("marks the backend stop for an install as an update restart", () => {
     let markersAtStop: ReadonlyArray<string> = [];
     let inProgressAtStop: string | undefined;

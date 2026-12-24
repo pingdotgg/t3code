@@ -34,6 +34,7 @@ export interface UpdatesHarnessOptions {
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
   readonly prepareInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
+  readonly approveInstall?: ElectronUpdater.ElectronUpdater["Service"]["approveInstall"];
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
   readonly stopBackend?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
@@ -111,6 +112,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       downloadCount += 1;
     }).pipe(Effect.andThen(options.downloadUpdate ?? Effect.void)),
     prepareInstall: options.prepareInstall ?? Effect.void,
+    approveInstall: options.approveInstall ?? (() => Effect.void),
     quitAndInstall: () =>
       Effect.sync(() => {
         quitAndInstallCount += 1;

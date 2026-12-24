@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -420,6 +421,55 @@ describe("DesktopRemoteUpdates", () => {
           ["ready-to-install", "failed"],
         );
         assert.equal(terminals[1]?.state.errorContext, "install");
+      }),
+    );
+  });
+
+  it.effect("reports an unapproved remote install without stopping anything", () => {
+    let backendStops = 0;
+    const harness = makeHarness({
+      // Only a remote commit may be refused: someone at the computer can still answer a prompt.
+      approveInstall: ({ remote }) =>
+        remote
+          ? Effect.fail(
+              new ElectronUpdater.ElectronUpdaterInstallNotApprovedError({
+                reason: "timedOut",
+                cause: new Error("no answer"),
+              }),
+            )
+          : Effect.void,
+      stopBackend: Effect.sync(() => {
+        backendStops += 1;
+      }),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktopState = yield* DesktopState.DesktopState;
+        yield* Queue.offer(requests, request("req-prompt"));
+        yield* settle;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+
+        yield* Queue.offer(commits, {
+          version: 1,
+          type: "commitDesktopUpdate",
+          requestId: "req-prompt",
+        });
+        yield* settle;
+
+        const failed = terminalReports(reports).at(-1);
+        assert.equal(failed?.outcome, "failed");
+        assert.include(failed?.reason, "password prompt");
+        assert.equal(backendStops, 0);
+        assert.deepEqual(harness.installSteps, []);
+        assert.isFalse(yield* Ref.get(desktopState.quitting));
+
+        assert.isTrue((yield* updates.install).accepted);
+        assert.equal(harness.quitAndInstalls(), 1);
       }),
     );
   });
