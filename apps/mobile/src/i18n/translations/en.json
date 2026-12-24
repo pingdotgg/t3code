@@ -3195,7 +3195,7 @@
   "171d2bd28d10fcc1": "A view with this name already exists.",
   "97b1c933652c3404": "The connection dropped before the tasks loaded.",
   "fe8029ba14cfa8e4": [["environment"], " · Can't run"],
-  "71421d67ef713441": [["environment"], " · Paused"],
+  "594c74edc819a75c": [["environment"], " · Paused · ", ["schedule"]],
   "c234d189cb320d47": "Never run",
   "7434809c62781474": "Queued",
   "fc52382a95ac165d": "Running",

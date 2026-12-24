@@ -3195,7 +3195,7 @@
   "171d2bd28d10fcc1": "Det finns redan en vy med det här namnet.",
   "97b1c933652c3404": "Anslutningen bröts innan uppgifterna lästes in.",
   "fe8029ba14cfa8e4": [["environment"], " · Kan inte köras"],
-  "71421d67ef713441": [["environment"], " · Pausad"],
+  "594c74edc819a75c": [["environment"], " · Pausad · ", ["schedule"]],
   "c234d189cb320d47": "Aldrig körd",
   "7434809c62781474": "I kö",
   "fc52382a95ac165d": "Körs",

@@ -3201,7 +3201,7 @@
   "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
   "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
   "fe8029ba14cfa8e4": [["environment"], " · Exécution impossible"],
-  "71421d67ef713441": [["environment"], " · En pause"],
+  "594c74edc819a75c": [["environment"], " · En pause · ", ["schedule"]],
   "c234d189cb320d47": "Jamais exécutée",
   "7434809c62781474": "En file d’attente",
   "fc52382a95ac165d": "En cours",

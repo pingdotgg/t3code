@@ -3210,7 +3210,7 @@
   "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
   "97b1c933652c3404": "The connection dropped before the tasks loaded.",
   "fe8029ba14cfa8e4": [["environment"], " · Nie można uruchomić"],
-  "71421d67ef713441": [["environment"], " · Wstrzymane"],
+  "594c74edc819a75c": [["environment"], " · Wstrzymane · ", ["schedule"]],
   "c234d189cb320d47": "Nigdy nie uruchomiono",
   "7434809c62781474": "W kolejce",
   "fc52382a95ac165d": "W toku",

@@ -65,5 +65,7 @@ export function scheduledTaskEnvironmentLine(
   resolve: M,
 ): string {
   if (task.blockedByPolicy) return resolve(msg`${{ environment }} · Can't run`);
-  return task.enabled ? `${environment} · ${schedule}` : resolve(msg`${{ environment }} · Paused`);
+  return task.enabled
+    ? `${environment} · ${schedule}`
+    : resolve(msg`${{ environment }} · Paused · ${{ schedule }}`);
 }

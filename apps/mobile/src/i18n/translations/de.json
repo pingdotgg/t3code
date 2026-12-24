@@ -3229,7 +3229,7 @@
   "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
   "97b1c933652c3404": "Die Verbindung brach ab, bevor die Aufgaben geladen waren.",
   "fe8029ba14cfa8e4": [["environment"], " · Kann nicht laufen"],
-  "71421d67ef713441": [["environment"], " · Pausiert"],
+  "594c74edc819a75c": [["environment"], " · Pausiert · ", ["schedule"]],
   "c234d189cb320d47": "Nie ausgeführt",
   "7434809c62781474": "In Warteschlange",
   "fc52382a95ac165d": "Läuft",
