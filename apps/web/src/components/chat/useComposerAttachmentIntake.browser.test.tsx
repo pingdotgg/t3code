@@ -16,6 +16,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
+import { imageContextReference } from "../../lib/composerContextRecords";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import {
@@ -139,7 +140,6 @@ it.each(["available", "full", "duplicate"] as const)(
             pendingUserInputs: [],
             supportsQuestionAttachments: true,
             isLiteralPendingAnswer: true,
-            projectSelectionRequired: false,
             questionAttachmentTarget: question,
             attachmentTargetKey: question,
             attachmentDraftTarget: question,
@@ -223,6 +223,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     })
     .mockImplementation(compress);
   const composerImagesRef = { current: [] as ComposerImageAttachment[] };
+  const insertedIds: string[] = [];
   const addImages = (images: ComposerImageAttachment[]) => {
     const ids = store.addImages(target, images);
     composerImagesRef.current =
@@ -236,7 +237,6 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     pendingUserInputs: [],
     supportsQuestionAttachments: false,
     isLiteralPendingAnswer: false,
-    projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
@@ -254,7 +254,10 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     addComposerImagesToDraft: addImages,
     addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft: () => {},
-    insertAttachmentReferences: () => false,
+    insertAttachmentReferences: (references) => {
+      insertedIds.push(...references.map((reference) => reference.contextId));
+      return true;
+    },
   } satisfies IntakeInput;
   let intake!: Intake;
   await using _screen = await render(
@@ -284,6 +287,9 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
   expect(visiblePreparing(target)).toHaveLength(0);
   await act(() => different);
   expect(composerImagesRef.current).toHaveLength(2);
+  expect(insertedIds).toEqual(
+    composerImagesRef.current.map((image) => imageContextReference(image).contextId),
+  );
 });
 
 it("keeps a file whose bytes differ from a held file with the same name, type and size", async () => {
@@ -300,7 +306,6 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
@@ -361,7 +366,6 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,
@@ -407,7 +411,6 @@ it("names folded pastes from the draft's current files", async () => {
     pendingUserInputs: [],
     supportsQuestionAttachments: false,
     isLiteralPendingAnswer: false,
-    projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
@@ -515,7 +518,6 @@ it("falls back to local file paths when files exceed attachment limits", async (
     pendingUserInputs: [],
     supportsQuestionAttachments: false,
     isLiteralPendingAnswer: false,
-    projectSelectionRequired: false,
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
@@ -648,7 +650,6 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         pendingUserInputs: [],
         supportsQuestionAttachments: false,
         isLiteralPendingAnswer: false,
-        projectSelectionRequired: false,
         questionAttachmentTarget: null,
         attachmentTargetKey: target,
         attachmentDraftTarget: target,

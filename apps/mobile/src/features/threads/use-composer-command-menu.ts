@@ -42,6 +42,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
+  isSideCommandAtPromptStart,
   isTriggerAtPromptStart,
   replaceTextRange,
   serializeComposerFileLink,
@@ -136,6 +137,7 @@ export function buildComposerSlashCommandItems(
   input: {
     readonly query: string;
     readonly atMessageStart: boolean;
+    readonly atSideCommandStart?: boolean;
     readonly hasThread: boolean;
     readonly hasCompactableConversation?: boolean;
     readonly offersUsageLimits?: boolean;
@@ -171,9 +173,7 @@ export function buildComposerSlashCommandItems(
     });
   }
 
-  // Only the model picker and /secret work inside a message.
-  if (!input.atMessageStart) return items;
-  if (input.offersSideChat) {
+  if ((input.atSideCommandStart ?? input.atMessageStart) && input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
       ["btw", resolve(msg("Same as /side"))],
@@ -188,6 +188,8 @@ export function buildComposerSlashCommandItems(
       });
     }
   }
+  // Only the model picker, /secret, and (after leading image chips) /side or /btw work past index 0.
+  if (!input.atMessageStart) return items;
   if (input.offersFork && "fork".includes(query)) {
     items.push({
       id: "cmd:fork",
@@ -459,6 +461,7 @@ export function useComposerCommandMenu({
         {
           query: q,
           atMessageStart: isTriggerAtPromptStart(draftMessage, trigger),
+          atSideCommandStart: isSideCommandAtPromptStart(draftMessage, trigger),
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
@@ -691,12 +694,16 @@ export function useComposerCommandMenu({
       if (!mapped || mapped.kind !== trigger.kind || mapped.rangeStart !== rangeStart + offset)
         return;
       active = mapped;
+      const isSideCommand =
+        item.type === "slash-command" && (item.command === "side" || item.command === "btw");
       if (
-        (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" &&
-            item.command !== "model" &&
-            item.command !== "secret")) &&
-        !isTriggerAtPromptStart(text, active)
+        isSideCommand
+          ? !isSideCommandAtPromptStart(text, active)
+          : (item.type === "provider-slash-command" ||
+              (item.type === "slash-command" &&
+                item.command !== "model" &&
+                item.command !== "secret")) &&
+            !isTriggerAtPromptStart(text, active)
       )
         return;
     }

@@ -157,6 +157,7 @@ import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  stripLeadingImageReferences,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
@@ -1870,7 +1871,7 @@ export function useComposerSend(input: ComposerSendInput) {
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const hasText = sendSnapshot.draftText.trim().length > 0;
+        const hasText = stripLeadingImageReferences(sendSnapshot.draftText).length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
         const inlineContextIds = new Set(collectInlineContextIds(sendSnapshot.draftText));
         const failedRecords: ComposerContextRecord[] = [];
@@ -1911,7 +1912,9 @@ export function useComposerSend(input: ComposerSendInput) {
         const failedText =
           standaloneReferences.length === 0
             ? sendSnapshot.draftText
-            : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`;
+            : sendSnapshot.draftText.length === 0
+              ? standaloneReferences.join(" ")
+              : `${sendSnapshot.draftText}\n${standaloneReferences.join(" ")}`;
         const failedFragment =
           failedRecords.length === 0
             ? null
@@ -1920,20 +1923,21 @@ export function useComposerSend(input: ComposerSendInput) {
                 source: { environmentId, threadId: threadIdForSend },
                 records: failedRecords,
               });
-        // An image-only message has nothing to copy, but its failure still needs a notice.
+        // Leading image chips without a recoverable attachment would only copy raw references.
+        const canCopyFailedMessage = hasText || failedFragment !== null;
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: isAtomCommandInterrupted(failure)
               ? m(msg("Message may not have been sent"))
               : m(msg("Message not sent")),
-            description: hasText
+            description: canCopyFailedMessage
               ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
               : m(msg("Your new draft was kept.")),
             // The toast holds the only trace of the failed message, so it stays until dismissed.
             timeout: 0,
             data: { hideCopyButton: true },
-            ...(hasText
+            ...(canCopyFailedMessage
               ? {
                   actionProps: {
                     children: m(msg("Copy message")),

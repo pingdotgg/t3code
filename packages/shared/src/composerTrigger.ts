@@ -1,3 +1,4 @@
+import { stripLeadingImageReferences } from "./composerContextReferences.ts";
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -226,6 +227,14 @@ export function isTriggerAtPromptStart(
   return text.slice(0, trigger.rangeStart).trim() === "";
 }
 
+/** `/side` and `/btw` also start a command when preceded only by leading image chips. */
+export function isSideCommandAtPromptStart(
+  text: string,
+  trigger: Pick<ComposerTrigger, "rangeStart">,
+): boolean {
+  return stripLeadingImageReferences(text.slice(0, trigger.rangeStart)) === "";
+}
+
 export function replaceTextRange(
   text: string,
   rangeStart: number,
@@ -261,6 +270,8 @@ export function isForkComposerCommand(text: string): boolean {
  * model. After `/side` it stays in the prompt, where it may name a path such as a `/btw` route.
  */
 export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw(?:[^\S\n]+\/btw)*)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  const match = /^\/(?:side|btw(?:[^\S\n]+\/btw)*)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(
+    stripLeadingImageReferences(text),
+  );
   return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }

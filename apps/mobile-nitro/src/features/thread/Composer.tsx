@@ -57,6 +57,7 @@ import {
   detectComposerTrigger,
   isClearComposerCommand,
   isForkComposerCommand,
+  isSideCommandAtPromptStart,
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
@@ -1886,6 +1887,7 @@ export const Composer = memo(function Composer(props: {
         draftKey={draftKey}
         trigger={editable ? trigger : null}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
+        atSideCommandStart={trigger !== null && isSideCommandAtPromptStart(draft, trigger)}
         expandsSkillText={trigger?.kind === "skill" && draft[trigger.rangeStart] === ":"}
         hasThread={props.run !== undefined}
         picks={picks}

@@ -215,7 +215,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
 
-it.each(["image only", "text with an image"] as const)(
+it.each(["image only", "text with an image", "mixed paste"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
   async (kind) => {
     using _environment = installFakeEnvironment([]);
@@ -238,18 +238,29 @@ it.each(["image only", "text with an image"] as const)(
     // The send needs the project, which arrives with the shell snapshot.
     await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
-    // Each case starts blank, so the pasted image sits beside the text rather than inline.
     expect(editor.element().textContent).toBe("");
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();
+    if (kind === "mixed paste") {
+      await insertText("Question. ");
+      clipboardData.setData("text/plain", "Describe this");
+      clipboardData.setData("text/html", 'Describe this<img src="shot.png">');
+    }
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
     editor
       .element()
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
-    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
-    if (kind === "text with an image") await insertText("Describe this");
+    await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
+    const chip = editor.getByRole("button", { name: /^Image attachment, shot\.png,/ });
+    if (kind === "mixed paste") {
+      await expect.element(editor).toHaveTextContent("Question. Describe this");
+      expect(chip.query()).toBeNull();
+    } else {
+      await expect.element(chip).toBeVisible();
+      if (kind === "text with an image") await insertText("Describe this");
+    }
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
     await userEvent.keyboard("next draft");
@@ -258,11 +269,6 @@ it.each(["image only", "text with an image"] as const)(
 
     await expect.element(page.getByText("Message not sent")).toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    if (kind === "image only") {
-      // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
-      return;
-    }
 
     const copied = new DataTransfer();
     using _copyText = vi
@@ -280,7 +286,11 @@ it.each(["image only", "text with an image"] as const)(
       }
     });
     await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    if (kind === "image only") {
+      await vi.waitFor(() => expect(copied.getData("text/html")).toContain("shot.png"));
+    } else {
+      await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    }
     await editor.click();
     await act(() =>
       editor
@@ -289,10 +299,16 @@ it.each(["image only", "text with an image"] as const)(
           new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
         ),
     );
-    expect(editor.element().textContent).toContain("Describe this");
+    expect(editor.element().textContent).toContain("next draft");
+    if (kind !== "image only") expect(editor.element().textContent).toContain("Describe this");
     await vi.waitFor(() =>
       expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
     );
+    if (kind === "image only") {
+      await expect
+        .element(editor.getByRole("button", { name: /^Image attachment, shot\.png,/ }))
+        .toBeVisible();
+    }
   },
 );
 
@@ -399,6 +415,10 @@ it("a file picked after the phone composer collapses still attaches", async () =
   input!.dispatchEvent(new Event("change", { bubbles: true }));
 
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+  await expect
+    .element(editor.getByRole("button", { name: /^Image attachment, picked\.png,/ }))
+    .toBeVisible();
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
@@ -586,6 +606,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
 
   const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
   const image = page.getByRole("img", { name: "shot.png" });
+  const chip = editor.getByRole("button", { name: /^Image attachment, shot\.png,/ });
   const sendImageToSideChat = async () => {
     await userEvent.click(editor);
     const clipboardData = new DataTransfer();
@@ -596,7 +617,13 @@ it("/side sends the draft's attachments and context, and keeps them when it does
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     await expect.element(image).toBeVisible();
-    await insertText("/side what is this?");
+    await expect.element(chip).toBeVisible();
+    await userEvent.keyboard("/");
+    await expect.element(page.getByText("/btw", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("/side", { exact: true })).toBeVisible();
+    expect(page.getByText("/clear", { exact: true }).query()).toBeNull();
+    expect(page.getByText("/fork", { exact: true }).query()).toBeNull();
+    await insertText("side what is this?");
     await userEvent.keyboard("{Enter}");
     await expect.element(image).not.toBeInTheDocument();
   };
@@ -649,10 +676,11 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
   await rejectPendingCommand("Side chats are paused.");
   await expect.element(image).toBeVisible();
+  await expect.element(chip).toBeVisible();
   await vi.waitFor(() =>
     expect((editor.element() as HTMLElement).innerText.split("\n").filter(Boolean)).toEqual([
       "next draft",
-      "/side what is this?",
+      expect.stringContaining("/side what is this?"),
     ]),
   );
 });
@@ -1002,10 +1030,17 @@ it("pastes oversized local files as path chips in full access and keeps the limi
     useComposerDraftStore.getState().clearComposerContent(threadRef);
   });
 
-  // On a WSL local backend, Windows paths convert before insertion.
+  // On a WSL local backend, Windows paths convert before insertion without stealing moved focus.
   {
-    const toLocalBackendPath = vi.fn(async (_backendId: string, windowsPath: string) =>
-      windowsPath.replace(/^C:\\Users\\test\\/, "/mnt/c/Users/test/").replaceAll("\\", "/"),
+    let resolvePath!: (value: string) => void;
+    const toLocalBackendPath = vi.fn(
+      (_backendId: string, windowsPath: string) =>
+        new Promise<string>((resolve) => {
+          resolvePath = () =>
+            resolve(
+              windowsPath.replace(/^C:\\Users\\test\\/, "/mnt/c/Users/test/").replaceAll("\\", "/"),
+            );
+        }),
     );
     using _bridge = stubGlobal("desktopBridge", {
       getLocalEnvironmentEnabled: () => true,
@@ -1014,20 +1049,38 @@ it("pastes oversized local files as path chips in full access and keeps the limi
       toLocalBackendPath,
       getWindowZoomFactor: () => 1,
     });
-    await act(() => {
-      dispatchFilePaste([archive]);
-    });
-    expect(toLocalBackendPath).toHaveBeenCalledWith(
-      "primary",
-      "C:\\Users\\test\\Fight Night Round 3 (USA).7z",
-    );
-    await expect
-      .element(
-        page.getByRole("button", {
-          name: "Preview /mnt/c/Users/test/Fight Night Round 3 (USA).7z",
-        }),
-      )
-      .toBeVisible();
+    const otherInput = document.createElement("input");
+    otherInput.setAttribute("aria-label", "Moved focus target");
+    document.body.appendChild(otherInput);
+    try {
+      await act(() => {
+        dispatchFilePaste([archive]);
+      });
+      await vi.waitFor(() =>
+        expect(toLocalBackendPath).toHaveBeenCalledWith(
+          "primary",
+          "C:\\Users\\test\\Fight Night Round 3 (USA).7z",
+        ),
+      );
+      otherInput.focus();
+      expect(document.activeElement).toBe(otherInput);
+      await act(async () => {
+        resolvePath("");
+        await Promise.resolve();
+      });
+      await expect
+        .element(
+          page.getByRole("button", {
+            name: "Preview /mnt/c/Users/test/Fight Night Round 3 (USA).7z",
+          }),
+        )
+        .toBeVisible();
+      await userEvent.keyboard("still here");
+      expect(otherInput.value).toBe("still here");
+      expect(document.activeElement).toBe(otherInput);
+    } finally {
+      otherInput.remove();
+    }
   }
 
   // Outside full access, the same local file still hits the attachment size limit error.

@@ -12,7 +12,6 @@ import {
 import {
   type ComposerContextReference,
   collectInlineContextIds,
-  stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   type ComposerFileAttachment,
@@ -89,7 +88,6 @@ export function useComposerAttachmentIntake(input: {
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly supportsQuestionAttachments: boolean;
   readonly isLiteralPendingAnswer: boolean;
-  readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
@@ -121,6 +119,7 @@ export function useComposerAttachmentIntake(input: {
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
+  readonly captureFocusRestoreGuard?: () => () => boolean;
   /** `replacesUpload` asks for a path only where the backend is known to share this disk. */
   readonly createLocalFileFallbackPathResolver?: () =>
     | ((file: File, replacesUpload: boolean) => string | null)
@@ -131,6 +130,7 @@ export function useComposerAttachmentIntake(input: {
       readonly originTargetKey: string;
       readonly selection?: { start: number; end: number };
       readonly focus?: boolean;
+      readonly canRestoreFocus?: () => boolean;
     },
   ) => Promise<{
     readonly insertedCount: number;
@@ -147,7 +147,6 @@ export function useComposerAttachmentIntake(input: {
     pendingUserInputs,
     supportsQuestionAttachments,
     isLiteralPendingAnswer,
-    projectSelectionRequired,
     questionAttachmentTarget,
     attachmentTargetKey,
     attachmentDraftTarget,
@@ -166,6 +165,7 @@ export function useComposerAttachmentIntake(input: {
     addComposerFilesToDraft,
     removeComposerImageFromDraft,
     insertAttachmentReferences,
+    captureFocusRestoreGuard,
     createLocalFileFallbackPathResolver,
     insertLocalFileFallbackPaths,
   } = input;
@@ -199,12 +199,8 @@ export function useComposerAttachmentIntake(input: {
     // large image is being compressed, and the attachments and errors belong
     // to the thread the paste happened in.
     const threadId = activeThreadId;
-    const imageAttachmentsGetChips =
-      !options?.skipImageInlineChip &&
-      (options?.selection !== undefined ||
-        pendingUserInputs.length > 0 ||
-        projectSelectionRequired ||
-        stripInlineContextReferences(promptRef.current).trim().length > 0);
+    const imageAttachmentsGetChips = !options?.skipImageInlineChip;
+    const canRestoreFocus = captureFocusRestoreGuard?.();
 
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
@@ -356,7 +352,7 @@ export function useComposerAttachmentIntake(input: {
             storedFiles.map(fileContextReference),
             selection,
             undefined,
-            options?.focus,
+            options?.focus !== false && (canRestoreFocus?.() ?? true),
           ) || insertedAny;
       }
       return storedFiles;
@@ -431,6 +427,7 @@ export function useComposerAttachmentIntake(input: {
           originTargetKey: attachmentTargetKey,
           ...(selection === undefined ? {} : { selection }),
           ...(options?.focus === undefined ? {} : { focus: options.focus }),
+          ...(canRestoreFocus === undefined ? {} : { canRestoreFocus }),
         }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks, draftLeft: false }));
         if (fallbackResult.insertedCount > 0) {
           insertedAny = true;
@@ -594,7 +591,7 @@ export function useComposerAttachmentIntake(input: {
             storedImages.map(imageContextReference),
             undefined,
             pendingInsertion,
-            options?.focus,
+            options?.focus !== false && (canRestoreFocus?.() ?? true),
           ),
         ) || insertedAny;
     }
