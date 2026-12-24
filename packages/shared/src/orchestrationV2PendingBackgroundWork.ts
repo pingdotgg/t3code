@@ -438,23 +438,6 @@ export function pullRequestWatchTaskId(
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
-/**
- * Once every check finished, a person moves the PR next: the watch stays on but holds nothing,
- * unless the agent said it acts on the PR itself. A merged PR's watch holds until its read wakes
- * the agent, so settling on merge waits.
- */
-export function pullRequestWatchHoldsThread(
-  link: Pick<PendingBackgroundWorkPullRequest, "source" | "watch" | "snapshot">,
-): boolean {
-  return (
-    link.watch !== undefined &&
-    link.source !== "stack-dismissed" &&
-    (link.watch.checksPending !== false ||
-      link.watch.until === "merged" ||
-      link.snapshot?.state === "merged")
-  );
-}
-
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -468,7 +451,14 @@ function pullRequestWatchTasks(
             taskId: pullRequestWatchTaskId(link),
             description: `Watching pull request #${link.number}`,
             kind: "monitor" as const,
-            ...(pullRequestWatchHoldsThread(link) ? { awaited: true as const } : {}),
+            // Once every check finished, a person moves the PR next: the watch stays on but holds
+            // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
+            // until its read wakes the agent, so settling on merge waits.
+            ...(link.watch.checksPending === false &&
+            link.watch.until !== "merged" &&
+            link.snapshot?.state !== "merged"
+              ? {}
+              : { awaited: true as const }),
           },
         ],
   );

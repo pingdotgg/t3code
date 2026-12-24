@@ -8,7 +8,10 @@ import type {
   PullRequestComment,
   PullRequestDetail,
 } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -427,6 +430,31 @@ export function evaluatePullRequestWatch(
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };
+}
+
+/**
+ * Whether the watch is sure to wake its thread: running checks whose end is news, or a merge the
+ * agent waits for. Stricter than holding the thread, since a watch can stop holding silently, as
+ * when no check ever shows up or a rerun passes again.
+ */
+export function pullRequestWatchWillWake(
+  link: Pick<ThreadPullRequestLink, "source" | "snapshot" | "watch">,
+): boolean {
+  const { watch, snapshot } = link;
+  if (watch === undefined || link.source === "stack-dismissed") return false;
+  // The agent gets no wake for a merge or close it made itself.
+  if (snapshot !== null && snapshot.state !== "open") return false;
+  if (watch.until === "merged") return true;
+  if (
+    watch.checksPending !== true ||
+    watch.checksAwaitedSince != null ||
+    (watch.awaitingApproval ?? []).length > 0
+  ) {
+    return false;
+  }
+  const owed = (watch.owedChecks ?? []).length > 0;
+  const failed = watch.failedChecks.length > 0;
+  return watch.passed || watch.passedChecks.length > 0 ? owed && !failed : owed || !failed;
 }
 
 // GitHub renders these, so in a remark's prose they are presentation, not what the reviewer said.

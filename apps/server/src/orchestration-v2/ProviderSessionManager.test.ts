@@ -2461,7 +2461,17 @@ it.effect("a pull request watch started by the current run counts as a pending w
       assert.isFalse(yield* hasPendingWakeWith({}));
       assert.isFalse(yield* hasPendingWakeWith({ endedWatch: watch }));
       assert.isTrue(yield* hasPendingWakeWith({ watch }));
-      assert.isFalse(yield* hasPendingWakeWith({ watch: { ...watch, checksPending: false } }));
+      // These can all stop waiting without news, which would leave a paused goal stuck.
+      const { checksPending: _unread, ...unreadWatch } = watch;
+      for (const silent of [
+        { ...watch, checksPending: false },
+        unreadWatch,
+        { ...watch, checksAwaitedSince: later },
+        { ...watch, passed: true, passedChecks: ["test"] },
+      ]) {
+        assert.isFalse(yield* hasPendingWakeWith({ watch: silent }));
+      }
+      assert.isTrue(yield* hasPendingWakeWith({ watch: { ...unreadWatch, until: "merged" } }));
 
       const earlier = DateTime.formatIso(DateTime.subtract(now, { minutes: 1 }));
       const olderWatch = { ...watch, startedAt: earlier };
