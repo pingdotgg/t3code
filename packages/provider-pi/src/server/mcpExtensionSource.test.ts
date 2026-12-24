@@ -92,9 +92,15 @@ async function loadHooks(
 describe("Pi run admission", () => {
   it.each([
     { name: "asks T3 before a run an extension starts", source: "extension", restored: true },
+    {
+      name: "asks T3 when Pi announces the run only with agent_start",
+      source: "extension",
+      restored: true,
+      event: "agent_start",
+    },
     { name: "starts a run T3 prompted without asking", source: "rpc", restored: true },
     { name: "starts a new session's run without asking", source: "extension", restored: false },
-  ])("$name", async ({ source, restored }) => {
+  ])("$name", async ({ source, restored, event = "before_agent_start" }) => {
     const { first } = await loadHooks([], [], undefined, {
       [T3_PI_RUN_ADMISSION_TOKEN_ENV]: "token",
     });
@@ -102,7 +108,10 @@ describe("Pi run admission", () => {
       first.get(name) as (event: unknown, ctx: unknown) => Promise<void> | undefined;
     const answers: Array<() => void> = [];
     const ctx = {
-      sessionManager: { getEntries: () => (restored ? [{ type: "message" }] : []) },
+      sessionManager: {
+        getLeafEntry: () => ({ type: "model_change", parentId: restored ? "message" : null }),
+        getEntry: () => ({ type: "message", parentId: null }),
+      },
       ui: {
         confirm: (title: string, message: string) => {
           assert.deepEqual([title, message], [PI_T3_RUN_ADMISSION_TITLE, "token"]);
@@ -116,7 +125,7 @@ describe("Pi run admission", () => {
     assert.lengthOf(answers, 0);
     let started = false;
     hook("input")({ text: "continue", source }, {});
-    const starting = hook("before_agent_start")({}, ctx)!.then(() => {
+    const starting = hook(event)({}, ctx)!.then(() => {
       started = true;
     });
     assert.lengthOf(answers, asks);
@@ -126,7 +135,7 @@ describe("Pi run admission", () => {
       answers[0]!();
     }
     await starting;
-    await hook("before_agent_start")({}, ctx);
+    await hook("agent_start")({}, ctx);
     assert.lengthOf(answers, asks);
   });
 });

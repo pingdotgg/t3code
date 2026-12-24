@@ -2774,7 +2774,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 );
               }
             }
-            if (stopReason === "error" && turn.failure === null) {
+            // The turn's own prompt is still held here, so its outcome decides the turn instead.
+            if (stopReason === "error" && turn.failure === null && !admittedRunStarting) {
               turn.failure = makeProviderFailure({
                 message: recordString(message, "errorMessage") ?? "Pi reported a model error.",
                 class: "provider_error",
@@ -3245,7 +3246,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 event["type"] === "agent_settled" ||
                 event["type"] === "extension_error" ||
                 (event["type"] === "message_start" &&
-                  recordString(event["message"], "role") === "assistant")
+                  recordString(event["message"], "role") === "assistant" &&
+                  !["error", "aborted"].includes(
+                    recordString(event["message"], "stopReason") ?? "",
+                  ))
               )
                 admittedRunStarting = false;
               if (heldPrompts.length > 0 && !nativeCompacting && !admittedRunStarting) {

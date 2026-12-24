@@ -341,14 +341,23 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("input", (event) => {
     if (event.source === "rpc") admission ??= Promise.resolve();
   });
-  pi.on("before_agent_start", async (_event, ctx) => {
+  const hasHistory = ({ sessionManager }: ExtensionContext) => {
+    let entry = sessionManager.getLeafEntry();
+    while (entry !== undefined && entry.type !== "message")
+      entry = entry.parentId === null ? undefined : sessionManager.getEntry(entry.parentId);
+    return entry !== undefined;
+  };
+  const awaitAdmission = async (_event: unknown, ctx: ExtensionContext) => {
     admission ??=
-      admissionToken !== undefined &&
-      ctx.sessionManager.getEntries().some((entry) => entry.type === "message")
+      admissionToken !== undefined && hasHistory(ctx)
         ? ctx.ui.confirm(piMcpConfig.RUN_ADMISSION_TITLE, admissionToken)
         : Promise.resolve();
     await admission;
-  });
+  };
+  pi.on("before_agent_start", awaitAdmission);
+  // Pi before 1.2.0 skips before_agent_start for a run pi.sendMessage triggers. Every run awaits
+  // agent_start before its first model request, but Pi has picked the run's model by then.
+  pi.on("agent_start", awaitAdmission);
 
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,

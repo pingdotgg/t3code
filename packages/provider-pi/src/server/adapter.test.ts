@@ -1027,7 +1027,19 @@ describe("PiAdapter", () => {
       const admitted = yield* fake.takeRequest("extension_ui_response");
       assert.include(admitted, { id: "goal-run", confirmed: true });
       // A run that aborts itself while starting would never read a prompt queued into it.
-      yield* fake.emitAll(pi.agentStart, pi.settled(true));
+      // Pi before 1.2.0 reports the abort as an assistant error.
+      const failed = pi.assistantError("This operation was aborted");
+      yield* fake.emitAll(
+        pi.agentStart,
+        { ...failed, type: "message_start" },
+        failed,
+        pi.status("goal", "Paused"),
+      );
+      yield* harness.awaitEventOf("provider_session.updated", (event) =>
+        (event.providerSession.extensionStatuses ?? []).some(({ key }) => key === "goal"),
+      );
+      assert.isEmpty(fake.requestsOf("prompt"));
+      yield* fake.emit(pi.settled(true));
       yield* fake.takeRequest("prompt");
       const requests = fake.allRequests().map((request) => request["type"]);
       assert.isAbove(requests.lastIndexOf("prompt"), requests.lastIndexOf("extension_ui_response"));
