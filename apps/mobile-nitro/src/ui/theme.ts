@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
   DEFAULT_MOBILE_THEME_ID,
+  findCustomMobileTheme,
   PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
@@ -10,6 +11,7 @@ import {
   themeColorWithAlpha,
   themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
@@ -158,10 +160,15 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
 }
 
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
-function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
+function buildTheme(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+) {
   const baseVariables = getMobileThemeVariables(
     themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId,
     appearance,
+    customThemes,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
   const resolved =
@@ -258,11 +265,32 @@ export type Theme = ReturnType<typeof buildTheme>;
 
 const cache = new Map<string, Theme>();
 
-export function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): Theme {
+const customCache = new WeakMap<ThemeDefinition, Map<MobileThemeAppearance, Theme>>();
+
+/** Themes are kept by id, and added ones by their definition, which an edit replaces. */
+export function themeFor(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): Theme {
+  const custom = findCustomMobileTheme(themeId, customThemes);
+  if (custom !== undefined) {
+    let themes = customCache.get(custom);
+    if (themes === undefined) {
+      themes = new Map();
+      customCache.set(custom, themes);
+    }
+    let theme = themes.get(appearance);
+    if (theme === undefined) {
+      theme = buildTheme(themeId, appearance, customThemes);
+      themes.set(appearance, theme);
+    }
+    return theme;
+  }
   const key = `${themeId}:${appearance}`;
   let theme = cache.get(key);
   if (theme === undefined) {
-    theme = buildTheme(themeId, appearance);
+    theme = buildTheme(themeId, appearance, customThemes);
     cache.set(key, theme);
   }
   return theme;
@@ -305,7 +333,8 @@ export function useTheme(): Theme {
   const themeId = useAtomValue(preferencesAtom, (preferences) =>
     appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
   );
-  return themeFor(themeId, appearance);
+  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  return themeFor(themeId, appearance, customThemes);
 }
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */

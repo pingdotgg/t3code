@@ -243,8 +243,9 @@ function ThreadTerminal(props: {
   const activeThemeId = useAtomValue(preferencesAtom, (p) =>
     appearance === "dark" ? p.darkThemeId : p.lightThemeId,
   );
+  const customThemes = useAtomValue(preferencesAtom, (p) => p.customThemes);
   const fontSize = typography.appearance.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
+  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance, customThemes);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));

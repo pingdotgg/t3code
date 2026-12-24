@@ -1,8 +1,9 @@
 import { graphemeBounds } from "./graphemes.ts";
-import { parse, type ParseError } from "jsonc-parser";
+import * as Exit from "effect/Exit";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { decodeLenientUnknown } from "./schemaJson.ts";
 import {
   createVividThemeColors,
   getStandardThemeColors,
@@ -236,11 +237,11 @@ export function isVsCodeThemeFile(value: unknown): boolean {
 }
 
 export function parseThemeImport(source: string, resolve: M = mSource): ThemeDefinition {
-  const errors: ParseError[] = [];
-  const value: unknown = parse(source, errors, { allowTrailingComma: true });
-  if (errors.length > 0) throw localizedError(resolve, msg("That theme file is not valid JSON."));
-  return isVsCodeThemeFile(value)
-    ? parseVsCodeThemeFile(value, resolve)
+  const decoded = decodeLenientUnknown(source);
+  if (Exit.isFailure(decoded))
+    throw localizedError(resolve, msg("That theme file is not valid JSON."));
+  return isVsCodeThemeFile(decoded.value)
+    ? parseVsCodeThemeFile(decoded.value, resolve)
     : parseThemeFile(JSON.parse(source), resolve);
 }
 
