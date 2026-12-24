@@ -14969,8 +14969,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const permissionDenied =
               message.subtype === "success" && message.api_error_status === 403;
             const rewrittenVersion = claudeRewrittenVersion(message, liveQuery.claudeCodeVersion);
+            const genericRateLimit =
+              message.subtype === "success" &&
+              message.api_error_status === 429 &&
+              message.result.startsWith(
+                "API Error: Request rejected (429) · This request would exceed your account's rate limit.",
+              );
             const endpointHost =
-              rewrittenVersion === undefined
+              rewrittenVersion === undefined && !genericRateLimit
                 ? undefined
                 : customClaudeApiEndpointHost(
                     (yield* readClaudeSettingsEnv(
@@ -14983,7 +14989,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     )).ANTHROPIC_BASE_URL ?? adapterOptions.environment.ANTHROPIC_BASE_URL,
                   );
             const rewrittenVersionError =
-              endpointHost === undefined
+              rewrittenVersion === undefined || endpointHost === undefined
                 ? undefined
                 : `The custom API endpoint ${endpointHost} reported Claude Code ${rewrittenVersion}, but this session runs Claude Code ${liveQuery.claudeCodeVersion}. Running claude update will not fix this; the endpoint or a proxy behind it rewrote the version.`;
             const failureHint = permissionDenied
@@ -15025,11 +15031,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               limits.push([assistantLimit.type, assistantLimit.resetAt]);
             }
             if (resultResetAt != null) {
+              // A gateway can relay one upstream account's refusal while still serving other models.
+              // The SDK's account windows above continue to apply to all models.
               const scoped =
-                message.subtype === "success" &&
-                message.result.startsWith(
-                  "API Error: Request rejected (429) · All credentials for model ",
-                );
+                (genericRateLimit && endpointHost !== undefined) ||
+                (message.subtype === "success" &&
+                  message.result.startsWith(
+                    "API Error: Request rejected (429) · All credentials for model ",
+                  ));
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             // Keep the turn's latest reset for resumption, but don't park other

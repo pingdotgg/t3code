@@ -6867,6 +6867,17 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
+      name: "a gateway's generic 429 outlasts the account window for just one model",
+      status: 429,
+      cooldown: "30m0s",
+      seconds: 1800,
+      proxy: true,
+      sdkResetSeconds: 60,
+      baseUrl: "https://gateway.example.test/v1",
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
+    },
+    {
       name: "429 short retry after",
       status: 429,
       cooldown: "short retry after",
@@ -6942,7 +6953,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     },
   ])("recovers wrapped & direct gateway limits: $name", (row) =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
+      const h = yield* makeClaudeHarness({
+        environment: {
+          CLAUDE_CONFIG_DIR: "/synthetic/no-claude-config",
+          ...("baseUrl" in row ? { ANTHROPIC_BASE_URL: row.baseUrl } : {}),
+        },
+      });
       const now = yield* DateTime.now;
       yield* h.startTurn("Continue.");
       const resultText =
