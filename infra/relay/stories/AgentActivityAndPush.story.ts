@@ -580,11 +580,25 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         }),
         Story.ok(),
         Story.advance("1 second"),
-        Story.Host.publishActivity(box, "thread-a", { phase: "running" }),
+        Story.Host.publishActivity(box, "thread-a", { phase: "waiting_for_input" }),
         Story.ok(),
+        Story.do("legacy device has no card history", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayLiveActivities)
+              .set({ lastAggregateJson: null, lastLiveActivityDeliveryAt: null })
+              .where(eq(RelaySchema.relayLiveActivities.deviceId, "android-legacy")),
+          ),
+        ),
         Story.drainFcm(),
-        Story.expect("the next run does not replace a pending dismissal", ({ ctx }) => {
+        Story.expect("the dismissal and the newer question arrive separately", ({ ctx }) => {
           const messages = parseFcmMessages(ctx.http.fcmRequests);
+          expect(
+            messages
+              .filter((m) => m.data.alert_id)
+              .map((m) => m.token)
+              .sort(),
+          ).toEqual(["fcm-legacy-v1", "fcm-modern-v1"]);
           const read = messages.find((m) => m.token === "fcm-modern-v1" && m.data.dismiss_group);
           expect(read?.data.dismiss_group).toBe(JSON.stringify([box.id, "thread-a"]));
           expect(read?.data.dismiss_through).toBe(String(Story.DEFAULT_START_TIME + 7000));

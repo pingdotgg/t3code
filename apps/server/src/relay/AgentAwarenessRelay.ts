@@ -474,7 +474,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const catchUpIdle = yield* Latch.make(true);
-  const pendingAlerts = new Map<ThreadId, RelayAgentActivityState>();
+  const pendingAlerts = new Map<ThreadId, { fromMs: number; latest: RelayAgentActivityState }>();
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
@@ -700,12 +700,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ) {
         if (
           (visitedAt !== undefined && visitedAt >= Date.parse(state.updatedAt)) ||
-          (pending !== undefined && pending.updatedAt > state.updatedAt) ||
+          (pending !== undefined && pending.latest.updatedAt > state.updatedAt) ||
           (yield* desktopActive)
         ) {
           state = { ...state, alertDisposition: "silent" };
         } else {
-          pendingAlerts.set(threadId, state);
+          pendingAlerts.set(threadId, {
+            fromMs: pendingAlerts.get(threadId)?.fromMs ?? Date.parse(state.updatedAt),
+            latest: state,
+          });
         }
       }
       const proof = yield* makePublishProof({
@@ -746,13 +749,21 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       });
     });
 
-    if (pending && visitedAt !== undefined && visitedAt >= Date.parse(pending.updatedAt)) {
+    if (pending && visitedAt !== undefined && visitedAt >= pending.fromMs) {
+      const covered = visitedAt >= Date.parse(pending.latest.updatedAt);
       yield* publishState({
         projectId: threadShell?.projectId ?? null,
-        state: { ...pending, alertDisposition: "read" },
+        state: {
+          ...pending.latest,
+          updatedAt: covered
+            ? pending.latest.updatedAt
+            : DateTime.formatIso(DateTime.makeUnsafe(visitedAt)),
+          alertDisposition: "read",
+        },
         reason: "read",
       }).pipe(withRelayClientTracing);
-      pendingAlerts.delete(threadId);
+      if (covered) pendingAlerts.delete(threadId);
+      else pending.fromMs = visitedAt + 1;
     }
     if (!threadShell) pendingAlerts.delete(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
@@ -1282,7 +1293,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             if (
               pending === undefined ||
               !event.payload.lastVisitedAt ||
-              event.payload.lastVisitedAt.epochMilliseconds < Date.parse(pending.updatedAt)
+              event.payload.lastVisitedAt.epochMilliseconds < pending.fromMs
             )
               return Effect.void;
             return enqueueThreadPublish(threadId);

@@ -349,12 +349,19 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications.length, 2);
         assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
+        yield* Ref.update(
+          currentShell,
+          (thread) => thread && { ...thread, lastVisitedAt: DateTime.makeUnsafe(NOW) },
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[2]?.state?.alertDisposition, "read");
+        assert.equal(publications[2]?.state?.updatedAt, NOW);
         const lastVisitedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
         yield* Ref.set(currentShell, shell({ status: "running", lastVisitedAt }));
         yield* relay.publishThread(THREAD_ID);
-        assert.equal(publications[2]?.state?.alertDisposition, "read");
-        assert.equal(publications[2]?.state?.updatedAt, publications[1]?.state?.updatedAt);
-        assert.equal(publications[3]?.state?.phase, "running");
+        assert.equal(publications[3]?.state?.alertDisposition, "read");
+        assert.equal(publications[3]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+        assert.equal(publications[4]?.state?.phase, "running");
       }),
   );
 

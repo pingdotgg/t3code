@@ -219,6 +219,8 @@ const make = Effect.gen(function* () {
       if (!target) return;
       const preferences = decodePreferences(target.preferences_json);
       if (Option.isNone(preferences)) return;
+      const read = job.state?.alertDisposition === "read";
+      if (read && !preferences.value.notificationsEnabled) return;
 
       // Re-read at consumption to honor current links, tokens, preferences, and thread states.
       const states = preferences.value.liveActivitiesEnabled
@@ -241,13 +243,15 @@ const make = Effect.gen(function* () {
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
-        const state = yield* rows.getForUserThread({
-          userId: job.userId,
-          environmentId: job.state.environmentId,
-          threadId: job.state.threadId,
-        });
+        const state = read
+          ? null
+          : yield* rows.getForUserThread({
+              userId: job.userId,
+              environmentId: job.state.environmentId,
+              threadId: job.state.threadId,
+            });
         if (
-          job.state.alertDisposition !== "read" &&
+          !read &&
           !previousAggregate &&
           (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
         )
@@ -263,16 +267,17 @@ const make = Effect.gen(function* () {
             })
           : [];
         const deliveryUser = deliveryUsers.find((user) => user.userId === job.userId);
-        if (deliveryUser?.notificationsEnabled && job.state.alertDisposition === "read") {
+        // Notification-only jobs must not acknowledge another environment's pending card transitions.
+        acknowledgeAggregate =
+          deliveryUser?.liveActivitiesEnabled === true || !preferences.value.liveActivitiesEnabled;
+        if (read) {
+          if (!deliveryUser?.notificationsEnabled) return;
+          acknowledgeAggregate = false;
           dismissal = {
             dismiss_group: rowKey(job.state),
             dismiss_through: String(Date.parse(job.state.updatedAt)),
           };
-        }
-        // Notification-only jobs must not acknowledge another environment's pending card transitions.
-        acknowledgeAggregate =
-          deliveryUser?.liveActivitiesEnabled === true || !preferences.value.liveActivitiesEnabled;
-        if (
+        } else if (
           deliveryUser?.liveActivitiesEnabled &&
           preferences.value.liveActivitiesEnabled &&
           previousAggregate &&
