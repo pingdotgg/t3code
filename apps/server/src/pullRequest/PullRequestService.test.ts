@@ -29,6 +29,7 @@ import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/ser
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
+  fakeDiscovery,
   fakePullRequestProvider,
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
@@ -1547,6 +1548,57 @@ it.effect("resolves a project's repository identity when its shell has none cach
     );
 
     assert.strictEqual(summary.number, 7);
+  }),
+);
+
+it.effect("reads a github.com pull request through the proxy its project's remote names", () =>
+  Effect.gen(function* () {
+    const hosts: Array<string> = [];
+    const github = SourceControlProviderKind.make("github");
+    const url = "https://github.com/acme/web";
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "web",
+          title: "web",
+          workspaceRoot: "/web",
+          repository: "acme/web",
+          host: "github.proxy.example",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(github, {
+          readsPublicHostWithoutCheckout: true,
+          getChangeRequestSummary: ({ host }) =>
+            Effect.sync(() => {
+              hosts.push(host);
+              return { ...changeRequest(7, "2026-07-02T00:00:00Z"), url: `${url}/pull/7` };
+            }),
+        }),
+      ],
+      // The proxy passes GitHub's answers through, so they name github.com.
+      sourceControlRegistrations: [
+        {
+          kind: github,
+          discovery: fakeDiscovery("github"),
+          provider: fakeSourceControlProvider("github", {
+            getRepositoryCloneUrls: () =>
+              Effect.succeed({
+                nameWithOwner: "acme/web",
+                url,
+                sshUrl: "git@github.com:acme/web.git",
+              }),
+          }),
+        },
+      ],
+    });
+
+    yield* service.summary(
+      { projectId: "web" as ProjectId, host: "github.com", repository: "acme/web", number: 7 },
+      { recoverTransientFailure: false },
+    );
+
+    assert.deepStrictEqual(hosts, ["github.proxy.example"]);
   }),
 );
 
