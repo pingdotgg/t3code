@@ -1,7 +1,7 @@
 import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -68,9 +68,17 @@ const cursorSdkMock = vi.hoisted(() => {
       };
     },
   );
+  const summarize = vi.fn(async () => ({
+    id: "run-cursor-agent-sdk-summarize",
+    agentId: "agent-cursor-agent-sdk-test",
+    wait: runWait,
+    cancel: runCancel,
+    steer: undefined,
+  }));
   const create = vi.fn(async (_options?: unknown) => ({
     agentId: "agent-cursor-agent-sdk-test",
     send,
+    summarize,
     close: agentClose,
   }));
   const resumeTurn = vi.fn<NonNullable<SDKAgent["resumeTurn"]>>();
@@ -117,6 +125,7 @@ const cursorSdkMock = vi.hoisted(() => {
     runSteer,
     runWait,
     send,
+    summarize,
     createAgentPlatform,
     prewarmLocalWorkspace,
     prewarmRelease,
@@ -176,15 +185,21 @@ function recordCatalogEnvAtSend() {
   const prev = process.env[envKey];
   delete process.env[envKey];
   const sendImpl = cursorSdkMock.send.getMockImplementation()!;
+  const summarizeImpl = cursorSdkMock.summarize.getMockImplementation()!;
   const seen: Array<string | undefined> = [];
   cursorSdkMock.send.mockImplementation(async (message, options) => {
     seen.push(process.env[envKey]);
     return sendImpl(message, options);
   });
+  cursorSdkMock.summarize.mockImplementation(async () => {
+    seen.push(process.env[envKey]);
+    return summarizeImpl();
+  });
   return {
     seen,
     restore: () => {
       cursorSdkMock.send.mockImplementation(sendImpl);
+      cursorSdkMock.summarize.mockImplementation(summarizeImpl);
       if (prev === undefined) delete process.env[envKey];
       else process.env[envKey] = prev;
     },
@@ -392,14 +407,12 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an agent's background shells and reports each start and end in order", () =>
+  it.effect("reports only the current agent’s background shell starts and exits in order", () =>
     Effect.gen(function* () {
       const start = (conversationId: string, id: number) => {
         let complete: (completion: object) => void = () => {};
         const abort = vi.fn();
-        const kept: unknown = (
-          Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function
-        )({
+        (Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function)({
           conversationId,
           command: "sleep 60",
           shell: {
@@ -409,7 +422,7 @@ describe("CursorAgentSdkRunner", () => {
             onComplete: (listener: typeof complete) => (complete = listener),
           },
         });
-        return { kept, abort, complete: (completion: object) => complete(completion) };
+        return { abort, complete: (completion: object) => complete(completion) };
       };
       const events: Array<object> = [];
       const stops: Array<() => void> = [];
@@ -439,13 +452,12 @@ describe("CursorAgentSdkRunner", () => {
 
       const killed = start("agent-cursor-agent-sdk-test", 10);
       const finished = start("agent-cursor-agent-sdk-test", 20);
-      const foreign = start("agent-someone-else", 30);
+      start("agent-someone-else", 30);
       killed.complete({ code: null, aborted: true });
       finished.complete({ code: 3, aborted: false, outputPath: "/terminals/20.txt" });
       yield* Deferred.await(reported);
       stops[0]!();
 
-      assert.deepStrictEqual([killed.kept, finished.kept, foreign.kept], [true, true, false]);
       assert.strictEqual(killed.abort.mock.calls.length, 1);
       const shell = (id: string, pid: number) => ({ id, pid, command: "sleep 60" });
       assert.deepStrictEqual(events, [
@@ -755,16 +767,37 @@ describe("CursorAgentSdkRunner", () => {
       });
       yield* firstRun.wait;
 
-      const secondRun = yield* session.send({
+      // Summarize uses the SDK's retained model (model-b), not the open-time model (model-a).
+      const summarizeRun = yield* session.send({
+        message: "/compress",
+        summarize: true,
+        options: { model: { id: "model-a" } },
+        localModelCatalog: initialCatalog,
+      });
+      yield* summarizeRun.wait;
+
+      // A model-less send also uses the retained model (model-b).
+      const retainedRun = yield* session.send({
+        message: "continue with retained model",
+        localModelCatalog: refreshedCatalog,
+      });
+      yield* retainedRun.wait;
+
+      const uncachedRun = yield* session.send({
         message: "switch to uncached model",
         options: { model: { id: "model-c" } },
         localModelCatalog: refreshedCatalog,
       });
-      yield* secondRun.wait;
+      yield* uncachedRun.wait;
 
       yield* session.close;
 
-      assert.deepStrictEqual(catalogSeenBySend, [JSON.stringify(refreshedCatalog), undefined]);
+      assert.deepStrictEqual(catalogSeenBySend, [
+        JSON.stringify(refreshedCatalog),
+        undefined,
+        JSON.stringify(refreshedCatalog),
+        undefined,
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 });

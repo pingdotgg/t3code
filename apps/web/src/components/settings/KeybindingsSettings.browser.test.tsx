@@ -112,7 +112,7 @@ it("keeps environment-wide keybindings read-only while a project is selected", a
 
     await expect.element(screen.getByRole("button", { name: "Add keybinding" })).toBeDisabled();
     await expect
-      .element(screen.getByText("Environment-wide setting. Select an environment to change it."))
+      .element(screen.getByText("Environment-wide setting. Select All projects to change it."))
       .toBeVisible();
   } finally {
     settingsScope.kind = "environment";

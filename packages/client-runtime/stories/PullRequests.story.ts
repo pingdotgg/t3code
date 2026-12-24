@@ -1,10 +1,7 @@
-import {
-  IssueTrackerKind,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ProjectId,
-  PullRequestOperationError,
-  type PullRequestRef,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { PullRequestOperationError, type PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@effect/vitest";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
@@ -586,6 +583,133 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           PullRequests.route(ORIGIN_HOST, "invalidate", {}, { router: "refresh" }),
           PullRequests.expectTrace({
             invalidationsContaining: [{ environment: "local", input: {} }],
+          }),
+        );
+      },
+    );
+
+    it.effect(
+      "skips 30s timeout and strict allowStale when no alternate is connected or routing is provider-unsupported",
+      () => {
+        const adoRef: PullRequestRef = {
+          projectId: ProjectId.make("project-1"),
+          host: "dev.azure.com",
+          repository: "org/project/_git/repo",
+          number: 7,
+        };
+        const adoDetail = makeDetail({
+          projectId: adoRef.projectId,
+          repository: adoRef.repository,
+          number: 7,
+          title: "ADO PR",
+        });
+
+        return Story.make({
+          name: "pr-routing-provider-unsupported-and-disconnected",
+          hosts: [LOCAL_ORIGIN_HOST, ORIGIN_HOST, LOCAL_HOST],
+        })(
+          PullRequests.setupHost(LOCAL_ORIGIN_HOST, {
+            traceLabel: "localOrigin",
+            role: "origin",
+            providerUnsupportedRouting: true,
+            summary: makeSummary({ number: 7 }),
+            detail: adoDetail,
+          }),
+          PullRequests.setupHost(ORIGIN_HOST, {
+            traceLabel: "remoteOrigin",
+            role: "origin",
+            providerUnsupportedRouting: true,
+            summary: makeSummary({ number: 7 }),
+            detail: adoDetail,
+          }),
+          PullRequests.setupHost(LOCAL_HOST, {
+            traceLabel: "local",
+            role: "alternate",
+            failSummary: RUN_ACTION_LOST,
+          }),
+          Story.Client.registerBearer(LOCAL_ORIGIN_HOST),
+          Story.Client.registerBearer(ORIGIN_HOST),
+          Story.Client.registerBearer(LOCAL_HOST),
+          Story.Client.awaitConnected(LOCAL_ORIGIN_HOST),
+          Story.Client.awaitConnected(ORIGIN_HOST),
+          PullRequests.setPermission(LOCAL_ORIGIN_HOST, "read-write"),
+          PullRequests.setPermission(ORIGIN_HOST, "read-write"),
+          PullRequests.setPermission(LOCAL_HOST, "read-write"),
+          PullRequests.openClient(),
+
+          // Disconnected alternate: local origin skips strict allowStale and routing probes.
+          Story.Client.setEnabled(ORIGIN_HOST, false),
+          Story.Client.awaitConnected(LOCAL_HOST),
+          Story.Host.configure(LOCAL_HOST, "hold sockets closed during disconnect", (h) => {
+            h.endpointBehavior(h.httpBaseUrl).failSocketOpen = true;
+          }),
+          Story.Host.dropSockets(LOCAL_HOST),
+          Story.Client.awaitPhase(LOCAL_HOST, "backoff"),
+          PullRequests.route(LOCAL_ORIGIN_HOST, "summary", adoRef),
+          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
+          PullRequests.expectTrace({
+            summaryAllowStale: [undefined],
+            calls: ["localOrigin:read"],
+          }),
+
+          // Connected alternate + provider-unsupported on local origin:
+          // 1st slow detail (>30s) discovers provider-unsupported and completes on origin without failing.
+          Story.Host.configure(LOCAL_HOST, "allow sockets open", (h) => {
+            h.endpointBehavior(h.httpBaseUrl).failSocketOpen = false;
+          }),
+          Story.Client.retryNow(LOCAL_HOST),
+          Story.Client.awaitConnected(LOCAL_HOST, { minGeneration: 2 }),
+          PullRequests.resetTraces(),
+          PullRequests.configureHost(LOCAL_ORIGIN_HOST, { gateDetailOnRead: 1 }),
+          PullRequests.route(
+            LOCAL_ORIGIN_HOST,
+            "detail",
+            { ...adoRef, allowStale: false },
+            { fork: "slow1" },
+          ),
+          PullRequests.awaitHostGate(LOCAL_ORIGIN_HOST, "detail"),
+          Story.advance("30 seconds"),
+          PullRequests.joinFork("slow1"),
+          PullRequests.expectLastResult({ successMatch: { number: 7, title: "ADO PR" } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["localOrigin", 1],
+            alternateContacted: 0,
+          }),
+
+          // 2nd slow detail (>35s) remembers provider-unsupported: no 30s timeout and no routing probe.
+          PullRequests.configureHost(LOCAL_ORIGIN_HOST, { gateDetailOnRead: 3 }),
+          PullRequests.route(
+            LOCAL_ORIGIN_HOST,
+            "detail",
+            { ...adoRef, allowStale: false },
+            { fork: "slow2" },
+          ),
+          PullRequests.awaitHostGate(LOCAL_ORIGIN_HOST, "detail"),
+          Story.advance("35 seconds"),
+          PullRequests.releaseHostGate(LOCAL_ORIGIN_HOST, "detail"),
+          PullRequests.joinFork("slow2"),
+          PullRequests.expectLastResult({ successMatch: { number: 7, title: "ADO PR" } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["localOrigin", 1],
+            alternateContacted: 0,
+          }),
+
+          // Remote origin + provider-unsupported: 1st summary probes once and keeps allowStale undefined;
+          // 2nd summary skips the routing probe entirely.
+          Story.Client.setEnabled(ORIGIN_HOST, true),
+          Story.Client.awaitConnected(ORIGIN_HOST),
+          PullRequests.resetTraces(),
+          PullRequests.route(ORIGIN_HOST, "summary", adoRef),
+          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["remoteOrigin", 1],
+            summaryAllowStale: [undefined],
+          }),
+          PullRequests.route(ORIGIN_HOST, "summary", adoRef),
+          PullRequests.expectLastResult({ successMatch: { number: 7 } }),
+          PullRequests.expectTrace({
+            identityCountFor: ["remoteOrigin", 1],
+            summaryAllowStale: [undefined, undefined],
           }),
         );
       },
@@ -1218,6 +1342,118 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
       );
     });
+  });
+
+  describe("detail polling follows its readers", () => {
+    const simpleRef: PullRequestRef = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 1,
+    };
+
+    const hasBody = (body: string) => (value: unknown) =>
+      (value as { readonly body?: string }).body === body;
+
+    it.effect("stops when the last reader leaves and reads once on return", () =>
+      Story.make({
+        name: "pr-detail-polling-stops-with-last-reader",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({ refreshStream: "silent", detail: makeDetail({ body: "Old" }) }),
+        PullRequests.useFakeTimers(),
+        PullRequests.openClient(),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "panel", input: simpleRef }], {
+          load: "getResult",
+        }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "row", input: simpleRef }], {
+          load: "getResult",
+        }),
+        PullRequests.unmount("panel"),
+        PullRequests.configureHost(ORIGIN_HOST, { detail: makeDetail({ body: "Polled" }) }),
+        PullRequests.advanceFakeTimers(65_000),
+        PullRequests.awaitAtom("row", hasBody("Polled")),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
+        PullRequests.unmount("row"),
+        PullRequests.configureHost(ORIGIN_HOST, { detail: makeDetail({ body: "New" }) }),
+        PullRequests.advanceFakeTimers(4 * 65_000),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "reopened", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.expectAtom("reopened", { body: "Polled" }),
+        PullRequests.awaitAtom("reopened", hasBody("New")),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 3 }),
+      ),
+    );
+  });
+
+  describe("comments are read again when a view returns", () => {
+    const simpleRef: PullRequestRef = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 1,
+    };
+    const comment = (id: string) => ({
+      id,
+      kind: "issue-comment" as const,
+      author: null,
+      body: id,
+      createdAt: "2026-10-27T09:00:00Z",
+      url: null,
+      path: null,
+      reviewState: null,
+    });
+    const hasComments = (count: number) => (value: unknown) =>
+      (value as { readonly comments: ReadonlyArray<unknown> }).comments.length === count;
+
+    it.effect("after a hover already loaded the newer detail, and not inside the stale time", () =>
+      Story.make({
+        name: "pr-activity-revalidates-on-return",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({ refreshStream: "silent", comments: [comment("first")] }),
+        PullRequests.useFakeTimers({ withDate: true }),
+        PullRequests.openClient(),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [
+            { kind: "detail", as: "detail", input: simpleRef },
+            { kind: "activity", as: "activity", input: simpleRef },
+          ],
+          { load: "getResult" },
+        ),
+        PullRequests.unmount("detail"),
+        PullRequests.unmount("activity"),
+        PullRequests.advanceFakeTimers(30_000),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "activity", as: "soon", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.advanceFakeTimers(0),
+        PullRequests.unmount("soon"),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detail: makeDetail({ updatedAt: "2026-10-27T10:00:00Z" }),
+          comments: [comment("first"), comment("second")],
+        }),
+        PullRequests.advanceFakeTimers(41_000),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "hover", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.awaitAtom(
+          "hover",
+          (value) =>
+            (value as { readonly updatedAt?: string }).updatedAt === "2026-10-27T10:00:00Z",
+        ),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "activity", as: "reopened", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.expectAtom("reopened", { comments: [{ id: "first" }] }),
+        PullRequests.advanceFakeTimers(0),
+        PullRequests.awaitAtom("reopened", hasComments(2)),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+      ),
+    );
   });
 
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {

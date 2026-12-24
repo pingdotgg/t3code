@@ -1,17 +1,18 @@
 import type {
   AgentMessage,
-  AgentOptions,
   InteractionUpdate,
   RunResult,
   SDKModel,
   SDKUserMessage,
-  SendOptions,
   SteerAckOutcome,
 } from "@cursor/sdk";
-import type { OrchestrationV2ProviderSession, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 
 import type {
   CursorAgentSdkOpenInput,
+  CursorAgentSdkPrewarmInput,
+  CursorAgentSdkSendInput,
   CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
   CursorContextUsage,
@@ -73,7 +74,7 @@ export type CursorWorkerRequest =
       readonly operation: CursorAgentSdkOpenInput["operation"];
       readonly agentId?: string;
       readonly storeCwd?: string;
-      readonly options: AgentOptions;
+      readonly options: CursorAgentSdkOpenInput["options"];
       readonly localModelCatalog?: ReadonlyArray<SDKModel>;
       readonly threadId: ThreadId;
       readonly providerSessionId: OrchestrationV2ProviderSession["id"];
@@ -83,11 +84,18 @@ export type CursorWorkerRequest =
       readonly type: "send";
       readonly sessionId: number;
       readonly message: string | SDKUserMessage;
-      readonly options?: Omit<SendOptions, "onDelta">;
+      readonly options?: CursorAgentSdkSendInput<never>["options"];
       readonly localModelCatalog?: ReadonlyArray<SDKModel>;
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;
+      /** Hold the prepared prompt until `confirmPrompt` answers `promptReady`. */
+      readonly confirmPrompt?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "confirmPrompt";
+      readonly sendId: number;
     }
   | {
       readonly id: number;
@@ -131,7 +139,7 @@ export type CursorWorkerRequest =
   | {
       readonly id: number;
       readonly type: "prewarmWorkspace";
-      readonly options: AgentOptions;
+      readonly options: CursorAgentSdkPrewarmInput["options"];
     }
   | {
       readonly id: number;
@@ -185,6 +193,10 @@ export type CursorWorkerMessage =
       readonly type: "delta";
       readonly sendId: number;
       readonly update: InteractionUpdate;
+    }
+  | {
+      readonly type: "promptReady";
+      readonly sendId: number;
     }
   | {
       readonly type: "startupPhase";

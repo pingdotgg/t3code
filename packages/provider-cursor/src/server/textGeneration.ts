@@ -4,11 +4,9 @@ import type { AgentOptions, RunResult, SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import {
-  type ProviderSetupError,
-  type ServerProviderModel,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { CursorSettings } from "../settings.ts";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -49,20 +47,6 @@ function cursorSdkResultDetail(result: RunResult): string {
   }
 }
 
-// Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
-function cursorSandboxUnsupported(cause: unknown): boolean {
-  const seen = new Set<object>();
-  let current = cause;
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    seen.add(current);
-    if (current instanceof Error && current.message.includes("sandboxing is not supported")) {
-      return true;
-    }
-    current = Reflect.get(current, "cause");
-  }
-  return false;
-}
-
 const runCursorTextGenerationWithStore = <E>(input: {
   readonly Agent: ReturnType<CursorSdk.CursorSdk["Service"]["load"]>["Agent"];
   readonly store: NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
@@ -70,6 +54,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   readonly apiKey: string;
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
+  readonly onBeforeSdkCall?: () => void;
   readonly mapError: (step: "create" | "dispose" | "send" | "cancel" | "wait", cause: unknown) => E;
   readonly logDisposeErrors?: boolean;
 }): Effect.Effect<RunResult, E> => {
@@ -90,8 +75,9 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
   const createCursorAgent = (sandboxEnabled: boolean) =>
     Effect.tryPromise({
-      try: (signal) =>
-        input.Agent.create(
+      try: (signal) => {
+        input.onBeforeSdkCall?.();
+        return input.Agent.create(
           sandboxEnabled
             ? agentOptions
             : {
@@ -104,7 +90,8 @@ const runCursorTextGenerationWithStore = <E>(input: {
         ).then((agent) => {
           if (signal.aborted) agent.close();
           return agent;
-        }),
+        });
+      },
       catch: (cause) => input.mapError("create", cause),
     });
 
@@ -124,11 +111,10 @@ const runCursorTextGenerationWithStore = <E>(input: {
       { interruptible: true },
     );
     const run = yield* Effect.tryPromise({
-      try: (signal) =>
-        agent.send(input.prompt).then((started) => {
-          if (signal.aborted) void started.cancel().catch(() => undefined);
-          return started;
-        }),
+      try: (signal) => {
+        input.onBeforeSdkCall?.();
+        return agent.send(input.prompt, { signal });
+      },
       catch: (cause) => input.mapError("send", cause),
     });
     yield* Effect.addFinalizer(() =>
@@ -150,11 +136,13 @@ const runCursorTextGenerationWithStore = <E>(input: {
 
   // The SDK may reject sandboxing in create or lazily in send. Empty cwd and setting
   // sources isolate the unsandboxed retry from user projects.
-  return runPrompt(true).pipe(Effect.catchIf(cursorSandboxUnsupported, () => runPrompt(false)));
+  return runPrompt(true).pipe(
+    Effect.catchIf(CursorAgentSdk.cursorSandboxUnsupported, () => runPrompt(false)),
+  );
 };
 
 export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.runInProcess")(
-  function* (input: CursorAgentSdk.CursorAgentSdkTextGenerateInput) {
+  function* (input: CursorAgentSdk.CursorAgentSdkTextGenerateInput, onBeforeSdkCall?: () => void) {
     const sdk = yield* CursorSdk.CursorSdk;
     const { Agent } = yield* Effect.try({
       try: sdk.load,
@@ -184,6 +172,7 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
+      ...(onBeforeSdkCall === undefined ? {} : { onBeforeSdkCall }),
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });
