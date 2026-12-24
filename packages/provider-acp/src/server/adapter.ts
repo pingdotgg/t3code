@@ -9818,7 +9818,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 detail: `ACP driver cannot load or resume session ${sessionId}`,
               });
             }
-            yield* reportStartupPhase(resumeOnStart ? undefined : "resume");
+            if (!resumeOnStart) yield* reportStartupPhase("resume");
             const usedResume =
               canResumeSession && (flavor.preferResumeSession === true || !canLoadSession);
             const activatedSession = resumeOnStart

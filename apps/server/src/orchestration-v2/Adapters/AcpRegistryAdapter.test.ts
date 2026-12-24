@@ -2312,6 +2312,8 @@ describe("AcpRegistryAdapter", () => {
   it.effect("retries the same import after a restarted agent times out loading it", () =>
     Effect.gen(function* () {
       const starts: Array<string | undefined> = [];
+      const retryStarted = yield* Deferred.make<void>();
+      const loaded = yield* Deferred.make<void>();
       const reg = yield* openRegistryHarness({
         importedSessionId: "copilot-session",
         settings: "github-copilot-cli",
@@ -2322,16 +2324,21 @@ describe("AcpRegistryAdapter", () => {
             sessionId: "copilot-session",
             initializeResult: COPILOT_INIT,
             onStart: () =>
-              index === 1
-                ? Effect.fail(
-                    new AcpTransportError({
-                      operation: "call-rpc",
-                      method: "session/load",
-                      detail: "timeout",
-                      cause: undefined,
-                    }),
-                  )
-                : Effect.succeed(startResult("copilot-session", COPILOT_INIT)),
+              Effect.gen(function* () {
+                if (index === 1) {
+                  return yield* new AcpTransportError({
+                    operation: "call-rpc",
+                    method: "session/load",
+                    detail: "timeout",
+                    cause: undefined,
+                  });
+                }
+                if (index === 2) {
+                  yield* Deferred.succeed(retryStarted, undefined);
+                  yield* Deferred.await(loaded);
+                }
+                return startResult("copilot-session", COPILOT_INIT);
+              }),
             onLoadSession: () => Effect.die("Session already loaded on startup"),
             onPrompt: () =>
               index === 0 ? Effect.fail(acpRequestError(lostSession)) : Effect.succeed(END_TURN),
@@ -2344,7 +2351,12 @@ describe("AcpRegistryAdapter", () => {
         _tag: "ProviderAdapterTurnStartError",
         nativeSessionLoadFailure: "request",
       });
-      assert.equal((yield* reg.thread.turn("retry")).terminal.status, "completed");
+      const retry = yield* reg.thread.turn("retry").pipe(Effect.forkScoped);
+      yield* Deferred.await(retryStarted);
+      assert.equal(reg.harness.session.providerSession.startupPhase, "launch");
+      yield* Deferred.succeed(loaded, undefined);
+      assert.equal((yield* Fiber.join(retry)).terminal.status, "completed");
+      assert.isUndefined(reg.harness.session.providerSession.startupPhase);
       assert.deepEqual(starts, ["copilot-session", "copilot-session", "copilot-session"]);
     }).pipe(Effect.provide(layerTest)),
   );
