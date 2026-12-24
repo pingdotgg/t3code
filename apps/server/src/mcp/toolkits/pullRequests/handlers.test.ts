@@ -1942,20 +1942,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("replies to and resolves a review thread, and refuses resolving without one", () =>
       Effect.gen(function* () {
-        const calls: Array<string> = [];
+        const calls: Array<object> = [];
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
-            replyToThread: (input) => Effect.sync(() => calls.push(`reply ${input.threadId}`)),
-            setThreadResolution: (input) =>
-              input.threadId === "locked-thread"
-                ? Effect.fail(
-                    new PullRequestOperationError({
-                      operation: "setThreadResolution",
-                      detail: "Locked.",
-                    }),
-                  )
-                : Effect.sync(() => void calls.push(`resolve ${input.threadId} ${input.resolved}`)),
+            respondToThread: ({ threadId, body, resolved }) =>
+              Effect.sync(() => {
+                calls.push({ threadId, body, resolved });
+                return threadId === "locked-thread"
+                  ? {
+                      resolutionError: new PullRequestOperationError({
+                        operation: "setThreadResolution",
+                        detail: "Locked.",
+                      }),
+                    }
+                  : {};
+              }),
           },
         });
         const result = yield* harness.call("pull_request_respond", {
@@ -1964,7 +1966,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           resolved: true,
         });
         expect(result).toMatchObject({ replied: true, resolved: true });
-        expect(calls).toEqual(["reply open-thread", "resolve open-thread true"]);
+        expect(calls).toEqual([{ threadId: "open-thread", body: "Fixed.", resolved: true }]);
         const partial = yield* harness
           .call("pull_request_respond", {
             reviewThreadId: "locked-thread",
