@@ -110,6 +110,7 @@ export function usePendingTaskListActions(
         if (!heldByEditor) releaseEditingQueuedMessage(messageId);
       };
       const deleteTask = () => {
+        const wasSent = pendingTaskDelivery(pendingTask.message) === "sent";
         // The editor can release the shared hold mid-animation; remove edited tasks at once.
         const remove = () =>
           removeThreadOutboxMessage(
@@ -128,7 +129,7 @@ export function usePendingTaskListActions(
               return alertSending();
             }
             // Read before the release; the thread can also show up behind the question.
-            if (pendingTaskDelivery(pendingTask.message) === "sent")
+            if (wasSent || pendingTaskDelivery(pendingTask.message) === "sent")
               Dialog.alert(pendingTask.title, m(msg("The task had already been sent.")));
             deletingMessageIds.delete(messageId);
             releaseEditingQueuedMessage(messageId);

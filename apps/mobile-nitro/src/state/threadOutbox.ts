@@ -642,7 +642,7 @@ export async function removeQueuedChat(ref: QueuedChatRef) {
     const written = queuedChatDelivery(ref);
     attempts.delete(messageId);
     publishOutbox(next);
-    return { delivery: written, chat };
+    return { delivery: delivery === "sent" ? delivery : written, chat };
   });
   if (chat !== undefined) discardAttachmentFiles(chat.attachments);
   return delivery;

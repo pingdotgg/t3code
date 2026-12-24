@@ -68,7 +68,8 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
       alert(mNow(msg("Could not delete pending task")), mNow(msg("The task is being sent.")));
       return false;
     }
-    if (removed === "sent") alert(task.title, mNow(msg("The task had already been sent.")));
+    if (delivery === "sent" || removed === "sent")
+      alert(task.title, mNow(msg("The task had already been sent.")));
     return true;
   } catch (error) {
     alert(
