@@ -14,12 +14,13 @@ import {
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
 import {
-  settleToolFormSave,
-  startToolFormSave,
-  toggleToolFormEnvironment,
-  toolFormEnvironmentProblem,
-  toolFormFixedNote,
-} from "@t3tools/client-runtime/tools-matrix";
+  environmentFormFixedNote,
+  environmentFormProblem,
+  settleFormSave,
+  startFormSave,
+  toggleFormEnvironment,
+} from "@t3tools/client-runtime/environment-form";
+import { sameServerDraft } from "@t3tools/client-runtime/tools-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -43,6 +44,7 @@ import {
   saveMcpServerEditor,
   updateMcpServerDraft,
 } from "./mcpServerEditor.ts";
+import { ArgumentsSection } from "./ArgumentsSection.tsx";
 import { useAllToolsEnvironments } from "./tools.ts";
 
 type Editor = NonNullable<ReturnType<typeof useMcpServerEditor>>;
@@ -67,10 +69,10 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   const { id, mode, draft, choice } = editor;
   const saving = choice.saving.size > 0;
   const targets = editorTargets(editor, useAllToolsEnvironments());
-  const { listed, chosen, waiting, startup, fixed } = targets;
-  const fixedNote = toolFormFixedNote(targets);
+  const { listed, chosen, waiting, canSetStartup, fixed } = targets;
+  const fixedNote = environmentFormFixedNote(targets);
   const several = listed.length > 1;
-  const environmentProblem = toolFormEnvironmentProblem(targets, editor.attempted && !saving, m);
+  const environmentProblem = environmentFormProblem(targets, editor.attempted && !saving, m);
   const [scrollTo, setScrollTo] = useState<{ readonly key: FormSection } | null>(null);
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
@@ -120,10 +122,10 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
     }
     patchMcpServerEditor(id, {
       attempted: true,
-      choice: startToolFormSave(choice, chosen),
+      choice: startFormSave(choice, chosen),
     });
     const outcome = await saveMcpServerEditor(editor, chosen);
-    const next = settleToolFormSave(choice, draft, targets.reached, outcome);
+    const next = settleFormSave(choice, draft, targets.reached, outcome, sameServerDraft);
     if (outcome.failed.length === 0 && waiting.length === 0) {
       finish(next.saved);
       return;
@@ -260,7 +262,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                 disabled={saving || saved}
                 onPress={() =>
                   patchMcpServerEditor(id, {
-                    choice: toggleToolFormEnvironment(choice, environmentId),
+                    choice: toggleFormEnvironment(choice, environmentId),
                   })
                 }
               />
@@ -268,19 +270,12 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
           </GroupedSection>
         ) : null}
         {http ? null : (
-          <GroupedSection
+          <ArgumentsSection
             key="arguments"
-            title={m(msg("Arguments"))}
-            footer={m(msg("One per line"))}
-          >
-            <FieldRow
-              defaultValue={draft.args}
-              verbatim
-              disabled={fixed}
-              multiline
-              onChange={(args) => update({ args })}
-            />
-          </GroupedSection>
+            rows={draft.args}
+            locked={fixed}
+            onChange={(args) => update({ args })}
+          />
         )}
         <GroupedSection
           key="variables"
@@ -313,12 +308,12 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             }}
           />
         </GroupedSection>
-        {http || startup === null ? null : (
+        {http ? null : (
           <GroupedSection key="startup" footer={m(STARTUP_HINT)}>
             <ToggleRow
               title={m(STARTUP_LABEL)}
               value={draft.eager}
-              disabled={fixed || startup === "locked"}
+              disabled={fixed || !canSetStartup}
               onChange={(eager) => update({ eager })}
             />
           </GroupedSection>
@@ -434,14 +429,14 @@ function VariableForm(props: { readonly editor: Editor; readonly variable: McpVa
   const targets = editorTargets(editor, useAllToolsEnvironments());
   // The form's details can become fixed while this page is open.
   const { fixed } = targets;
-  const note = toolFormFixedNote(targets);
+  const note = environmentFormFixedNote(targets);
   const fixedNote = !fixed
     ? undefined
     : note !== null
       ? m(note)
       : targets.complete
         ? m(msg({ context: "an environment a form was saved on" })`Saved`)
-        : toolFormEnvironmentProblem(targets, editor.attempted, m);
+        : environmentFormProblem(targets, editor.attempted, m);
   const http = editor.draft.kind === "http";
   const saved = keepsSavedValue(variable);
   const problem = editor.attempted ? targets.problem : undefined;
