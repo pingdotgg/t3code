@@ -597,7 +597,7 @@ export function resolveT3McpToolDefinition(
   }
   if (
     name === "schedule_task" &&
-    (fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) !== undefined
+    (fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) != null
   ) {
     return T3_MCP_TOOLS.update_scheduled_task!;
   }

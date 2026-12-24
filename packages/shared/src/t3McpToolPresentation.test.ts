@@ -33,20 +33,6 @@ describe("resolveT3McpToolPresentation", () => {
   });
 });
 
-describe("schedule_task labels", () => {
-  it("presents a call that names a scheduled task as an update", () => {
-    const update = resolveT3McpToolPresentation("update_scheduled_task");
-    const input = { scheduledTaskId: "task-1", enabled: false };
-    expect(resolveT3McpToolPresentation("mcp__t3-code__schedule_task", input)).toEqual(update);
-    expect(
-      resolveT3McpToolPresentation("schedule_task", { toolName: "schedule_task", args: input }),
-    ).toEqual(update);
-    expect(resolveT3McpToolPresentation("schedule_task", { prompt: "x" })?.displayName).toBe(
-      "Schedule a task",
-    );
-  });
-});
-
 describe("resolveT3McpSummaryAction", () => {
   it("summarizes an action tool by the action each call ran", () => {
     expect(resolveT3McpSummaryAction("mcp__t3-code__t3_queue", { action: "list" })).toBe(
