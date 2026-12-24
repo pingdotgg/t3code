@@ -201,7 +201,7 @@ function dottedRangeStart(
   return opensRange(lead, next) &&
     CLOCK_DOT.exec(word)?.[5] === "" &&
     !terms.contains(end) &&
-    clockTime("", "", end, afterEnd) !== undefined
+    clockTime("", "", end.replace(/(\d):(?=\d)/, "$1."), afterEnd) !== undefined
     ? clockTime(beforeLead, "from", word, [])
     : undefined;
 }
