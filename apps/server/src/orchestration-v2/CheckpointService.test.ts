@@ -498,6 +498,82 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { label: "an inherited snapshot", exists: true, repository: true, calls: ["check"] },
+  {
+    label: "a missing snapshot",
+    exists: false,
+    repository: true,
+    calls: ["check", "probe", "check", "snapshot without lib"],
+  },
+  { label: "no repository", exists: undefined, repository: false, calls: ["check", "probe"] },
+  {
+    label: "an unreadable repository",
+    exists: undefined,
+    repository: undefined,
+    calls: ["check", "probe"],
+  },
+])("a baseline with $label looks for its snapshot beside the folder scan", (row) =>
+  Effect.gen(function* () {
+    const scope = scopeFor("inherited-baseline", "/wrapper");
+    const thread = { projectId: ProjectId.make("project:inherited"), worktreePath: null };
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const checked = yield* Deferred.make<void>();
+    // What Git answers, or its failure when a row leaves the answer out.
+    const answer = (value: boolean | undefined) =>
+      value === undefined
+        ? Effect.fail(
+            new VcsUnsupportedOperationError({
+              operation: "VcsDriverRegistry.resolve",
+              kind: "unknown",
+              detail: "No supported VCS repository was detected.",
+            }),
+          )
+        : Effect.succeed(value);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeServices.layer,
+          workspaceFoldersTestLayer({
+            // The scan ends only once the thread's folder has been checked beside it.
+            forThread: () =>
+              Deferred.await(checked).pipe(
+                Effect.as({
+                  folders: [{ name: "lib", path: "/wrapper/lib", isGitRepository: true }],
+                  extraRoots: [],
+                }),
+              ),
+            submodules: () => Effect.succeed([]),
+          }),
+          checkpointStoreTestLayer({
+            isGitRepository: () => record("probe").pipe(Effect.andThen(answer(row.repository))),
+            hasCheckpointRef: () =>
+              record("check").pipe(
+                Effect.andThen(Deferred.succeed(checked, undefined)),
+                Effect.andThen(answer(row.exists)),
+              ),
+            resolveCleanHead: () => Effect.succeed("a".repeat(40)),
+            captureCheckpoint: ({ excludePaths }) =>
+              record(`snapshot without ${excludePaths?.join()}`).pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const captured = yield* checkpoints
+        .captureBaseline({ scope, ordinalWithinScope: 1, thread })
+        .pipe(Effect.result);
+      assert.equal(captured._tag, row.repository === undefined ? "Failure" : "Success");
+      assert.deepEqual(yield* Ref.get(calls), row.calls);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
   () =>
