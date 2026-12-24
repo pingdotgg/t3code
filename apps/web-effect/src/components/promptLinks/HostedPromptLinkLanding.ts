@@ -119,6 +119,40 @@ class OpenDeepLink extends Command.Service<OpenDeepLink>()("prompt-links/OpenDee
   );
 }
 
+let checkedDocumentEntry = false;
+
+/**
+ * A reload, a tab the browser discarded, and Back from another site return to the entry this
+ * document loaded, while following the link again loads a new one. Only the first landing a
+ * document shows can be that entry.
+ */
+const returnsToDocumentEntry = () => {
+  const first = !checkedDocumentEntry;
+  checkedDocumentEntry = true;
+  if (!first || typeof performance === "undefined") return false;
+  const [loaded] = performance.getEntriesByType("navigation") as Array<PerformanceNavigationTiming>;
+  const loadedUrl = loaded === undefined ? null : URL.parse(loaded.name);
+  if (
+    loadedUrl === null ||
+    loadedUrl.pathname + loadedUrl.search !== location.pathname + location.search
+  ) {
+    return false;
+  }
+  return (
+    (document as Document & { readonly wasDiscarded?: boolean }).wasDiscarded === true ||
+    loaded?.type === "reload" ||
+    loaded?.type === "back_forward"
+  );
+};
+
+/** Whether this landing returns to an entry that already launched the app, so it must not again. */
+export class CheckRevisit extends Command.Service<CheckRevisit>()("prompt-links/CheckRevisit", {
+  args: {},
+  success: Schema.Boolean,
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.sync(returnsToDocumentEntry)));
+}
+
 /** The checkbox is on while a choice is saved, or once ticked for the next choice. */
 const remembers = (opener: PromptLinkOpener, model: { readonly rememberNextChoice: boolean }) =>
   opener !== null || model.rememberNextChoice;
@@ -127,6 +161,7 @@ export const HostedPromptLinkLandingMessage = UiSchema.TaggedEnum({
   ToggledRemember: { remember: Schema.Boolean },
   PressedOpenInApp: {},
   PressedContinueHere: {},
+  CheckedRevisit: { revisit: Schema.Boolean },
 });
 const Msg = HostedPromptLinkLandingMessage;
 
@@ -154,12 +189,17 @@ export const HostedPromptLinkLanding = Html.component({
 })
   .make({
     // Only "open in the app" remembered before this page opened opens it; remembering it here
-    // must not.
+    // must not. Back to this entry restores it, which skips the launch.
     init: ($) => {
       const step = $.set({ lastChoice: $.props.opener, rememberNextChoice: false });
       const summary = summarize($.props.appPath, messagesFor(currentLocale()));
       return $.props.opener === "app" && summary.ok
-        ? step.run(OpenDeepLink.make({ url: promptLinkDeepLink($.props.appPath) }))
+        ? step.run(
+            CheckRevisit.make({}).pipe(
+              Command.map((revisit) => Msg.CheckedRevisit({ revisit })),
+              Command.skipOnRestore,
+            ),
+          )
         : step;
     },
     update: {
@@ -169,6 +209,8 @@ export const HostedPromptLinkLanding = Html.component({
             opener: remember ? $.model.lastChoice : null,
           }),
         ),
+      CheckedRevisit: ($, { revisit }) =>
+        revisit ? $ : $.run(OpenDeepLink.make({ url: promptLinkDeepLink($.props.appPath) })),
       PressedOpenInApp: ($) => {
         const step = $.evolve({ lastChoice: "app" });
         return remembers($.props.opener, $.model)
@@ -260,4 +302,4 @@ export const HostedPromptLinkLanding = Html.component({
       });
     },
   })
-  .pipe(Component.provide(OpenDeepLink.layer));
+  .pipe(Component.provide(OpenDeepLink.layer), Component.provide(CheckRevisit.layer));
