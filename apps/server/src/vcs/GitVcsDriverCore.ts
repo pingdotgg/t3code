@@ -716,6 +716,20 @@ const refuseOptionLikeRefName = (operation: string, cwd: string, refName: string
       )
     : Effect.void;
 
+// Git expands `@{-1}` and `main@{upstream}` in a new branch's name to another branch, so the
+// created branch would differ from the name callers record. No valid branch name contains `@{`.
+const refuseRevisionAsNewBranchName = (operation: string, cwd: string, branch: string) =>
+  branch.includes("@{")
+    ? Effect.fail(
+        new GitCommandError({
+          operation,
+          command: "git branch",
+          cwd,
+          detail: "Branch names cannot contain '@{'.",
+        }),
+      )
+    : Effect.void;
+
 function sanitizeRemoteName(value: string): string {
   const sanitized = value
     .trim()
@@ -6102,7 +6116,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const stagedPatch = yield* runGitStdoutWithOptions(
             "GitVcsDriver.prepareCommitContext.stagedPatch",
             cwd,
-            [...diffCached, "--no-color", "--patch", "--minimal"],
+            [...diffCached, "--no-color", "--submodule=short", "--patch", "--minimal"],
             {
               env,
               maxOutputBytes: PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
@@ -9864,6 +9878,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: GitVcsDriver.GitCreateBranchInput,
     fallbackErrorDetail: string,
   ) {
+    yield* refuseRevisionAsNewBranchName(operation, input.cwd, input.branch);
     // `git branch` does not read a lone - as the previous checkout.
     const startPoint =
       input.startPoint === "-" ? "@{-1}" : yield* qualifyBranchName(input.cwd, input.startPoint);
@@ -12068,6 +12083,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
+      yield* refuseRevisionAsNewBranchName("GitVcsDriver.createRef", input.cwd, input.refName);
       yield* executeGit(
         "GitVcsDriver.createRef",
         input.cwd,
