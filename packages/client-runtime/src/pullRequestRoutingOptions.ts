@@ -1,5 +1,7 @@
 import { msg, type Msg } from "gt-i18n";
 
+import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
+import { connectionCatalogDisplayUrl } from "./connection/presentation.ts";
 import type { PullRequestRoutingPermission } from "./connection/pullRequestRoutingPermissions.ts";
 
 /** What a machine may be trusted with when pull requests are read through other machines. */
@@ -26,3 +28,15 @@ export const PULL_REQUEST_ROUTING_OPTIONS: ReadonlyArray<{
     ),
   },
 ];
+
+/** An environment's name, with its address only where another one has the same name. */
+export function routingEnvironmentLabel(
+  entry: ConnectionCatalogEntry,
+  entries: Iterable<ConnectionCatalogEntry>,
+): string {
+  const { environmentId, label } = entry.target;
+  const shared = [...entries].some(
+    ({ target }) => target.label === label && target.environmentId !== environmentId,
+  );
+  return shared ? `${label} · ${connectionCatalogDisplayUrl(entry) ?? "T3 Connect"}` : label;
+}

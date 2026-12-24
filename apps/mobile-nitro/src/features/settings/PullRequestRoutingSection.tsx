@@ -3,7 +3,10 @@ import {
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
-import { PULL_REQUEST_ROUTING_OPTIONS } from "@t3tools/client-runtime/pull-request-routing-options";
+import {
+  PULL_REQUEST_ROUTING_OPTIONS,
+  routingEnvironmentLabel,
+} from "@t3tools/client-runtime/pull-request-routing-options";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -35,7 +38,8 @@ export function PullRequestRoutingSection() {
         )}
       >
         {[...catalog.entries.values()].map((entry) => {
-          const { environmentId, label } = entry.target;
+          const { environmentId } = entry.target;
+          const label = routingEnvironmentLabel(entry, catalog.entries.values());
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
           const disabled =
             !catalog.isReady || saving || pullRequestRoutingConnectionKey(entry) === null;
