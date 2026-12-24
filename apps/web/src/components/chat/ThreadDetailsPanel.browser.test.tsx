@@ -482,10 +482,24 @@ it("names the Changes row's line counts in words for screen readers", async () =
 it.each([
   { name: "restores a commit that failed off the page", branch: "feature", left: true, kept: true },
   { name: "restores it on the branch it created", branch: "feature/new", left: true, kept: true },
-  { name: "drops it on another branch", branch: "other", left: true, kept: false },
+  {
+    name: "restores it once an old status names the branch it created",
+    branch: "feature/new",
+    oldStatus: true,
+    left: true,
+    kept: true,
+  },
+  { name: "leaves it out on another branch", branch: "other", left: true, kept: false },
+  {
+    name: "takes it back once an old status names another branch",
+    branch: "other",
+    oldStatus: true,
+    left: true,
+    kept: false,
+  },
   { name: "keeps a commit that failed on the page", branch: "feature", left: false, kept: true },
-])("commit dialog: $name", async ({ branch, left, kept }) => {
-  const folder = "/work/repo";
+])("commit dialog: $name", async ({ name, branch, left, kept, oldStatus = false }) => {
+  const folder = `/work/${name}`;
   const open = (currentBranch: string) =>
     setup({
       workspaceRoot: folder,
@@ -528,11 +542,23 @@ it.each([
   commitHook.resolve(createsBranch ? { createdBranch: branch } : {});
   await vi.waitFor(() => expect(toast).toHaveBeenCalled());
 
-  using _after = open(branch);
+  using _after = open(oldStatus ? "feature" : branch);
   await using _returned = left ? await render(gitActions) : undefined;
   await openCommitDialog();
+  if (oldStatus) {
+    await expect.element(message).toHaveValue(createsBranch ? "" : "Explain the change");
+    appAtomRegistry.update(
+      state.statusAtom as Atom.Writable<AsyncResult.AsyncResult<{ refName: string }, never>>,
+      AsyncResult.map((status) => ({ ...status, refName: branch })),
+    );
+  }
   await expect.element(message).toHaveValue(kept ? "Explain the change" : "");
   await expect.element(page.getByText("Excluded", { exact: true })).toHaveLength(kept ? 1 : 0);
+
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(message).not.toBeInTheDocument();
+  await openCommitDialog();
+  await expect.element(message).toHaveValue("");
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {

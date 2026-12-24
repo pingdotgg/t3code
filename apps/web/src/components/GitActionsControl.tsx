@@ -53,7 +53,6 @@ import {
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
-  keepFailedCommit,
   type GitActionProgressPresentation,
   type GitActionIconName,
   type GitActionMenuItem,
@@ -70,7 +69,6 @@ import {
   resolveThreadBranchMetadataPatch,
   resolveQuickAction,
   resolveThreadBranchUpdate,
-  takeFailedCommit,
 } from "./GitActionsControl.logic";
 import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
@@ -1001,6 +999,15 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   );
 }
 
+interface FailedCommit {
+  readonly branch: string | null;
+  readonly message: string;
+  readonly excludedFiles: ReadonlySet<string>;
+}
+
+// Commits that failed after their dialog left the page, one per environment and folder.
+const failedCommits = new Map<string, FailedCommit>();
+
 // Local state belongs to one checkout; a new key drops it when the target changes.
 export const GitActionsControl = memo(function GitActionsControl(props: GitActionsControlProps) {
   const checkoutKey = JSON.stringify([
@@ -1053,6 +1060,7 @@ function CheckoutGitActionsControl({
   const [dialogCommitMessage, setDialogCommitMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const failedCommitKey = JSON.stringify([activeEnvironmentId, gitCwd]);
+  const [failedCommit, setFailedCommit] = useState<FailedCommit | null>(null);
   const isOnPageRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells a commit that outlives this control that its state is gone
   useEffect(() => {
@@ -1166,7 +1174,13 @@ function CheckoutGitActionsControl({
     setSelectionBranch(commitFilesStatus.refName);
     setFeatureCommitSelection(null);
     if (featureCommitSelection?.createdBranch !== commitFilesStatus.refName) {
-      setExcludedFiles(new Set());
+      const isUnedited =
+        failedCommit !== null &&
+        (!dialogCommitMessage || dialogCommitMessage === failedCommit.message);
+      const restored =
+        isUnedited && failedCommit.branch === commitFilesStatus.refName ? failedCommit : null;
+      if (isUnedited) setDialogCommitMessage(restored?.message ?? "");
+      setExcludedFiles(restored?.excludedFiles ?? new Set());
     }
   }
   const rawCommitFilesError = isCommitDialogOpen
@@ -1376,7 +1390,7 @@ function CheckoutGitActionsControl({
 
     const actionResult = result.value;
     if (actionResult.commit.status === "created") {
-      takeFailedCommit(failedCommitKey);
+      failedCommits.delete(failedCommitKey);
       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
     }
     const branchUpdate = resolveThreadBranchUpdate(actionResult);
@@ -1417,13 +1431,20 @@ function CheckoutGitActionsControl({
     });
   };
 
+  const closeCommitDialog = () => {
+    // Status can still name an old branch, so only a dialog on the commit's own branch uses it up.
+    if (failedCommit?.branch === selectionBranch) failedCommits.delete(failedCommitKey);
+    setFailedCommit(null);
+    setIsCommitDialogOpen(false);
+    setDialogCommitMessage("");
+    setIsEditingFiles(false);
+  };
+
   const runDialogAction = async (featureBranch: boolean) => {
     if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
     const commitMessage = dialogCommitMessage.trim();
 
-    setIsCommitDialogOpen(false);
-    setDialogCommitMessage("");
-    setIsEditingFiles(false);
+    closeCommitDialog();
 
     const committed = await runGitActionWithToast({
       action: "commit",
@@ -1435,7 +1456,7 @@ function CheckoutGitActionsControl({
       skipDefaultBranchPrompt: featureBranch,
       onFailed: (createdBranch) => {
         if (isOnPageRef.current) return;
-        keepFailedCommit(failedCommitKey, {
+        failedCommits.set(failedCommitKey, {
           branch: createdBranch ?? commitFilesStatus?.refName ?? null,
           message: commitMessage,
           excludedFiles,
@@ -1515,15 +1536,11 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
-    const failedCommit = takeFailedCommit(failedCommitKey);
-    if (
-      failedCommit &&
-      failedCommit.branch === gitStatusForActions?.refName &&
-      !dialogCommitMessage &&
-      excludedFiles.size === 0
-    ) {
-      setDialogCommitMessage(failedCommit.message);
-      setExcludedFiles(failedCommit.excludedFiles);
+    const saved = failedCommits.get(failedCommitKey) ?? null;
+    setFailedCommit(saved);
+    if (saved?.branch === selectionBranch && !dialogCommitMessage && excludedFiles.size === 0) {
+      setDialogCommitMessage(saved.message);
+      setExcludedFiles(saved.excludedFiles);
     }
     setIsEditingFiles(false);
     setIsCommitDialogOpen(true);
@@ -1931,10 +1948,8 @@ function CheckoutGitActionsControl({
         open={isCommitDialogOpen}
         onOpenChange={(open) => {
           if (!open) {
-            setIsCommitDialogOpen(false);
-            setDialogCommitMessage("");
+            closeCommitDialog();
             setExcludedFiles(new Set());
-            setIsEditingFiles(false);
           }
         }}
       >
@@ -2148,10 +2163,8 @@ function CheckoutGitActionsControl({
               variant="outline"
               size="sm"
               onClick={() => {
-                setIsCommitDialogOpen(false);
-                setDialogCommitMessage("");
+                closeCommitDialog();
                 setExcludedFiles(new Set());
-                setIsEditingFiles(false);
               }}
             >
               <T>Cancel</T>

@@ -26,31 +26,6 @@ export {
   type GitActionIconName,
 } from "@t3tools/client-runtime/state/vcs";
 
-interface FailedCommit {
-  readonly branch: string | null;
-  readonly message: string;
-  readonly excludedFiles: ReadonlySet<string>;
-}
-
-const FAILED_COMMIT_LIMIT = 20;
-const failedCommits = new Map<string, FailedCommit>();
-
-/** Holds a commit that failed after its dialog left the page, one per folder and environment. */
-export function keepFailedCommit(key: string, commit: FailedCommit): void {
-  failedCommits.delete(key);
-  failedCommits.set(key, commit);
-  for (const oldest of failedCommits.keys()) {
-    if (failedCommits.size <= FAILED_COMMIT_LIMIT) break;
-    failedCommits.delete(oldest);
-  }
-}
-
-export function takeFailedCommit(key: string): FailedCommit | undefined {
-  const commit = failedCommits.get(key);
-  failedCommits.delete(key);
-  return commit;
-}
-
 export interface GitActionMenuItem {
   id: "commit" | "push" | "pr";
   label: string;
