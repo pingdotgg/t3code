@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 
+import { DesktopWindow } from "../../lib/desktop.ts";
 import { Toast } from "../../ui/index.ts";
 import { ImageActionError, SaveImage } from "./imageActions.ts";
 import { PreviewImageMessage, PreviewImageNoDeps } from "./PreviewImage.ts";
@@ -15,7 +16,8 @@ it.effect("the image's menu saves it under its file name and says why a save fai
       path: "/repo/assets/logo.png",
       workspaceRoot: "/repo",
     });
-    s.send(PreviewImageMessage.OpenedImageMenu({ x: 10, y: 20 }))
+    s.shared(DesktopWindow, false)
+      .send(PreviewImageMessage.OpenedImageMenu({ x: 10, y: 20 }))
       .send(PreviewImageMessage.PickedImageMenuItem({ value: "save" }))
       .sent(
         Toast.Owner,

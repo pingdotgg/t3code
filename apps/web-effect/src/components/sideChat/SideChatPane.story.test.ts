@@ -470,7 +470,7 @@ it.effect("opens a commit link pressed in the side chat in its parent's Diff tab
   }),
 );
 
-it.effect("opens a side chat's own file under its folder in the parent's panel, as apps/web", () =>
+it.effect("opens a side chat's own file under its folder over its parent thread, as apps/web", () =>
   Effect.gen(function* () {
     const own = snapshot("Side chat", []);
     const s = yield* Story.make(SideChatPane, props);
@@ -490,15 +490,13 @@ it.effect("opens a side chat's own file under its folder in the parent's panel, 
         SideChatPaneMessage.PressedFileLink({ path: "example.txt", line: 10, directory: false }),
       )
       .emitted(
-        SideChatPaneEvents.RequestedPanelAsk({
-          ask: PanelAsk.OpenFile({ path: "/scratch/side/example.txt", line: 10 }),
-        }),
+        SideChatPaneEvents.RequestedFileLink({ path: "/scratch/side/example.txt", line: 10 }),
       );
   }),
 );
 
 it.effect(
-  "looks up a side chat's partial file link before the parent's panel opens it, as apps/web",
+  "looks up a side chat's partial file link before its parent thread opens it, as apps/web",
   () =>
     Effect.gen(function* () {
       const own = snapshot("Side chat", []);
@@ -535,8 +533,9 @@ it.effect(
         )
         .resolve(FindChatFileLink, "/scratch/side/src/models/user.ts")
         .emitted(
-          SideChatPaneEvents.RequestedPanelAsk({
-            ask: PanelAsk.OpenFile({ path: "/scratch/side/src/models/user.ts", line: 3 }),
+          SideChatPaneEvents.RequestedFileLink({
+            path: "/scratch/side/src/models/user.ts",
+            line: 3,
           }),
         );
     }),
