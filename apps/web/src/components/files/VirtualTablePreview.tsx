@@ -1,16 +1,87 @@
 /* oxlint-disable react/no-array-index-key -- Positions identify source rows and columns. */
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import { isSignedNumberDisplay } from "./office/sheet-cells";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedRowPositions = createPositionMemory<{
   position: number | "end";
   revealKey: string | null;
 }>();
+
+/** The selected cells as spreadsheet text, or undefined when they are fewer than two. */
+function selectedCellsAsTsv(
+  table: HTMLElement,
+  range: Range,
+  props: Pick<Parameters<typeof VirtualTablePreview>[0], "columns" | "getRows" | "header">,
+): string | undefined {
+  let rows: { from: number; cells: string[] }[] = [];
+  let lastIndex = -1;
+  let selected = 0;
+  for (const row of table.querySelectorAll<HTMLElement>('[role="row"]')) {
+    if (!range.intersectsNode(row)) continue;
+    const index = Number(row.dataset.previewRow ?? 0);
+    // Without a header row, the top row only shows column letters.
+    const data =
+      row.dataset.previewRow === undefined
+        ? props.header
+        : props.getRows(Math.floor(index / PREVIEW_PAGE_ROWS))?.[index % PREVIEW_PAGE_ROWS];
+    if (!data) continue;
+    // A boundary cell gives only its selected text, and none when the selection stops at its edge.
+    const partial = new Map<number, string>();
+    const columns: number[] = [];
+    for (const cell of row.querySelectorAll("[aria-colindex]")) {
+      if (!range.intersectsNode(cell)) continue;
+      const column = Number(cell.getAttribute("aria-colindex")) - 1;
+      const startsHere = cell.contains(range.startContainer);
+      const endsHere = cell.contains(range.endContainer);
+      if (startsHere || endsHere) {
+        const part = table.ownerDocument.createRange();
+        part.selectNodeContents(cell);
+        if (startsHere) part.setStart(range.startContainer, range.startOffset);
+        if (endsHere) part.setEnd(range.endContainer, range.endOffset);
+        const text = part.toString();
+        if (!text && (endsHere || data[column])) continue;
+        partial.set(column, text);
+      }
+      columns.push(column);
+    }
+    if (!columns.length) continue;
+    // Columns scrolled out of the page are not mounted, but a row the selection crosses has them.
+    const from = range.comparePoint(row, 0) === 0 ? 0 : columns[0]!;
+    const to =
+      range.comparePoint(row, row.childNodes.length) === 0 ? props.columns - 1 : columns.at(-1)!;
+    // Rows that scrolled away after the header must not vanish from between two copied ones.
+    if (index !== lastIndex + 1) {
+      rows = [];
+      selected = 0;
+    }
+    lastIndex = index;
+    selected += columns.length;
+    rows.push({
+      from,
+      cells: Array.from(
+        { length: to - from + 1 },
+        (_, i) => partial.get(from + i) ?? data[from + i] ?? "",
+      ),
+    });
+  }
+  if (selected < 2) return undefined;
+  const left = Math.min(...rows.map((row) => row.from));
+  return toTsv(
+    rows.map((row) =>
+      [...Array<string>(row.from - left).fill(""), ...row.cells].map((input) => ({
+        input,
+        isFormula: isSignedNumberDisplay(input),
+      })),
+    ),
+  );
+}
 
 export default function VirtualTablePreview(props: {
   readonly name: string;
@@ -146,25 +217,27 @@ export default function VirtualTablePreview(props: {
           className="flex h-full min-h-0 flex-col text-xs"
           style={{ width: tableWidth }}
           onKeyDown={selectRenderedContentOnSelectAll}
-          onCopy={
-            props.onCopyAll
-              ? (event) => {
-                  const table = event.currentTarget;
-                  const selection = table.ownerDocument.getSelection();
-                  if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
-                  const range = selection.getRangeAt(0);
-                  if (
-                    range.startContainer !== table ||
-                    range.startOffset !== 0 ||
-                    range.endContainer !== table ||
-                    range.endOffset !== table.childNodes.length
-                  )
-                    return;
-                  event.preventDefault();
-                  props.onCopyAll?.(event.clipboardData);
-                }
-              : undefined
-          }
+          onCopy={(event) => {
+            const table = event.currentTarget;
+            const selection = table.ownerDocument.getSelection();
+            if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
+            const range = selection.getRangeAt(0);
+            if (
+              props.onCopyAll &&
+              range.startContainer === table &&
+              range.startOffset === 0 &&
+              range.endContainer === table &&
+              range.endOffset === table.childNodes.length
+            ) {
+              event.preventDefault();
+              props.onCopyAll(event.clipboardData);
+              return;
+            }
+            const text = props.source ? undefined : selectedCellsAsTsv(table, range, props);
+            if (text === undefined) return;
+            event.preventDefault();
+            event.clipboardData.setData("text/plain", text);
+          }}
         >
           {!props.source ? (
             <div
