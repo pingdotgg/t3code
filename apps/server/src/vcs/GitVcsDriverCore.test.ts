@@ -11998,7 +11998,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(remotes[index]!, ["init", "--bare"]);
           yield* git(cwd, ["remote", "add", name, remotes[index]!]);
         }
-        yield* git(cwd, ["checkout", "-b", "topic"]);
+        yield* git(cwd, ["push", "upstream", "HEAD:refs/heads/base"]);
+        yield* git(cwd, ["checkout", "-b", "topic", "--track", "upstream/base"]);
+        assert.equal((yield* driver.pushCurrentBranch(cwd, null)).status, "skipped_up_to_date");
         yield* writeTextFile(cwd, "topic.txt", "topic\n");
         yield* git(cwd, ["add", "-A"]);
         yield* driver.commit(cwd, "Add topic", "");
@@ -12007,7 +12009,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.include(refused.detail, "git push -u <remote> topic");
         for (const remote of remotes) {
-          assert.equal(yield* git(remote, ["--git-dir=.", "for-each-ref"]), "");
+          assert.equal(yield* git(remote, ["--git-dir=.", "for-each-ref", "refs/heads/topic"]), "");
         }
         yield* git(cwd, ["config", "remote.pushDefault", "fork"]);
         const pushed = yield* driver.pushCurrentBranch(cwd, null);

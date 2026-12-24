@@ -6800,8 +6800,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
-    const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
-    if (hasNoLocalDelta && details.hasUpstream) {
+    const upToDate = hasNoLocalDelta && details.hasUpstream;
+    const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream).pipe(
+      // With nothing to push, an unclear destination is no error.
+      Effect.catch((error) => (upToDate ? Effect.succeed(null) : Effect.fail(error))),
+    );
+    if (upToDate) {
       if (!destination?.pushRemote) {
         // A local upstream and a separate push URL both leave the publish destination unchecked.
         if (
