@@ -6238,7 +6238,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         owner.leftovers.add(subagentId);
         const sessionID = Session.ID.make(nativeThreadId);
         // Asked again rather than told by an event, which a dropped stream would lose. A failed
-        // read says nothing about the subagent, so only its missing session ends the wait.
+        // read says nothing about the subagent, so after minutes of them the next load asks.
         const data = yield* Effect.gen(function* () {
           if (threads.get(owner.sessionId) !== owner) return null;
           if (nativeThreadId in (yield* client.session.active())) return undefined;
@@ -6252,15 +6252,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }).pipe(
           Effect.timeout(RECONCILE_TIMEOUT),
           Effect.catchTags({ SessionNotFoundError: () => Effect.succeed([]) }),
-          Effect.catch((cause) =>
-            Effect.logDebug("Could not read how an OpenCode subagent ended.", cause).pipe(
-              Effect.as(undefined),
-            ),
-          ),
+          Effect.retry(Schedule.spaced("2 seconds").pipe(Schedule.upTo({ duration: "5 minutes" }))),
           Effect.repeat({
             schedule: Schedule.spaced("2 seconds"),
             until: (read) => read !== undefined,
           }),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read how an OpenCode subagent ended.", cause).pipe(
+              Effect.as(null),
+            ),
+          ),
           Effect.ensuring(Effect.sync(() => owner.leftovers.delete(subagentId))),
         );
         if (data == null) return undefined;
