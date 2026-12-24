@@ -351,6 +351,12 @@ const USER_META_LAYOUT = {
   marginRight: 2,
 } as const;
 const DELIVERY_BADGE_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
+const DELIVERY_NOTE_LAYOUT = {
+  ...DELIVERY_BADGE_LAYOUT,
+  justifyContent: "flex-end",
+  marginTop: 4,
+  marginRight: 2,
+} as const;
 const ASSISTANT_META_LAYOUT = { flexDirection: "row", alignItems: "center", gap: 4 } as const;
 const ASSISTANT_OUTER_META = {
   paddingLeft: 16,
@@ -593,11 +599,14 @@ function UserMessageBubbleContent(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-/** How a user message was sent and whether it arrived, drawn ahead of its time. */
+/**
+ * How a user message was sent and whether it arrived. Beside the time it is the whole label; as a
+ * `note` under a bubble that has no such line it is only the problem, as in apps/mobile.
+ */
 function DeliveryBadge(props: {
   readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
   readonly continuesSteer: boolean;
+  readonly note?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -610,8 +619,9 @@ function DeliveryBadge(props: {
     m,
   );
   if (badge === null) return null;
+  if (props.note === true && badge.problemLabel === undefined) return null;
   return (
-    <View layout={DELIVERY_BADGE_LAYOUT}>
+    <View layout={props.note === true ? DELIVERY_NOTE_LAYOUT : DELIVERY_BADGE_LAYOUT}>
       {badge.label !== null ? (
         <Icon name="arrow.uturn.forward" size={12} color={theme.iconSubtle} />
       ) : null}
@@ -625,10 +635,16 @@ function DeliveryBadge(props: {
           {badge.problemLabel}
         </Text>
       ) : null}
+      {props.note === true ? null : (
+        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          ·
+        </Text>
+      )}
     </View>
   );
 }
 
+/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
@@ -723,6 +739,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             </View>
           ) : null}
         </View>
+        <DeliveryBadge message={message} continuesSteer={props.continuesSteer} note />
         {modelSwitch ? (
           <ThreadModelSwitchNote
             environmentId={threadRef.environmentId}
@@ -741,16 +758,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 </Text>
               </Pressable>
             ) : null}
-            <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
             {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
-        ) : (
-          // A folded prompt still says when it never reached the agent.
-          <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
-        )}
+        ) : null}
       </View>
     </View>
   );
