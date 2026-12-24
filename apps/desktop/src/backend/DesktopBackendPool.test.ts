@@ -246,6 +246,36 @@ function layerPool(
   );
 }
 
+// Each backend runs until its run is stopped.
+const makeRunningSpawner = () => {
+  let nextPid = 123;
+  return ChildProcessSpawner.make(() =>
+    Effect.gen(function* () {
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid);
+      // Like the real spawner, closing the run's scope ends the process.
+      yield* Effect.addFinalizer(() => exit);
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(nextPid++),
+        stdout: Stream.empty,
+        stderr: Stream.empty,
+        all: Stream.empty,
+        exitCode: Deferred.await(exited),
+        exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+          _tag: "Exited",
+          code,
+        })),
+        isRunning: Effect.succeed(true),
+        kill: () => exit,
+        stdin: Sink.drain,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+    }),
+  );
+};
+
 const markerPath = "/test-home/runtime/desktop-update-in-progress";
 const runtimePath = "/test-home/userdata/server-runtime.json";
 
@@ -255,7 +285,6 @@ const makeUpdateMarkerFixture = () =>
     const runtimeChecked = yield* Deferred.make<void>();
     const markerRemoved = yield* Deferred.make<void>();
     const readyRuns = yield* Queue.unbounded<void>();
-    let nextPid = 123;
     const files = new Map([[markerPath, JSON.stringify({ startedAt: 0, expiresAt: 60_000 })]]);
     const removed: string[] = [];
     const config: DesktopBackendStartConfig = {
@@ -299,33 +328,7 @@ const makeUpdateMarkerFixture = () =>
             Effect.asVoid,
           ),
       },
-      spawner: ChildProcessSpawner.make(() =>
-        Effect.gen(function* () {
-          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-          const exit = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
-            Effect.asVoid,
-          );
-          // Like the real spawner, closing the run's scope ends the process.
-          yield* Effect.addFinalizer(() => exit);
-          return ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(nextPid++),
-            stdout: Stream.empty,
-            stderr: Stream.empty,
-            all: Stream.empty,
-            exitCode: Deferred.await(exited),
-            exitStatus: Effect.map(Deferred.await(exited), (code) => ({
-              _tag: "Exited",
-              code,
-            })),
-            isRunning: Effect.succeed(true),
-            kill: () => exit,
-            stdin: Sink.drain,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-            unref: Effect.succeed(Effect.void),
-          });
-        }),
-      ),
+      spawner: makeRunningSpawner(),
       httpClient: HttpClient.make((request) =>
         Deferred.await(allowReady).pipe(
           Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }))),
@@ -483,6 +486,42 @@ describe("DesktopBackendPool", () => {
                 }),
               ),
             ),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("a WSL-only backend that never becomes reachable is replaced by Windows", () =>
+    Effect.gen(function* () {
+      const launches = yield* Queue.unbounded<void>();
+      const errorBox = yield* Deferred.make<string>();
+      yield* Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        yield* Queue.take(launches);
+        yield* TestClock.adjust(Duration.minutes(3));
+        assert.include(yield* Deferred.await(errorBox), "did not become ready in time");
+        yield* Queue.take(launches);
+        assert.isTrue((yield* settings.getPreferences).wslOnly);
+        assert.isFalse((yield* settings.get).wslOnly);
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("WSL (Ubuntu)"), {
+            settings: {
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              wslBackendEnabled: true,
+              wslDistro: "Ubuntu",
+              wslOnly: true,
+            },
+            resolvePrimary: Queue.offer(launches, undefined).pipe(
+              Effect.as({ ...runningConfig, runningDistro: "Ubuntu" }),
+            ),
+            httpClient: HttpClient.make(() => Effect.never),
+            spawner: makeRunningSpawner(),
+            onErrorBox: (_title, content) =>
+              Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
           }),
         ),
       );
