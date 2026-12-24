@@ -145,6 +145,32 @@ describe("scoped settings writer", () => {
       expect(result.failedEnvironments).toEqual([]);
     });
 
+    it("accepts an edited text generator, and reports an ignored edit", async () => {
+      const id = ProviderInstanceId.make("generator");
+      const generator = {
+        kind: "openaiCompatible",
+        label: "Local",
+        baseUrl: "https://llm.example/v1",
+        apiKey: "••••••",
+        enabled: true,
+      } as const;
+      const settings = { ...DEFAULT_SERVER_SETTINGS, textGenerators: { [id]: generator } };
+      const edit = (ignored: boolean) => {
+        const { write } = writer({
+          update: async ({ input }) =>
+            ignored ? settings : applyServerSettingsPatch(settings, input.patch),
+          copy: () => settings,
+        });
+        return write([environment("Server", settings)], (current) =>
+          planEnvironmentPatches(current, () => ({
+            textGenerators: { [id]: { update: { ...generator, enabled: false } } },
+          })),
+        );
+      };
+      expect((await edit(false)).failedEnvironments).toEqual([]);
+      expect((await edit(true)).failedEnvironments).toHaveLength(1);
+    });
+
     it("accepts a revoke, which no saved setting mirrors", async () => {
       const { write } = writer({ update: async () => DEFAULT_SERVER_SETTINGS });
       const result = await write([server], (current) =>
