@@ -1247,7 +1247,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           contentSides.contentWidth,
           headerActions.length + 1 + Number(terminalMenuItems.length > 0),
         )
-      : { title, subtitle };
+      : { title, subtitle, menuTitle: undefined };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
@@ -1372,7 +1372,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title={{
             text: header.title,
             subtitle: header.subtitle,
-            ...(titleMenu ? { menu: titleMenu } : {}),
+            ...(titleMenu ? { menu: { ...titleMenu, title: header.menuTitle } } : {}),
           }}
           {...(inspectorPreview !== undefined
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }

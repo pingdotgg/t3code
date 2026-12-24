@@ -28,8 +28,11 @@ export function iosThreadMenuTitle(
 ) {
   // Bar margins, back button, gaps and the shared glass button group.
   const width = Math.max(64, paneWidth - 32 - 44 - 24 - 56 * buttonCount);
+  const shownTitle = menuLine(title, width - 26, 18);
   return {
-    title: menuLine(title, width - 26, 18),
+    title: shownTitle,
     subtitle: menuLine(subtitle, width, 12),
+    // The title menu's heading, so a title the bar cuts can still be read in full.
+    menuTitle: shownTitle === title ? undefined : title,
   };
 }

@@ -105,6 +105,8 @@ private constructor(
       dirty = true
     }
 
+  override var titleMenuTitle: String? = null
+
   // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
   override var railCompose: Boolean = false
   override var materialBackground: Boolean = false

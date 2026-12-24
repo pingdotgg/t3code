@@ -174,7 +174,7 @@ export function AppBar(props: AppBarProps) {
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
-  const { title, subtitle } =
+  const { title, subtitle, menuTitle } =
     props.titleMenu?.items.length && !groupTrailing
       ? iosThreadMenuTitle(
           props.title,
@@ -182,7 +182,7 @@ export function AppBar(props: AppBarProps) {
           props.titleMenu.paneWidth,
           actions.length + visibleMenus.length,
         )
-      : props;
+      : { title: props.title, subtitle: props.subtitle, menuTitle: undefined };
   return (
     <>
       <NativeStackScreenOptions
@@ -199,7 +199,7 @@ export function AppBar(props: AppBarProps) {
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
           title,
           headerTitleMenu: props.titleMenu?.items.length
-            ? titleMenu(props.titleMenu.items, headerId)
+            ? { ...titleMenu(props.titleMenu.items, headerId), title: menuTitle }
             : undefined,
           unstable_headerSubtitle: subtitle || undefined,
           // Always set, so a header that drops the accent goes back to the system style.
