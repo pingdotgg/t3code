@@ -41569,5 +41569,55 @@
   "e7431ee50141e23a": "Select All projects to change",
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
-  "c21e5081b1033e9c": "Never"
+  "c21e5081b1033e9c": "Never",
+  "0dcc336eb6d2a321": "Couldn't verify",
+  "29e7d3a9c617a433": [
+    "Mixed · signed in on ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Mixed · not signed in on ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Mixed · turned off on ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Mixed · not available on ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Checking ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Mixed · couldn't check ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Mixed · signed in on ",
+    [
+      "count"
+    ],
+    " of ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "No permission to change it",
+  "2b2a670d42a82cb0": "Turned off"
 }

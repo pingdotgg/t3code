@@ -41469,5 +41469,55 @@
   "e7431ee50141e23a": "Välj Alla projekt för att ändra",
   "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
-  "c21e5081b1033e9c": "Aldrig"
+  "c21e5081b1033e9c": "Aldrig",
+  "0dcc336eb6d2a321": "Kunde inte verifiera",
+  "29e7d3a9c617a433": [
+    "Blandat · inloggad på ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Blandat · inte inloggad på ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Blandat · avstängt på ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Blandat · inte tillgängligt på ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Kontrollerar ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Blandat · kunde inte kontrollera ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Blandat · inloggad på ",
+    [
+      "count"
+    ],
+    " av ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Ingen behörighet att ändra",
+  "2b2a670d42a82cb0": "Avstängd"
 }

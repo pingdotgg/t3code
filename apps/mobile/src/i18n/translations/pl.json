@@ -28584,19 +28584,6 @@
       "provider"
     ]
   ],
-  "bd8c6798c25a4b73": [
-    "Dostawcy kontroli wersji · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    "Proponuj ",
-    [
-      "provider"
-    ],
-    " przy dodawaniu lub publikowaniu projektu"
-  ],
   "7b43c9e41d7bb5eb": "Nazwa nowej gałęzi",
   "795d309da3ee9571": "Gałąź bazowa worktree",
   "f85f86d550f7586e": "Nazwa gałęzi worktree",
@@ -35425,5 +35412,58 @@
   "5a0ab433b5e1f1fb": "Wznawia przerwane wątki.",
   "73ed5e9ae9d01b7d": "Nie usypiaj komputera",
   "03da91fcd28de69f": "Gdy agenci pracują, klapa otwarta.",
-  "c21e5081b1033e9c": "Nigdy"
+  "c21e5081b1033e9c": "Nigdy",
+  "c3040d9bdc6d2562": "Szablony PR",
+  "9f86255871a73930": "Proponuj w projektach",
+  "7d3851dabe9e608f": "Przy dodawaniu lub publikacji",
+  "0dcc336eb6d2a321": "Nie można zweryfikować",
+  "29e7d3a9c617a433": [
+    "Różnie · zalogowano na ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Różnie · niezalogowany na ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Różnie · wyłączone na ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Różnie · niedostępne na ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Sprawdzanie ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Różnie · nie sprawdzono ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Różnie · zalogowano na ",
+    [
+      "count"
+    ],
+    " z ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Brak uprawnień do zmiany",
+  "31f96e8cb5535c47": "Use active login"
 }

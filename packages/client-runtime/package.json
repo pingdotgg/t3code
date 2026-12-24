@@ -342,7 +342,9 @@
     "./voice-destination-menu": "./src/voiceDestinationMenu.ts",
     "./scheduled-task-list": "./src/scheduledTaskList.ts",
     "./setting-switch": "./src/settingSwitch.ts",
-    "./settings-text-drafts": "./src/settingsTextDrafts.ts"
+    "./settings-text-drafts": "./src/settingsTextDrafts.ts",
+    "./source-control-hosts": "./src/sourceControlHosts.ts",
+    "./settings-save-queue": "./src/settingsSaveQueue.ts"
   },
   "dependencies": {
     "@pierre/diffs": "catalog:",

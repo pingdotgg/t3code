@@ -117,7 +117,7 @@ export function SourceControlWritingSections(props: {
           />
         ) : null}
         <ToggleRow
-          title={m(msg("Pull request templates"))}
+          title={m(msg("PR templates"))}
           value={style.followChangeRequestTemplates}
           mixed={mixedSettingSwitch(
             targets,
@@ -290,7 +290,8 @@ export function WritingInstructionsScreen() {
   const { draft, setDraft, leave } = useGuardedDraft<string | null>({
     key: `instructions:${setting}`,
     initial: null,
-    changed: (text) => text !== null && text !== saved,
+    // Against what is saved now: after a save that reached only some environments, they differ.
+    changed: (text) => text !== null && text !== savedInstructions(targets, setting),
     reopen: () => navigation.push("WritingInstructions", { setting }),
   });
   const [saving, setSaving] = useState(false);
@@ -305,10 +306,9 @@ export function WritingInstructionsScreen() {
     const text = draft.trim();
     setSaving(true);
     setProblem(undefined);
-    const failure = await saveSettingsWrites(
-      targets,
+    const failure = await saveSettingsWrites(targets, (current) =>
       planServerSettingsWrites(
-        targets,
+        current,
         selectedProjectKey !== null,
         guide
           ? { reviewGuideInstructions: text }
@@ -326,7 +326,7 @@ export function WritingInstructionsScreen() {
         title={{ text: guide ? m(msg("Guide instructions")) : m(msg("Writing instructions")) }}
         confirm={{
           label: m(msg("Save")),
-          disabled: draft === null || draft === saved,
+          disabled: draft === null || draft === savedInstructions(targets, setting),
           busyLabel: saving ? m(msg("Saving…")) : undefined,
           onPress: () => void save(),
         }}

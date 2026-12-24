@@ -133,6 +133,7 @@ import { SettingsPairingLinkRouteScreen } from "./features/settings/access/Setti
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
+  SettingsSourceControlHostRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
@@ -236,6 +237,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsLinkEnvironment: msg("Link an environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
+  SettingsSourceControlHost: msg({
+    context: "settings page of one source control provider",
+  })`Provider`,
   SettingsSourceControlProvider: msg({
     context: "settings page of one source control provider",
   })`Provider`,
@@ -380,6 +384,10 @@ const SETTINGS_SCREENS = {
   SettingsEnvironmentSourceControl: createNativeStackScreen({
     screen: SettingsEnvironmentSourceControlRouteScreen,
     linking: "settings/source-control",
+    options: settingsPage(),
+  }),
+  SettingsSourceControlHost: createNativeStackScreen({
+    screen: SettingsSourceControlHostRouteScreen,
     options: settingsPage(),
   }),
   SettingsSourceControlProvider: createNativeStackScreen({

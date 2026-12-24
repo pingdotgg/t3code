@@ -23316,19 +23316,6 @@
       "provider"
     ]
   ],
-  "bd8c6798c25a4b73": [
-    "Fournisseurs de gestion de versions · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    "Proposer ",
-    [
-      "provider"
-    ],
-    " lors de l’ajout ou de la publication d’un projet"
-  ],
   "7b43c9e41d7bb5eb": "Nom de la nouvelle branche",
   "795d309da3ee9571": "Branche de base du worktree",
   "f85f86d550f7586e": "Nom de branche du worktree",
@@ -29241,5 +29228,58 @@
   "5a0ab433b5e1f1fb": "Reprend les fils interrompus.",
   "73ed5e9ae9d01b7d": "Garder l’ordinateur éveillé",
   "03da91fcd28de69f": "Agents actifs, capot ouvert.",
-  "c21e5081b1033e9c": "Jamais"
+  "c21e5081b1033e9c": "Jamais",
+  "c3040d9bdc6d2562": "Modèles de PR",
+  "9f86255871a73930": "Proposer pour les projets",
+  "7d3851dabe9e608f": "À l'ajout ou la publication",
+  "0dcc336eb6d2a321": "Vérification impossible",
+  "29e7d3a9c617a433": [
+    "Mixte · connecté sur ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Mixte · non connecté sur ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Mixte · désactivé sur ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Mixte · indisponible sur ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Vérification de ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Mixte · vérification impossible : ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Mixte · connecté sur ",
+    [
+      "count"
+    ],
+    " sur ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Pas d'autorisation de le modifier",
+  "31f96e8cb5535c47": "Use active login"
 }

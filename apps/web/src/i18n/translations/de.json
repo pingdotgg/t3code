@@ -41546,5 +41546,55 @@
   "e7431ee50141e23a": "Zum Ändern „Alle Projekte“ wählen",
   "0c642bfe7530bfda": "Wenn du darum bittest, siehst du einen kurzen Bericht und sendest ihn, wenn du zustimmst.",
   "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen.",
-  "c21e5081b1033e9c": "Nie"
+  "c21e5081b1033e9c": "Nie",
+  "0dcc336eb6d2a321": "Nicht überprüfbar",
+  "29e7d3a9c617a433": [
+    "Gemischt · angemeldet auf ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Gemischt · nicht angemeldet auf ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Gemischt · ausgeschaltet auf ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Gemischt · nicht verfügbar auf ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Prüfe ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Gemischt · nicht prüfbar: ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Gemischt · angemeldet auf ",
+    [
+      "count"
+    ],
+    " von ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
+  "2b2a670d42a82cb0": "Ausgeschaltet"
 }

@@ -23354,18 +23354,6 @@
     ],
     " verwalten"
   ],
-  "bd8c6798c25a4b73": [
-    "Versionskontrollanbieter · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    [
-      "provider"
-    ],
-    " beim Hinzufügen oder Veröffentlichen eines Projekts anbieten"
-  ],
   "7b43c9e41d7bb5eb": "Name des neuen Branches",
   "795d309da3ee9571": "Basis-Branch des Worktrees",
   "f85f86d550f7586e": "Branch-Name des Worktrees",
@@ -29238,5 +29226,58 @@
   "5a0ab433b5e1f1fb": "Setzt abgebrochene Threads fort.",
   "73ed5e9ae9d01b7d": "Computer wach halten",
   "03da91fcd28de69f": "Wenn Agenten arbeiten, Deckel offen.",
-  "c21e5081b1033e9c": "Nie"
+  "c21e5081b1033e9c": "Nie",
+  "c3040d9bdc6d2562": "PR-Vorlagen",
+  "9f86255871a73930": "Für Projekte anbieten",
+  "7d3851dabe9e608f": "Beim Hinzufügen oder Veröffentlichen",
+  "0dcc336eb6d2a321": "Nicht überprüfbar",
+  "29e7d3a9c617a433": [
+    "Gemischt · angemeldet auf ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Gemischt · nicht angemeldet auf ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Gemischt · ausgeschaltet auf ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Gemischt · nicht verfügbar auf ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Prüfe ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Gemischt · nicht prüfbar: ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Gemischt · angemeldet auf ",
+    [
+      "count"
+    ],
+    " von ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
+  "31f96e8cb5535c47": "Use active login"
 }

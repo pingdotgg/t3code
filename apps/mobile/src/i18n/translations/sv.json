@@ -23386,19 +23386,6 @@
       "provider"
     ]
   ],
-  "bd8c6798c25a4b73": [
-    "Leverantörer för versionshantering · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    "Erbjud ",
-    [
-      "provider"
-    ],
-    " när ett projekt läggs till eller publiceras"
-  ],
   "7b43c9e41d7bb5eb": "Namn på ny gren",
   "795d309da3ee9571": "Basgren för worktree",
   "f85f86d550f7586e": "Grennamn för worktree",
@@ -29315,5 +29302,58 @@
   "5a0ab433b5e1f1fb": "Återupptar avbrutna trådar.",
   "73ed5e9ae9d01b7d": "Håll datorn vaken",
   "03da91fcd28de69f": "När agenter arbetar, locket öppet.",
-  "c21e5081b1033e9c": "Aldrig"
+  "c21e5081b1033e9c": "Aldrig",
+  "c3040d9bdc6d2562": "PR-mallar",
+  "9f86255871a73930": "Erbjud för projekt",
+  "7d3851dabe9e608f": "När du lägger till eller publicerar",
+  "0dcc336eb6d2a321": "Kunde inte verifiera",
+  "29e7d3a9c617a433": [
+    "Blandat · inloggad på ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Blandat · inte inloggad på ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Blandat · avstängt på ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Blandat · inte tillgängligt på ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Kontrollerar ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Blandat · kunde inte kontrollera ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Blandat · inloggad på ",
+    [
+      "count"
+    ],
+    " av ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Ingen behörighet att ändra",
+  "31f96e8cb5535c47": "Use active login"
 }

@@ -41520,5 +41520,55 @@
   "e7431ee50141e23a": "Selecione Todos os projetos",
   "0c642bfe7530bfda": "Quando você pede, vê um breve relatório e o envia se aprovar.",
   "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
-  "c21e5081b1033e9c": "Nunca"
+  "c21e5081b1033e9c": "Nunca",
+  "0dcc336eb6d2a321": "Não foi possível verificar",
+  "29e7d3a9c617a433": [
+    "Misto · conectado em ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Misto · não conectado em ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Misto · desativado em ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Misto · indisponível em ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Verificando ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Misto · não foi possível verificar ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Misto · conectado em ",
+    [
+      "count"
+    ],
+    " de ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Sem permissão para alterar",
+  "2b2a670d42a82cb0": "Desativado"
 }

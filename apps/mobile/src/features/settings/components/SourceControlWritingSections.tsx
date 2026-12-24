@@ -87,7 +87,7 @@ export function SourceControlWritingSections(props: {
         ) : null}
         <SettingsSwitchRow
           icon="doc.text"
-          label={gt`Pull request templates`}
+          label={gt`PR templates`}
           value={targets.length === 0 ? false : style.followChangeRequestTemplates}
           disabled={styleLocked}
           onValueChange={(followChangeRequestTemplates) =>

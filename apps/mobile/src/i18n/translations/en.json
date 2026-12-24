@@ -23402,19 +23402,6 @@
       "provider"
     ]
   ],
-  "bd8c6798c25a4b73": [
-    "Source control providers · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    "Offer ",
-    [
-      "provider"
-    ],
-    " when adding or publishing a project"
-  ],
   "7b43c9e41d7bb5eb": "New branch name",
   "795d309da3ee9571": "Worktree base branch",
   "f85f86d550f7586e": "Worktree branch name",
@@ -29321,5 +29308,58 @@
   "5a0ab433b5e1f1fb": "Resumes interrupted threads.",
   "73ed5e9ae9d01b7d": "Keep computer awake",
   "03da91fcd28de69f": "While agents work, lid open.",
-  "c21e5081b1033e9c": "Never"
+  "c21e5081b1033e9c": "Never",
+  "c3040d9bdc6d2562": "PR templates",
+  "9f86255871a73930": "Offer for projects",
+  "7d3851dabe9e608f": "When you add or publish one",
+  "0dcc336eb6d2a321": "Couldn't verify",
+  "29e7d3a9c617a433": [
+    "Mixed · signed in on ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Mixed · not signed in on ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Mixed · turned off on ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Mixed · not available on ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Checking ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Mixed · couldn't check ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Mixed · signed in on ",
+    [
+      "count"
+    ],
+    " of ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "No permission to change it",
+  "31f96e8cb5535c47": "Use active login"
 }

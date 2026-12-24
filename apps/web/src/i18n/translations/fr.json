@@ -41357,5 +41357,55 @@
   "e7431ee50141e23a": "Choisissez Tous les projets",
   "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
   "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
-  "c21e5081b1033e9c": "Jamais"
+  "c21e5081b1033e9c": "Jamais",
+  "0dcc336eb6d2a321": "Vérification impossible",
+  "29e7d3a9c617a433": [
+    "Mixte · connecté sur ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Mixte · non connecté sur ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Mixte · désactivé sur ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Mixte · indisponible sur ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Vérification de ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Mixte · vérification impossible : ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Mixte · connecté sur ",
+    [
+      "count"
+    ],
+    " sur ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Pas d'autorisation de le modifier",
+  "2b2a670d42a82cb0": "Désactivé"
 }

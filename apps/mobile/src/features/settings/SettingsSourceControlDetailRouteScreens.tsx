@@ -9,6 +9,7 @@ import {
   sourceControlClients,
   sourceControlProviderSummary,
 } from "@t3tools/client-runtime/source-control-clients";
+import { hasSourceControlHostSettings } from "@t3tools/client-runtime/source-control-hosts";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -31,6 +32,7 @@ import {
   IssueTrackerProjectRows,
 } from "./components/IssueTrackerSection";
 import { SourceControlAccountSections } from "./components/SourceControlAccounts";
+import { SourceControlHostSections } from "./components/SourceControlProviderList";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import {
@@ -38,7 +40,7 @@ import {
   SourceControlCredentialsSection,
 } from "./components/SourceControlCredentials";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
-import type { SettingsTarget } from "./settings-environment-filter";
+import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 
 /** The environment a detail page edits, once it is connected, and whether this session may. */
 function useDetailEnvironment(environmentId: EnvironmentId) {
@@ -80,15 +82,14 @@ const Unavailable = () => (
   </Text>
 );
 
-export function SettingsSourceControlProviderRouteScreen({
-  route,
-}: StaticScreenProps<{
+/** One forge on one environment: how it is doing, its credentials and its logins. */
+function SourceControlProviderSettings(props: {
   readonly environmentId: EnvironmentId;
   readonly kind: SourceControlProviderKind;
-}>) {
+}) {
   const gt = useGT();
   const messages = useMessages();
-  const { environmentId, kind } = route.params;
+  const { environmentId, kind } = props;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
   const definition = sourceControlClients.find(kind);
   const discovery = useEnvironmentQuery(
@@ -105,84 +106,132 @@ export function SettingsSourceControlProviderRouteScreen({
     readonly credentialId: string | null;
     readonly environment: SettingsTarget;
   } | null>(null);
+  const sheet =
+    form === null || !definition ? null : (
+      <SourceControlCredentialSheet
+        key={`credential:${form.credentialId ?? "add"}`}
+        environment={environment ?? form.environment}
+        definition={definition}
+        credentialId={form.credentialId}
+        onSaved={discovery.refresh}
+        onClose={() => setForm(null)}
+      />
+    );
+  if (!environment || !definition) {
+    return (
+      <>
+        <Unavailable key="unavailable" />
+        {sheet}
+      </>
+    );
+  }
   return (
     <>
-      <DetailPage
-        title={
-          definition?.label ??
-          gt({ context: "settings page of one source control provider" })`Provider`
-        }
-      >
-        {!environment || !definition ? (
-          <Unavailable />
-        ) : (
-          <>
-            {item ? (
-              <Text selectable className="px-2 text-sm text-foreground-muted">
-                {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
-            ) : null}
-            {appSignIn ? (
-              <SettingsSection
-                title={gt({ context: "settings section title" })`Sign in`}
-                footer={gt`A far higher API rate limit than a personal token or CLI login.`}
-              >
-                <AppSignInRow
-                  environment={environment}
-                  label={appSignIn.appName}
-                  definition={definition}
-                  appSignIn={appSignIn}
-                  disabled={disabled}
-                />
-              </SettingsSection>
-            ) : null}
-            {credentials || definition.settings ? (
-              <SourceControlCredentialsSection
-                environment={environment}
-                definition={definition}
-                title={
-                  !credentials
-                    ? gt`Credentials`
-                    : appSignIn
-                      ? gt`Or use your own credentials`
-                      : gt`Tokens`
-                }
-                disabled={disabled}
-                onOpen={(credentialId) => setForm({ credentialId, environment })}
-              />
-            ) : null}
-            {credentials && item?.status === "available" ? (
-              <SourceControlAccountSections
-                environment={environment}
-                definition={definition}
-                credentials={credentials}
-                auth={item.auth}
-                scanning={discovery.isPending}
-                managed={
-                  isManagedSettingPath(policy, "sourceControlHosts")
-                    ? gt`Managed by ${{ organization: policy?.organization }}.`
-                    : undefined
-                }
-                disabled={disabled}
-                onScan={discovery.refresh}
-              />
-            ) : null}
-          </>
-        )}
-      </DetailPage>
-      {form === null || !definition ? null : (
-        <SourceControlCredentialSheet
-          key={form.credentialId ?? "add"}
-          environment={environment ?? form.environment}
+      {item ? (
+        <Text selectable className="px-2 text-sm text-foreground-muted">
+          {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
+            .filter(Boolean)
+            .join(" · ")}
+        </Text>
+      ) : null}
+      {appSignIn ? (
+        <SettingsSection
+          title={gt({ context: "settings section title" })`Sign in`}
+          footer={gt`A far higher API rate limit than a personal token or CLI login.`}
+        >
+          <AppSignInRow
+            environment={environment}
+            label={appSignIn.appName}
+            definition={definition}
+            appSignIn={appSignIn}
+            disabled={disabled}
+          />
+        </SettingsSection>
+      ) : null}
+      {credentials || definition.settings ? (
+        <SourceControlCredentialsSection
+          environment={environment}
           definition={definition}
-          credentialId={form.credentialId}
-          onSaved={discovery.refresh}
-          onClose={() => setForm(null)}
+          title={
+            !credentials
+              ? gt`Credentials`
+              : appSignIn
+                ? gt`Or use your own credentials`
+                : gt`Tokens`
+          }
+          disabled={disabled}
+          onOpen={(credentialId) => setForm({ credentialId, environment })}
         />
-      )}
+      ) : null}
+      {credentials && item?.status === "available" ? (
+        <SourceControlAccountSections
+          environment={environment}
+          definition={definition}
+          credentials={credentials}
+          auth={item.auth}
+          scanning={discovery.isPending}
+          managed={
+            isManagedSettingPath(policy, "sourceControlHosts")
+              ? gt`Managed by ${{ organization: policy?.organization }}.`
+              : undefined
+          }
+          disabled={disabled}
+          onScan={discovery.refresh}
+        />
+      ) : null}
+      {sheet}
     </>
+  );
+}
+
+const useProviderTitle = (kind: SourceControlProviderKind) => {
+  const gt = useGT();
+  return (
+    sourceControlClients.find(kind)?.label ??
+    gt({ context: "settings page of one source control provider" })`Provider`
+  );
+};
+
+/** One forge for everything the Settings filter selects. */
+export function SettingsSourceControlHostRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly kind: SourceControlProviderKind }>) {
+  const { kind } = route.params;
+  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const [only, ...others] = selectedTargets;
+  // Its page stays when the only environment disconnects, so an open form keeps what was typed.
+  const [lastId, setLastId] = useState(only?.environmentId);
+  if (only !== undefined && only.environmentId !== lastId) setLastId(only.environmentId);
+  const settingsId = only?.environmentId ?? lastId;
+  return (
+    <DetailPage title={useProviderTitle(kind)}>
+      {only === undefined ? null : (
+        <SourceControlHostSections kind={kind} environments={selectedTargets} />
+      )}
+      {settingsId !== undefined && others.length === 0 && hasSourceControlHostSettings(kind) ? (
+        <SourceControlProviderSettings
+          key={settingsId}
+          environmentId={settingsId}
+          kind={kind}
+        />
+      ) : only === undefined ? (
+        <Unavailable />
+      ) : null}
+    </DetailPage>
+  );
+}
+
+export function SettingsSourceControlProviderRouteScreen({
+  route,
+}: StaticScreenProps<{
+  readonly environmentId: EnvironmentId;
+  readonly kind: SourceControlProviderKind;
+}>) {
+  const { environmentId, kind } = route.params;
+  return (
+    <DetailPage title={useProviderTitle(kind)}>
+      <SourceControlProviderSettings environmentId={environmentId} kind={kind} />
+    </DetailPage>
   );
 }
 

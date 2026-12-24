@@ -23433,19 +23433,6 @@
       "provider"
     ]
   ],
-  "bd8c6798c25a4b73": [
-    "Provedores de controle de versão · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    "Oferecer ",
-    [
-      "provider"
-    ],
-    " ao adicionar ou publicar um projeto"
-  ],
   "7b43c9e41d7bb5eb": "Nome do novo branch",
   "795d309da3ee9571": "Branch base do worktree",
   "f85f86d550f7586e": "Nome do branch do worktree",
@@ -29361,5 +29348,58 @@
   "5a0ab433b5e1f1fb": "Retoma threads interrompidas.",
   "73ed5e9ae9d01b7d": "Manter computador ativo",
   "03da91fcd28de69f": "Com agentes ativos e tampa aberta.",
-  "c21e5081b1033e9c": "Nunca"
+  "c21e5081b1033e9c": "Nunca",
+  "c3040d9bdc6d2562": "Modelos de PR",
+  "9f86255871a73930": "Oferecer em projetos",
+  "7d3851dabe9e608f": "Ao adicionar ou publicar um",
+  "0dcc336eb6d2a321": "Não foi possível verificar",
+  "29e7d3a9c617a433": [
+    "Misto · conectado em ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Misto · não conectado em ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Misto · desativado em ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Misto · indisponível em ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Verificando ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Misto · não foi possível verificar ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Misto · conectado em ",
+    [
+      "count"
+    ],
+    " de ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Sem permissão para alterar",
+  "31f96e8cb5535c47": "Use active login"
 }

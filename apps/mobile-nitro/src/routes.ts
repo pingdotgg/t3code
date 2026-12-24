@@ -418,6 +418,8 @@ export type SettingsRoutes = {
     readonly setting?: keyof ServerSettings;
   };
   Diffs: undefined;
+  /** One forge for every environment the Settings filter selects. */
+  SourceControlHost: { readonly kind: SourceControlProviderKind };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
     readonly kind: SourceControlProviderKind;

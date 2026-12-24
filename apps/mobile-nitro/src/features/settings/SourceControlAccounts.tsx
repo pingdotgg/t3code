@@ -4,7 +4,7 @@ import {
   type HostAccountSettings,
   hostAccountSettings,
   hostAccountsNote,
-  hostAccountsPatch,
+  hostAccountsUpdate,
   newOverrideAccount,
   projectAccountChoice,
   ruledForge,
@@ -16,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -36,10 +36,14 @@ import { showAlert } from "../../ui/uikit.ts";
 import { ActionRow, ToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
+import { queueSettingsSave } from "./settingsWrites.ts";
 import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
 
 /** Logins can't contain spaces, so this never names one. */
 const DEFAULT = "default login";
+
+type HostChoice = HostAccountSettings["choice"];
+type AccountChange = ReturnType<Parameters<typeof hostAccountsUpdate>[3]>;
 
 function useAccountSave() {
   const m = useMessages();
@@ -48,14 +52,23 @@ function useAccountSave() {
   return {
     saving,
     problem,
-    save: async (environmentId: EnvironmentId, patch: ServerSettingsPatch) => {
+    save: async (
+      environmentId: EnvironmentId,
+      shown: ServerSettings,
+      patchOf: (settings: ServerSettings) => ServerSettingsPatch,
+    ) => {
       setSaving(true);
       setProblem(undefined);
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch } },
-        { reportFailure: false },
+      const result = await queueSettingsSave(
+        environmentId,
+        (settings) => patchOf(settings ?? shown),
+        (patch) =>
+          runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.updateSettings,
+            { environmentId, input: { patch } },
+            { reportFailure: false },
+          ),
       );
       setSaving(false);
       if (result._tag === "Success") return true;
@@ -114,16 +127,18 @@ export function SourceControlAccountSections(props: {
       </GroupedSection>
     );
   }
-  const change = (host: string, next: Parameters<typeof hostAccountsPatch>[3]) => {
+  const change = (host: string, next: AccountChange | ((now: HostChoice) => AccountChange)) => {
     setChangedHost(host);
-    void save(environmentId, hostAccountsPatch(definition.kind, hosts, host, next)).then(
-      (saved) => {
-        if (saved) props.onScan();
-      },
-    );
+    void save(environmentId, serverConfig.settings, (latest) =>
+      hostAccountsUpdate(latest, definition.kind, host, (now) =>
+        typeof next === "function" ? next(now) : next,
+      ),
+    ).then((saved) => {
+      if (saved) props.onScan();
+    });
   };
   const sections = entries.flatMap((entry): ReactNode[] => {
-    const { group, choice, enabled, pinned } = entry;
+    const { group, enabled, pinned } = entry;
     const { host, selectable, activeAccount } = group;
     const locked = props.disabled || saving || props.managed !== undefined;
     const active = activeAccount
@@ -167,6 +182,15 @@ export function SourceControlAccountSections(props: {
                 })}
           />
         ) : null}
+        {entry.stalePin ? (
+          <MatrixListRow
+            oneLine
+            tone="action"
+            title={m(msg("Use active login"))}
+            disabled={locked}
+            onPress={() => change(host, { account: null })}
+          />
+        ) : null}
         {group.broken.map(({ account, error }) => (
           <MatrixListRow
             key={account}
@@ -191,7 +215,7 @@ export function SourceControlAccountSections(props: {
               title={entries.length > 1 ? m(msg`Overrides · ${{ host }}`) : m(msg("Overrides"))}
               disabled={locked || !enabled}
               onChange={(kind, name, account) =>
-                change(host, accountRuleChange(choice, kind, name, account))
+                change(host, (now) => accountRuleChange(now, kind, name, account))
               }
             />,
           ]
@@ -362,7 +386,8 @@ export function ProjectAccountSection(props: {
                     onSelect: (id) =>
                       void save(
                         environment.environmentId,
-                        account.patch(id === DEFAULT ? null : id),
+                        environment.serverConfig.settings,
+                        (latest) => account.patch(latest, id === DEFAULT ? null : id),
                       ),
                   },
                 })}

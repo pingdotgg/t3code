@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   isNullableProjectSettingsOverride,
   type ProjectScopedServerSettingKey,
@@ -69,5 +69,41 @@ export function scopedSettingsAreMixed(
     targets.some((candidate) =>
       keys.some((key) => !Equal.equals(first.settings[key], candidate.settings[key])),
     )
+  );
+}
+
+interface ScopedWrite {
+  readonly environmentId: EnvironmentId;
+  readonly patch: ServerSettingsPatch;
+}
+
+/** What `plan` sends to one environment once its settings are `settings`; `write` is the first plan. */
+export function replanScopedWrite<
+  Target extends {
+    readonly environment: {
+      readonly environmentId: EnvironmentId;
+      readonly serverConfig: { readonly settings: ServerSettings };
+    };
+  },
+>(
+  targets: readonly Target[],
+  plan: (targets: readonly Target[]) => readonly ScopedWrite[],
+  write: ScopedWrite,
+  settings: ServerSettings | null,
+): ServerSettingsPatch {
+  if (settings === null) return write.patch;
+  const current = targets.map((target) =>
+    target.environment.environmentId === write.environmentId
+      ? {
+          ...target,
+          environment: {
+            ...target.environment,
+            serverConfig: { ...target.environment.serverConfig, settings },
+          },
+        }
+      : target,
+  );
+  return (
+    plan(current).find((next) => next.environmentId === write.environmentId)?.patch ?? write.patch
   );
 }

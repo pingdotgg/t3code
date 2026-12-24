@@ -49341,5 +49341,55 @@
   "e7431ee50141e23a": "Aby zmienić, wybierz Wszystkie projekty",
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
-  "c21e5081b1033e9c": "Nigdy"
+  "c21e5081b1033e9c": "Nigdy",
+  "0dcc336eb6d2a321": "Nie można zweryfikować",
+  "29e7d3a9c617a433": [
+    "Różnie · zalogowano na ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Różnie · niezalogowany na ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Różnie · wyłączone na ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Różnie · niedostępne na ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Sprawdzanie ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Różnie · nie sprawdzono ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Różnie · zalogowano na ",
+    [
+      "count"
+    ],
+    " z ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Brak uprawnień do zmiany",
+  "2b2a670d42a82cb0": "Wyłączone"
 }

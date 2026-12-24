@@ -85,7 +85,7 @@ import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SecretProviderScreen, SecretsScreen } from "./SecretsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import { IssueTrackerScreen, SourceControlHostScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
@@ -130,6 +130,7 @@ const StandardChatScreen = standardSettings(ChatScreen);
 const StandardKeyboardScreen = standardSettings(KeyboardScreen);
 const StandardVoiceScreen = standardSettings(VoiceScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
+const StandardSourceControlHostScreen = standardSettings(SourceControlHostScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
@@ -443,6 +444,15 @@ export function SettingsTab() {
         component={StandardDiffsScreen}
         getId={() => "Diffs"}
         options={{ title: m(msg("Diffs")) }}
+      />
+      <SettingsStack.Screen
+        name="SourceControlHost"
+        component={StandardSourceControlHostScreen}
+        options={({ route }) => ({
+          title:
+            sourceControlClients.find(route.params.kind)?.label ??
+            m(msg({ context: "settings page of one source control provider" })`Provider`),
+        })}
       />
       <SettingsStack.Screen
         name="SourceControlProvider"

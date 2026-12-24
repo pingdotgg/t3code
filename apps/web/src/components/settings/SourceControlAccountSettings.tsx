@@ -573,7 +573,7 @@ export function ProjectSourceControlAccountRow({
     setSaving(true);
     await updateSettings({
       environmentId,
-      input: { patch: account.patch(next) },
+      input: { patch: account.patch(settings, next) },
     });
     setSaving(false);
   };

@@ -23449,19 +23449,6 @@
       "provider"
     ]
   ],
-  "bd8c6798c25a4b73": [
-    "Proveedores de control de versiones · ",
-    [
-      "environment"
-    ]
-  ],
-  "c73b6841a79e2e6d": [
-    "Ofrecer ",
-    [
-      "provider"
-    ],
-    " al añadir o publicar un proyecto"
-  ],
   "7b43c9e41d7bb5eb": "Nombre de la nueva rama",
   "795d309da3ee9571": "Rama base del worktree",
   "f85f86d550f7586e": "Nombre de la rama del worktree",
@@ -29392,5 +29379,58 @@
   "5a0ab433b5e1f1fb": "Reanuda hilos interrumpidos.",
   "73ed5e9ae9d01b7d": "Mantener el equipo activo",
   "03da91fcd28de69f": "Con agentes activos y tapa abierta.",
-  "c21e5081b1033e9c": "Nunca"
+  "c21e5081b1033e9c": "Nunca",
+  "c3040d9bdc6d2562": "Plantillas de PR",
+  "9f86255871a73930": "Ofrecer en proyectos",
+  "7d3851dabe9e608f": "Al añadir o publicar uno",
+  "0dcc336eb6d2a321": "No se pudo verificar",
+  "29e7d3a9c617a433": [
+    "Mixto · sesión iniciada en ",
+    [
+      "environment"
+    ]
+  ],
+  "946cb715a86c34dd": [
+    "Mixto · sin sesión en ",
+    [
+      "environment"
+    ]
+  ],
+  "abdb9c15ec34be59": [
+    "Mixto · desactivado en ",
+    [
+      "environment"
+    ]
+  ],
+  "7a6e8954f57e1303": [
+    "Mixto · no disponible en ",
+    [
+      "environment"
+    ]
+  ],
+  "49d1d39add4e2ca7": [
+    "Comprobando ",
+    [
+      "environment"
+    ],
+    "…"
+  ],
+  "57cdf8a072906efa": [
+    "Mixto · no se pudo comprobar ",
+    [
+      "environment"
+    ]
+  ],
+  "48f84d1e9a268072": [
+    "Mixto · sesión iniciada en ",
+    [
+      "count"
+    ],
+    " de ",
+    [
+      "total"
+    ]
+  ],
+  "e093287cf174e3bb": "Sin permiso para cambiarlo",
+  "31f96e8cb5535c47": "Use active login"
 }
