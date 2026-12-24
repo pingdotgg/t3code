@@ -86,6 +86,11 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+  getPreparingComposerImages,
+} from "./components/chat/preparingComposerImages";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { buildMessageContext, terminalContextReference } from "./lib/composerContextRecords";
 import {
@@ -1431,6 +1436,13 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
   const store = useComposerDraftStore.getState();
   store.setPrompt(here, "Half-written message");
   expect(store.getComposerDraft(here)?.prompt).toBe("Half-written message");
+  onTestFinished(() => {
+    cancelPreparingComposerImages(scopedThreadKey(here));
+    cancelPreparingComposerImages(scopedThreadKey(there));
+  });
+  addPreparingComposerImages(scopedThreadKey(here), [
+    { id: "preparing", name: "screen.png", file: new File(["png"], "screen.png"), hidden: false },
+  ]);
 
   registry.set(shellAtom, {
     handoff: { ...move, state: "departed", threadId: there.threadId },
@@ -1438,6 +1450,9 @@ it("takes an unsent draft along when its thread moves to another machine", () =>
 
   expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
   expect(store.getComposerDraft(here)).toBeNull();
+  expect(getPreparingComposerImages(scopedThreadKey(there)).map(({ id }) => id)).toEqual([
+    "preparing",
+  ]);
 });
 
 describe("composerDraftStore draft promotion", () => {

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
+  composerTargetKey,
   DraftId,
   useComposerDraftStore,
   type ComposerFileAttachment,
@@ -14,6 +15,11 @@ import {
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { responseContextRecord } from "../../lib/composerContextRecords";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+  getPreparingComposerImages,
+} from "./preparingComposerImages";
 import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
@@ -173,6 +179,39 @@ describe("queued message file edits", () => {
       );
     },
   );
+
+  it.each([
+    { name: "changed text", prompt: "Edited message", imageIn: editTarget, result: "kept" },
+    { name: "unchanged text", prompt: "Original message", imageIn: editTarget, result: "kept" },
+    {
+      name: "the thread's own composer",
+      prompt: "Edited message",
+      imageIn: threadTarget,
+      result: "discarded",
+    },
+  ])("counts an image still preparing beside $name", ({ prompt, imageIn, result }) => {
+    using _images = {
+      [Symbol.dispose]: () => {
+        cancelPreparingComposerImages(composerTargetKey(editTarget));
+        cancelPreparingComposerImages(composerTargetKey(threadTarget));
+      },
+    };
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(editTarget, prompt);
+    addPreparingComposerImages(composerTargetKey(imageIn), [
+      { id: image.id, name: image.name, file: image.file, hidden: false },
+    ]);
+
+    expect({
+      outcome: recoverQueuedMessageEdit(originalMessage),
+      prompt: store.getComposerDraft(threadTarget)?.prompt ?? "",
+      preparing: getPreparingComposerImages(composerTargetKey(threadTarget)).map(({ id }) => id),
+    }).toEqual({
+      outcome: result,
+      prompt: result === "kept" ? prompt : "",
+      preparing: [image.id],
+    });
+  });
 
   it("does not overwrite a separate draft when the queued run leaves", () => {
     const store = useComposerDraftStore.getState();
