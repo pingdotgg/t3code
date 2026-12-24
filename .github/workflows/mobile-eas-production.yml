@@ -128,7 +128,8 @@ jobs:
         if: steps.expo-token.outputs.present == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # No history: the steps below read only HEAD, and the build tags come from ls-remote.
+          # The steps below read only HEAD, and the build tags come from ls-remote.
+          fetch-depth: 1
           # No sparse-checkout here: it makes actions/checkout fetch with
           # --filter=blob:none, and eas-cli archives the project via
           # `git clone --depth 1 file://<workspace>`, which fails (exit 128)
