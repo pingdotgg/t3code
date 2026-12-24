@@ -9632,6 +9632,7 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedStop: ($) => requestStop($, false),
     ReceivedStopRequest: ($, { seq }) =>
       requestStop($, true).emit(ComposerEvents.HandledRequest({ seq })),
+    ChangedFollowUpDraft: ($, { key }) => $.evolve({ followUpDraftKey: key }),
     ElapsedStopWait: ($) =>
       $.model.stopPhase === "pending" ? $.evolve({ stopPhase: "timedOut" }) : $.model,
     StoppedRun: ($) =>
@@ -11783,6 +11784,20 @@ export const ComposerNoDeps = ComposerDef.make({
                 ).pipe(Stream.drain);
           },
         ),
+      // apps/web marks a draft holding text while the turn runs; the server ends the turn.
+      ...(() => {
+        const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+        const key = storageKeyOf(props);
+        const next = !hasContent ? null : props.isRunning ? key : (model.followUpDraftKey ?? null);
+        return next === (model.followUpDraftKey ?? null)
+          ? []
+          : [
+              Subscription.make(
+                `follow-up-draft:${next}`,
+                Stream.succeed(ComposerMessage.ChangedFollowUpDraft({ key: next })),
+              ),
+            ];
+      })(),
       // Only hold incoming questions while a turn is running or a question is already pending/held.
       model.typingEdits > 0 &&
         (props.isRunning || props.pendingQuestion != null || model.heldQuestion !== null) &&
@@ -12303,7 +12318,9 @@ export const ComposerNoDeps = ComposerDef.make({
               sendsQueuedMessage ||
               resolveComposerCommand(p, model, { ...props, isRunning: true }, true) ===
                 "composer.sendAlternate";
-            return followsUp && props.owesWork === true
+            return followsUp &&
+              (props.owesWork === true ||
+                (model.followUpDraftKey != null && model.followUpDraftKey === storageKeyOf(props)))
               ? ComposerMessage.PressedSendKey({ alternate: false })
               : ComposerMessage.PressedSendKey({ alternate: false, variant: "next" });
           }

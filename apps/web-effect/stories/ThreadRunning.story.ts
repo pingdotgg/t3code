@@ -206,3 +206,63 @@ it.effect("the goal's Resume and Clear go as the composer's sends", () =>
     );
   }).pipe(Effect.provide(appWith([Turns.run("run-1", 1, "completed", "msg-user")]))),
 );
+
+/** The server's event for run `id` now `status`, `type` "run.created" for a new one. */
+const runUpdate = (
+  id: string,
+  status: "interrupted" | "running",
+  ordinal: number,
+  type: "run.updated" | "run.created" = "run.updated",
+) => {
+  const run = Turns.run(id, ordinal, status, "msg-user", {
+    completedAt: status === "running" ? null : Timeline.at(30),
+  });
+  return {
+    type,
+    threadId: run.threadId,
+    runId: run.id,
+    occurredAt: Timeline.at(30),
+    providerInstanceId: run.providerInstanceId,
+    payload: run,
+  };
+};
+
+it.effect(
+  "a turn the reader opened stays open when the next run starts, as apps/web (#63910)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const fold = HtmlLocator.role("button", { name: /^Worked for/ });
+      yield* play.click(fold);
+      yield* play.expect(Locator.text("Ran 2 commands")).toExist();
+      server.threads.emit(THREAD, [runUpdate("run-2", "running", 2, "run.created")]);
+      yield* play.expect(button("Stop generation")).toExist();
+      yield* play.expect(fold).toHaveAttribute("aria-expanded", "true");
+      yield* play.expect(Locator.text("Ran 2 commands")).toExist();
+    }).pipe(Effect.provide(appWith([Turns.run("run-1", 1, "completed", "msg-user")]))),
+);
+
+it.effect(
+  "a turn seen stopping opens its fold, which closes again when the next run starts, as apps/web (#63910)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      server.threads.emit(THREAD, [runUpdate("run-1", "interrupted", 1)]);
+      const fold = HtmlLocator.role("button", { name: /^You stopped/ });
+      yield* play.expect(fold).toHaveAttribute("aria-expanded", "true");
+      yield* play.expect(Locator.text("Ran 2 commands")).toExist();
+
+      server.threads.emit(THREAD, [runUpdate("run-2", "running", 2, "run.created")]);
+      yield* play
+        .expect(HtmlLocator.role("button", { name: /^Worked for/ }))
+        .toHaveAttribute("aria-expanded", "false");
+      yield* play.expect(Locator.text("Ran 2 commands")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        appWith([Turns.run("run-1", 1, "running", "msg-user", { completedAt: null })]),
+      ),
+    ),
+);

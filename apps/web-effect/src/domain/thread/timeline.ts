@@ -103,6 +103,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isOrchestrationV2WorkActive,
   OrchestrationV2FileSearchResult,
+  OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -1015,6 +1016,10 @@ export const ThreadMeta = Schema.Struct({
   runtimeStatus: Schema.NullOr(Schema.String),
   /** apps/web's deriveWorkspaceMutationId: changes when the agent may have changed the workspace. */
   workspaceRevision: Schema.NullOr(Schema.String),
+  /** apps/web's latestRun, whose changes open and close an interrupted run's fold. */
+  latestRun: Schema.optional(
+    Schema.NullOr(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
+  ),
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -3727,8 +3732,11 @@ export function projectThreadSnapshot(
     );
     const hiddenEnd = terminal === -1 ? body.length : terminal;
     const hides = body.slice(0, hiddenEnd).some(foldsWork);
-    // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
-    if (zen || runId === null || active || interruptedRuns.has(runId) || !hides) {
+    // Paged-in history has no run records; its turns fold all the same, as apps/web's do. A
+    // stopped run stays itemized only until a newer run starts.
+    const stoppedAndLatest =
+      interruptedRuns.has(runId) && (latestRun === null || latestRun.runId === runId);
+    if (zen || runId === null || active || stoppedAndLatest || !hides) {
       appendSegment(rows, body, null, active, attemptFolds);
       continue;
     }
@@ -3954,6 +3962,7 @@ export function projectThreadSnapshot(
     detail,
     rows: withAssistantMeta(rows, projection, entries),
     meta: {
+      latestRun: latestRun === null ? null : { runId: latestRun.runId, status: latestRun.status },
       queued: queuedMessages(projection),
       guestShare: projection.thread.guestShare ?? null,
       queueHeld,

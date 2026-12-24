@@ -760,6 +760,43 @@ it("moves a reply's footer below the tool work that followed it in its run, as a
   );
 });
 
+it("a stopped turn stays itemized until a newer run starts, then folds, as apps/web (#63910)", () => {
+  const stopped = {
+    ...projection,
+    runs: [run("run-1", 1, "interrupted", "msg-user")],
+    messages: [message("msg-user", "run-1", "Add a clamp helper")],
+    visibleTurnItems: [
+      ...projection.visibleTurnItems,
+      item(4, { id: "stop-1", type: "run_interrupt_result", message: "Stopped by the user" }),
+    ],
+  };
+  const folds = (snapshot: typeof stopped) =>
+    projectThreadSnapshot(snapshot).rows.flatMap((row) =>
+      row._tag === "TurnFold" ? [row.id] : [],
+    );
+  assert.deepStrictEqual(folds(stopped), []);
+  const next = {
+    ...stopped,
+    runs: [...stopped.runs, run("run-2", 2, "running", "msg-next")],
+    messages: [...stopped.messages, message("msg-next", "run-2", "Carry on")],
+    visibleTurnItems: [
+      ...stopped.visibleTurnItems,
+      item(5, {
+        id: "user-next",
+        runId: RunId.make("run-2"),
+        type: "user_message",
+        messageId: "msg-next",
+        inputIntent: "turn_start",
+        text: "Carry on",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+    ],
+  };
+  assert.deepStrictEqual(folds(next), ["fold:run-1"]);
+});
+
 it("puts a stopped reply's footer below the interrupt line, with no second badge (#53138)", () => {
   const rows = projectThreadSnapshot({
     ...projection,

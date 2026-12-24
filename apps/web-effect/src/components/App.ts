@@ -92,6 +92,7 @@ import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { parseLinkedPromptReadyToastId } from "./composer/composerState.ts";
 import { VoiceOwners } from "./composer/voiceOwners.ts";
+import { rightPanelFrontSurface } from "./panel/panelCopy.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { OpenToastLink, parseOpenLinkToastId } from "./panel/openChangeRequest.ts";
@@ -380,6 +381,24 @@ const scopedNewThreadRoute = (model: AppState) => {
   return project === null
     ? null
     : newThreadRoute(model, { environmentId: project.environmentId, projectId: project.projectId });
+};
+
+class LeavePreviewTab extends Command.Service<LeavePreviewTab>()("t3/LeavePreviewTab", {
+  args: { tabId: Schema.String },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const focus = yield* WorkspaceFocus;
+      return ({ tabId }) => focus.leavePreviewTab(tabId).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+/** The browser tab in front of a thread's right panel, whose desktop page may hold focus. */
+const frontPreviewTab = (store: Readonly<Record<string, unknown>>, key: string) => {
+  const front = rightPanelFrontSurface(store, key);
+  return front?.kind === "preview" && front.path !== "" ? front.path : null;
 };
 
 class MoveWorkspaceFocus extends Command.Service<MoveWorkspaceFocus>()("t3/MoveWorkspaceFocus", {
@@ -1760,10 +1779,13 @@ export const AppNoDeps = Html.component({
           case "rightPanel.toggle": {
             const key = rightPanelKey($.model);
             if (key === null) return $;
-            if (rightPanelOpenIn(panelStoresOf($.reads), key))
+            if (rightPanelOpenIn(panelStoresOf($.reads), key)) {
+              const tabId = frontPreviewTab($.reads.rightPanelStore, key);
               return $.run(
                 RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, false)),
+                ...(tabId === null ? [] : [LeavePreviewTab.make({ tabId })]),
               );
+            }
             return $.evolve({
               ...ask(
                 $.model,
@@ -1778,6 +1800,7 @@ export const AppNoDeps = Html.component({
             const key = rightPanelKey($.model);
             if (key === null) return $;
             const show = !rightPanelOpenIn(panelStoresOf($.reads), key);
+            const tabId = show ? null : frontPreviewTab($.reads.rightPanelStore, key);
             return $.evolve({
               ...ask(
                 $.model,
@@ -1786,7 +1809,10 @@ export const AppNoDeps = Html.component({
                   ask: ThreadAsk.Panel({ ask: PanelAsk.TogglePreview({ show }) }),
                 }),
               ),
-            }).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
+            }).run(
+              RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+              ...(tabId === null ? [] : [LeavePreviewTab.make({ tabId })]),
+            );
           }
           // The palette keeps its own keys, as apps/web's handler and menu entry skip it.
           case "view.reopenClosed":
@@ -2569,7 +2595,11 @@ export const AppNoDeps = Html.component({
   .pipe(
     Component.provide(CheckAuth.layer),
     Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
-    Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
+    Component.provide(
+      Layer.mergeAll(MoveWorkspaceFocus.layer, LeavePreviewTab.layer).pipe(
+        Layer.provideMerge(WorkspaceFocus.layer),
+      ),
+    ),
     Component.provide([
       CreateThread.layer,
       ReopenClosedView.layer,

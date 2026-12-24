@@ -1,4 +1,5 @@
 import type * as View from "effect/ui/View";
+import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
@@ -18,6 +19,7 @@ import {
 import { isProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { PullRequestState } from "@t3tools/contracts/pullRequest";
+import { physicalShortcutLetter } from "@t3tools/shared/keybindings";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -800,6 +802,61 @@ const ProviderRail = (
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
+/**
+ * apps/web's moveBetweenRows: Up and Down step through the column's rows, and a typed letter
+ * jumps to the next level starting with it. The letter as typed goes first, so a translated level
+ * is found by its own first letter; a layout with no Latin letter on the key then uses the key's
+ * position. Capture, so the popup's own arrow keys never see a move.
+ */
+const MoveBetweenEffortRows = Mount.make(
+  "MoveBetweenEffortRows",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+          const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+          if (
+            !arrow &&
+            (event.key.length !== 1 ||
+              event.key.trim() === "" ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.metaKey ||
+              event.isComposing)
+          )
+            return;
+          const rows = Array.from(
+            node.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
+          );
+          const index = rows.findIndex((row) => row === node.ownerDocument.activeElement);
+          const nextLevel = (key: string) =>
+            [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
+              row.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),
+            );
+          // apps/web's surfaceShortcutKey: AltGr text stays text.
+          const physical =
+            event.getModifierState("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+              ? null
+              : (physicalShortcutLetter(event.key, event.code) ?? event.key.toLowerCase());
+          const next = arrow
+            ? rows[
+                Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))
+              ]
+            : (nextLevel(event.key) ?? nextLevel(physical ?? event.key));
+          if (!next) return;
+          event.preventDefault();
+          event.stopPropagation();
+          next.focus();
+          next.scrollIntoView({ block: "nearest" });
+        };
+        node.addEventListener("keydown", onKeyDown, true);
+        return onKeyDown;
+      }),
+      (onKeyDown) => Effect.sync(() => node.removeEventListener("keydown", onKeyDown, true)),
+    ).pipe(Effect.as(Component.noop)),
+);
+
 /** The effort column's one tab stop, which Right arrow from the model search focuses. */
 export const EffortTabStopRef = Html.ref("ComposerEffortTabStop", "button");
 
@@ -823,7 +880,8 @@ const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string, ta
           .attr("type", "button")
           .attr("role", "radio")
           .attr("aria-checked", option.id === current ? "true" : "false")
-          .attr("data-effort-level", "true")
+          .attr("data-effort-row", "true")
+          .attr("data-effort-level", option.label)
           .class(COLUMN_ROW)
           .on("click", ComposerMessage.SelectedModelOption({ id: descriptor.id, value: option.id }))
           .children(
@@ -856,8 +914,10 @@ const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string, ta
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
 
 /** apps/web's EffortRows for a reasoning switch: On and Off as the column's levels. */
-const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor, tabStop = false) =>
-  h.div
+const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor, tabStop = false) => {
+  const onLabel = m(msg({ context: "option state" })`On`);
+  const offLabel = m(msg({ context: "option state" })`Off`);
+  return h.div
     .key(descriptor.id)
     .attr("role", "radiogroup")
     .attr("aria-label", descriptor.label)
@@ -870,17 +930,12 @@ const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor, tabStop =
           .attr("type", "button")
           .attr("role", "radio")
           .attr("aria-checked", selected ? "true" : "false")
-          .attr("data-effort-level", "true")
+          .attr("data-effort-row", "true")
+          .attr("data-effort-level", value ? onLabel : offLabel)
           .class(COLUMN_ROW)
           .on("click", ComposerMessage.SelectedModelOption({ id: descriptor.id, value }))
           .children(
-            h.span
-              .class("min-w-0 flex-1 truncate")
-              .children(
-                value
-                  ? m(msg({ context: "option state" })`On`)
-                  : m(msg({ context: "option state" })`Off`),
-              ),
+            h.span.class("min-w-0 flex-1 truncate").children(value ? onLabel : offLabel),
             selected &&
               LucideIcon(h, Check, { size: 14 }).attr(
                 "class",
@@ -889,6 +944,7 @@ const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor, tabStop =
           );
       }),
     );
+};
 
 /** apps/web's ComposerEffortColumn: the reasoning levels, then the model's other options. */
 const EffortColumn = (
@@ -933,6 +989,7 @@ const EffortColumn = (
         .class(
           "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pt-2.5 pb-1.5",
         )
+        .onMount(MoveBetweenEffortRows({}))
         .children(
           !effort && others.length === 0
             ? h.div

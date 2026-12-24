@@ -846,6 +846,11 @@ export const ComposerModel = Schema.Struct({
    * draft do not land in its answer.
    */
   typingEdits: Schema.Number,
+  /**
+   * apps/web's follow-up draft: the draft key whose text was there while a turn ran. Until it is
+   * emptied, send-and-next's shared chord keeps it in the thread as the follow-up it was.
+   */
+  followUpDraftKey: Schema.optional(Schema.NullOr(Schema.String)),
   /** The question shown above the prompt; one that has not arrived yet waits a beat to be seen. */
   shownQuestion: Schema.NullOr(RuntimeRequestId),
   /** The question held back while typing, shown once typing pauses. */
@@ -995,6 +1000,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedStop: {},
   /** The stop waited 10 s without the turn ending, so Stop works again. */
   ElapsedStopWait: {},
+  /** The draft now holding text during a turn, or null once it is empty. */
+  ChangedFollowUpDraft: { key: Schema.NullOr(Schema.String) },
   /** The turn ended after a stop. */
   StoppedRun: {},
   /** The click guard after a landed stop ran out, or a new turn started. */

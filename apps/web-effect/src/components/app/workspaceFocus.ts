@@ -138,8 +138,13 @@ function focusNamedArea(
   keepScroll: boolean,
 ): boolean {
   const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(isVisible);
-  const named = (areaName: string) =>
-    areas.find((element) => element.dataset.workspaceArea === areaName);
+  // The thread wraps the composer's own area in one of the same name, so the inner one is meant.
+  const named = (areaName: string) => {
+    const matching = areas.filter((element) => element.dataset.workspaceArea === areaName);
+    return matching.find(
+      (outer) => !matching.some((inner) => inner !== outer && outer.contains(inner)),
+    );
+  };
   const area =
     name === "content"
       ? (named("composer") ??
@@ -267,6 +272,12 @@ export class WorkspaceFocus extends Context.Service<
   WorkspaceFocus,
   {
     readonly move: (direction: 1 | -1) => Effect.Effect<boolean>;
+    /**
+     * apps/web's closePreviewPanel: when the desktop page of the closing panel's tab `tabId` holds
+     * focus, the content (the composer) takes it once the close lays out. The page stays mounted
+     * and focused while parked, so focus recovery never sees it go.
+     */
+    readonly leavePreviewTab: (tabId: string) => Effect.Effect<void>;
     /** The focus context now, then each change of it. */
     readonly context: Stream.Stream<FocusContext>;
   }
@@ -280,6 +291,9 @@ export class WorkspaceFocus extends Context.Service<
           move: Effect.fn("WorkspaceFocus.move")(function* () {
             return false;
           }),
+          leavePreviewTab: Effect.fn("WorkspaceFocus.leavePreviewTab")(function* (
+            _tabId: string,
+          ) {}),
           context: Stream.make(NO_FOCUS_CONTEXT),
         });
       const doc = document;
@@ -324,6 +338,11 @@ export class WorkspaceFocus extends Context.Service<
         // oxlint-disable-next-line eslint/require-yield -- an Effect.fn with nothing to yield keeps WorkspaceFocus.move traced like the live one
         move: Effect.fn("WorkspaceFocus.move")(function* (direction: 1 | -1) {
           return moveFocus(doc, history, direction);
+        }),
+        // oxlint-disable-next-line eslint/require-yield -- an Effect.fn with nothing to yield keeps WorkspaceFocus.leavePreviewTab traced
+        leavePreviewTab: Effect.fn("WorkspaceFocus.leavePreviewTab")(function* (tabId: string) {
+          if (doc.activeElement?.getAttribute("data-preview-server-tab") !== tabId) return;
+          requestAnimationFrame(() => focusNamedArea(doc, history, "content", false));
         }),
         context,
       });
