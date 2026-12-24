@@ -60,13 +60,9 @@ import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControl
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
+import { VoiceModelsScreen } from "./VoiceModelsScreen.tsx";
 import { VoiceDictionaryScreen, VoiceWordScreen } from "./VoiceDictionaryScreens.tsx";
-import {
-  CloudVoiceScreen,
-  VoiceAdvancedScreen,
-  VoiceModelsScreen,
-  VoiceScreen,
-} from "./VoiceScreens.tsx";
+import { CloudVoiceScreen, VoiceAdvancedScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
@@ -94,7 +90,6 @@ const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
 const StandardChatScreen = standardSettings(ChatScreen);
 const StandardKeyboardScreen = standardSettings(KeyboardScreen);
 const StandardVoiceScreen = standardSettings(VoiceScreen);
-const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
 const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
@@ -232,7 +227,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="VoiceModels"
-        component={StandardVoiceModelsScreen}
+        component={VoiceModelsScreen}
         options={{ title: m(msg("Transcription models")) }}
       />
       <SettingsStack.Screen

@@ -45,6 +45,7 @@
     "./locales": "./src/locales.ts",
     "./model-search": "./src/modelSearch.ts",
     "./speech-engine": "./src/speechEngine.ts",
+    "./speech-model-browser": "./src/speechModelBrowser.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./speech-preferences": "./src/speechPreferences.ts",
     "./upload-progress": "./src/uploadProgress.ts",

@@ -239,7 +239,8 @@ export function beginSpeechRecording(draft: VoiceDraftContext | undefined) {
       ? resolveProjectSettings(settings, draft.projectId).settings.speechProjectCustomWords
       : [],
     projectName: project?.title ?? null,
-    cleanup: preferences.speechCleanup,
+    // Without a draft there is nothing to clean up for, such as in the model test.
+    cleanup: preferences.speechCleanup && draft !== undefined,
     cleanupAvailable: prepared !== null,
   });
   recording = {

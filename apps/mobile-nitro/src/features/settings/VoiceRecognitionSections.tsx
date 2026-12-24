@@ -50,8 +50,12 @@ import { useSpeechDictionary } from "./VoiceDictionaryScreens.tsx";
 
 type Destination = VoiceTranscriptionDestination | null;
 
+/** The device's language, which a recommended model must transcribe. */
+export const deviceSpeechLanguage = () =>
+  new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
+
 /** A row whose value is picked from a native menu. */
-function MenuRow(props: {
+export function MenuRow(props: {
   readonly label: string;
   readonly value: string;
   readonly choices: ReadonlyArray<{ readonly id: string; readonly title: string }>;

@@ -3,6 +3,13 @@ import {
   SPEECH_UNLOAD_TIMEOUTS,
   speechHardware,
 } from "@t3tools/client-runtime/speech-engine";
+import {
+  filterSpeechModels,
+  orderSpeechLanguages,
+  SPEECH_MODEL_SORT_LABELS,
+  SPEECH_RECOMMENDATION_LABELS,
+  type SpeechModelSort,
+} from "@t3tools/client-runtime/speech-model-browser";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import {
   addSpeechAlias,
@@ -135,13 +142,8 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import {
-  ModelBenchmarks,
-  orderSpeechLanguages,
-  useSpeechModelSizeFormatter,
-} from "./SpeechModelComparison";
+import { ModelBenchmarks, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
-import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
@@ -204,6 +206,7 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 
 function ModelCard(props: ModelCardProps) {
   const formatSize = useSpeechModelSizeFormatter();
+  const m = useMessages();
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
@@ -227,13 +230,7 @@ function ModelCard(props: ModelCardProps) {
             {props.recommendation ? (
               <ModelBadge
                 icon={<StarIcon className="mr-1 size-3" />}
-                label={
-                  props.recommendation === "recommended"
-                    ? gt`Recommended`
-                    : props.recommendation === "faster"
-                      ? gt({ context: "speech model badge, quicker than Recommended" })`Faster`
-                      : gt`More accurate`
-                }
+                label={m(SPEECH_RECOMMENDATION_LABELS[props.recommendation])}
                 tooltip={
                   props.recommendation === "recommended"
                     ? gt`Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.`
@@ -1088,6 +1085,7 @@ function SpeechModelBrowser(props: {
   projectName: string | null;
 }) {
   const setting = useSearchableSetting();
+  const m = useMessages();
   const gt = useGT();
   const locale = useLocale();
   const {
@@ -1107,10 +1105,10 @@ function SpeechModelBrowser(props: {
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
   const accuracyLanguage = selectedLanguages[0] ?? "en";
   const sortLabels: Record<SpeechModelSort, string> = {
-    recommended: gt`Recommended`,
-    size: gt`Smallest`,
-    accuracy: gt`Most accurate`,
-    speed: gt`Fastest`,
+    recommended: m(SPEECH_MODEL_SORT_LABELS.recommended),
+    size: m(SPEECH_MODEL_SORT_LABELS.size),
+    accuracy: m(SPEECH_MODEL_SORT_LABELS.accuracy),
+    speed: m(SPEECH_MODEL_SORT_LABELS.speed),
   };
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);
