@@ -74,6 +74,7 @@ import {
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
   type GitResolvePullRequestResult,
+  type VcsListRefsResult,
 } from "@t3tools/contracts/git";
 import { type PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { type ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -142,6 +143,7 @@ const OPERATION_LABELS = {
   issueLinkedThreads: "Linked threads failed",
   linkIssueToThread: "Linking the issue failed",
   pullRequestStack: "Stack failed",
+  defaultBranchRefs: "Branches failed",
   pullRequestReviewGuide: "Guide failed",
   reviewGuidesEnabled: "Settings failed",
   generatePullRequestReviewGuide: "Writing the guide failed",
@@ -390,6 +392,8 @@ export class SourceControlApi extends Context.Service<
     readonly linkIssueToThread: Op<LinkIssueToThreadInput, void>;
 
     readonly pullRequestStack: Scoped<PullRequestRef, PullRequestStack | null>;
+    /** The checkout's default branch first, which tells a stacked pull request's base apart. */
+    readonly defaultBranchRefs: Scoped<{ readonly cwd: string }, VcsListRefsResult>;
     readonly pullRequestReviewGuide: Scoped<PullRequestRef, PullRequestReviewGuideResult>;
     /** The project's server setting that turns review guides on; apps/web hides the Guide tab without it. */
     readonly reviewGuidesEnabled: Op<ScopedProjectRef, boolean>;
@@ -684,6 +688,9 @@ const make = Effect.gen(function* () {
     }),
     pullRequestStack: run("pullRequestStack", (c, i: PullRequestRef) =>
       c[WS_METHODS.pullRequestsStack](i),
+    ),
+    defaultBranchRefs: run("defaultBranchRefs", (c, i: { readonly cwd: string }) =>
+      c[WS_METHODS.vcsListRefs]({ cwd: i.cwd, includeMatchingRemoteRefs: true, limit: 2 }),
     ),
     pullRequestReviewGuide: run("pullRequestReviewGuide", (c, i: PullRequestRef) =>
       c[WS_METHODS.pullRequestsReviewGuide](i),

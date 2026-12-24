@@ -756,6 +756,7 @@ const make = Effect.gen(function* () {
     reactToIssue: byEnvironment((api) => api.reactToIssue),
     linkIssueToThread: byEnvironment((api) => api.linkIssueToThread),
     pullRequestStack: byEnvironment((api) => api.pullRequestStack),
+    defaultBranchRefs: byEnvironment((api) => api.defaultBranchRefs),
     pullRequestReviewGuide: byEnvironment((api) => api.pullRequestReviewGuide),
     reviewGuidesEnabled: byEnvironment((api) => api.reviewGuidesEnabled),
     generatePullRequestReviewGuide: byEnvironment((api) => api.generatePullRequestReviewGuide),

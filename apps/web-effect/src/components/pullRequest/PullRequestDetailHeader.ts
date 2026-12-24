@@ -36,6 +36,7 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   Hash,
+  Layers,
   Link,
   Link2,
   Lock,
@@ -971,10 +972,17 @@ function CopyableCode(
 }
 
 /** apps/web's PullRequestBaseBranch: the base, with a warning once the branch falls behind it. */
-function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m: M) {
-  const label = h.code
-    .class("flex min-w-0")
-    .children(h.span.class("truncate").children(detail.baseBranch));
+function BaseBranch(
+  h: DetailH,
+  model: DetailState,
+  detail: PullRequestDetail,
+  stacked: boolean,
+  m: M,
+) {
+  const label = [
+    stacked ? LucideIcon(h, Layers, { size: 12, label: m(msg("Stacked pull request")) }) : null,
+    h.code.class("flex min-w-0").children(h.span.class("truncate").children(detail.baseBranch)),
+  ];
   const behind =
     detail.state === "open" &&
     detail.baseComparison === "behind" &&
@@ -982,7 +990,9 @@ function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m
   if (!behind) {
     return Tooltip.Trigger(h, {
       key: "base-branch",
-      label: h.bdi.attr("dir", "ltr").children(detail.baseBranch),
+      label: stacked
+        ? m(msg`Stacked on ${{ baseBranch: detail.baseBranch }}`)
+        : h.bdi.attr("dir", "ltr").children(detail.baseBranch),
       render: (trigger) =>
         trigger(h.button.attr("type", "button"))
           .class("inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 text-start")
@@ -1015,7 +1025,7 @@ function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m
           .class(
             "inline-flex min-w-0 max-w-[40%] shrink-0 cursor-help items-center gap-1 rounded-sm text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           )
-          .children(label, LucideIcon(h, TriangleAlert).attr("class", "size-3.5 shrink-0")),
+          .children(...label, LucideIcon(h, TriangleAlert).attr("class", "size-3.5 shrink-0")),
         Popover.Content(h, popover, {
           popupClass: "max-w-80 px-3 py-2",
           padding: "none",
@@ -1561,7 +1571,7 @@ export function PullRequestDetailHeader(
                 "flex min-w-0 flex-1 items-center gap-1.5 font-mono text-xs text-muted-foreground/70",
               )
               .children(
-                BaseBranch(h, model, detail, m),
+                BaseBranch(h, model, detail, loaded.stackedBase, m),
                 LucideIcon(h, ArrowLeft, {
                   size: 14,
                   label: m(

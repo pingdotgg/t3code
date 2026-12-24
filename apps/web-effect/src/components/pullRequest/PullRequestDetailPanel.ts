@@ -43,6 +43,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part, select, type M } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
+import { isStackedPullRequestBase } from "@t3tools/client-runtime/pull-request-stack";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -117,6 +118,7 @@ import {
   GetPullRequestDetail,
   GetPullRequestLinkedThreads,
   GetPullRequestStack,
+  GetDefaultBranchRefs,
   GetReviewGuidesEnabled,
   LoadPullRequestCandidates,
   LoadThreadReplies,
@@ -232,6 +234,7 @@ interface DetailResults {
   readonly linked: Result<typeof GetPullRequestLinkedThreads>;
   readonly guides: Result<typeof GetReviewGuidesEnabled>;
   readonly cached: Result<typeof GetCachedPullRequestDetail>;
+  readonly baseRefs: Result<typeof GetDefaultBranchRefs>;
 }
 
 /**
@@ -284,6 +287,11 @@ function loadedOf(
       tagFilterShowsLinked(filter, { environmentId, threadId: thread.id }),
     ),
     guidesEnabled: AsyncResult.getOrElse(guides, () => false),
+    // Unmarked until the refs arrive, and when they fail, as apps/web's empty refs read.
+    stackedBase: isStackedPullRequestBase(
+      read.detail.baseBranch,
+      AsyncResult.getOrElse(queries.baseRefs, () => null)?.refs ?? [],
+    ),
   };
 }
 
@@ -360,6 +368,17 @@ export const PullRequestDetailPanel = Html.component({
       query: GetCachedPullRequestDetail,
       args: ({ props }) => ({ reference: props.reference }),
       restore: false,
+    },
+    baseRefs: {
+      query: GetDefaultBranchRefs,
+      args: ({ props, queries }) => {
+        const detail =
+          Option.getOrNull(AsyncResult.value(queries.detail)) ??
+          Option.getOrNull(AsyncResult.value(queries.cached));
+        return detail === null
+          ? undefined
+          : { environmentId: props.reference.environmentId, cwd: detail.workspaceRoot };
+      },
     },
     // apps/web's mounted tabs: every tab but Guide shows it, so a panel opened on Guide reads it
     // only once another tab opens, or once Guide turns out to be off and Summary stands in.
