@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.security.MessageDigest
+import org.json.JSONObject
 
 class T3AgentActivityDismissReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -262,10 +263,12 @@ object T3AgentNotifications {
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
     if (covered != null) coverTerminal(prefs, covered, updatedAt)
     if (updatedAt < prefs.getLong("lastUpdate", 0)) {
-      if (isCovered(prefs, prefs.getString("lastTerminal", null))) cancelActivity(context)
+      if (alerted) refreshLatestCard(context, prefs)
       return
     }
-    prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal).apply()
+    val card = JSONObject(data.filterKeys { it.startsWith("activ") }).toString()
+    prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal)
+      .putString("latestCard", card).apply()
     val shown = withoutAlertedRows(prefs, data)
     val active = data["active"] == "true"
     val expiresAt = data["activity_expires_at"]?.toLongOrNull()
@@ -285,6 +288,14 @@ object T3AgentNotifications {
       val scheme = prefs.getString("scheme", "t3nitro") ?: "t3nitro"
       showActivity(context, scheme, shown, active, remainingMs)
     }
+  }
+
+  /** An alert that arrives after a newer card may already show a finish on that card. */
+  private fun refreshLatestCard(context: Context, prefs: SharedPreferences) {
+    if (manager(context).activeNotifications.none { it.tag == ACTIVITY_TAG }) return
+    val card = JSONObject(prefs.getString("latestCard", null) ?: return)
+    val data = card.keys().asSequence().associateWith { card.getString(it) }
+    updateActivity(context, prefs, data, prefs.getLong("lastUpdate", 0), alerted = false)
   }
 
   private fun postedAlerts(prefs: SharedPreferences) =

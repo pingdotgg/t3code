@@ -18,6 +18,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
+import org.json.JSONObject
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -279,11 +280,12 @@ object AgentNotifications {
     val covered = terminal?.takeIf { alerted && data["alert_path"] == data["activity_path"] }
     if (covered != null) coverTerminal(prefs, covered, updatedAt)
     if (updatedAt < prefs.getLong("lastUpdate", 0)) {
-      // A newer replay of this same finish may already show the card.
-      if (isCovered(prefs, prefs.getString("lastTerminal", null))) cancelActivity(context)
+      if (alerted) refreshLatestCard(context, prefs)
       return
     }
-    prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal).apply()
+    val card = JSONObject(data.filterKeys { it.startsWith("activ") }).toString()
+    prefs.edit().putLong("lastUpdate", updatedAt).putString("lastTerminal", terminal)
+      .putString("latestCard", card).apply()
     val shown = withoutAlertedRows(prefs, data)
     val active = data["active"] == "true"
     // Use absolute state expiry: a replay must not extend a finished card or
@@ -307,6 +309,14 @@ object AgentNotifications {
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
       showActivity(context, scheme, shown, active, remainingMs)
     }
+  }
+
+  /** An alert that arrives after a newer card may already show a finish on that card. */
+  private fun refreshLatestCard(context: Context, prefs: SharedPreferences) {
+    if (manager(context).activeNotifications.none { it.tag == ACTIVITY_TAG }) return
+    val card = JSONObject(prefs.getString("latestCard", null) ?: return)
+    val data = card.keys().asSequence().associateWith { card.getString(it) }
+    updateActivity(context, prefs, data, prefs.getLong("lastUpdate", 0), alerted = false)
   }
 
   private fun postedAlerts(prefs: SharedPreferences) =

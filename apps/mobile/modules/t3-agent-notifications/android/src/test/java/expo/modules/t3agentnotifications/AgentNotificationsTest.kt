@@ -840,14 +840,46 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
   }
 
   @Test
-  fun lateAlertRemovesOnlyItsOwnFinish() {
+  fun lateAlertRemovesItsRowFromTheNewerCard() {
+    val now = System.currentTimeMillis()
+    val finish = finishedBesideRunning("finish")
+    val newer = finish.quiet() + mapOf(
+      "updated_at" to "$now",
+      "activity_line_3" to "Done\tMuted\tTest project",
+      "activity_id_3" to "muted",
+    )
+    AgentNotifications.receive(context, newer)
+    AgentNotifications.receive(context, finish + ("updated_at" to "${now - 1000}"))
+    assertEquals(2, manager.activeNotifications.size)
+    assertEquals("Working Build feature\nWorking Fix login\nDone Muted", cardText())
+  }
+
+  @Test
+  fun lateAlertDoesNotBringBackAClearedCard() {
     val now = System.currentTimeMillis()
     val finish = finishedBesideRunning("finish")
     AgentNotifications.receive(context, finish.quiet() + ("updated_at" to "$now"))
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", false)
+    AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
     AgentNotifications.receive(context, finish + ("updated_at" to "${now - 1000}"))
+    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+  }
+
+  @Test
+  fun lateAlertRemovesAFinishedCardItCompletes() {
+    val now = System.currentTimeMillis()
+    val card = finished("last", now + 900000) + mapOf(
+      "activity_id_0" to "last",
+      "activity_line_1" to "Done\tBuild feature\tTest project",
+      "activity_id_1" to "first",
+      "updated_at" to "$now",
+    )
+    AgentNotifications.receive(context, card)
+    assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
+    val first = mapOf("alert_group" to "environment/build", "updated_at" to "${now - 1000}")
+    AgentNotifications.receive(context, finishedBesideRunning("first") + first)
+    assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
     assertEquals(2, manager.activeNotifications.size)
-    AgentNotifications.receive(context, finish.quiet() + ("updated_at" to "${now + 1000}"))
-    assertEquals("Working Build feature\nWorking Fix login", cardText())
   }
 
   @Test
