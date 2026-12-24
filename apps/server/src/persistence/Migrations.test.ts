@@ -10,7 +10,7 @@ import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
-import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
+import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
@@ -171,6 +171,37 @@ describe("runMigrations", () => {
         details.some((detail) => detail.includes("TEMP B-TREE")),
         details.join("\n"),
       );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("seeks the provider thread that owns a native id, past malformed payloads", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 163 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, thread_id, provider, status, updated_at, payload_json, driver, provider_instance_id)
+        VALUES
+          ('owned', 'thread-a', 'codex', 'idle', '2026-01-01', '{"nativeThreadRef":{"nativeId":"n1"}}', 'codex', 'codex'),
+          ('broken', 'thread-b', 'codex', 'idle', '2026-01-01', 'not json', 'codex', 'codex')
+      `;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT 1 FROM orchestration_v2_projection_provider_threads
+        WHERE driver = 'codex'
+          AND provider_instance_id = 'codex'
+          AND thread_id IS NOT 'thread-c'
+          AND (
+            CASE
+              WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+            END
+          ) = 'n1'
+        LIMIT 1
+      `;
+      const details = rows.map((row) => row.detail).join("\n");
+      assert.include(details, "orchestration_v2_projection_provider_threads_native_id_idx");
+      assert.include(details, "<expr>=?");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

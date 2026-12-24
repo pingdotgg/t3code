@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -18,6 +18,31 @@ export class ThreadSyncError extends Schema.TaggedError<ThreadSyncError>()("Thre
 }
 
 export type EnvironmentThreadStatus = "empty" | "cached" | "synchronizing" | "live" | "deleted";
+
+/** What the end of a thread's timeline says while its messages load or sync. */
+export type ThreadSyncPhase = "loading" | "syncing" | "failed";
+
+export function resolveThreadSyncPhase(input: {
+  readonly detailExists: boolean;
+  readonly shellExists: boolean;
+  readonly status: EnvironmentThreadStatus;
+  readonly hasError: boolean;
+}): ThreadSyncPhase | null {
+  if (!input.shellExists) {
+    return null;
+  }
+
+  switch (input.status) {
+    case "empty":
+    case "cached":
+    case "synchronizing":
+      if (!input.detailExists) return "loading";
+      return input.hasError ? "failed" : "syncing";
+    case "deleted":
+    case "live":
+      return null;
+  }
+}
 
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;

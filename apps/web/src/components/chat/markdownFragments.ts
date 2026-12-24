@@ -1,4 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { githubHeadingSlug } from "@t3tools/shared/markdownStreamBlocks";
 
 export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
@@ -41,10 +42,11 @@ function findMarkdownFragmentTarget(anchor: HTMLAnchorElement, href: string): HT
     if (localTarget) return localTarget;
   }
 
+  const doc = anchor.ownerDocument;
   return (
-    document.getElementById(sanitizedId) ??
-    document.getElementById(decodedId) ??
-    Array.from(document.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
+    doc.getElementById(sanitizedId) ??
+    doc.getElementById(decodedId) ??
+    Array.from(doc.querySelectorAll<HTMLElement>("[id]")).find(matchesFragment) ??
     null
   );
 }
@@ -77,15 +79,6 @@ type HeadingHastNode = {
   properties?: Record<string, unknown>;
   children?: HeadingHastNode[];
 };
-
-// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
-export function githubHeadingSlug(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
-    .replace(/ /g, "-");
-}
 
 // Math counts as its TeX source, as on GitHub, not as the glyphs its SVG draws.
 function headingText(node: HeadingHastNode): string {

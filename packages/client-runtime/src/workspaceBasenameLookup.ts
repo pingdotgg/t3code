@@ -1,7 +1,5 @@
-import {
-  FILESYSTEM_METADATA_BATCH_LIMIT,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts/filesystem";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
@@ -16,6 +14,11 @@ export const WORKSPACE_BASENAME_LOOKUP_LIMIT = 25;
 export interface WorkspaceEntryCandidate {
   readonly path: string;
   readonly kind: "file" | "directory";
+}
+
+interface WorkspaceSearch {
+  readonly root: string;
+  readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
 }
 
 function basenameOfPath(path: string): string {
@@ -101,10 +104,18 @@ function workspaceQualifiedPathMatches(
   const strippedMatch =
     stripped === null ? null : pickStrippedWorkspaceMatch(stripped, cwd, entries);
   if (strippedMatch !== null) return [strippedMatch];
-  const suffix = relativePath.replaceAll("\\", "/");
+  return suffixMatches(relativePath, entries, (path) => path.replaceAll("\\", "/"));
+}
+
+function suffixMatches(
+  relativePath: string,
+  entries: ReadonlyArray<WorkspaceEntryCandidate>,
+  key: (path: string) => string,
+): ReadonlyArray<string> {
+  const suffix = key(relativePath);
   return entries.flatMap((entry) => {
     if (entry.kind !== "file") return [];
-    const path = entry.path.replaceAll("\\", "/");
+    const path = key(entry.path);
     return path === suffix || path.endsWith(`/${suffix}`) ? [entry.path] : [];
   });
 }
@@ -130,10 +141,7 @@ function pickStrippedWorkspaceMatch(
  */
 export function pickProjectLinkMatch(
   relativePath: string,
-  searches: ReadonlyArray<{
-    readonly root: string;
-    readonly entries: ReadonlyArray<WorkspaceEntryCandidate>;
-  }>,
+  searches: ReadonlyArray<WorkspaceSearch>,
 ): string | null {
   const target = relativePath.trim();
   const isBasename = needsWorkspaceBasenameLookup(target);
@@ -170,6 +178,34 @@ export function pickProjectLinkMatch(
   return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
 }
 
+/**
+ * The one file a path with a folder names once case is ignored, as Windows reads paths: in the
+ * thread's workspace, else its absolute path across `projects`. Callers try it only after every
+ * lookup that keeps case has missed, so it never replaces a file a link spells exactly.
+ */
+export function pickCaseInsensitiveLinkMatch(
+  relativePath: string,
+  own: WorkspaceSearch,
+  projects: ReadonlyArray<WorkspaceSearch>,
+): string | null {
+  const target = relativePath.trim();
+  if (needsWorkspaceBasenameLookup(target)) return null;
+  const matchesIn = ({ root, entries }: WorkspaceSearch) =>
+    isWindowsAbsolutePath(root)
+      ? suffixMatches(target, entries, (path) => path.replaceAll("\\", "/").toLowerCase())
+      : [];
+  const ownMatches = matchesIn(own);
+  if (ownMatches.length === 1) return ownMatches[0] ?? null;
+  const matches = new Map<string, string>();
+  for (const search of [own, ...projects]) {
+    for (const match of matchesIn(search)) {
+      const path = resolveWorkspaceFilePath(match, search.root);
+      matches.set(path.replaceAll("/", "\\"), path);
+    }
+  }
+  return matches.size === 1 ? ([...matches.values()][0] ?? null) : null;
+}
+
 const AGENT_DIRECTORY_SEARCH_LIMIT = 4;
 
 /**
@@ -195,26 +231,51 @@ export async function findAgentDirectoryMatch(
 // A quoted string or a comment is one token, so `cd` inside either is not read as a command.
 const SHELL_TOKEN = /(?<![^\s;&|()])#[^\n]*|"[^"]*"|'[^']*'|[;&|()\n]|[ \t]+|[^\s;&|()"']+/g;
 const SHELL_NAME = /(?:^|\/)(?:ba|z|da|k|mk|a)?sh$/;
-const CD_OPTION = /^-[LPe@]*$|^--$/;
+const CD_OPTION = /^-[LPe@]+$/;
 
-/** The operands of the `cd` commands in `script`, in order, through `sh -c "<script>"`. */
-function cdOperands(script: string): Array<string> {
+type CommandOperands = (words: ReadonlyArray<string>) => ReadonlyArray<string>;
+
+const cdOperands: CommandOperands = ([name, ...rest]) => {
+  if (name !== "cd") return [];
+  let index = 0;
+  while (index < rest.length && CD_OPTION.test(rest[index]!)) index++;
+  if (rest[index] === "--") index++;
+  const operand = rest[index];
+  return operand === "-" ? [] : [operand ?? "~"];
+};
+
+const GIT_OPTION_WITH_VALUE = /^(?:-c|--(?:git-dir|work-tree|namespace|config-env|attr-source))$/;
+
+// Git's global `-C <path>`, before the subcommand. A later relative `-C` starts from the one
+// before it, so only the last one names the folder, and only when it is written in full.
+const gitDirectoryOperands: CommandOperands = (words) => {
+  let index = 0;
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index] ?? "")) index++;
+  if (!/(?:^|\/)git$/.test(words[index] ?? "")) return [];
+  let operand: string | undefined;
+  for (index++; words[index]?.startsWith("-"); index++) {
+    if (words[index] === "-C") operand = words[++index];
+    else if (GIT_OPTION_WITH_VALUE.test(words[index]!)) index++;
+  }
+  return operand === undefined ? [] : [operand];
+};
+
+/** What `operandsOf` reads from the commands in `script`, in order, through `sh -c "<script>"`. */
+function commandOperands(script: string, operandsOf: CommandOperands): Array<string> {
   const operands: Array<string> = [];
   let words: Array<string> = [];
   let wordOpen = false;
   const endCommand = () => {
     const [name = "", ...rest] = words;
-    if (name === "cd") {
-      const operand = rest.find((word) => !CD_OPTION.test(word));
-      if (operand !== undefined) operands.push(operand);
-    } else if (SHELL_NAME.test(name)) {
+    operands.push(...operandsOf(words));
+    if (SHELL_NAME.test(name)) {
       const endOfOptions = rest.indexOf("--");
       const options = endOfOptions < 0 ? rest : rest.slice(0, endOfOptions);
       // `-o`/`-O` take an argument, which would move the script past the next word.
       const flag = options.findIndex((word) => /^-[a-np-zA-NP-Z]*c[a-np-zA-NP-Z]*$/.test(word));
       const inner = flag < 0 ? undefined : rest[rest[flag + 1] === "--" ? flag + 2 : flag + 1];
       if (inner !== undefined && /^(["']).*\1$/s.test(inner)) {
-        operands.push(...cdOperands(inner.slice(1, -1)));
+        operands.push(...commandOperands(inner.slice(1, -1), operandsOf));
       }
     }
     words = [];
@@ -258,17 +319,15 @@ interface TimelineItemSource {
   readonly sourceItemId: string;
 }
 
-/**
- * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
- * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
- * Rows below the reply, a fork's own commands under an inherited one included, came after it.
- */
-export function agentWorkingDirectories(
-  items: ReadonlyArray<
-    TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
-  >,
+type CommandTimelineItems = ReadonlyArray<
+  TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
+>;
+
+function commandDirectories(
+  items: CommandTimelineItems,
   reply: TimelineItemSource,
   workspaceRoot: string,
+  operandsOf: CommandOperands,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
@@ -277,13 +336,43 @@ export function agentWorkingDirectories(
   for (let index = replyIndex - 1; index >= 0; index--) {
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
-    for (const operand of cdOperands(item.input).reverse()) {
+    for (const operand of commandOperands(item.input, operandsOf).reverse()) {
       const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }
   }
   return [...directories];
+}
+
+/**
+ * The folders the commands above `reply` in a thread's timeline changed into, the latest first.
+ * A reply cites paths relative to where the agent worked, which no project has to be rooted at.
+ * Rows below the reply, a fork's own commands under an inherited one included, came after it.
+ */
+export function agentWorkingDirectories(
+  items: CommandTimelineItems,
+  reply: TimelineItemSource,
+  workspaceRoot: string,
+): ReadonlyArray<string> {
+  return commandDirectories(items, reply, workspaceRoot, cdOperands);
+}
+
+/**
+ * The folders the commands above `reply` ran Git in with `git -C`, the latest first, leaving out
+ * `exclude`. Git ran there without the shell moving, so callers try these after the workspace's
+ * own files and every folder the agent did change into.
+ */
+export function agentGitDirectories(
+  items: CommandTimelineItems,
+  reply: TimelineItemSource,
+  workspaceRoot: string,
+  exclude: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const seen = new Set(exclude.map(directoryKey));
+  return commandDirectories(items, reply, workspaceRoot, gitDirectoryOperands).filter(
+    (directory) => !seen.has(directoryKey(directory)),
+  );
 }
 
 // Separators past a folder name repeat the folder; a root keeps its own.
@@ -369,4 +458,34 @@ export async function findAgentReplyFile(
     if (match !== null) return match;
   }
   return null;
+}
+
+/**
+ * `findAgentReplyFile` for a client that has not searched the reply's workspace: the folders in
+ * `groups`, then in a Windows workspace the one file the path shortens, with case ignored if need
+ * be, then the `gitDirectories`. The workspace's own file wins over a folder Git only ran in: a
+ * Windows host finds a file there under any case, so a hit says nothing about the link's spelling.
+ */
+export async function findReplyFileBeyondWorkspacePath(
+  relativePath: string,
+  workspaceRoot: string,
+  groups: ReadonlyArray<AgentDirectoryGroup>,
+  gitDirectories: AgentDirectoryGroup,
+  literalFile: Parameters<typeof findAgentReplyFile>[2],
+  searchRoot: Parameters<typeof findAgentDirectoryMatch>[2],
+): Promise<string | null> {
+  const found = await findAgentReplyFile(relativePath, groups, literalFile, searchRoot);
+  if (found !== null) return found;
+  const own =
+    isWindowsAbsolutePath(workspaceRoot) &&
+    !needsWorkspaceBasenameLookup(relativePath) &&
+    workspaceLinkLookupQuery(relativePath, workspaceRoot) !== null
+      ? await searchRoot(workspaceRoot)
+      : null;
+  const match =
+    (own &&
+      (pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries) ??
+        pickCaseInsensitiveLinkMatch(relativePath, own, []))) ??
+    (await findAgentReplyFile(relativePath, [gitDirectories], literalFile, searchRoot));
+  return match === null ? null : resolveWorkspaceFilePath(match, workspaceRoot);
 }
