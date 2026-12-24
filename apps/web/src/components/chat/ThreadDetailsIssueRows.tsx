@@ -9,7 +9,7 @@ import { memo, type MouseEvent } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useThreadIssueLinks } from "~/state/entities";
+import { useChatThreadIssueLinks } from "./unlistedThread";
 import { useLinkedIssueDetail } from "~/state/issues";
 import { environmentPresentations } from "~/state/presentation";
 import { textDirection } from "~/textDirection";
@@ -251,7 +251,7 @@ export function ThreadDetailsIssueRows({
 // Panel parents re-render on every shell and config change; only the issue links matter here.
 export const ThreadDetailsThreadIssueRows = memo(
   function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
-    const links = useThreadIssueLinks(threadRef);
+    const links = useChatThreadIssueLinks(threadRef);
     return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
   },
   (previous, next) =>

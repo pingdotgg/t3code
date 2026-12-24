@@ -1086,7 +1086,22 @@ it("leaves a deleted thread's link when the environment has no other threads", a
 });
 
 it("keeps an archived thread's link open, and leaves a thread archived elsewhere while open", async () => {
-  const archived = { ...threadWithHistory("thread-archived", 1), archived: true as const };
+  const archived = {
+    ...threadWithHistory("thread-archived", 1),
+    archived: true as const,
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 4242,
+        url: "https://github.com/pingdotgg/t3code/pull/4242",
+        source: "manual" as const,
+        linkedAt: "2026-01-01T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  };
   // The lists leave this one out, and with its family read failing no row ever arrives.
   const unlisted = { ...threadWithHistory("thread-unlisted", 1), olderSettled: true as const };
   using _environment = installFakeEnvironment([archived, unlisted]);
@@ -1096,6 +1111,10 @@ it("keeps an archived thread's link open, and leaves a thread archived elsewhere
   await page.viewport(1400, 900);
   await using app = await openApp(`/${ENVIRONMENT_ID}/${archived.id}`);
   await expect.element(page.getByText("thread-archived: question 0")).toBeVisible();
+  // No list row carries them, so the branch and the link come from the conversation.
+  await page.getByRole("button", { name: /Toggle thread details/ }).click();
+  await expect.element(page.getByText("#4242")).toBeVisible();
+  await expect.element(page.getByText("main", { exact: true })).toBeVisible();
 
   await app.router.navigate({
     to: "/$environmentId/$threadId",
