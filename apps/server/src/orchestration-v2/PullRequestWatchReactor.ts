@@ -55,6 +55,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  PULL_REQUEST_WATCH_EDIT_SETTLE_MS,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -236,11 +237,15 @@ function planRead(
       (watch.checksAwaitedSince != null &&
         now - Date.parse(watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS),
   );
-  // A held edit is told by the next read of the comments, which no host change prompts.
-  const editsHeld = group.targets.some(({ watch }) => (watch.heldEdits ?? []).length > 0);
+  // A held edit is told once its comment has stopped changing, which no host change marks.
+  const editsDue = group.targets.some(({ watch }) =>
+    watch.heldEdits?.some(
+      (edit) => now - Date.parse(edit.editedAt) >= PULL_REQUEST_WATCH_EDIT_SETTLE_MS,
+    ),
+  );
   if (fingerprint === null) {
     const read =
-      editsHeld ||
+      editsDue ||
       last.inFlight ||
       !last.remarksComplete ||
       last.fingerprint !== group.fingerprint ||
@@ -248,7 +253,7 @@ function planRead(
     return { detail: read || checksDue, activity: read };
   }
   const activity =
-    editsHeld ||
+    editsDue ||
     last.remarks !== fingerprint.remarks ||
     !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
@@ -788,9 +793,15 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     if (detail.state !== "open") {
       lastReads.delete(group.key);
-      // The read made alongside the detail has the text of edits a watch still holds.
-      const comments = Exit.isSuccess(activityRead)
-        ? Option.match(activityRead.value, { onNone: () => [], onSome: (page) => page.comments })
+      // The end wake tells the edits a watch still holds, which takes a read of their text.
+      const read =
+        Exit.isSuccess(activityRead) &&
+        Option.isNone(activityRead.value) &&
+        group.targets.some(({ watch }) => watch.heldEdits !== undefined)
+          ? yield* Effect.exit(pullRequests.activity(reference, "conversation").pipe(Effect.asSome))
+          : activityRead;
+      const comments = Exit.isSuccess(read)
+        ? Option.match(read.value, { onNone: () => [], onSome: (page) => page.comments })
         : [];
       return yield* eachTarget(group, (target) => finished(group.key, target, detail, comments));
     }
@@ -836,8 +847,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (next && pending?.seen.has(cursor)) {
         pending = undefined;
       } else if (pending) {
+        // A held edit can be older than the watermark, and is told from the read that has it.
         const since = Math.min(
-          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
+          ...group.targets.flatMap(({ watch }) => [
+            Date.parse(watch.remarksThrough),
+            ...(watch.heldEdits ?? []).map((edit) => Date.parse(edit.editedAt)),
+          ]),
         );
         for (const comment of page.comments) {
           if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {

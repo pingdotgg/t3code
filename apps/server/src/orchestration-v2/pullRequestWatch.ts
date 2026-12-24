@@ -23,8 +23,11 @@ import * as Schema from "effect/Schema";
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
-/** How old an edit must be on its first read to count as finished without a second read. */
-const PULL_REQUEST_WATCH_EDIT_SETTLE_MS = 5 * 60_000;
+/**
+ * How long a comment must go unedited before its edit wakes the agent by itself. Longer than the
+ * pace at which review bots rewrite a status comment, so only the text they end on is told.
+ */
+export const PULL_REQUEST_WATCH_EDIT_SETTLE_MS = 10 * 60_000;
 const LISTED_ITEMS = 10;
 const SNIPPET_LENGTH = 200;
 
@@ -341,7 +344,7 @@ export function evaluatePullRequestWatch(
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
-  const heldBefore = new Map((watch.heldEdits ?? []).map((edit) => [edit.id, edit.editedAt]));
+  const heldBefore = new Set((watch.heldEdits ?? []).map((edit) => edit.id));
   // A remark posted before the watermark was read when it was new, so its edit is not a new remark.
   const toldBefore = (remark: PullRequestComment) => {
     if (remark.editedAt == null) return false;
@@ -364,14 +367,12 @@ export function evaluatePullRequestWatch(
     isReviewAcknowledgement(remark, watch.reportedPreMergeFailures);
   const actionable = posted.filter((remark) => !isAcknowledgement(remark));
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  // An edit waits for a read that finds it unchanged, or is old enough to have stopped changing.
+  // An edit wakes the agent by itself only once the comment has stopped changing.
   const settledEdits: Array<PullRequestComment> = [];
   const changingEdits: Array<PullRequestComment> = [];
   for (const remark of edits) {
     if (isAcknowledgement(remark)) continue;
-    const at = activeAt(remark);
-    const settled =
-      heldBefore.get(remark.id) === at || now - Date.parse(at) >= PULL_REQUEST_WATCH_EDIT_SETTLE_MS;
+    const settled = now - Date.parse(activeAt(remark)) >= PULL_REQUEST_WATCH_EDIT_SETTLE_MS;
     (settled ? settledEdits : changingEdits).push(remark);
   }
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
@@ -413,7 +414,7 @@ export function evaluatePullRequestWatch(
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
-  // A wake that goes out anyway carries the edits still held, so none waits on a quiet host.
+  // A wake that goes out anyway carries the edits still held, at no cost of a turn.
   const waking = changes.length > 0;
   const edited = waking ? [...settledEdits, ...changingEdits] : settledEdits;
   if (edited.length > 0) changes.push({ kind: "edited-remarks", remarks: edited });

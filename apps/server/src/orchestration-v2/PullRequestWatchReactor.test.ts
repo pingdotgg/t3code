@@ -543,7 +543,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
   );
 
   // regression: #30342 a held edit waited on a host change that never came, or was lost to a merge
-  it.effect("tells a held edit on the next sweep of a quiet host, or as the watch ends", () =>
+  it.effect("tells a held edit once it stops changing on a quiet host, or as the watch ends", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-pull-request-watch-held-edit");
@@ -607,7 +607,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             layerWatchSource({
               // Only an edit moves the host's fingerprint.
               watchFingerprint: () =>
-                Effect.succeed({ status: "quiet", remarks: comment.editedAt ?? "posted" }),
+                Effect.succeed({
+                  status: merged ? "merged" : "quiet",
+                  remarks: comment.editedAt ?? "posted",
+                }),
               detail: () =>
                 Effect.succeed({
                   ...watchedPullRequestDetail({
@@ -639,6 +642,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* reactor.sweep;
       yield* edit("Finished: 2 bugs");
       yield* sweepLater;
+      // The host is read for the held edit only once the comment has stopped changing.
+      const held = activityReads;
+      yield* Effect.repeat(sweepLater, { times: 2 });
+      assert.equal(activityReads, held);
       assert.deepEqual(yield* wakes, []);
       yield* sweepLater;
       assert.deepEqual(

@@ -103,8 +103,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
   /**
-   * Edits of remarks the agent already has, not yet told. One is told as an edit once a read finds
-   * it unchanged, so a comment rewritten in place wakes the agent for its final text only.
+   * Edits of remarks the agent already has, not yet told. One is told with other news, or by itself
+   * once the comment stops changing, so a comment rewritten in place wakes for its final text only.
    */
   heldEdits: Schema.optional(
     Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, editedAt: IsoDateTime })),

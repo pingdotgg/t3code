@@ -3,6 +3,7 @@ import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pu
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
+import * as DateTime from "effect/DateTime";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -845,7 +846,7 @@ describe("evaluatePullRequestWatch", () => {
     ]);
   });
 
-  it("holds an edit until a read finds it unchanged and counts it toward the wake limit", () => {
+  it("holds an edit until the comment stops changing and counts it toward the wake limit", () => {
     const old = remark("greptile[bot]", "2026-10-02T11:00:00Z");
     const watching = watch({
       headSha: "aaaaaaaaaa",
@@ -854,7 +855,8 @@ describe("evaluatePullRequestWatch", () => {
     });
     assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [old]).changes, []);
     const edited = { ...old, editedAt: "2026-10-02T12:06:00Z" };
-    const held = evaluatePullRequestWatch(watching, detail(), [edited]);
+    const editedAt = Date.parse(edited.editedAt);
+    const held = evaluate(watching, detail(), [edited], editedAt + 2 * 60_000);
     assert.deepEqual(held.changes, []);
     assert.equal(held.next.remarksThrough, edited.editedAt);
     assert.deepEqual(held.next.remarkIds, [old.id]);
@@ -865,7 +867,9 @@ describe("evaluatePullRequestWatch", () => {
       held.next.heldEdits,
     );
     assert.isUndefined(evaluatePullRequestWatch(held.next, detail(), noRemarks).next.heldEdits);
-    const report = evaluatePullRequestWatch(held.next, detail(), [edited]);
+    const unchanged = evaluate(held.next, detail(), [edited], editedAt + 8 * 60_000);
+    assert.deepEqual(unchanged.changes, []);
+    const report = evaluate(unchanged.next, detail(), [edited], editedAt + 10 * 60_000);
     assert.deepEqual(report.changes, [{ kind: "edited-remarks", remarks: [edited] }]);
     assert.isUndefined(report.next.heldEdits);
     assert.isTrue(report.exhausted);
@@ -874,18 +878,40 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited, late]).changes, [
       { kind: "remarks", remarks: [late] },
     ]);
-    // An edit first read long after it was made has stopped changing, and other news carries one.
-    const minutesLater = Date.parse(edited.editedAt) + 5 * 60_000;
-    assert.deepEqual(evaluate(watching, detail(), [edited], minutesLater).changes, [
-      { kind: "edited-remarks", remarks: [edited] },
-    ]);
-    const posted = remark("reviewer", "2026-10-02T12:05:00Z");
-    const both = evaluatePullRequestWatch(watching, detail(), [edited, posted]);
+    // Other news carries an edit that is still held.
+    const posted = remark("reviewer", "2026-10-02T12:07:00Z");
+    const both = evaluatePullRequestWatch(held.next, detail(), [edited, posted]);
     assert.deepEqual(both.changes, [
       { kind: "remarks", remarks: [posted] },
       { kind: "edited-remarks", remarks: [edited] },
     ]);
     assert.isUndefined(both.next.heldEdits);
+  });
+
+  // regression: #30342 a status comment rewritten every few minutes woke the agent once per edit
+  it("wakes once for a comment edited every seven minutes, after the edits stop", () => {
+    const status = remark("status-bot[bot]", "2026-10-02T11:00:00Z", "Reviewing");
+    const start = Date.parse("2026-10-02T12:00:00Z");
+    let watching = watch({ headSha: "aaaaaaaaaa" });
+    let read = status;
+    const told: Array<string> = [];
+    for (let minute = 0; minute <= 70; minute += 2) {
+      if (minute % 7 < 2 && minute < 60) {
+        const at = start + (minute - (minute % 7)) * 60_000;
+        read = {
+          ...status,
+          body: `Step ${at}`,
+          editedAt: DateTime.formatIso(DateTime.makeUnsafe(at)),
+        };
+      }
+      const report = evaluate(watching, detail(), [read], start + minute * 60_000);
+      watching = report.next;
+      for (const change of report.changes) {
+        if (change.kind === "edited-remarks") told.push(...change.remarks.map((r) => r.body));
+        else if (change.kind === "remarks") told.push("new");
+      }
+    }
+    assert.deepEqual(told, [read.body]);
   });
 
   // regression: #30342 a bot that kept rewriting one status comment woke the agent on every edit
@@ -977,10 +1003,11 @@ describe("evaluatePullRequestWatch", () => {
       ...codexSummary("completed", false, "✅ Completed"),
       editedAt: "2026-10-02T12:06:00Z",
     };
-    // The result is an edit of the summary, told once a second read finds it unchanged.
+    // The result is an edit of the summary, told once it has stopped changing.
     const held = evaluatePullRequestWatch(first.next, detail(), [completed]);
     assert.deepEqual(held.changes, []);
-    const result = evaluatePullRequestWatch(held.next, detail(), [completed]);
+    const settled = Date.parse(completed.editedAt) + 10 * 60_000;
+    const result = evaluate(held.next, detail(), [completed], settled);
     assert.deepEqual(result.changes, [{ kind: "edited-remarks", remarks: [completed] }]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
   });
@@ -991,7 +1018,7 @@ describe("evaluatePullRequestWatch", () => {
     const docs = "Failed checks (1 warning)\n| Docstring Coverage |";
     const title = "Failed checks (1 warning)\n| Title check |";
     let watching = watch();
-    // Each text is read twice: an edit of the summary is told once a read finds it unchanged.
+    // Each text is read twice: an edit of the summary is told once it has stopped changing.
     const wakes = [
       docs,
       limit + docs,
@@ -1009,7 +1036,8 @@ describe("evaluatePullRequestWatch", () => {
         },
       ];
       const first = evaluatePullRequestWatch(watching, detail(), read);
-      const second = evaluatePullRequestWatch(first.next, detail(), read);
+      const settled = Date.parse(read[0]!.editedAt) + 10 * 60_000;
+      const second = evaluate(first.next, detail(), read, settled);
       watching = second.next;
       return first.changes.length + second.changes.length;
     });
