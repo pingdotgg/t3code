@@ -5630,7 +5630,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ).pipe(
             Effect.map((result) => ({
               ...result,
-              stdout: collapseBinaryFormatPatches(result.stdout),
+              stdout: options?.binaryPatch
+                ? result.stdout
+                : collapseBinaryFormatPatches(result.stdout),
             })),
           );
 

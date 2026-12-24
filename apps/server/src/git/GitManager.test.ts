@@ -1,4 +1,3 @@
-import * as CiMonitor from "../ci/CiMonitor.ts";
 import {
   type PullRequestActionInput,
   type PullRequestDetail,
@@ -11,8 +10,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as HttpClient from "effect/http/HttpClient";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
-import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import type * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -22,6 +20,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Exit from "effect/Exit";
@@ -91,7 +90,11 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
+import {
+  backgroundPolicyTestLayer,
+  pullRequestServiceTestLayer,
+} from "../../testkit/PullRequestFixtures.ts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -332,23 +335,6 @@ const createStackedBranches = Effect.fnUntraced(function* () {
   }
   return cwd;
 });
-
-function configureRemote(
-  cwd: string,
-  remoteName: string,
-  remotePath: string,
-  fetchNamespace: string,
-): Effect.Effect<void, GitCommandError, GitVcsDriver.GitVcsDriver> {
-  return Effect.gen(function* () {
-    yield* runGit(cwd, ["config", `remote.${remoteName}.url`, remotePath]);
-    yield* runGit(cwd, [
-      "config",
-      "--replace-all",
-      `remote.${remoteName}.fetch`,
-      `+refs/heads/*:refs/remotes/${fetchNamespace}/*`,
-    ]);
-  });
-}
 
 function configureVisibleRemoteUrlWithLocalRewrite(
   cwd: string,
@@ -2671,13 +2657,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           VcsStatusBroadcaster.layer.pipe(
             Layer.provide(
               GitWorkflowService.layer.pipe(
-                Layer.provide(
-                  Layer.mock(CiMonitor.CiMonitor)({
-                    recordPush: () => Effect.void,
-                    withPublication: (_cwd, effect) => effect,
-                  }),
-                ),
-                Layer.provide(Layer.mock(PullRequestService.PullRequestService)({})),
+                Layer.provide(pullRequestServiceTestLayer()),
                 Layer.provide(Layer.succeed(GitManager.GitManager, manager)),
                 Layer.provide(
                   VcsDriverRegistry.layer.pipe(
@@ -2687,11 +2667,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 ),
               ),
             ),
-            Layer.provide(
-              Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-                shouldRunScopeWork: () => Effect.succeed(true),
-              }),
-            ),
+            Layer.provide(backgroundPolicyTestLayer()),
           ),
         );
         const broadcaster = Context.get(context, VcsStatusBroadcaster.VcsStatusBroadcaster);
@@ -4575,13 +4551,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.writeFileSync(NodePath.join(repoDir, "a.txt"), "file a\n");
       NodeFS.writeFileSync(NodePath.join(repoDir, "b.txt"), "file b\n");
 
-      let generated: TextGeneration.CommitMessageGenerationInput | undefined;
       const { manager } = yield* makeManager({
         textGeneration: {
-          generateCommitMessage: (input) => {
-            generated = input;
-            return Effect.succeed({ subject: "Add file a", body: "" });
-          },
+          generateCommitMessage: () => Effect.succeed({ subject: "Add file a", body: "" }),
         },
       });
       const result = yield* runStackedAction(manager, {
@@ -4787,10 +4759,34 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.writeFileSync(NodePath.join(repoDir, "alpha.test.ts"), "test('alpha', () => {});\n");
       const betaContent = `export const beta = "${"x".repeat(2_100_000)}";\n`;
       NodeFS.writeFileSync(NodePath.join(repoDir, "beta.ts"), betaContent);
+      const random = yield* SecureRandom.SecureRandom;
+      const meshBytes = yield* random.randomBytes(8_100_000);
+      meshBytes[0] = 0;
+      NodeFS.writeFileSync(NodePath.join(repoDir, "mesh.bin"), meshBytes);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "mesh.pdf"), "%PDF-1.4\ntext-only header\n");
+      const meshBlob = (yield* runGit(repoDir, ["hash-object", "mesh.bin"])).stdout.trim();
+      yield* runGit(repoDir, ["add", "."]);
+      const expectedTree = (yield* runGit(repoDir, ["write-tree"])).stdout.trim();
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      expect(
+        (yield* git.execute({
+          operation: "GitManager.test.snapshotSize",
+          cwd: repoDir,
+          args: ["diff", "--cached", "--binary"],
+          maxOutputBytes: Number.POSITIVE_INFINITY,
+        })).stdout.length,
+      ).toBeGreaterThan(10_000_000);
+      yield* runGit(repoDir, ["reset", "--mixed", "HEAD"]);
 
       const { manager } = yield* makeManager({
         textGeneration: {
           generateCommitPlan: (input) => {
+            const binaryDetails = input.annotatedPatch
+              .split(/^### /m)
+              .find((unit) => unit.includes(": mesh.bin (whole file)"));
+            expect(binaryDetails).toContain("[Binary payload omitted]");
+            expect(binaryDetails?.length).toBeLessThan(1_000);
+            expect(input.annotatedPatch).toContain("+%PDF-1.4");
             const hunkIdByPath = new Map(
               input.changeUnitSummary.split(/\r?\n/g).map((line) => {
                 const [hunkId = "", path = ""] = line.split("\t");
@@ -4810,7 +4806,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 {
                   subject: "Add beta behavior",
                   body: "",
-                  hunkIds: [hunkIdByPath.get("beta.ts") ?? ""],
+                  hunkIds: ["beta.ts", "mesh.bin", "mesh.pdf"].map(
+                    (path) => hunkIdByPath.get(path) ?? "",
+                  ),
                 },
               ],
             });
@@ -4883,6 +4881,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.map((output) => output.stdout.trim().split("\n").toSorted()),
         ),
       ).toEqual(["alpha.test.ts", "alpha.ts"]);
+      expect((yield* runGit(repoDir, ["rev-parse", "HEAD^{tree}"])).stdout.trim()).toBe(
+        expectedTree,
+      );
+      expect((yield* runGit(repoDir, ["rev-parse", "HEAD:mesh.bin"])).stdout.trim()).toBe(meshBlob);
+      expect(NodeFS.readFileSync(NodePath.join(repoDir, "beta.ts"), "utf8")).toBe(betaContent);
       expect(
         yield* runGit(repoDir, ["status", "--porcelain"]).pipe(
           Effect.map((output) => output.stdout.trim()),
@@ -5029,6 +5032,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const commits: string[] = [];
       for (let i = 1; i <= 7; i++) {
         NodeFS.writeFileSync(NodePath.join(repoDir, `change-${i}.txt`), `Change ${i}\n`);
+        if (i === 3 && (mode === "all" || mode === "middle")) {
+          const random = yield* SecureRandom.SecureRandom;
+          const meshBytes = yield* random.randomBytes(8_100_000);
+          meshBytes[0] = 0;
+          NodeFS.writeFileSync(NodePath.join(repoDir, "mesh.bin"), meshBytes);
+        }
         yield* runGit(repoDir, ["add", "."]);
         yield* runGit(repoDir, ["commit", "-m", `Change ${i}`]);
         commits.push((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim());
@@ -5118,7 +5127,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(plans).toBe(0);
         expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(head);
       } else {
-        expect(Result.isSuccess(result)).toBe(true);
+        expect(
+          Result.isSuccess(result),
+          Result.isFailure(result) ? result.failure.message : undefined,
+        ).toBe(true);
         const start = mode === "all" || mode === "prefix" ? 0 : mode === "last-five" ? 2 : 1;
         const end = mode === "middle" || mode === "prefix" ? 5 : 6;
         expect(
@@ -5764,15 +5776,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const { manager } = yield* makeManager({ gitSpawnGate: gate });
         const workflow = yield* GitWorkflowService.make.pipe(
           Effect.provideService(GitManager.GitManager, manager),
-          Effect.provide(Layer.mock(PullRequestService.PullRequestService)({})),
-          Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+          Effect.provide(
+            Layer.mergeAll(
+              pullRequestServiceTestLayer(),
+              VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+            ),
+          ),
         );
 
         const events: string[] = [];
         const record = (name: string) => Effect.sync(() => void events.push(name));
         const action = yield* workflow
           .runStackedAction(
-            { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
+            {
+              cwd,
+              actionId: "publish",
+              action: "commit_push",
+              featureBranch: true,
+              splitCommits: false,
+            },
             {
               progressReporter: {
                 publish: (event) =>
@@ -8377,7 +8399,8 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
                   }),
               },
             }),
-            Layer.mock(SourceControlRateLimit.SourceControlRateLimit)({}),
+            SourceControlRateLimit.layer,
+            FeatureFlags.layerTest(),
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make(() => Effect.die("Unexpected HTTP request")),
@@ -9114,15 +9137,7 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
         const events: string[] = [];
         const workflows = yield* Effect.forEach([0, 1], () =>
           GitWorkflowService.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                Layer.mock(CiMonitor.CiMonitor)({
-                  recordPush: () => Effect.void,
-                  withPublication: (_cwd, effect) => effect,
-                }),
-                Layer.mock(PullRequestService.PullRequestService)({}),
-              ),
-            ),
+            Effect.provide(pullRequestServiceTestLayer()),
             // Cache the real filesystem result so startImmediately reaches lease acquisition.
             Effect.provideService(FileSystem.FileSystem, {
               ...fileSystem,

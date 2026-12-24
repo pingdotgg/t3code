@@ -16,7 +16,7 @@ import {
   summarizeLogicalChangeUnits,
 } from "./LogicalCommitPatch.ts";
 
-const PATCH_LIMIT = 10_000_000;
+const METADATA_LIMIT = 10_000_000;
 const isGitManagerError = Schema.is(GitManagerError);
 
 export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
@@ -76,6 +76,7 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
         env?: NodeJS.ProcessEnv;
         stdin?: string;
         allowNonZeroExit?: boolean;
+        maxOutputBytes?: number;
       } = {},
     ) =>
       git.execute({
@@ -85,7 +86,7 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
         env: { GIT_OPTIONAL_LOCKS: "0", ...options.env },
         ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
         ...(options.allowNonZeroExit ? { allowNonZeroExit: true } : {}),
-        maxOutputBytes: PATCH_LIMIT,
+        maxOutputBytes: options.maxOutputBytes ?? METADATA_LIMIT,
       });
     const output = (args: readonly string[], options?: Parameters<typeof execute>[1]) =>
       execute(args, options).pipe(Effect.map((result) => result.stdout.trim()));
@@ -97,11 +98,11 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
         "filePaths" in request.scope ? request.scope.filePaths : undefined,
         {
           binaryPatch: true,
-          maxOutputBytes: PATCH_LIMIT,
+          maxOutputBytes: Number.POSITIVE_INFINITY,
         },
       );
       if (prepared?.stagedPatchTruncated)
-        return yield* fail(`Logical commit snapshots support patches up to ${PATCH_LIMIT} bytes.`);
+        return yield* fail("Could not read the complete snapshot patch for logical commits.");
       return prepared?.stagedPatch ?? "";
     });
     const readHead = () => output(["rev-parse", "--verify", "HEAD"], { allowNonZeroExit: true });
@@ -191,17 +192,12 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
           followingCommits.push(raw.stdout);
         }
       }
-      const diff = yield* execute([
-        "diff",
-        "--binary",
-        "--full-index",
-        "--no-ext-diff",
-        "--no-textconv",
-        base,
-        rangeHead,
-      ]);
+      const diff = yield* execute(
+        ["diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", base, rangeHead],
+        { maxOutputBytes: Number.POSITIVE_INFINITY },
+      );
       if (diff.stdoutTruncated)
-        return yield* fail(`Logical commit snapshots support patches up to ${PATCH_LIMIT} bytes.`);
+        return yield* fail("Could not read the complete snapshot patch for logical commits.");
       patch = diff.stdout;
     } else {
       patch = worktree;
