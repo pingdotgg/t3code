@@ -58,6 +58,7 @@ export const layer = Layer.effectDiscard(
       );
 
     // Run under the thread lock, so an answer or a stop lands first or sees the message-mode question.
+    // Untraced: `releaseQuestions` owns the span.
     const releaseQuestion = Effect.fnUntraced(function* (
       threadId: ThreadId,
       request: OrchestrationV2RuntimeRequest,
