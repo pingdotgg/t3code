@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Net from "@t3tools/shared/Net";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -460,6 +461,64 @@ it.live("a file loads again with the current version of the helpers it imports",
       { concurrency: "unbounded" },
     );
     assert.equal(stdout.trim(), "[[1],[2]]", stderr);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+// Real servers, since the error a script throws in a late callback ends the process it runs in.
+it.live("a step that throws in a callback does not end the server at every restart", () =>
+  Effect.gen(function* () {
+    const { at, fileSystem, home, path } = yield* makeFolder();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const port = yield* Net.make().reserveLoopbackPort();
+    yield* fileSystem.makeDirectory(path.join(home, "userdata"));
+    yield* fileSystem.writeFileString(
+      path.join(home, "userdata", "settings.json"),
+      '{"workflowsEnabled": true}',
+    );
+    yield* fileSystem.writeFileString(
+      at("late-throw.ts"),
+      `T3.workflow("late-throw", { version: 1, payload: Schema.Struct({}) }, () =>
+  T3.step("read", { returns: Schema.Unknown }, Effect.promise(() =>
+    new Promise((resolve) => { setTimeout(() => resolve(JSON.parse("not json")), 100); }),
+  )),
+);
+`,
+    );
+    const t3 = (...args: ReadonlyArray<string>) =>
+      spawner.spawn(
+        ChildProcess.make(
+          process.execPath,
+          [path.join(import.meta.dirname, "../bin.ts"), ...args, "--base-dir", home],
+          { env: { T3CODE_WORKFLOWS: path.dirname(at("late-throw.ts")) }, extendEnv: true },
+        ),
+      );
+    const serve = t3("serve", "--host", "127.0.0.1", "--port", String(port));
+    const output = (child: ChildProcessSpawner.ChildProcessHandle) =>
+      child.stdout.pipe(Stream.decodeText(), Stream.mkString);
+
+    const first = yield* serve;
+    yield* first.stdout.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.takeUntil((line) => line.includes("pairing")),
+      Stream.runDrain,
+    );
+    yield* Effect.flatMap(
+      t3("workflow", "start", "late-throw", "--key", "late"),
+      (child) => child.exitCode,
+    );
+
+    // A fix may keep the first server up or let it end a few times, but not at every restart.
+    let server = first;
+    let ended = yield* Effect.timeoutOption(server.exitCode, "10 seconds");
+    for (let restart = 0; restart < 3 && Option.isSome(ended); restart++) {
+      server = yield* serve;
+      yield* Effect.forkScoped(Stream.runDrain(server.all));
+      ended = yield* Effect.timeoutOption(server.exitCode, "10 seconds");
+    }
+    assert.isTrue(Option.isNone(ended), "the server ended at every restart");
+    const paused = yield* Effect.flatMap(t3("workflow", "list", "--status", "paused"), output);
+    assert.include(paused, "late-throw");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
