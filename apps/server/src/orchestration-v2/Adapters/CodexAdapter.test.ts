@@ -2968,6 +2968,66 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #5024 Codex skips hooks nobody has approved, and the thread ran without saying so
+  it.effect.each(["untrusted", "modified"] as const)(
+    "tells the user when Codex skips an enabled %s hook",
+    (trustStatus) =>
+      Effect.gen(function* () {
+        const { harness } = yield* openCodexHarness({
+          scenario: `codex-hook-review-${trustStatus}`,
+          ensureThread: false,
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "hooks/list"
+                ? Effect.succeed({
+                    data: [
+                      {
+                        cwd: "/workspace",
+                        errors: [],
+                        warnings: [],
+                        hooks: [
+                          {
+                            key: "/home/me/.codex/hooks.json:user_prompt_submit:0:0",
+                            eventName: "userPromptSubmit",
+                            handlerType: "command",
+                            command: "./audit.sh",
+                            sourcePath: "/home/me/.codex/hooks.json",
+                            source: "user",
+                            enabled: true,
+                            isManaged: false,
+                            trustStatus,
+                            currentHash: "sha256:0",
+                            displayOrder: 0,
+                            timeoutSec: 600,
+                          },
+                        ],
+                      },
+                    ],
+                  })
+                : defaultHandle(),
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "completed" }),
+          },
+        });
+        const exit = yield* harness.ensureThread({ threadId: harness.defaultThreadId }).pipe(
+          Effect.flatMap((thread) => thread.turn("work")),
+          Effect.exit,
+        );
+        const shown = [
+          ...harness
+            .turnItems()
+            .flatMap((item) =>
+              item.type === "system_notice" ? [`${item.title}\n${item.message}`] : [],
+            ),
+          ...(Exit.isFailure(exit) ? [Cause.pretty(exit.cause)] : []),
+        ];
+        assert.isTrue(
+          shown.some((text) => /hook/i.test(text)),
+          "neither a notice nor a refusal mentions the skipped hook",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
   it.effect("strips terminal escapes from a completed hook's warning", () =>
     Effect.gen(function* () {
