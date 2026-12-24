@@ -11,11 +11,9 @@ import {
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
-import {
-  AuthSettingsWriteScope,
-  type ProviderApprovalOption,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -500,7 +498,11 @@ export function PendingUserInputCard(props: {
                   <TextInput
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
-                    placeholder={m(msg("Or type a custom answer"))}
+                    placeholder={
+                      question.options.length === 0
+                        ? m(msg("Type your answer"))
+                        : m(msg("Or type a custom answer"))
+                    }
                     onTextChanged={(change) =>
                       setUserInputCustomAnswer(props.threadRef, request, question, change.text)
                     }

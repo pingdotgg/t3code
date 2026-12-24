@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { decodeUndeclaredUtf8Html } from "@t3tools/client-runtime/file-preview";
 import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
 import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
@@ -18,30 +20,32 @@ import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import {
   encodeSpeechWav,
   m4aRecordingName,
   type SelectableAudioModel,
   voiceMessageDuration,
 } from "@t3tools/shared/speech";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   type ChatFileAttachment,
   type ChatImageAttachment,
-  type EnvironmentId,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -79,6 +83,8 @@ type UploadRequest = {
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
 const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
+/** The outbox's unsent chats. Their uploads are held like a draft's, so a retry joins them. */
+export const unsentAttachmentsAtom = Atom.make<ReadonlyArray<Draft>>([]).pipe(Atom.keepAlive);
 export const draftAttachmentKeysAtom = Atom.map(draftsAtom, Object.keys);
 export const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
@@ -295,48 +301,49 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
   );
 });
 
-// Draft attachments upload as soon as their environment is connected and operable, like
-// apps/mobile's composer upload worker; a send joins the running upload.
-const uploadRequestsAtom = Atom.make((get) =>
-  Object.values(get(draftsAtom)).flatMap(({ environmentId, attachments }) => {
+// Draft and unsent attachments upload as soon as their environment is connected and operable,
+// like apps/mobile's composer upload worker; a send joins the running upload.
+const uploadRequestsAtom = Atom.make((get) => {
+  const disconnected = new Set<EnvironmentId>();
+  const drafts = [...Object.values(get(draftsAtom)), ...get(unsentAttachmentsAtom)];
+  const requests = drafts.flatMap(({ environmentId, attachments }): UploadRequest[] => {
     // The session and prepared connection outlive a dropped socket (Android closes it while a
     // system picker covers the app), and an upload started before the reconnect fails to mint.
+    const config = get(serverEnvironment.configValueAtom(environmentId));
     const connected =
+      config !== null &&
       get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected" &&
       sessionHasScope(
         get(environmentSession.sessionStateAtom(environmentId)),
         AuthOrchestrationOperateScope,
       ) &&
       Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
-    const config = get(serverEnvironment.configValueAtom(environmentId));
-    return attachments.map((attachment) => ({
-      startable: connected && canUpload(attachment, config),
-      request: { environmentId, attachment },
-    }));
-  }),
-).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
+    if (!connected) disconnected.add(environmentId);
+    return attachments
+      .filter((attachment) => !connected || canUpload(attachment, config))
+      .map((attachment) => ({ environmentId, attachment }));
+  });
+  return { requests, disconnected };
+}).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
 
 let registry: ReturnType<typeof createRegistry> | null = null;
 function createRegistry() {
   const uploads = createAttachmentUploadRegistry<UploadRequest>({
     key: (request) => uploadKey(request.environmentId, request.attachment.id),
     environmentId: (request) => request.environmentId,
-    concurrencyPerEnvironment: 3,
+    // Android's uploader waits only 10 seconds for an answer. On a slow line, several photos at
+    // once take longer than that, and none of them ever counts as uploaded.
+    concurrencyPerEnvironment: Platform.OS === "ios" ? ATTACHMENT_UPLOADS_PER_ENVIRONMENT : 1,
+    address: ({ environmentId }) =>
+      Option.getOrUndefined(
+        appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+      )?.httpBaseUrl,
     upload: uploadAttachment,
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
-  // An upload that is running or done stays held while its environment reconnects, so the
-  // reconnect does not send it again.
-  const held = (entry: { readonly startable: boolean; readonly request: UploadRequest }) => {
-    if (entry.startable) return true;
-    const status = uploads.status(
-      uploadKey(entry.request.environmentId, entry.request.attachment.id),
-    );
-    return status?.status === "uploading" || status?.status === "ready";
-  };
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
-    (entries) => uploads.sync(entries.filter(held).map((entry) => entry.request)),
+    ({ requests, disconnected }) => uploads.sync(requests, disconnected),
     { immediate: true },
   );
   return uploads;
@@ -493,7 +500,7 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   return yield* queue.upload(request);
 });
 
-/** Uploads the attachments in order and resolves their message references, or an error to show. */
+/** Uploads the attachments and resolves their message references in order, or an error to show. */
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
@@ -519,10 +526,14 @@ export async function uploadAttachmentsForSend(
     };
   }
   return Effect.runPromise(
-    Effect.forEach(attachments, (attachment) =>
-      uploadForSend({ environmentId, attachment }).pipe(
-        Effect.map((id) => attachmentReference(attachment, id)),
-      ),
+    Effect.forEach(
+      attachments,
+      (attachment) =>
+        uploadForSend({ environmentId, attachment }).pipe(
+          Effect.map((id) => attachmentReference(attachment, id)),
+        ),
+      // Joined all at once, so none is let go and starts over while the send waits for another.
+      { concurrency: "unbounded" },
     ).pipe(
       Effect.match({
         onSuccess: (references) => ({ _tag: "Ready" as const, references }),
@@ -810,14 +821,46 @@ async function importPastedText(
   return true;
 }
 
+const HTML_PREVIEW_COPIES = "attachment-previews/draft-html";
+
+/** Quick Look reads undeclared UTF-8 HTML as Windows-1252 unless it starts with a byte order mark. */
+async function draftPreviewPaths(
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<Array<string>> {
+  const isHtml = (attachment: DraftAttachment) => filePreviewKind(attachment) === "html";
+  if (Platform.OS !== "ios" || !attachments.some(isHtml)) {
+    return attachments.map((attachment) => attachment.path);
+  }
+  // Quick Look reports no dismissal, so the copies stay until the next HTML preview.
+  await t3Platform()
+    .removeCacheFiles(HTML_PREVIEW_COPIES)
+    .catch(() => undefined);
+  return Promise.all(
+    attachments.map(async (attachment) => {
+      if (!isHtml(attachment)) return attachment.path;
+      try {
+        const bytes = await t3Platform().readCacheFileBytes(attachment.path);
+        const html = decodeUndeclaredUtf8Html(bytes);
+        if (html === null) return attachment.path;
+        const copy = `${HTML_PREVIEW_COPIES}/${attachment.id}.html`;
+        await t3Platform().writeCacheFile(copy, `\uFEFF${html}`);
+        return copy;
+      } catch {
+        return attachment.path;
+      }
+    }),
+  );
+}
+
 /** apps/mobile's draft attachment preview: Quick Look over the draft's files, from `id`. */
-export function previewDraftAttachments(
+export async function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
-): void {
+): Promise<void> {
+  const paths = await draftPreviewPaths(attachments);
   picker ??= new T3UIKit();
   picker.previewCacheFiles(
-    attachments.map((attachment) => attachment.path),
+    paths,
     attachments.map((attachment) =>
       voiceMessageDuration(attachment) === null ? attachment.name : mNow(msg("Audio")),
     ),
