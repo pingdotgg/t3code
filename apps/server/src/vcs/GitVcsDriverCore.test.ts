@@ -921,6 +921,44 @@ it.effect("reads the project's own repository when the server inherited GIT_DIR"
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("lists changed submodules that their ignore setting hides from status", () =>
+  withGitFileProtocol(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        // Both levels set `ignore = all`, so the root's status shows none of their edits.
+        const addIgnoredSubmodule = (cwd: string, url: string, name: string) =>
+          Effect.gen(function* () {
+            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(url).href, name]);
+            yield* git(cwd, ["config", "-f", ".gitmodules", `submodule.${name}.ignore`, "all"]);
+            yield* git(cwd, ["add", ".gitmodules"]);
+            yield* git(cwd, ["commit", "-m", `add ${name}`]);
+          });
+        const nested = yield* makeTmpDir("git-ignored-submodule-nested-");
+        yield* initRepoWithCommit(nested);
+        const library = yield* makeTmpDir("git-ignored-submodule-library-");
+        yield* initRepoWithCommit(library);
+        yield* addIgnoredSubmodule(library, nested, "nested");
+        const root = yield* makeTmpDir();
+        yield* initRepoWithCommit(root);
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), []);
+        yield* addIgnoredSubmodule(root, library, "library");
+        yield* git(root, ["submodule", "update", "--init", "--recursive"]);
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), []);
+
+        yield* writeTextFile(root, "library/README.md", "edited\n");
+        yield* writeTextFile(root, "library/nested/new.txt", "new\n");
+        assert.equal(yield* git(root, ["status", "--porcelain"]), "");
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), ["library", "library/nested"]);
+
+        // An edit only in the nested submodule leaves its parent's own status clean.
+        yield* git(NodePath.join(root, "library"), ["checkout", "--", "README.md"]);
+        assert.deepEqual(yield* driver.listChangedSubmodules(root), ["library/nested"]);
+      }),
+    ),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("starts a worktree from a branch that shares its name with a tag", () =>
   Effect.scoped(
     Effect.gen(function* () {

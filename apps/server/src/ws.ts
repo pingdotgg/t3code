@@ -354,6 +354,7 @@ import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts"
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
+import { withChangedSubmodules } from "./vcs/changedSubmodules.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
@@ -4930,6 +4931,13 @@ const layerWsRpc = (
             vcsStatusBroadcaster
               .refreshStatus(input.cwd, { localOnly: input.localOnly ?? false })
               .pipe(
+                Effect.filterOrElse(
+                  (result) => input.includeIgnoredSubmodules !== true || !result.isRepo,
+                  (result) =>
+                    gitWorkflow
+                      .listChangedSubmodules(input.cwd)
+                      .pipe(Effect.map((paths) => withChangedSubmodules(result, paths))),
+                ),
                 Effect.map((result) =>
                   input.omitResult === true
                     ? {

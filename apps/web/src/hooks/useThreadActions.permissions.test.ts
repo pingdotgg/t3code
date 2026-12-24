@@ -624,6 +624,12 @@ describe("thread action permissions", () => {
     expect(question).toContain("  src/edited.ts\n  notes/untracked.md");
     // Declining keeps the worktree.
     expect(state.requests.map((request) => request.action)).toEqual(["refreshStatus", "delete"]);
+    // The read skips remote work and includes submodules whose `ignore` setting hides edits.
+    expect(state.requests[0]!.input).toEqual({
+      cwd: "/worktrees/dirty-thread",
+      localOnly: true,
+      includeIgnoredSubmodules: true,
+    });
 
     // A status read that fails never reads as clean.
     state.archivedThreads = [archivedShell(target.threadId, "/worktrees/dirty-thread")];

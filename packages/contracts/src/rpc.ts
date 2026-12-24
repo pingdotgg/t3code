@@ -2106,6 +2106,8 @@ const WsVcsRefreshStatusRpc = Rpc.make(WS_METHODS.vcsRefreshStatus, {
   payload: Schema.Struct({
     ...VcsStatusInput.fields,
     localOnly: Schema.optional(Schema.Boolean),
+    /** Also list populated submodules whose changes their `ignore` setting hides from status. */
+    includeIgnoredSubmodules: Schema.optional(Schema.Boolean),
     /** Omit the full status body when updates already arrive over `subscribeVcsStatus`. */
     omitResult: Schema.optional(Schema.Boolean),
   }),

@@ -11229,6 +11229,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(Effect.ensuring(dropFetchedRef));
   });
 
+  const listChangedSubmodules: GitVcsDriver.GitVcsDriver["Service"]["listChangedSubmodules"] =
+    Effect.fn("listChangedSubmodules")(function* (cwd) {
+      if (!(yield* hasGitmodules(cwd))) return [];
+      // Each submodule reads its own status: the parent's --ignore-submodules flag does not
+      // reach nested submodules. `dirty` still reports a nested submodule's moved commit.
+      const stdout = yield* runGitStdout("GitVcsDriver.listChangedSubmodules", cwd, [
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "submodule",
+        "foreach",
+        "--quiet",
+        "--recursive",
+        'if [ -n "$(git -c core.fsmonitor=false status --porcelain --ignore-submodules=dirty)" ]; then printf "%s\\0" "$displaypath"; fi',
+      ]);
+      return stdout.split("\0").filter(Boolean);
+    });
+
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
     Effect.fn("refreshCheckedOutBranch")(function* (input) {
       const readHeadRef = executeGit(
@@ -12323,6 +12339,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     refreshCheckedOutBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, refreshCheckedOutBranch(input));
     }),
+    listChangedSubmodules,
     ensureRemote: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, ensureRemote(input));
     }),

@@ -468,7 +468,8 @@ export function useThreadActions() {
   const readWorktreeLocalChanges = async (environmentId: EnvironmentId, worktreePath: string) => {
     const result = await refreshVcsStatus({
       environmentId,
-      input: { cwd: worktreePath, localOnly: true },
+      // A forced removal also deletes edits that a submodule's `ignore` setting hides.
+      input: { cwd: worktreePath, localOnly: true, includeIgnoredSubmodules: true },
     });
     // An omitted status carries no file list, so it is as unknown as a failed read.
     const status = result._tag === "Success" && !("omitted" in result.value) ? result.value : null;

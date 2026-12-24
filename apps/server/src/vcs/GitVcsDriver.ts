@@ -586,6 +586,13 @@ export class GitVcsDriver extends Context.Service<
     readonly refreshCheckedOutBranch: (
       input: GitRefreshCheckedOutBranchInput,
     ) => Effect.Effect<GitRefreshCheckedOutBranchResult, GitCommandError>;
+    /**
+     * Populated submodules, nested ones included, with uncommitted changes. Unlike `status`,
+     * this ignores each submodule's `ignore` setting, which can hide edits from the parent.
+     */
+    readonly listChangedSubmodules: (
+      cwd: string,
+    ) => Effect.Effect<ReadonlyArray<string>, GitCommandError>;
     readonly ensureRemote: (input: GitEnsureRemoteInput) => Effect.Effect<string, GitCommandError>;
     readonly resolvePrimaryRemoteName: (cwd: string) => Effect.Effect<string, GitCommandError>;
     readonly resolvePublishedBranchRef: (
