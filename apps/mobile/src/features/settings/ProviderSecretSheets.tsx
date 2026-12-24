@@ -42,6 +42,7 @@ type Save = ReturnType<typeof useProviderInstanceEditor>["save"];
 
 /** A form's save: closes it once saved, and otherwise shows why under the value. */
 function useFormSave(save: Save, onClose: () => void) {
+  const gt = useGT();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return {
@@ -56,7 +57,7 @@ function useFormSave(save: Save, onClose: () => void) {
       const { saved, error } = await save(next);
       setSaving(false);
       if (saved) onClose();
-      else setProblem(error);
+      else setProblem(error ?? gt`The connection dropped before this finished.`);
     },
   };
 }

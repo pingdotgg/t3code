@@ -16,7 +16,6 @@ import {
   settleProviderInstanceSave,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -95,13 +94,8 @@ export function useProviderInstanceEditor(
 
   /** Resolves the error to show, or null once saved or when the save was interrupted. */
   async function save(next: ProviderInstanceConfig): Promise<SaveOutcome> {
-    if (!row) return { saved: false, error: null };
-    if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) {
-      const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-      const reason = sessionDeniesScope(session, AuthProvidersManageScope)
-        ? msg`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
-        : msg("The environment is not connected. Reconnect it and try again.");
-      return { saved: false, error: m(reason) };
+    if (!row || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) {
+      return { saved: false, error: null };
     }
     return run<SaveOutcome>(
       async () => {

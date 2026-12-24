@@ -18,6 +18,8 @@ import {
   settingSecretSources,
 } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ProviderInstanceConfig,
@@ -34,7 +36,7 @@ import { type ReactNode, useState } from "react";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard } from "../../ui/uikit.ts";
@@ -74,7 +76,11 @@ function useFormSave(environmentId: EnvironmentId, instanceId: ProviderInstanceI
         const { saved, error } = await editor.save(settled.next);
         setSaving(false);
         if (!saved) {
-          setProblem(error);
+          const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+          const unexplained = sessionDeniesScope(session, AuthProvidersManageScope)
+            ? msg`This session can view ${{ environment: editor.environment.label }}'s providers but can't change their settings.`
+            : msg("The connection dropped before this finished.");
+          setProblem(error ?? m(unexplained));
           return;
         }
       }

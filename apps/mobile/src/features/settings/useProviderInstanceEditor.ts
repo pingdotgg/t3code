@@ -28,11 +28,7 @@ import { useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
-import {
-  environmentSession,
-  readEnvironmentScope,
-  readEnvironmentScopeDenied,
-} from "../../state/session";
+import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { SettingsTarget } from "./settings-environment-filter";
 import { resolveMobileSettingsTargets } from "./settings-scoped-server";
@@ -100,10 +96,7 @@ export function useProviderInstanceEditor(
   /** Resolves the error to show, or null once saved or when the save was interrupted. */
   async function save(next: ProviderInstanceConfig): Promise<SaveOutcome> {
     if (!row || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) {
-      // The lookup can also fail with the connection, while an open sheet waits for a reason.
-      const unknown = row && !readEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
-      const error = gt`The environment is not connected. Reconnect it and try again.`;
-      return { saved: false, error: unknown ? error : null };
+      return { saved: false, error: null };
     }
     return run<SaveOutcome>(
       async () => {
