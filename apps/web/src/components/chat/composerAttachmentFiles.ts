@@ -373,7 +373,7 @@ export function shouldHandleComposerAttachmentPaste(input: {
   // text beside an <img>, and a Finder copy adds the file names.
   const lines = input.plainText.split(/\r?\n/).filter((line) => line.length > 0);
   if (lines.length === 0) return hasImage;
-  const names = new Set(input.files.map((file) => file.name));
-  if (lines.every((line) => names.has(line))) return true;
+  const names = new Set(input.files.map((file) => file.name.normalize("NFC")));
+  if (lines.every((line) => names.has(line.normalize("NFC")))) return true;
   return hasImage && input.htmlIsOnlyImage === true;
 }
