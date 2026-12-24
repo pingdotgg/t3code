@@ -1916,7 +1916,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const planForwardNavigation = (
     threadKey: string,
     coParkingKeys?: ReadonlySet<string>,
-    wrap = true,
+    { wrap = true, skipWorking = false } = {},
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
@@ -1948,7 +1948,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return (
           thread !== null &&
           thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, { now })
+          !effectiveSnoozed(thread, { now }) &&
+          !(skipWorking && isThreadWorking(thread))
         );
       });
       if (nextRef) navigateToThread(nextRef);
@@ -2007,7 +2008,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>
-      planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
+      planForwardNavigation(scopedThreadKey(threadRef), undefined, {
+        wrap: false,
+        skipWorking: true,
+      }) ?? (() => {}),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's list order in the module-level advanceToNextThread registry
   useEffect(() => registerAdvanceToNextThread(planNextThreadStable), [planNextThreadStable]);
