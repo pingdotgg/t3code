@@ -69,7 +69,7 @@ export function applyRuntimeModePick(input: {
 
   let first = true;
   let saving = false;
-  let told = false;
+  let told: "info" | "error" | undefined;
   let pickedOver: RuntimeMode | undefined;
   let unsubscribe = () => {};
   const entry: ThreadPick = {
@@ -96,8 +96,9 @@ export function applyRuntimeModePick(input: {
     if (input.held() === pick) input.release();
   };
   const tell = (kind: "info" | "error", title: string, description: string) => {
-    if (!told) input.tell(kind, title, description);
-    told = true;
+    if (told === "error" || told === kind) return;
+    told = kind;
+    input.tell(kind, title, description);
   };
 
   const save = async (expectedRuntimeMode: RuntimeMode) => {
@@ -115,22 +116,22 @@ export function applyRuntimeModePick(input: {
     const { thread } = registry.get(shownAtom);
     const movedToPick = thread?.runtimeMode === pick && pickedOver !== pick;
     if (result._tag === "Success" || movedToPick) return release();
+    const detail = isAtomCommandInterrupted(result)
+      ? m(msg("The connection dropped before this finished."))
+      : (thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")));
+    // The thread is stricter than the pick by now, which may not show here yet.
+    const changedElsewhere = detail === RUNTIME_MODE_CHANGED_ELSEWHERE_REASON;
     // Otherwise it was refused for a run this client had not seen yet, and waits for its end.
-    if (thread === null || runtimeModeCanChange(thread)) {
-      const detail = isAtomCommandInterrupted(result)
-        ? m(msg("The connection dropped before this finished."))
-        : (thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")));
-      // The thread can have become stricter meanwhile, so a wider pick is not kept.
+    if (changedElsewhere || thread === null || runtimeModeCanChange(thread)) {
+      // A pick wider than the thread is not kept, as the next message would save it.
       const kept =
         input.sentWithNextMessage &&
+        !changedElsewhere &&
         !isRuntimeModeAbove(pick, thread?.runtimeMode ?? expectedRuntimeMode);
       tell(
         "error",
         m(msg("Could not change permissions")),
-        // After that refusal the pick is dropped as soon as the thread's new mode shows here.
-        kept && detail !== RUNTIME_MODE_CHANGED_ELSEWHERE_REASON
-          ? m(msg`Your pick applies to your next message. ${{ detail }}`)
-          : detail,
+        kept ? m(msg`Your pick applies to your next message. ${{ detail }}`) : detail,
       );
       if (!kept) return release();
       // A stricter pick tries again on every change of the thread, also one during this save:

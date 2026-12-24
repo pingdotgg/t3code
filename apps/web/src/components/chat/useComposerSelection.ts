@@ -106,7 +106,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   }, [environmentId, serverThreadId, resumeRuntimeModePick]);
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
-    if (mode === runtimeMode) return;
+    // Picked again, a mode the thread does not have yet is saved again.
+    if (mode === runtimeMode && mode === (activeThread?.runtimeMode ?? mode)) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     // A sent draft already launched its thread with the mode picked before.
     const threadRef = isLocalDraftThread

@@ -37,7 +37,14 @@ export function useApplyThreadRuntimeModePick() {
       save: setRuntimeMode,
       sentWithNextMessage: true,
       tell: (type, title, description) =>
-        toastManager.add(stackedThreadToast({ type, title, description })),
+        toastManager.add(
+          stackedThreadToast({
+            type,
+            title,
+            description,
+            ...(type === "info" && made === null && { data: { threadRef } }),
+          }),
+        ),
       m,
     });
   };

@@ -533,11 +533,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     void visitThread(threadRef);
     void waitForComposerDraftsLoaded().then(() =>
       selectThreadRuntimeMode(threadRef, null, {
-        tell: (_kind, title, message) => void showAlert(title, message),
+        tell: (kind, title, message) => {
+          if (kind === "error" || navigation.isFocused()) void showAlert(title, message);
+        },
         m: mNow,
       }),
     );
-  }, [threadRef]);
+  }, [navigation, threadRef]);
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;

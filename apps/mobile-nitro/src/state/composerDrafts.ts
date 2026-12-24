@@ -362,7 +362,7 @@ export function keepUnsentMessage(
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
-  update(to, ({ runtimeModePick }) => ({ runtimeModePick, ...draft }));
+  update(to, ({ runtimeModePick = draft.runtimeModePick }) => ({ ...draft, runtimeModePick }));
   clearComposerDraft(from);
 }
 

@@ -10,6 +10,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
+import { rootNavigationRef } from "../lib/rootNavigation";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { type M, msg } from "gt-react-native";
@@ -103,7 +104,14 @@ export function selectThreadRuntimeMode(
         label: "change permissions",
       }),
     sentWithNextMessage: true,
-    tell: (_kind, title, description) => Dialog.alert(title, description),
+    tell: (kind, title, description) => {
+      const shown = rootNavigationRef.getCurrentRoute()?.params as
+        | { threadId?: string }
+        | undefined;
+      // A resumed pick can speak after its thread left the screen.
+      if (made || kind === "error" || shown?.threadId === ref.threadId)
+        Dialog.alert(title, description);
+    },
     m,
   });
 }

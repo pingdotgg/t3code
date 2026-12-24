@@ -1003,6 +1003,17 @@ describe("a permission pick on an existing thread", () => {
     h.show(at("idle", "full-access"));
     await h.saves[1]!.reply(false);
     expect(saved(h)).toEqual(["approval-required", "approval-required", "approval-required"]);
+    expect(h.told).toEqual(["error"]);
+  });
+
+  it("tells a failed save after the notice that it waits for the run", async () => {
+    const h = setup("waited", at("running", "full-access"));
+    h.pick("approval-required");
+    h.show(at("idle", "full-access"));
+    await h.saves[0]!.reply(false);
+    expect(h.told).toEqual(["info", "error"]);
+    h.show(at("running", "full-access"));
+    expect(h.told).toEqual(["info", "error"]);
   });
 
   // Until the list is live, the thread can be stricter than its old copy shows.
@@ -1053,12 +1064,12 @@ describe("a permission pick on an existing thread", () => {
     await h.saves[1]!.reply(false);
     expect(h.composer.held).toBeNull();
 
-    // Refused before the new mode shows here: no promise about the next message.
+    // Refused before the new mode shows here: a message sent until then must not bring the pick.
     h.show(at("idle", "full-access"));
     h.pick("auto");
+    h.show(at("running", "full-access"));
     await h.saves[2]!.reply(false, RUNTIME_MODE_CHANGED_ELSEWHERE_REASON);
     expect(h.descriptions.at(-1)).toBe(RUNTIME_MODE_CHANGED_ELSEWHERE_REASON);
-    h.show(at("idle", "approval-required"));
     expect(h.composer.held).toBeNull();
   });
 
