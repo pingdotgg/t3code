@@ -321,6 +321,7 @@ export default Effect.gen(function* () {
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN created_sequence INTEGER`;
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN completed_sequence INTEGER`;
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN dispatched_sequence INTEGER`;
+  yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN completion_observed_sequence INTEGER`;
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN observed_sequence INTEGER`;
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN queue_hold_unknown_until TEXT`;
   yield* sql`ALTER TABLE orchestration_v2_projection_runs ADD COLUMN queue_holds_json TEXT`;
@@ -389,7 +390,7 @@ export default Effect.gen(function* () {
         NULLIF(json_group_array(json_array(occurred_at, previous_status, previous_end, sequence, (
           SELECT e.sequence FROM orchestration_events e WHERE e.sequence = previous_completion_sequence
             AND (e.event_type = 'run.created' OR julianday(e.occurred_at) = julianday(previous_end))
-        )) ORDER BY sequence)
+        ), previous_completion_sequence) ORDER BY sequence)
           FILTER (WHERE previous_end IS NOT NULL AND previous_status <> 'rolled_back'
             AND (status IN ('preparing', 'rolled_back')
               OR (previous_status = 'completed' AND status = 'interrupted'))), '[]') AS completions
@@ -423,14 +424,18 @@ export default Effect.gen(function* () {
     SET created_sequence = history.created_sequence, observed_sequence = history.observed_sequence,
       dispatched_sequence = CASE WHEN history.dispatched_sequence > COALESCE(history.queued_sequence, 0)
         THEN history.dispatched_sequence END,
-      -- A later checkpoint can repeat a pruned completion without establishing its commit.
-      completed_sequence = CASE WHEN run.completed_at IS NOT NULL THEN (
-        SELECT e.sequence FROM orchestration_events e WHERE e.sequence = history.completed_sequence
-          AND (e.event_type = 'run.created' OR julianday(e.occurred_at) = julianday(run.completed_at))
-      ) END,
+      -- A checkpoint proves completion by its own commit, but cannot date the original event.
+      completion_observed_sequence = CASE WHEN run.completed_at IS NOT NULL
+        AND julianday(completion.occurred_at) <> julianday(run.completed_at)
+        AND julianday(json_extract(completion.payload_json, '$.completedAt')) = julianday(run.completed_at)
+        AND json_extract(completion.payload_json, '$.status') = run.status THEN completion.sequence END,
+      completed_sequence = CASE WHEN run.completed_at IS NOT NULL
+        AND (completion.event_type = 'run.created' OR julianday(completion.occurred_at) = julianday(run.completed_at))
+        THEN completion.sequence END,
       queue_hold_unknown_until = history.unknown_until, queue_holds_json = history.holds, queue_moves_json = history.moves,
       prior_completions_json = history.completions, prior_dispatches_json = dispatches.intervals
-    FROM history LEFT JOIN dispatches USING (stream_id, run_id)
+    FROM history LEFT JOIN dispatches ON dispatches.stream_id = history.stream_id AND dispatches.run_id = history.run_id
+    LEFT JOIN orchestration_events completion ON completion.sequence = history.completed_sequence
     WHERE run.thread_id = history.stream_id AND run.run_id = history.run_id
   `;
   yield* sql`

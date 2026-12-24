@@ -119,7 +119,9 @@ describe("runMigrations", () => {
           '{"id":"limit","runId":"kept","type":"error","status":"failed","failure":{"class":"usage_limit"}}', '{}', 2),
           ('compact-after-gap', 'thread', 'retry', 6, 'turn-item.updated', ${cleared}, 'provider',
           '{"id":"pruned-compact","runId":"later","type":"compaction","status":"failed"}', '{}', 2),
-          ('setup-failed', 'thread', 'workspace', 1, 'run.updated', ${completed}, 'provider',
+          ('checkpoint', 'thread', 'retry', 8, 'run.updated', ${attached}, 'provider',
+          ${JSON.stringify({ id: "later", status: "completed", completedAt: completed })}, '{}', 2),
+          ('setup-failed', 'thread', 'workspace', 1, 'run.updated', ${attached}, 'provider',
           ${JSON.stringify({ id: "setup", status: "failed", completedAt: completed })}, '{}', 2),
           ('setup-retry', 'thread', 'workspace', 2, 'run.updated', ${rollback}, 'provider',
           '{"id":"setup","status":"preparing"}', '{}', 2),
@@ -288,12 +290,18 @@ describe("runMigrations", () => {
           { at: rollback, ordinal: 3, source: "second-move" },
         ],
       );
+      assert.deepStrictEqual(
+        yield* sql`SELECT completed_sequence, event_id FROM orchestration_v2_projection_runs
+          LEFT JOIN orchestration_events ON sequence = completion_observed_sequence WHERE run_id = 'later'`,
+        [{ completed_sequence: null, event_id: "checkpoint" }],
+      );
       const rows = yield* sql`
         SELECT run_id, completed_at, (SELECT NULLIF(json_group_array(json_set(entry.value,
-            '$[3]', event.event_id, '$[4]', previous.event_id) ORDER BY entry.key), '[]')
+            '$[3]', event.event_id, '$[4]', previous.event_id, '$[5]', observed.event_id) ORDER BY entry.key), '[]')
           FROM json_each(prior_completions_json) entry
           LEFT JOIN orchestration_events event ON event.sequence = json_extract(entry.value, '$[3]')
           LEFT JOIN orchestration_events previous ON previous.sequence = json_extract(entry.value, '$[4]')
+          LEFT JOIN orchestration_events observed ON observed.sequence = json_extract(entry.value, '$[5]')
         ) AS history,
           (SELECT event_id FROM orchestration_events WHERE sequence = completed_sequence) AS completed_by
         FROM orchestration_v2_projection_runs
@@ -305,8 +313,8 @@ describe("runMigrations", () => {
           completed_by: "event-3",
           completed_at: rollback,
           history: JSON.stringify([
-            [completed, "completed", "2026-12-01T10:12:00.000Z", "event-2", "event-1"],
-            [rollback, "interrupted", completed, "event-3", "event-2"],
+            [completed, "completed", "2026-12-01T10:12:00.000Z", "event-2", "event-1", "event-1"],
+            [rollback, "interrupted", completed, "event-3", "event-2", "event-2"],
           ]),
         },
         { run_id: "pruned", completed_at: rollback, history: null, completed_by: null },
@@ -314,7 +322,9 @@ describe("runMigrations", () => {
           run_id: "setup",
           completed_by: null,
           completed_at: null,
-          history: JSON.stringify([[rollback, "failed", completed, "setup-retry", "setup-failed"]]),
+          history: JSON.stringify([
+            [rollback, "failed", completed, "setup-retry", null, "setup-failed"],
+          ]),
         },
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

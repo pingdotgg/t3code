@@ -3818,6 +3818,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 requested_at = excluded.requested_at,
                 completed_sequence = CASE WHEN completed_at IS excluded.completed_at AND status = excluded.status
                   THEN completed_sequence ELSE excluded.completed_sequence END,
+                completion_observed_sequence = CASE WHEN completed_at IS excluded.completed_at AND status = excluded.status
+                  THEN completion_observed_sequence END,
                 dispatched_sequence = CASE
                   WHEN excluded.status = 'queued' THEN NULL
                   WHEN status = 'queued' AND excluded.status = 'starting' THEN ${sequence}
@@ -3834,7 +3836,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND (excluded.status IN ('preparing', 'rolled_back')
                       OR (status = 'completed' AND excluded.status = 'interrupted'))
                   THEN json_insert(COALESCE(prior_completions_json, '[]'), '$[#]',
-                    json_array(${occurredAt}, status, completed_at, ${sequence}, completed_sequence))
+                    json_array(${occurredAt}, status, completed_at, ${sequence}, completed_sequence, completion_observed_sequence))
                   ELSE prior_completions_json END,
                 queue_holds_json = CASE
                   WHEN (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1)
@@ -15397,7 +15399,10 @@ function makeShellRunQueries(
     end: Statement.Fragment,
     sequence: Statement.Fragment,
     asOf: Statement.Fragment,
-  ) => sql`COALESCE(${sequence} <= creation.sequence, julianday(${end}) <= julianday(${asOf}))`;
+    observed?: Statement.Fragment,
+  ) => sql`COALESCE(${sequence} <= creation.sequence,
+    ${observed ? sql`(${observed} <= creation.sequence) IS TRUE OR` : sql``}
+    julianday(${end}) <= julianday(${asOf}))`;
 
   // The first retry, rollback or checkpoint Stop after formation identifies the attempt. Its own
   // completion may also be later than formation, even with an earlier timestamp.
@@ -15409,14 +15414,23 @@ function makeShellRunQueries(
     const current = sql.literal(`${alias}.${field}`);
     if (asOf === undefined) return current;
     const run = sql.literal(alias);
-    const value = (end: Statement.Fragment, sequence: Statement.Fragment) => {
+    const value = (
+      end: Statement.Fragment,
+      sequence: Statement.Fragment,
+      observed: Statement.Fragment,
+    ) => {
       if (field === "status") return end;
-      return sql`CASE WHEN ${completedBy(end, sequence, asOf)} THEN ${end} END`;
+      return sql`CASE WHEN ${completedBy(end, sequence, asOf, observed)} THEN ${end} END`;
     };
-    const latest = value(current, sql`${run}.completed_sequence`);
+    const latest = value(
+      current,
+      sql`${run}.completed_sequence`,
+      sql`${run}.completion_observed_sequence`,
+    );
     const previous = value(
       sql`json_extract(previous.value, ${field === "status" ? "$[1]" : "$[2]"})`,
       sql`json_extract(previous.value, '$[4]')`,
+      sql`json_extract(previous.value, '$[5]')`,
     );
     return sql`CASE WHEN ${run}.prior_completions_json IS NULL THEN ${latest} ELSE (
         SELECT CASE WHEN previous.key IS NULL THEN ${latest} ELSE ${previous} END
@@ -15505,7 +15519,7 @@ function makeShellRunQueries(
             ? sql`ORDER BY candidate.completed_at IS NULL DESC,`
             : sql`AND (candidate.completed_at IS NULL) = 0
                 AND candidate.prior_completions_json IS NULL
-                AND ${completedBy(sql`candidate.completed_at`, sql`candidate.completed_sequence`, asOf)}
+                AND ${completedBy(sql`candidate.completed_at`, sql`candidate.completed_sequence`, asOf, sql`candidate.completion_observed_sequence`)}
                 AND ${availableAtFormation("candidate")}
               ORDER BY`
         }
@@ -15726,7 +15740,7 @@ function makeShellRunQueries(
           CASE
             WHEN prior.run_id IS NOT NULL
               AND (COALESCE(prior.created_sequence, prior.observed_sequence) <= creation.sequence) IS NOT TRUE THEN 1
-            WHEN prior.status = 'rolled_back' AND NOT ${completedBy(sql`prior.completed_at`, sql`prior.completed_sequence`, formed)}
+            WHEN prior.status = 'rolled_back' AND NOT ${completedBy(sql`prior.completed_at`, sql`prior.completed_sequence`, formed, sql`prior.completion_observed_sequence`)}
               AND ${runFieldAt("prior", "status", formed)} = 'rolled_back' THEN 1
           END AS estimated
         FROM (
