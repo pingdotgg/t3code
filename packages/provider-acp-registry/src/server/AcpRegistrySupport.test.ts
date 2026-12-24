@@ -460,6 +460,10 @@ describe("AcpRegistrySupport", () => {
       const npmCommands = yield* fileSystem.readFileString(toolchain.logPath);
       expect(npmCommands.match(/^install --global /gmu)).toHaveLength(1);
       expect(npmCommands).toContain("install --global @example/acp@V1.2.3");
+      // npm 12 skips dependency install scripts, and still exits 0, unless the install allows them.
+      expect(npmCommands).toMatch(
+        /^install --global .*--(?:dangerously-allow-all-scripts|allow-scripts)\b/mu,
+      );
 
       // A missing npm bin link must not select an unrelated command from the user's PATH.
       const userBin = `${cacheDir}/user-bin`;
