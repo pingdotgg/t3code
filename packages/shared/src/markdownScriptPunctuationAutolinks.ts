@@ -1,6 +1,6 @@
 import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } from "mdast";
 import type { Processor, Transformer } from "unified";
-import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
+import { mayRunUrlIntoScriptPunctuation, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
 /**
  * GFM runs a bare URL on until whitespace, so Chinese, Japanese, and Arabic punctuation joins it,
@@ -185,7 +185,7 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
   return (tree, file) => {
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
-    if (!SCRIPT_PUNCTUATION.test(source)) return;
+    if (!mayRunUrlIntoScriptPunctuation(source)) return;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);

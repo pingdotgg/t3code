@@ -1286,6 +1286,17 @@ export function isWindowsDrivePathHref(href: string): boolean {
 // plus the Arabic-script comma, semicolon, question mark, and full stop, and the Indic full stops.
 export const SCRIPT_PUNCTUATION = /(?=[　-〿＀-￯،؛؟۔।॥])[\p{P}\p{S}]/u;
 
+// Starts from the marks, not the URLs, so a long run of URL prefixes stays linear. An escaped or
+// entity-written scheme (`https\://`) counts too, so this may match where no URL ends.
+const URL_INTO_SCRIPT_PUNCTUATION = new RegExp(
+  `${SCRIPT_PUNCTUATION.source}(?<=(?:http|www)[!-~]*.)`,
+  "iu",
+);
+
+/** Whether a bare URL in Markdown `source` may run into such a mark. */
+export const mayRunUrlIntoScriptPunctuation = (source: string): boolean =>
+  URL_INTO_SCRIPT_PUNCTUATION.test(source);
+
 /** Where ASCII text runs into such a mark, or -1. Unicode before it may make the mark part of the text. */
 export function scriptPunctuationAfterAscii(text: string): number {
   const index = text.search(/[^!-~]/u);
@@ -1407,6 +1418,8 @@ export function absoluteFilePathMatches(
     const cut = scriptPunctuationAfterAscii(candidate);
     const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
     const path =
+      // A name may hold a danda (`a।b.md`), so it only ends a candidate that is not a file.
+      (/[।॥]/.test(candidate.charAt(cut)) ? bareFilePathBeforeDash(candidate) : null) ??
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
     if (path) paths.push({ index: match.index + match[1]!.length, path });

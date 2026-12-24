@@ -2,7 +2,7 @@ import type { Link, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { mayRunUrlIntoScriptPunctuation } from "./markdownLinks.ts";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
@@ -19,17 +19,11 @@ const autolinkParser = unified()
   .use(remarkKeepWindowsProsePaths)
   .use(remarkEndAutolinksAtScriptPunctuation);
 
-const URL_INTO_SCRIPT_PUNCTUATION = new RegExp(
-  `(?:https?://|www\\.)[!-~]*${SCRIPT_PUNCTUATION.source}`,
-  "iu",
-);
-
 /**
  * Ending a URL at script punctuation rewrites the tree, so text where one runs into such a mark
  * needs `markdownWithNativeAutolinks`' own parse. Marks elsewhere leave the tree alone.
  */
-export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  URL_INTO_SCRIPT_PUNCTUATION.test(markdown);
+export const needsOwnAutolinkParse = mayRunUrlIntoScriptPunctuation;
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.

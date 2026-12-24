@@ -91,6 +91,7 @@ describe("secretRequestLink", () => {
     ],
     ["Open [https://a.dev/x?s=1](https://a.dev/x?s=1) and sign in.", "https://a.dev/x?s=1"],
     ["Open **https://a.dev/x?s=1** and sign in.", "https://a.dev/x?s=1"],
+    ["यह लिंक खोलें https://a.dev/x?s=1। फिर कोड पेस्ट करें।", "https://a.dev/x?s=1"],
     ["Open https://a.dev or https://b.dev.", undefined],
     ["Open [https://a.dev](https://b.dev).", undefined],
     ["Paste the code the CLI printed.", undefined],

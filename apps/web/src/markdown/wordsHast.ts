@@ -144,11 +144,26 @@ const TABLE_PARTS = new Set("caption col colgroup tbody td tfoot th thead tr".sp
 type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 
 const decoder = new TextDecoder();
-const encoder = new TextEncoder();
+
+// Words' `autolinkBoundaries` does not know the danda or double danda. So one that a bare URL runs
+// into is rendered as a mark Words does end URLs at, of the same length so source positions hold.
+const DANDA_AFTER_URL = /[।॥](?<=(?:https?:\/\/|www\.)[!-~]*.)/giu;
+const DANDA_STAND_IN = /[〾〽]|%E3%80%B[DE]/i;
+
+function withDandaBoundaries(markdown: string, render: (markdown: string) => string): string {
+  if (!/[।॥]/.test(markdown) || DANDA_STAND_IN.test(markdown)) return render(markdown);
+  const marked = markdown.replace(DANDA_AFTER_URL, (mark) => (mark === "।" ? "〾" : "〽"));
+  if (marked === markdown) return render(markdown);
+  return render(marked)
+    .replaceAll("〾", "।")
+    .replaceAll("〽", "॥")
+    .replaceAll("%E3%80%BE", "%E0%A5%A4")
+    .replaceAll("%E3%80%BD", "%E0%A5%A5");
+}
 
 let wordsInitAttempted = false;
 
-function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): Uint8Array {
+function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): string {
   // Compiled on the first render, not at startup. Browsers can disable WebAssembly (JIT off by
   // policy, CSP); the render below then throws and falls back.
   if (!wordsInitAttempted) {
@@ -158,11 +173,13 @@ function renderToHtml(markdown: string, options: RenderOptions, fallback = markd
     } catch {}
   }
   try {
-    return wordsRenderToHtml(markdown, options);
+    return options.autolinkBoundaries
+      ? withDandaBoundaries(markdown, (source) =>
+          decoder.decode(wordsRenderToHtml(source, options)),
+        )
+      : decoder.decode(wordsRenderToHtml(markdown, options));
   } catch {
-    return encoder.encode(
-      `<p>${fallback.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`,
-    );
+    return `<p>${fallback.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`;
   }
 }
 
@@ -500,13 +517,11 @@ function parse(markdown: string, options: RenderOptions): Root {
   const offsetOf = utf16Offsets(markdown);
   const render = (escapeHtml?: true) =>
     tokenize(
-      decoder.decode(
-        renderToHtml(markdown, {
-          ...options,
-          ...(escapeHtml ? { escapeHtml } : {}),
-          sourcePositions: true,
-        }),
-      ),
+      renderToHtml(markdown, {
+        ...options,
+        ...(escapeHtml ? { escapeHtml } : {}),
+        sourcePositions: true,
+      }),
       offsetOf,
     );
   const { root, positioned, hardBreaks } = render();
@@ -517,12 +532,10 @@ function parse(markdown: string, options: RenderOptions): Root {
     } else {
       const rawBreakTag = `<br data-t3-raw-br-${Math.random().toString(36).slice(2)} />`;
       const probed = tokenize(
-        decoder.decode(
-          renderToHtml(
-            markdown.replaceAll("<br />", rawBreakTag),
-            { ...options, sourcePositions: true },
-            markdown,
-          ),
+        renderToHtml(
+          markdown.replaceAll("<br />", rawBreakTag),
+          { ...options, sourcePositions: true },
+          markdown,
         ),
         offsetOf,
         rawBreakTag,
@@ -538,12 +551,10 @@ function parse(markdown: string, options: RenderOptions): Root {
     // as is leaves the block structure alone, so a quote still showing one got it from an escape.
     const probed = blockquotes(
       tokenize(
-        decoder.decode(
-          renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
-            ...options,
-            sourcePositions: true,
-          }),
-        ),
+        renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
+          ...options,
+          sourcePositions: true,
+        }),
         offsetOf,
       ).root,
     );
@@ -1415,14 +1426,12 @@ function populateMathSearchText(walk: Walk): void {
 
   const plain = sanitizeChatHast(
     tokenize(
-      decoder.decode(
-        renderToHtml(marked, {
-          ...walk.renderOptions,
-          math: false,
-          texDelimiters: false,
-          leadingWhitespace: false,
-        }),
-      ),
+      renderToHtml(marked, {
+        ...walk.renderOptions,
+        math: false,
+        texDelimiters: false,
+        leadingWhitespace: false,
+      }),
       () => 0,
     ).root,
   );
@@ -2116,7 +2125,7 @@ export function markdownHtmlComments(markdown: string): Array<{ start: number; e
     marked += `${markdown.slice(from, at + 4)}\uE000${index}\uE001`;
     from = at + 4;
   }
-  const html = decoder.decode(renderToHtml(marked + markdown.slice(from), { windowsPaths: true }));
+  const html = renderToHtml(marked + markdown.slice(from), { windowsPaths: true });
   return [...html.matchAll(/<!--\uE000(\d+)\uE001/g)].map((match) => {
     const start = openers[Number(match[1])]!;
     const close = markdown.indexOf("-->", start + 4);

@@ -434,6 +434,16 @@ describe("absoluteFilePathMatches", () => {
     ).toEqual(["/tmp/dir/file.ts"]);
   });
 
+  it("ends a path at a danda that is not part of the file name", () => {
+    for (const [text, path] of [
+      ["देखें /tmp/a.md। फिर", "/tmp/a.md"],
+      ["देखें /tmp/a.md॥फिर", "/tmp/a.md"],
+      ["देखें /tmp/foo.md।bar.md। फिर", "/tmp/foo.md।bar.md"],
+    ]) {
+      expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
+    }
+  });
+
   it("ends a path at a dash that runs into the next word", () => {
     for (const [text, path] of [
       ["see /tmp/dir/file.ts—the handler", "/tmp/dir/file.ts"],

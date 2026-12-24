@@ -6,7 +6,7 @@ import type {
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import { markdownImageSizeKey, scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -591,7 +591,9 @@ function threadLinkMenusJson(
   if (markdown.includes("://")) {
     // Both spellings get the menu, since the renderers differ on which trailing punctuation they
     // leave out; the kind is read without it either way.
-    for (const [bare] of markdown.matchAll(BARE_URL)) {
+    for (const [match] of markdown.matchAll(BARE_URL)) {
+      const mark = scriptPunctuationAfterAscii(match);
+      const bare = mark < 0 ? match : match.slice(0, mark);
       const trimmed = bare.replace(/[.,;:!?]+$/, "");
       if (!urls.has(bare)) urls.set(bare, trimmed);
       if (!urls.has(trimmed)) urls.set(trimmed, trimmed);
