@@ -20,7 +20,7 @@ const measuredPage = `<script>parent.postMessage({ jsonrpc: "2.0", method: "ui/n
 
 const Host = Html.component({
   name: "HtmlRenderHeightHost",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ attachmentId: Schema.String }),
   model: Schema.Null,
   message: Schema.Never,
 }).make({
@@ -31,7 +31,7 @@ const Host = Html.component({
       MountHtmlRender({
         src: "",
         locale: "",
-        attachmentId: "render-1",
+        attachmentId: h.props.attachmentId,
         title: "Report",
         height: 120,
         theme: "light",
@@ -52,14 +52,16 @@ const appLayer = (page: string) =>
     ),
   ).pipe(Layer.merge(ImageLightbox.layer), Layer.provideMerge(makeBrowserApp()));
 
-const mountRender = (page: string) =>
+const mountRender = (page: string, attachmentId = "render-1") =>
   Effect.gen(function* () {
     const container = yield* Effect.acquireRelease(
       Effect.sync(() => document.body.appendChild(document.createElement("div"))),
       (container) => Effect.sync(() => container.remove()),
     );
     const services = yield* Layer.build(appLayer(page));
-    yield* Layer.build(BrowserHost.mount(Host, {}, container)).pipe(Effect.provide(services));
+    yield* Layer.build(BrowserHost.mount(Host, { attachmentId }, container)).pipe(
+      Effect.provide(services),
+    );
     return () => container.firstElementChild?.getBoundingClientRect().height;
   });
 
@@ -106,4 +108,21 @@ it.live("a link the frame cannot open is cancelled so the report stays, as apps/
       expect(yield* Effect.promise(() => cancelled.promise)).toBe(true);
     }),
   ),
+);
+
+it.live(
+  "a page at an estimated height stays hidden until it reports its own, as apps/web (#63720)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* mountRender(measuredPage, "render-reveal");
+        const frame = () => document.querySelector<HTMLIFrameElement>("iframe[title='Report']");
+        expect(frame()?.classList.contains("opacity-0")).toBe(true);
+        yield* Effect.promise(() =>
+          expectElement
+            .poll(() => frame()?.classList.contains("opacity-0"), { timeout: 10_000 })
+            .toBe(false),
+        );
+      }),
+    ),
 );
