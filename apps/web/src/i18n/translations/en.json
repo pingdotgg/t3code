@@ -9548,6 +9548,7 @@
   "a8fad08ceff4e04f": "Disabled tasks stay saved but do not run.",
   "defe064067aaf23a": "Stored secret, enter a new value to replace",
   "baae238d32303934": "Not set",
+  "e3e4e4e98806b070": "Enter a value.",
   "7b421fa00833aeca": "Enter a name.",
   "ee817488b5716bc0": "Enter the 1Password account.",
   "75302d75e5939d6a": "A secret provider with this name exists.",
@@ -10256,6 +10257,7 @@
   "847dfcd39ed0f9a5": "Connect an environment to inspect its version control tools and hosting integrations.",
   "f3cd1ab45268f350": "read and write access to pull requests and contents",
   "eca00c837b4b287f": [["host"], " token"],
+  "cb1afbe8d2d7f549": "Saved",
   "e35363e1e444e3b5": ["No token saved; the server uses ", ["envVar"], " or the ", ["cliName"], " login."],
   "5b477f9fe68cfe61": ["Saved for ", ["hosts"], "."],
   "915b8067988c0cf0": [

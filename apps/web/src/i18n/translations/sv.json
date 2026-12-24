@@ -9820,6 +9820,7 @@
   "a8fad08ceff4e04f": "Inaktiverade uppgifter sparas men körs inte.",
   "defe064067aaf23a": "Sparad hemlighet, ange ett nytt värde för att ersätta den",
   "baae238d32303934": "Inte angiven",
+  "e3e4e4e98806b070": "Ange ett värde.",
   "7b421fa00833aeca": "Ange ett namn.",
   "ee817488b5716bc0": "Ange 1Password-kontot.",
   "75302d75e5939d6a": "Det finns redan en hemlighetsleverantör med det här namnet.",
@@ -10528,6 +10529,7 @@
   "847dfcd39ed0f9a5": "Anslut en miljö för att granska dess versionshanteringsverktyg och värdintegrationer.",
   "f3cd1ab45268f350": "läs- och skrivåtkomst till pull requests och innehåll",
   "eca00c837b4b287f": ["Token för ", ["host"]],
+  "cb1afbe8d2d7f549": "Sparat",
   "e35363e1e444e3b5": ["Ingen token sparad; servern använder ", ["envVar"], " eller ", ["cliName"], "-inloggningen."],
   "5b477f9fe68cfe61": ["Sparad för ", ["hosts"], "."],
   "915b8067988c0cf0": [

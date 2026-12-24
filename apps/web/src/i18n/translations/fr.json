@@ -10135,6 +10135,7 @@
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
+  "e3e4e4e98806b070": "Saisissez une valeur.",
   "7b421fa00833aeca": "Saisissez un nom.",
   "ee817488b5716bc0": "Saisissez le compte 1Password.",
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
@@ -10843,6 +10844,7 @@
   "847dfcd39ed0f9a5": "Connectez un environnement pour inspecter ses outils de gestion de versions et ses intégrations d’hébergement.",
   "f3cd1ab45268f350": "accès en lecture et en écriture aux pull requests et au contenu",
   "eca00c837b4b287f": ["Jeton ", ["host"]],
+  "cb1afbe8d2d7f549": "Enregistré",
   "e35363e1e444e3b5": ["Aucun jeton enregistré ; le serveur utilise ", ["envVar"], " ou l’identifiant ", ["cliName"], "."],
   "5b477f9fe68cfe61": ["Enregistré pour ", ["hosts"], "."],
   "915b8067988c0cf0": [

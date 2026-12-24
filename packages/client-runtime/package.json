@@ -40,6 +40,7 @@
     "./acp-agents": "./src/acpAgents.ts",
     "./environment-form": "./src/environmentForm.ts",
     "./secret-providers": "./src/secretProviders.ts",
+    "./source-control-credentials": "./src/sourceControlCredentials.ts",
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",

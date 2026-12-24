@@ -14,7 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -32,9 +32,9 @@ import {
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import {
-  SourceControlHostFieldsForm,
-  SourceControlTokenForm,
-} from "./components/SourceControlProvidersSection";
+  SourceControlCredentialSheet,
+  SourceControlCredentialsSection,
+} from "./components/SourceControlCredentials";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
 import type { SettingsTarget } from "./settings-environment-filter";
 
@@ -97,69 +97,73 @@ export function SettingsSourceControlProviderRouteScreen({
   const credentials = definition?.credentials;
   const appSignIn = item?.appSignIn === true ? credentials?.appSignIn : undefined;
   const disabled = !canWrite || !canUpdate;
+  // Keeps the environment it opened with, so a dropped connection keeps what was typed.
+  const [form, setForm] = useState<{
+    readonly credentialId: string | null;
+    readonly environment: SettingsTarget;
+  } | null>(null);
   return (
-    <DetailPage
-      title={
-        definition?.label ??
-        gt({ context: "settings page of one source control provider" })`Provider`
-      }
-    >
-      {!environment || !definition ? (
-        <Unavailable />
-      ) : (
-        <>
-          {item ? (
-            <Text selectable className="px-2 text-sm text-foreground-muted">
-              {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
-          ) : null}
-          {appSignIn ? (
-            <SettingsSection
-              title={gt({ context: "settings section title" })`Sign in`}
-              footer={gt`A far higher API rate limit than a personal token or CLI login.`}
-            >
-              <AppSignInRow
-                environment={environment}
-                label={appSignIn.appName}
-                definition={definition}
-                appSignIn={appSignIn}
-                disabled={disabled}
-              />
-            </SettingsSection>
-          ) : null}
-          {!credentials && definition.settings ? (
-            <SettingsSection title={gt`Credentials`}>
-              <SourceControlHostFieldsForm
-                environment={environment}
-                definition={definition}
-                settings={definition.settings}
-                disabled={disabled}
-                onSaved={discovery.refresh}
-              />
-            </SettingsSection>
-          ) : null}
-          {credentials ? (
-            <SettingsSection
-              title={
-                appSignIn
-                  ? gt`Or use your own credentials`
-                  : gt({ context: "access token field" })`Token`
-              }
-            >
-              <SourceControlTokenForm
+    <>
+      <DetailPage
+        title={
+          definition?.label ??
+          gt({ context: "settings page of one source control provider" })`Provider`
+        }
+      >
+        {!environment || !definition ? (
+          <Unavailable />
+        ) : (
+          <>
+            {item ? (
+              <Text selectable className="px-2 text-sm text-foreground-muted">
+                {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+            ) : null}
+            {appSignIn ? (
+              <SettingsSection
+                title={gt({ context: "settings section title" })`Sign in`}
+                footer={gt`A far higher API rate limit than a personal token or CLI login.`}
+              >
+                <AppSignInRow
+                  environment={environment}
+                  label={appSignIn.appName}
+                  definition={definition}
+                  appSignIn={appSignIn}
+                  disabled={disabled}
+                />
+              </SettingsSection>
+            ) : null}
+            {credentials || definition.settings ? (
+              <SourceControlCredentialsSection
                 environment={environment}
                 definition={definition}
-                credentials={credentials}
+                title={
+                  !credentials
+                    ? gt`Credentials`
+                    : appSignIn
+                      ? gt`Or use your own credentials`
+                      : gt`Tokens`
+                }
                 disabled={disabled}
-                onSaved={discovery.refresh}
+                onOpen={(credentialId) => setForm({ credentialId, environment })}
               />
-            </SettingsSection>
-          ) : null}
-        </>
+            ) : null}
+          </>
+        )}
+      </DetailPage>
+      {form === null || !definition ? null : (
+        <SourceControlCredentialSheet
+          key={form.credentialId ?? "add"}
+          environment={environment ?? form.environment}
+          definition={definition}
+          credentialId={form.credentialId}
+          onSaved={discovery.refresh}
+          onClose={() => setForm(null)}
+        />
       )}
-    </DetailPage>
+    </>
   );
 }
 

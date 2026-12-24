@@ -110,6 +110,7 @@ export type SettingsLinkScreen =
         | "Provider"
         | "ProviderSecret"
         | "SecretProvider"
+        | "SourceControlCredential"
         | "ProviderVariable"
         | "AddProvider"
         | "AddProviderEnvironments"

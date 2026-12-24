@@ -58,6 +58,7 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SecretProviderScreen, SecretsScreen } from "./SecretsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -325,6 +326,11 @@ export function SettingsTab() {
             sourceControlClients.find(route.params.kind)?.label ??
             m(msg({ context: "settings page of one source control provider" })`Provider`),
         })}
+      />
+      <SettingsStack.Screen
+        name="SourceControlCredential"
+        component={SourceControlCredentialScreen}
+        options={{ title: m(msg("Credentials")) }}
       />
       <SettingsStack.Screen
         name="IssueTracker"
