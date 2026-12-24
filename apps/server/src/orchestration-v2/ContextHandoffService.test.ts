@@ -17,6 +17,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -208,9 +209,12 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       const expected = [
         "Write a plan",
         replyText,
-        reply.text +
-          '\n[Reply plan: t3_thread_read({"threadId":"thread:legacy-context","environmentId":"local","itemId":"turn-item:long-reply"})]',
+        projectComposerContextForProvider({ text: reply.text, records: [response] }),
       ];
+      assert.include(
+        expected[2]!,
+        't3_thread_read({"threadId":"thread:legacy-context","itemId":"turn-item:long-reply"})',
+      );
       assert.deepEqual(
         handoff.history?.messages.map((message) => message.text),
         expected,
@@ -258,7 +262,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         const items = [
           {
             ...followUp,
-            context: { version: 1, records: [attached, attached, unreferenced] } as const,
+            context: { version: 1, records: [attached, unreferenced] } as const,
           },
         ];
         const handoff = yield* service.prepareProviderHandoff({
@@ -288,9 +292,12 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
         });
         const expected = [
-          followUp.text +
-            `\n[Thread ${contextId}: t3_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})]`,
+          projectComposerContextForProvider({ text: followUp.text, records: [attached] }),
         ];
+        assert.include(
+          expected[0]!,
+          `t3_thread_read({"threadId":"${attachedThreadId}","environmentId":"env-remote"})`,
+        );
         assert.deepEqual(
           handoff.history?.messages.map((message) => message.text),
           expected,
@@ -301,6 +308,95 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         );
         assert.include(handoff.summaryText, expected[0]!);
       }),
+  );
+
+  it.effect("keeps comments whole and shortens only the large excerpts attached to them", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const record = <Kind extends string>(kind: Kind) =>
+        ({ version: 1, kind, contextId: ComposerContextId.make(kind), label: kind }) as const;
+      const element = {
+        pageUrl: "http://localhost/cart",
+        pageTitle: null,
+        tagName: "button",
+        selector: "#pay",
+        htmlPreview: "h".repeat(8_000),
+        componentName: null,
+        source: null,
+        styles: "",
+      };
+      const review = {
+        ...record("review-comment"),
+        sectionId: "working-tree",
+        sectionTitle: "Working tree",
+        filePath: "src/cart.ts",
+        startIndex: 0,
+        endIndex: 9,
+        rangeLabel: "L1-L10",
+        text: `Rename this to grandTotal. ${"why ".repeat(500)}END_OF_COMMENT`,
+        diff: "+d".repeat(16_000),
+      };
+      const records = [
+        review,
+        {
+          ...record("preview-annotation"),
+          annotationId: "note",
+          pageUrl: element.pageUrl,
+          pageTitle: null,
+          comment: "MOVE_THIS_LEFT",
+          targetSummary: "Pay button",
+          styleChanges: ["color: red"],
+          elements: [element],
+        },
+        {
+          ...record("terminal"),
+          terminalId: "one",
+          terminalLabel: "Terminal 1",
+          lineStart: 5,
+          lineEnd: 1_004,
+          text: `${"passed ok\n".repeat(999)}LAST_LINE_FAILED`,
+        },
+        { ...record("element"), ...element },
+      ];
+      const message = (id: string, ordinal: number, kinds: ReadonlyArray<string>) => {
+        const text = kinds.map((kind) => `[${kind}](t3-context://v1/${kind}/${kind})`).join(" ");
+        const item = importedItem({ role: "user", id, text: `See ${text}`, ordinal });
+        return { ...item, context: { version: 1, records } } as OrchestrationV2TurnItem;
+      };
+      const items = [
+        message("all", 1, [...records.map(({ kind }) => kind), "skill"]),
+        message("again", 2, ["review-comment"]),
+      ];
+      const target = {
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:attached"),
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        toProviderInstanceId: ProviderInstanceId.make("claude"),
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        items,
+      };
+      const handoff = yield* service.prepareProviderHandoff({
+        ...target,
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        fromProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+      });
+      const imported = yield* service.prepareLegacyImport(target);
+
+      assert.equal(handoff.history?.omittedItems, 0);
+      const [all, again] = handoff.history!.messages.map(({ text }) => text);
+      for (const text of [all!, again!]) assert.include(text, review.text);
+      assert.include(all, "comment: MOVE_THIS_LEFT");
+      assert.include(all, "- color: red");
+      assert.include(all, "selector: #pay");
+      assert.include(all, "1004 | LAST_LINE_FAILED");
+      assert.include(all, '<context kind="skill" id="skill" unavailable="true"/>');
+      assert.equal(all!.split("[truncated]").length - 1, 4);
+      assert.isBelow(all!.length, 20_000);
+      assert.deepEqual(imported.history?.messages, handoff.history?.messages);
+    }),
   );
 });
 
