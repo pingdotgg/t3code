@@ -165,8 +165,6 @@ interface AnnotationSession {
   applyTheme: (theme: DesktopPreviewAnnotationTheme) => void;
   setSendEnabled: (enabled: boolean) => void;
   handleOverlayKey: (event: KeyboardEvent) => void;
-  handleFrameInput: (event: Event) => void;
-  handleFrameLoad: (page: Document) => void;
 }
 
 let activeSession: AnnotationSession | null = null;
@@ -263,49 +261,6 @@ type FrameElement = HTMLIFrameElement & { readonly contentDocument: Document };
 /** False for cross-origin frames, whose document is out of reach. */
 const isSameOriginFrame = (target: EventTarget | null): target is FrameElement =>
   target !== null && "contentDocument" in target && target.contentDocument !== null;
-
-const FRAME_INPUT_EVENTS = [
-  "pointermove",
-  "pointerdown",
-  "pointerup",
-  "pointerout",
-  "click",
-  "keydown",
-  "keyup",
-  "scroll",
-  "resize",
-] as const;
-
-const forwardFrameInput = (event: Event): void => {
-  activeSession?.handleFrameInput(event);
-  // What the tools consumed must not reach the page's listeners on this same window either.
-  if (event.cancelBubble) event.stopImmediatePropagation();
-};
-
-// Input over a frame never reaches this window. Adding the same listener twice is a no-op, so
-// frames can be revisited, and the listeners stay: a frame that turned cross-origin rejects removal.
-function listenInFrame(frame: FrameElement): void {
-  const page = frame.contentDocument;
-  for (const type of FRAME_INPUT_EVENTS)
-    page.defaultView?.addEventListener(type, forwardFrameInput, { capture: true, passive: false });
-  page.addEventListener("load", onFrameLoad, true);
-  if (!activeSession) return;
-  // Starting a session visits every frame, so loads outside one skip the search for nested frames.
-  listenInFramesOf(page);
-  activeSession.handleFrameLoad(page);
-}
-
-function listenInFramesOf(page: Document): void {
-  for (const frame of page.querySelectorAll("iframe, frame, object"))
-    if (isSameOriginFrame(frame)) listenInFrame(frame);
-}
-
-function onFrameLoad(event: Event): void {
-  if (isSameOriginFrame(event.target)) listenInFrame(event.target);
-}
-
-// Capture runs before the page's own frame load handlers, so their listeners in the frame come second.
-document.addEventListener("load", onFrameLoad, true);
 
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
 ipcRenderer.on(
@@ -744,8 +699,9 @@ function startAnnotation(
     `[${OVERLAY_ATTRIBUTE}]::backdrop { display:none !important; } html[data-t3code-annotation-tool] body, html[data-t3code-annotation-tool] body * { cursor: crosshair !important; } [${OVERLAY_ATTRIBUTE}], [${OVERLAY_ATTRIBUTE}] * { cursor: default !important; } [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-inner-spin-button, [${OVERLAY_ATTRIBUTE}] input[type=number]::-webkit-outer-spin-button { appearance:none; margin:0; }`,
   );
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, cursorSheet];
-  // A constructed sheet belongs to one document, so each frame gets its own.
-  const frameCursorSheets = new Map<Document, CSSStyleSheet>();
+  // A constructed sheet belongs to one document, so each frame gets its own. Aborting also works
+  // for a frame that turned cross-origin, where removeEventListener throws.
+  const framePages = new Map<Document, { cursor: CSSStyleSheet; listeners: AbortController }>();
   shadowRoot.appendChild(root);
 
   const hoverOutline = createBox(PRIMARY, PRIMARY_FILL);
@@ -1990,8 +1946,11 @@ function startAnnotation(
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
       (sheet) => sheet !== cursorSheet,
     );
-    for (const [page, sheet] of frameCursorSheets)
-      page.adoptedStyleSheets = page.adoptedStyleSheets.filter((other) => other !== sheet);
+    document.removeEventListener("load", onFrameLoad, true);
+    for (const [page, { cursor, listeners }] of framePages) {
+      listeners.abort();
+      page.adoptedStyleSheets = page.adoptedStyleSheets.filter((sheet) => sheet !== cursor);
+    }
     inputLayer?.remove();
     host.remove();
     activeSession = null;
@@ -2169,19 +2128,42 @@ function startAnnotation(
   refreshToolButtons();
   updateStatus();
   sendVoice(document.hasFocus() ? "focus" : "sync");
-  const frameInputHandlers: {
-    [Type in (typeof FRAME_INPUT_EVENTS)[number]]: (event: WindowEventMap[Type]) => void;
-  } = {
-    pointermove: onPointerMove,
-    pointerdown: onPointerDown,
-    pointerup: onPointerUp,
-    pointerout: onPointerOut,
-    click: onClick,
-    keydown: onKeyDown,
-    keyup: onVoiceKeyUp,
-    scroll: onScroll,
-    resize: repaint,
+  // Input over a frame never reaches this window. Adding a listener twice is a no-op, so frames
+  // can be revisited.
+  const listenInFrame = (page: Document): void => {
+    const view = page.defaultView;
+    if (!view) return;
+    let tracked = framePages.get(page);
+    if (!tracked) {
+      tracked = { cursor: new view.CSSStyleSheet(), listeners: new view.AbortController() };
+      tracked.cursor.replaceSync("body, body * { cursor: crosshair !important; }");
+      page.adoptedStyleSheets = [...(page.adoptedStyleSheets ?? []), tracked.cursor];
+      framePages.set(page, tracked);
+    }
+    const options = { capture: true, passive: false, signal: tracked.listeners.signal };
+    view.addEventListener("pointermove", onPointerMove, options);
+    view.addEventListener("pointerdown", onPointerDown, options);
+    view.addEventListener("pointerup", onPointerUp, options);
+    view.addEventListener("pointerout", onPointerOut, options);
+    view.addEventListener("click", onClick, options);
+    view.addEventListener("keydown", onKeyDown, options);
+    view.addEventListener("keyup", onVoiceKeyUp, options);
+    view.addEventListener("scroll", onScroll, options);
+    view.addEventListener("resize", repaint, options);
+    page.addEventListener("load", onFrameLoad, options);
+    listenInFramesOf(page);
   };
+  const listenInFramesOf = (page: Document): void => {
+    for (const frame of page.querySelectorAll("iframe, frame, object"))
+      if (isSameOriginFrame(frame)) listenInFrame(frame.contentDocument);
+  };
+  const onFrameLoad = (event: Event): void => {
+    if (!isSameOriginFrame(event.target)) return;
+    listenInFrame(event.target.contentDocument);
+    repaint();
+  };
+  document.addEventListener("load", onFrameLoad, true);
+  listenInFramesOf(document);
   activeSession = {
     teardown,
     applyTheme: (theme) => applyAnnotationTheme(host, theme),
@@ -2190,21 +2172,7 @@ function startAnnotation(
       updateSendHint();
     },
     handleOverlayKey,
-    handleFrameInput: (event) => {
-      const handler = frameInputHandlers[event.type as keyof typeof frameInputHandlers];
-      (handler as (event: Event) => void)(event);
-    },
-    handleFrameLoad: (page) => {
-      if (page.defaultView && !frameCursorSheets.has(page)) {
-        const sheet = new page.defaultView.CSSStyleSheet();
-        sheet.replaceSync("body, body * { cursor: crosshair !important; }");
-        frameCursorSheets.set(page, sheet);
-        page.adoptedStyleSheets = [...(page.adoptedStyleSheets ?? []), sheet];
-      }
-      repaint();
-    },
   };
-  listenInFramesOf(document);
 }
 
 ipcRenderer.on(
