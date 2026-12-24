@@ -1,6 +1,10 @@
 import { type KeybindingRule, KeybindingsConfigError } from "@t3tools/contracts/keybindings";
-import { type ProviderRuntimeModeLimitsResult } from "@t3tools/contracts/server";
+import {
+  type ProviderRuntimeModeLimitsResult,
+  TelemetryLockedError,
+} from "@t3tools/contracts/server";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
@@ -13,6 +17,7 @@ import {
   applyProviderInstanceMutation,
   applyServerSettingsPatch,
 } from "@t3tools/shared/serverSettings";
+import { telemetryTierWrite } from "@t3tools/shared/telemetryTierWrite";
 
 import type { ServerContext } from "./Context.ts";
 
@@ -50,6 +55,48 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
     held.push(gate);
     return Effect.andThen(Deferred.await(gate), save);
   });
+  // A tier write saves as the server's AnalyticsService saves it, and pushes the new status.
+  const telemetryWrites = answer(host, WS_METHODS.serverSetTelemetryTier, (input) =>
+    Effect.gen(function* () {
+      const before = host.serverConfig.observability.telemetry ?? {
+        effectiveTier: host.serverConfig.settings.telemetryTier,
+        configuredTier: host.serverConfig.settings.telemetryTier,
+      };
+      if (before.lockedBy !== undefined) {
+        return yield* new TelemetryLockedError({
+          lockedBy: before.lockedBy,
+          ...(before.lockDetail === undefined ? {} : { lockDetail: before.lockDetail }),
+          effectiveTier: before.effectiveTier,
+        });
+      }
+      const write = telemetryTierWrite(
+        input,
+        {
+          tier: host.serverConfig.settings.telemetryTier,
+          updatedAt: host.serverConfig.settings.telemetryTierUpdatedAt,
+        },
+        DateTime.formatIso(yield* DateTime.now),
+      );
+      if (write === undefined) return before;
+      const settings = {
+        ...host.serverConfig.settings,
+        telemetryTier: write.tier,
+        telemetryTierUpdatedAt: write.updatedAt,
+      };
+      const telemetry = { ...before, effectiveTier: write.tier, configuredTier: write.tier };
+      host.serverConfig = {
+        ...host.serverConfig,
+        settings,
+        observability: { ...host.serverConfig.observability, telemetry },
+      };
+      host.pushServerConfig({
+        version: 1,
+        type: "settingsUpdated",
+        payload: { settings, telemetry },
+      });
+      return telemetry;
+    }),
+  );
   const providerRefreshes = answer(host, WS_METHODS.serverRefreshProviders, () => ({
     providers: host.serverConfig.providers,
   }));
@@ -103,6 +150,7 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   });
   return {
     settingsWrites,
+    telemetryWrites,
     providerRefreshes,
     providerUpdates,
     runtimeModeLimitReads,

@@ -605,6 +605,16 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
+    id: "telemetry",
+    title: msg("Telemetry"),
+    to: "general",
+    searchTerms: [
+      msg(
+        "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
+      ),
+    ],
+  },
+  {
     id: "language",
     title: msg("Language"),
     to: "general",
