@@ -73,8 +73,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -570,7 +570,13 @@ function OptionToggleRow(props: {
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
-      <SwitchGlyph classic on={props.value} disabled={false} />
+      <Switch
+        inRow
+        value={props.value}
+        trackColor={theme.online}
+        accessibilityTitle={props.label}
+        onChange={props.onChange}
+      />
     </Pressable>
   );
 }
