@@ -1762,6 +1762,96 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       ).length,
       4,
     );
+    // A quick answer sends no notice, and open approvals of one task send one at a time.
+    const approvalEvent = (name: string, askedAfter: number, providerTurnId: string | null) => {
+      const event = requestEvent(`event:${name}`, `request:${name}`, "live", "command");
+      return {
+        ...event,
+        payload: {
+          ...event.payload,
+          providerTurnId: providerTurnId === null ? null : ProviderTurnId.make(providerTurnId),
+          createdAt: DateTime.add(now, { seconds: askedAfter }),
+        },
+      } satisfies OrchestrationV2DomainEvent;
+    };
+    const open = (event: ReturnType<typeof approvalEvent>) =>
+      eventSink.write({ events: [event] }).pipe(Effect.andThen(reactor.handle(event)));
+    const resolve = (event: ReturnType<typeof approvalEvent>) => {
+      const resolved = {
+        ...event,
+        id: EventId.make(`${event.id}-resolved`),
+        payload: { ...event.payload, status: "resolved" as const, resolvedAt: now },
+      };
+      return eventSink.write({ events: [resolved] }).pipe(Effect.andThen(reactor.handle(resolved)));
+    };
+    const approvalNotices = projections.getThreadProjection(parentThreadId).pipe(
+      Effect.map(({ messages, runs }) =>
+        runs.flatMap((run) => {
+          const message = messages.find((candidate) => candidate.id === run.userMessageId);
+          return message?.notification?.summary.endsWith("needs approval")
+            ? [`${message.id.split(":").at(-1)} ${run.status}`]
+            : [];
+        }),
+      ),
+    );
+    const afterTwoMinutes = Effect.fnUntraced(function* (names: ReadonlyArray<string>) {
+      const notices = yield* Effect.forEach(names, (name) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "message.updated" && event.payload.id.endsWith(`:${name}`),
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        ),
+      );
+      yield* TestClock.adjust("1 minute");
+      const early = yield* approvalNotices;
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.joinAll(notices);
+      return { early, due: yield* approvalNotices };
+    });
+    const quick = approvalEvent("quick", 0, "turn:child");
+    yield* open(quick);
+    yield* TestClock.adjust("1 minute");
+    yield* resolve(quick);
+    const [first, second] = [
+      approvalEvent("z-first", 1, "turn:child"),
+      approvalEvent("a-second", 2, "turn:child"),
+    ] as const;
+    yield* open(first);
+    yield* open(second);
+    assert.deepEqual(yield* afterTwoMinutes(["z-first"]), { early: [], due: ["z-first queued"] });
+    yield* resolve(first);
+    assert.deepEqual(yield* afterTwoMinutes(["a-second"]), {
+      early: ["z-first cancelled"],
+      due: ["z-first cancelled", "a-second queued"],
+    });
+    yield* resolve(second);
+    yield* open(approvalEvent("z-tie", 3, "turn:child"));
+    const tie = approvalEvent("a-tie", 3, "turn:child");
+    yield* open(tie);
+    assert.deepEqual((yield* afterTwoMinutes(["a-tie"])).due.slice(2), ["a-tie queued"]);
+    yield* resolve(approvalEvent("z-tie", 3, "turn:child"));
+    // Answering the newer one does not tell the parent of the older one again.
+    yield* TestClock.adjust("2 minutes");
+    assert.deepEqual((yield* approvalNotices).slice(2), ["a-tie queued"]);
+    yield* resolve(tie);
+    // A blocking wait returns a turn's approval, but not one a background subagent asks for.
+    const setWakePolicy = (completionWake: "settled_only" | "always") =>
+      orchestrator.dispatch({
+        type: "delegated_task.wake-policy",
+        commandId: CommandId.make(`approval-wake-policy-${completionWake}`),
+        parentThreadId,
+        taskId: task.id,
+        completionWake,
+      });
+    yield* setWakePolicy("settled_only");
+    const waited = approvalEvent("waited", 4, "turn:child");
+    yield* open(waited);
+    yield* open(approvalEvent("background", 5, null));
+    yield* resolve(waited);
+    assert.deepEqual((yield* afterTwoMinutes(["background"])).due.slice(3), ["background queued"]);
+    yield* setWakePolicy("always");
     const waitDelivered = requestEvent("event:wait-delivered", "request:wait-delivered", "live");
     const waitDeliveredParentCompleted = {
       ...parentCompleted,
