@@ -45,6 +45,7 @@ interface PendingNotification {
   readonly target: DesktopThreadNotificationTarget;
   readonly notification: Electron.Notification;
   readonly settle: (shown: boolean) => void;
+  shown: boolean;
 }
 
 /** The parts of Electron's Notification this service uses. */
@@ -93,7 +94,9 @@ export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
       if (entry.target.id !== id) continue;
       pending.delete(tag);
       entry.settle(false);
-      entry.notification.close();
+      // Windows still posts a toast closed before its "show", and then nothing can withdraw it.
+      if (entry.shown) entry.notification.close();
+      else entry.notification.once("show", () => entry.notification.close());
     }
   };
   const flush = Effect.gen(function* () {
@@ -177,8 +180,12 @@ export const makeWith = Effect.fn("DesktopThreadNotifications.make")(function* (
               const forget = () => {
                 if (pending.get(input.tag)?.target.id === input.id) pending.delete(input.tag);
               };
-              pending.set(input.tag, { target, notification, settle: resolve });
-              notification.once("show", () => resolve(true));
+              const entry = { target, notification, settle: resolve, shown: false };
+              pending.set(input.tag, entry);
+              notification.once("show", () => {
+                entry.shown = true;
+                resolve(true);
+              });
               notification.once("failed", () => {
                 forget();
                 resolve(false);

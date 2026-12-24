@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -23,13 +24,15 @@ const input: DesktopThreadNotification = {
 
 class NativeNotification extends NodeEvents.EventEmitter {
   closeCount = 0;
+  /** Windows creates toasts off the main thread, so "show" can come after a close request. */
+  showLater = false;
   readonly options: Electron.NotificationConstructorOptions;
   constructor(options: Electron.NotificationConstructorOptions) {
     super();
     this.options = options;
   }
   show() {
-    this.emit("show", {});
+    if (!this.showLater) this.emit("show", {});
   }
   close() {
     this.closeCount++;
@@ -42,11 +45,13 @@ function setup(initial: Electron.ActivationArguments | null = null) {
   const notifications: NativeNotification[] = [];
   const native = {
     activate: null as null | ((details: Electron.ActivationArguments) => void),
+    showLater: false,
   };
   const nativeNotifications: DesktopThreadNotifications.NativeNotifications = {
     isSupported: () => true,
     create: (options) => {
       const notification = new NativeNotification(options);
+      notification.showLater = native.showLater;
       notifications.push(notification);
       return notification as unknown as Electron.Notification;
     },
@@ -177,9 +182,9 @@ it.effect(
 );
 
 it.effect(
-  "replaces by thread without letting an old close erase its successor, and keeps restart notices",
+  "replaces by thread without letting an old close erase its successor, withdraws a toast closed before it showed, and keeps restart notices",
   () => {
-    const { notifications, app, layer } = setup();
+    const { notifications, native, app, layer } = setup();
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
@@ -193,10 +198,19 @@ it.effect(
         notifications[1]!.emit("close", { reason: "timedOut" });
         yield* service.close(next.id);
         assert.strictEqual(notifications[1]!.closeCount, 1);
+        native.showLater = true;
+        const late = { ...input, id: "5b0c9c0e-3f2a-4d0e-9a55-0f2f6f7f3c11" };
+        const shown = yield* service.show(late).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* service.close(late.id);
+        assert.strictEqual(yield* Fiber.join(shown), false);
+        assert.strictEqual(notifications[2]!.closeCount, 0);
+        notifications[2]!.emit("show", {});
+        assert.strictEqual(notifications[2]!.closeCount, 1);
+        native.showLater = false;
         yield* service.show(input);
         app.emit("before-quit");
         yield* service.close(input.id);
-        assert.strictEqual(notifications[2]!.closeCount, 0);
+        assert.strictEqual(notifications[3]!.closeCount, 0);
       }),
     ).pipe(Effect.provide(layer));
   },
