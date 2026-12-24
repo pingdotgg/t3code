@@ -27,6 +27,7 @@ import {
   withProviderDraftArguments,
   withProviderDraftText,
 } from "@t3tools/client-runtime/provider-instance-draft";
+import { isConnectionDropped } from "@t3tools/client-runtime/connection";
 import {
   getProviderRestartNotice,
   isProviderUpdateActive,
@@ -34,6 +35,7 @@ import {
 import { providerPageStatus } from "@t3tools/client-runtime/provider-page-text";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -55,7 +57,7 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useEnvironments } from "../../state/environments";
-import { environmentSession } from "../../state/session";
+import { environmentSession, useEnvironmentScopeDenied } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -86,7 +88,7 @@ export function SettingsProviderRouteScreen({
   const environment = environments.find((entry) => entry.environmentId === environmentId);
   const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const navigation = useNavigation();
-  // Held here so a dropped connection, which replaces the page below, keeps what was typed.
+  // Held here so a refused or ended connection, which replaces the page below, keeps what was typed.
   const [draft, setDraft] = useState(EMPTY_PROVIDER_DRAFT);
   const guarded = hasProviderDraft(draft);
   const leavingRef = useRef(false);
@@ -128,6 +130,7 @@ export function SettingsProviderRouteScreen({
       hasError: session._tag === "Failure",
     }),
   });
+  let notice: ReactNode = null;
   if (
     (access.kind !== "editable" && access.kind !== "read-only") ||
     environment.serverConfig === null
@@ -139,11 +142,15 @@ export function SettingsProviderRouteScreen({
       environment,
       m,
     );
-    return (
-      <ProviderPage title={gt`Provider`} guarded={guarded}>
-        <Notice title={title} description={description} error={error} />
-      </ProviderPage>
-    );
+    notice = <Notice title={title} description={description} error={error} />;
+    // Through a drop the detail stays mounted, so its open sheet keeps what was typed.
+    if (environment.serverConfig === null || !isConnectionDropped(environment.connection)) {
+      return (
+        <ProviderPage title={gt`Provider`} guarded={guarded}>
+          {notice}
+        </ProviderPage>
+      );
+    }
   }
   return (
     <ProviderDetail
@@ -151,6 +158,7 @@ export function SettingsProviderRouteScreen({
       environment={{ ...environment, serverConfig: environment.serverConfig }}
       instanceId={instanceId}
       readOnly={access.kind === "read-only"}
+      notice={notice}
       draft={draft}
       setDraft={setDraft}
       leavingRef={leavingRef}
@@ -163,12 +171,15 @@ function ProviderPage({
   guarded,
   confirm,
   scroll,
+  notice,
   children,
 }: {
   readonly title: string;
   readonly guarded: boolean;
   readonly confirm?: AppBarConfirm | undefined;
   readonly scroll?: RefObject<ScrollViewInstance | null>;
+  /** Shown instead of the page, which can't be used right now. */
+  readonly notice?: ReactNode;
   readonly children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
@@ -184,7 +195,7 @@ function ProviderPage({
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {children}
+        {notice ?? children}
       </ScreenScrollView>
     </SettingsScreen>
   );
@@ -212,11 +223,12 @@ function ProviderDetail(props: {
   readonly environment: SettingsTarget;
   readonly instanceId: ProviderInstanceId;
   readonly readOnly: boolean;
+  readonly notice: ReactNode;
   readonly draft: ProviderInstanceDraft;
   readonly setDraft: (update: (draft: ProviderInstanceDraft) => ProviderInstanceDraft) => void;
   readonly leavingRef: RefObject<boolean>;
 }) {
-  const { environment, instanceId, readOnly, draft, setDraft, leavingRef } = props;
+  const { environment, instanceId, readOnly, notice, draft, setDraft, leavingRef } = props;
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -244,13 +256,18 @@ function ProviderDetail(props: {
     | { readonly kind: "variable"; readonly name: string | null }
     | null
   >(null);
+  const accessDenied = useEnvironmentScopeDenied(
+    environment.environmentId,
+    AuthProvidersManageScope,
+  );
+  if (accessDenied && sheet !== null) setSheet(null);
   const showReason = useReasonAlert();
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<ProviderTextId, number>());
   const barOverlap = useBarOverlap();
   if (!row) {
     return (
-      <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
+      <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)} notice={notice}>
         <Text className="px-2 text-foreground-muted">
           {gt`This provider instance is no longer available on this device.`}
         </Text>
@@ -305,6 +322,7 @@ function ProviderDetail(props: {
       ? providerSecretSettings(description).find((setting) => setting.id === sheet.id)
       : undefined;
   const closeSheet = () => setSheet(null);
+  const sheetOpen = secret !== undefined || sheet?.kind === "variable";
   const managedCodex = row.driver === "codex" && readCodexSetupMode(instance.config) === "managed";
 
   const confirmRemoval = () => {
@@ -364,8 +382,10 @@ function ProviderDetail(props: {
         title={name}
         guarded={changed}
         scroll={scroll}
+        // iOS puts content that is swapped under a sheet behind the title bar, so it waits.
+        notice={sheetOpen ? null : notice}
         confirm={
-          changed && !locked
+          changed && !locked && notice === null
             ? { label: gt`Save`, loading: pending, onPress: () => void saveDraft() }
             : undefined
         }
