@@ -9,6 +9,7 @@ import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  shouldHoldEarlierPage,
   threadErrorText,
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadBoundary,
@@ -1259,12 +1260,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const historyError = historyControls?.error ?? null;
   const historyGapsSignature =
     historyControls?.gaps?.map((gap) => `${gap.seamItemId}:${gap.ordinal}`).join(",") ?? "";
-  const heldBeforeItemIdRef = useRef<string | null>(null);
+  const heldCursorRef = useRef<string | null>(null);
   const holdEarlierHistory = useStableCallback(() => {
-    if (!historyHasMore || historyLoading || historyError !== null) return;
-    if (heldBeforeItemIdRef.current === historyLeadingItemId) return;
-    heldBeforeItemIdRef.current = historyLeadingItemId;
-    historyControls?.onHoldEarlier?.();
+    if (!historyControls?.onHoldEarlier) return;
+    if (!shouldHoldEarlierPage(historyControls, heldCursorRef.current)) return;
+    heldCursorRef.current = historyControls.cursor ?? null;
+    historyControls.onHoldEarlier();
   });
   const draggingRef = useRef(false);
   const handleScroll = () => {
@@ -1294,7 +1295,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }) => {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
-        heldBeforeItemIdRef.current = null;
+        heldCursorRef.current = null;
         draggingRef.current = false;
         cancelAutoLoadSettleFrame();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {

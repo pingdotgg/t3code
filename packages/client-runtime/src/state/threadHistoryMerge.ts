@@ -52,6 +52,10 @@ export function oldestHistorySeam(
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
 }
 
+/**
+ * What an event may have changed in rows older than the loaded ones: any of them, one run's, or
+ * none. A page fetched ahead is dropped when it predates such a change.
+ */
 export function olderHistoryChange(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,

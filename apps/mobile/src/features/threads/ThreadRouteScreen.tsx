@@ -837,6 +837,7 @@ function ThreadRouteContent(
     }
     return {
       hasMoreHistory: history.hasMoreHistory,
+      cursor: history.historyCursor,
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),
       gaps,
@@ -850,6 +851,12 @@ function ThreadRouteContent(
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },
+        });
+      },
+      onHoldEarlier: () => {
+        void loadEarlierHistory({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, hold: true },
         });
       },
       onLoadThrough: (throughEntryId: string) => {

@@ -326,6 +326,7 @@ import {
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  shouldHoldEarlierPage,
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadBoundary,
   type ThreadHistoryAutoLoadGap,
@@ -488,9 +489,12 @@ function nowTimestampMs(): number {
 
 export interface ThreadFeedHistoryControls {
   readonly hasMoreHistory: boolean;
+  readonly cursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
+  /** Fetches the next older page and keeps it ready for `onLoadEarlier`. */
+  readonly onHoldEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
   readonly onLoadThrough: (entryId: string) => void;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
@@ -4619,6 +4623,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
+  const lastScrollOffsetRef = useRef(0);
+  const heldCursorRef = useRef<string | null>(null);
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
@@ -4854,6 +4860,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     loadedListKey !== feedThreadKey ||
     jumpToMessageId !== null ||
     anchoredEndSpace !== undefined;
+  // A held page lands with no loading state in between, and may not change the first row.
+  const historyLeadingItemId = props.historyControls?.cursor ?? props.feed[0]?.id ?? null;
   const dispatchHistoryAutoLoad = (
     type: "scroll" | "intent-up" | "sync" | "layout-settled",
     nativeEvent?: NativeScrollEvent,
@@ -4899,7 +4907,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       hasMoreHistory: props.historyControls?.hasMoreHistory ?? false,
       loading: props.historyControls?.loading ?? false,
       error: props.historyControls?.error ?? null,
-      leadingItemId: props.feed[0]?.id ?? null,
+      leadingItemId: historyLeadingItemId,
       gaps,
     };
     const next = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
@@ -4911,6 +4919,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (next.effect?.type === "load" && props.historyControls) {
       if (next.effect.target.kind === "top") {
         props.historyControls.onLoadEarlier();
+        props.historyControls.onHoldEarlier();
       } else {
         void props.historyControls.onLoadGap(next.effect.target.seamItemId);
       }
@@ -4945,6 +4954,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     ) {
       keyboardDismissDragOriginRef.current = null;
       void KeyboardController.dismiss();
+    }
+    const previousOffset = lastScrollOffsetRef.current;
+    lastScrollOffsetRef.current = nativeEvent.contentOffset.y;
+    if (
+      isDraggingRef.current &&
+      nativeEvent.contentOffset.y < previousOffset &&
+      props.historyControls !== undefined &&
+      shouldHoldEarlierPage(props.historyControls, heldCursorRef.current)
+    ) {
+      heldCursorRef.current = props.historyControls.cursor;
+      props.historyControls.onHoldEarlier();
     }
     if (props.historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
       const normalizedOffset = nativeEvent.contentOffset.y + contentTopInsetOffset;
@@ -4982,7 +5002,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [listRef, handleHeaderSizeChange, handleMetricsChange, handleTotalSizeChange]);
   const historyHasMore = props.historyControls?.hasMoreHistory ?? false;
   const historyError = props.historyControls?.error ?? null;
-  const historyLeadingItemId = props.feed[0]?.id ?? null;
   const syncHistoryAutoLoad = useEffectEvent(
     (snapshot: {
       readonly threadKey: string;
@@ -4996,6 +5015,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
         isDraggingRef.current = false;
+        heldCursorRef.current = null;
         reflowScrollPendingRef.current = false;
         if (autoLoadSettleFrameRef.current !== null) {
           cancelAnimationFrame(autoLoadSettleFrameRef.current);
@@ -5598,6 +5618,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              lastScrollOffsetRef.current = event.nativeEvent.contentOffset.y;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y

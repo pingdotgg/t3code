@@ -2283,6 +2283,7 @@ describe("MessagesTimeline thread find", () => {
           timelineEntries={replies}
           historyControls={{
             hasMoreHistory: true,
+            cursor: "older-page",
             loading: false,
             error: null,
             onLoadEarlier,

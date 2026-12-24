@@ -42,8 +42,8 @@ Core wire invariants:
 - **Bounded windows.** Cold opens, history pages, and resume catch-ups enforce byte and row bounds
   before decoding full payloads, and exclude finished runs and duplicate message tables outside the
   active window.
-- **One page ahead, on upward input.** The web timeline fetches the next older page before the
-  reader reaches it and holds it outside the thread state. Opening a thread must not start that
+- **One page ahead, on upward input.** The thread timelines fetch the next older page before the
+  reader reaches it and hold it outside the thread state. Opening a thread must not start that
   fetch, and a held page is dropped once an event could have changed its rows.
 - **Skipped rows are a gap, not a load.** Reaching an old entry by loading every row after it costs
   seconds on a long thread, so a client that sends `detach` gets the page around the entry and

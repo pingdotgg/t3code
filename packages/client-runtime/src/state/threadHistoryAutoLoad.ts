@@ -107,6 +107,25 @@ export interface ThreadHistoryAutoLoadTransition {
   readonly effect: ThreadHistoryAutoLoadEffect | null;
 }
 
+/**
+ * Whether upward input should hold the next older page. A client keeps the cursor it last held
+ * for, so repeated input asks once per page.
+ */
+export function shouldHoldEarlierPage(
+  history: Pick<ThreadHistoryAutoLoadBoundary, "hasMoreHistory" | "loading" | "error"> & {
+    readonly cursor?: string | null;
+  },
+  heldCursor: string | null,
+): boolean {
+  return (
+    history.hasMoreHistory &&
+    !history.loading &&
+    history.error === null &&
+    history.cursor != null &&
+    history.cursor !== heldCursor
+  );
+}
+
 const THREAD_HISTORY_PREFETCH_VIEWPORTS = 1.25;
 const THREAD_HISTORY_MIN_PREFETCH_DISTANCE_PX = 700;
 const THREAD_HISTORY_MAX_PREFETCH_VIEWPORTS = 3;
