@@ -72,6 +72,7 @@ import {
   copilotCall,
   copilotRetryReason,
   CopilotSdk,
+  CopilotSdkError,
   errorText,
   isCopilotSdkError,
   type CopilotElicitation,
@@ -287,6 +288,17 @@ function turnFailure(
   data: CopilotEventOf<"session.error">["data"],
   now: DateTime.Utc,
 ): OrchestrationV2ProviderFailure {
+  // Copilot reports a missing login as a generic model resolution error on the first prompt.
+  if (
+    data.errorType === "query" &&
+    data.message.includes("Session was not created with authentication info or custom provider")
+  ) {
+    return makeProviderFailure({
+      class: "permission_error",
+      code: "not_signed_in",
+      message: new CopilotSdkError({ operation: "session.send", reason: "not_signed_in" }).message,
+    });
+  }
   return makeProviderFailure({
     message:
       data.url === undefined || data.message.includes(data.url)
