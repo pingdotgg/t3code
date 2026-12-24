@@ -24,11 +24,11 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Supervised**: Asks before edits and commands. Copilot reads files in the workspace, and runs commands it considers read-only, without asking.
 - **Auto-accept edits**: Accepts edits inside the thread's folders and asks for the rest.
 - **Auto**: Copilot reviews its own actions and asks about the ones it is unsure of.
-- **Full access** lets Copilot approve ordinary actions. T3 Code shows any requests Copilot still sends for approval.
+- **Full access**: Runs without approval prompts, except for the few actions Copilot still asks about.
 
 ### Your Copilot settings
 
-T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the next message after background commands and agents finish. Use **Stop** to end that work sooner.
+T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the first message you send after the current turn and any background commands and agents finish. Use **Stop** to end that work sooner.
 
 - **Sandbox**: When Copilot needs to run a command outside its sandbox, it asks first, even in **Full access**.
 - **Repository hooks**: Hooks in a project's `.github/hooks` run in **Full access**, or in any mode if you have trusted that folder in the Copilot CLI.
