@@ -250,13 +250,18 @@ export const makeDiscovery = Effect.gen(function* () {
         detail: credential.using,
       });
     }
-    return Result.isFailure(viewer) && viewer.failure._tag !== "GitHubApiAuthenticationError"
-      ? providerAuth({
-          status: "unknown",
-          host,
-          detail: `Could not check ${credential.name}: ${viewer.failure.message}`,
-        })
-      : providerAuth({ status: "unauthenticated", host, detail: credential.refused });
+    if (Result.isFailure(viewer) && viewer.failure._tag === "GitHubApiAuthenticationError") {
+      return providerAuth({ status: "unauthenticated", host, detail: credential.refused });
+    }
+    // A proxy's sign-in page can answer 200 without being GitHub's answer.
+    const reason = Result.isFailure(viewer)
+      ? viewer.failure.message
+      : `${host} did not answer like GitHub.`;
+    return providerAuth({
+      status: "unknown",
+      host,
+      detail: `Could not check ${credential.name}: ${reason}`,
+    });
   });
 
   return {
