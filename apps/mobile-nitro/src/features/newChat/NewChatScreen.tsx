@@ -368,10 +368,15 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       const target = await pickBalancedProject(draft.threadId, project);
       sendTargetRef.current = target === null ? null : await readSendTarget(draft, target);
     }
-    return approveWorktreeCommands(
+    const refusal = await approveWorktreeCommands(
       sendTargetRef.current?.project ?? project,
       sendTargetRef.current?.workspaceMode ?? workspaceMode,
     );
+    if (refusal !== null) return refusal;
+    // The project or environment can be switched while this waits; the send was for the old one.
+    return appAtomRegistry.get(newChatDraftAtom) === draft
+      ? null
+      : mNow(msg("Draft changed while preparing this message. Review it and send again."));
   };
   // A project may set its worktrees up with its own commands, which need a yes to their text first.
   const approveWorktreeCommands = async (
@@ -405,12 +410,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       },
       mNow,
     );
-    if (approval.status === "proceed") {
-      // The project or environment can be switched while this asks; the yes was for the old one.
-      return appAtomRegistry.get(newChatDraftAtom) === draft
-        ? null
-        : mNow(msg("Draft changed while preparing this message. Review it and send again."));
-    }
+    if (approval.status === "proceed") return null;
     return approval.status === "blocked" ? approval.message : false;
   };
 
