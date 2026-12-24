@@ -44,7 +44,7 @@ const NOTICE_PROMPT_PATTERN = /^Confirm user presence for key /u;
 const REUSABLE_SECRET_PROMPT_PATTERN = /^Enter passphrase for |'s password:\s*$/u;
 
 const ONE_TIME_SECRET_PROMPT_PATTERN =
-  /\b(?:pin|code|one-time|otp|passcode|token|2fa|mfa|authenticator|duo|challenge|response)\b/iu;
+  /\b(?:pin|code|one-time|otp|totp|hotp|passcode|token|2fa|mfa|authenticator|duo|challenge|response)\b/iu;
 
 // OpenSSH puts the login in front of a keyboard-interactive prompt.
 const KEYBOARD_INTERACTIVE_PREFIX_PATTERN = /^\([^)]*\) /u;
@@ -176,6 +176,7 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
   const expectedAuthHeader = Buffer.from(`Bearer ${token}`, "utf8");
   let cancelled = false;
   let attempt = 0;
+  const servedCache = new Set<string>();
 
   // The enclosing ssh run owns the span for each prompt.
   const answer = Effect.fnUntraced(function* (body: string): Effect.fn.Return<AskpassReply> {
@@ -190,10 +191,18 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
     if (kind === "reject") {
       return { status: 403 };
     }
+    const cacheable = kind === "cacheable-secret";
+    // Serve a remembered answer once. A repeated challenge means the server rejected it.
+    if (cacheable) {
+      const cached = config.cache.get(request.prompt);
+      if (cached !== undefined && !servedCache.has(request.prompt)) {
+        servedCache.add(request.prompt);
+        return { status: 200, secret: cached };
+      }
+    }
     if (config.promptService === null || (config.batchMode && kind !== "notice")) {
       return { status: 403 };
     }
-    const cacheable = kind === "cacheable-secret";
     attempt += 1;
     const secret = yield* config.promptService
       .request({
@@ -272,14 +281,6 @@ export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")
   return {
     T3_SSH_ASKPASS_URL: `http://127.0.0.1:${port}/askpass`,
     T3_SSH_ASKPASS_TOKEN: token,
-    // The helper prints these itself, so a remembered answer needs no Node process on POSIX.
-    T3_SSH_ASKPASS_CACHED: String(config.cache.size),
-    ...Object.fromEntries(
-      [...config.cache].flatMap(([prompt, secret], index) => [
-        [`T3_SSH_ASKPASS_PROMPT_${index + 1}`, prompt],
-        [`T3_SSH_ASKPASS_ANSWER_${index + 1}`, secret],
-      ]),
-    ),
   };
 });
 
@@ -308,17 +309,7 @@ function joinSshAskpassPath(
 }
 
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
-# ssh runs this through SSH_ASKPASS. It hands a prompt without a remembered answer to
-# ssh-askpass.cjs.
-i=1
-while [ "$i" -le "\${T3_SSH_ASKPASS_CACHED:-0}" ]; do
-  eval "prompt=\\$T3_SSH_ASKPASS_PROMPT_$i answer=\\$T3_SSH_ASKPASS_ANSWER_$i"
-  if [ "$1" = "$prompt" ]; then
-    printf '%s\\n' "$answer"
-    exit 0
-  fi
-  i=$((i + 1))
-done
+# ssh runs this through SSH_ASKPASS. Every prompt goes to ssh-askpass.cjs.
 export ELECTRON_RUN_AS_NODE=1
 exec "$T3_SSH_ASKPASS_EXEC" "$T3_SSH_ASKPASS_SCRIPT" "$@"
 `;
@@ -328,13 +319,6 @@ const ASKPASS_NODE_SCRIPT = `"use strict";
 const http = require("node:http");
 
 const prompt = process.argv.slice(2).join(" ");
-for (let i = 1; i <= Number(process.env.T3_SSH_ASKPASS_CACHED); i++) {
-  if (process.env["T3_SSH_ASKPASS_PROMPT_" + i] === prompt) {
-    process.stdout.write(process.env["T3_SSH_ASKPASS_ANSWER_" + i] + "\\n");
-    return;
-  }
-}
-
 const payload = JSON.stringify({
   prompt,
   promptMode: process.env.SSH_ASKPASS_PROMPT || "",

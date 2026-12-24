@@ -8,9 +8,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -53,6 +50,8 @@ describe("ssh auth", () => {
         ["Enter passphrase for key '/home/julius/.ssh/id_token': ", "", "cacheable-secret"],
         ["julius@otp.example.com's password: ", "", "cacheable-secret"],
         ["(julius@duo.example.com) Password: ", "", "cacheable-secret"],
+        ["(julius@devbox) TOTP: ", "", "ephemeral-secret"],
+        ["HOTP: ", "", "ephemeral-secret"],
       ] as const;
       for (const [prompt, mode, kind] of cases) {
         assert.equal(classifyAskpassPrompt(prompt, mode), kind, prompt);
@@ -251,15 +250,18 @@ describe("ssh auth", () => {
       assert.deepEqual(yield* ask(passphrase), ["answer-1\n", 0]);
       assert.deepEqual(yield* ask(pin), ["answer-2\n", 0]);
       assert.deepEqual(yield* ask(pin), ["answer-3\n", 0]);
+      // A repeated challenge means the remembered answer was rejected.
+      assert.deepEqual(yield* ask("it's $HOME's password: "), ["answer-4\n", 0]);
       assert.equal(cache.get(passphrase), "answer-1");
+      assert.equal(cache.get("it's $HOME's password: "), "answer-4");
       assert.isFalse(cache.has(pin));
       assert.deepEqual(
         requests.map((request) => request.cacheable),
-        [true, false, false],
+        [true, false, false, true],
       );
       assert.deepEqual(yield* ask("Continue?", { SSH_ASKPASS_PROMPT: "confirm" }), ["", 1]);
       assert.deepEqual(yield* ask(passphrase, { T3_SSH_ASKPASS_TOKEN: "wrong" }), ["", 1]);
-      assert.lengthOf(requests, 3);
+      assert.lengthOf(requests, 4);
 
       const notice = yield* spawnHelper("Confirm user presence for key ED25519-SK SHA256:abc", {
         SSH_ASKPASS_PROMPT: "none",

@@ -6,6 +6,8 @@ import * as Cause from "effect/Cause";
 import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 
+import { textDirection } from "~/textDirection";
+
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
 
@@ -222,7 +224,10 @@ function ActiveSshPasswordPrompt({
           {isNotice ? (
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/40 px-3 py-2.5">
-                <p className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
+                <p
+                  className="min-w-0 wrap-anywhere text-sm font-medium text-foreground"
+                  dir={textDirection(request.prompt)}
+                >
                   {request.prompt}
                 </p>
                 {countdown}
@@ -231,7 +236,9 @@ function ActiveSshPasswordPrompt({
                 <p className="text-sm text-destructive">{visibleResponseError}</p>
               ) : (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Spinner aria-hidden className="shrink-0" size="sm" tone="muted" />
+                  <span className="shrink-0">
+                    <Spinner aria-hidden size="sm" tone="muted" />
+                  </span>
                   <span>
                     <T>Waiting for hardware security key confirmation…</T>
                   </span>
@@ -249,7 +256,10 @@ function ActiveSshPasswordPrompt({
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
+                  <p
+                    className="min-w-0 wrap-anywhere text-sm font-medium text-foreground"
+                    dir={textDirection(request.prompt)}
+                  >
                     {request.prompt}
                   </p>
                   {countdown}

@@ -121,8 +121,10 @@ export function baseSshArgs(
   return [
     "-o",
     `BatchMode=${liveAskpass === undefined || liveAskpass.batchMode ? "yes" : "no"}`,
-    // The helper repeats a remembered answer, so let ssh try it only once.
-    ...(liveAskpass?.cache.size ? ["-o", "NumberOfPasswordPrompts=1"] : []),
+    // Interactive login asks once; a mistyped secret retries as a new login.
+    ...(liveAskpass !== undefined && !liveAskpass.batchMode
+      ? ["-o", "NumberOfPasswordPrompts=1"]
+      : []),
     "-o",
     "ConnectTimeout=10",
     // T3 always supplies its own remote command or only forwards ports, so a host

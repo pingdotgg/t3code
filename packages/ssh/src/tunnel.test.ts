@@ -107,11 +107,6 @@ const testNetService = NetService.NetService.of({
 const askFrom = Effect.fnUntraced(
   function* (command: ChildProcess.Command, prompt: string, promptMode = "") {
     const env = command._tag === "StandardCommand" ? command.options.env : undefined;
-    for (let i = 1; i <= Number(env?.T3_SSH_ASKPASS_CACHED); i++) {
-      if (env?.[`T3_SSH_ASKPASS_PROMPT_${i}`] === prompt) {
-        return String(env[`T3_SSH_ASKPASS_ANSWER_${i}`]);
-      }
-    }
     const response = yield* HttpClientRequest.post(String(env?.T3_SSH_ASKPASS_URL)).pipe(
       HttpClientRequest.bearerToken(String(env?.T3_SSH_ASKPASS_TOKEN)),
       HttpClientRequest.bodyJsonUnsafe({ prompt, promptMode }),
@@ -1961,6 +1956,9 @@ describe("ssh prompts", () => {
           Effect.gen(function* () {
             const args = commandArgs(command);
             if (args.includes("-G")) return makeSuccessfulProcess("");
+            if (!args.includes("BatchMode=yes")) {
+              assert.ok(args.includes("NumberOfPasswordPrompts=1"));
+            }
             if (args.includes("BatchMode=yes") || (yield* askFrom(command, password)) !== "right") {
               return failedProcess("Permission denied (password).\n");
             }
