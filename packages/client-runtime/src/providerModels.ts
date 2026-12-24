@@ -169,7 +169,7 @@ export function moveProviderModel(
 }
 
 /** Whether dragging a shown model could change anything. */
-export const canReorderModels = (rows: ReadonlyArray<ListedModel>): boolean =>
+const canReorderModels = (rows: ReadonlyArray<ListedModel>): boolean =>
   rows.some(
     (row) => !row.hidden && rows.some((other) => other !== row && other.group === row.group),
   );

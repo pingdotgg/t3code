@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/provider-models";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Animated,
   Pressable,
@@ -330,7 +330,7 @@ function DragRow(props: {
   readonly onEnd: (translation: number, cancelled: boolean) => void;
   readonly children: ReactNode;
 }) {
-  const { enabled, shift, dragging, lifted } = props;
+  const { shift, dragging, lifted } = props;
   const view = useRef<ViewInstance | null>(null);
   const onStart = useEffectEvent((translation: number) => {
     if (view.current !== null) props.onStart(view.current, translation);
@@ -339,19 +339,18 @@ function DragRow(props: {
   const onEnd = useEffectEvent((translation: number, cancelled: boolean) =>
     props.onEnd(translation, cancelled),
   );
-  const gesture = useMemo(
-    () =>
-      // oxlint-disable-next-line react/capitalized-calls -- Gesture.Pan is a gesture factory, not a React component.
+  // Built once, as a gesture replaced in the middle of a drag could lose it.
+  const [gestures] = useState(() => {
+    const pan = () =>
       Gesture.Pan()
-        .enabled(enabled)
         .activateAfterLongPress(HOLD_MS)
         .shouldCancelWhenOutside(false)
         .runOnJS(true)
         .onStart((event) => onStart(event.translationY))
         .onUpdate((event) => onMove(event.translationY))
-        .onFinalize((event, success) => onEnd(event.translationY, !success)),
-    [enabled],
-  );
+        .onFinalize((event, success) => onEnd(event.translationY, !success));
+    return { on: pan(), off: pan().enabled(false) };
+  });
   const style = useAnimatedStyle(() => ({
     transform: [
       {
@@ -363,7 +362,7 @@ function DragRow(props: {
     opacity: lifted ? 0 : 1,
   }));
   return (
-    <GestureDetector gesture={gesture}>
+    <GestureDetector gesture={props.enabled ? gestures.on : gestures.off}>
       <Reanimated.View ref={view} collapsable={false} style={[{ height: props.height }, style]}>
         {props.children}
       </Reanimated.View>
