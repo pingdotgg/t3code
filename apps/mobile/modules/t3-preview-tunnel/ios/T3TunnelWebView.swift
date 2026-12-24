@@ -358,7 +358,7 @@ enum T3Loopback {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     if host == "localhost" || host.hasSuffix(".localhost") { return true }
     if let address = IPv4Address(host) { return address.rawValue.first == 127 }
-    if let address = IPv6Address(host) { return address.isLoopback }
+    if let address = IPv6Address(host) { return address.isLoopbackOrMapped }
     return false
   }
 

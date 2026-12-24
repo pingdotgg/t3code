@@ -3,6 +3,7 @@ import { type ProviderAuthMethod, ProviderSetupError } from "@t3tools/contracts/
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
@@ -79,8 +80,6 @@ export function extractClaudeSignInUrl(text: string): string | undefined {
   return undefined;
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
 /** True when the sign-in URL redirects back to a local listener instead of showing a code to paste. */
 export function claudeSignInUsesLoopbackCallback(value: string): boolean {
   const redirect = URL.parse(value)?.searchParams.get("redirect_uri");
@@ -91,7 +90,7 @@ export function claudeSignInUsesLoopbackCallback(value: string): boolean {
     parsed.username === "" &&
     parsed.password === "" &&
     parsed.port !== "0" &&
-    LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase().replace(/\.$/u, ""))
+    isLocalLoopbackHost(parsed.hostname)
   );
 }
 

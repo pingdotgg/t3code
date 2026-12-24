@@ -104,6 +104,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -1138,8 +1139,6 @@ interface CodexMcpSignIn {
   readonly state: string;
   readonly succeeded: Deferred.Deferred<boolean>;
 }
-
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const getNativeThreadId = Effect.fn("CodexAdapter.getNativeThreadId")(function* (
   providerThread: OrchestrationV2ProviderThread,
@@ -11500,7 +11499,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
                     ),
                 });
-                if (!LOOPBACK_HOSTNAMES.has(callback.hostname)) {
+                if (!isLocalLoopbackHost(callback.hostname)) {
                   return yield* fail(
                     `Codex takes this sign-in at ${callback.host}. Finish it in a browser that can reach that address.`,
                   );

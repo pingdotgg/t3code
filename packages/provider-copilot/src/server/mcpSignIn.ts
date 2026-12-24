@@ -1,6 +1,7 @@
 import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { oauthCallbackUrl } from "@t3tools/shared/oauthCallback";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -10,8 +11,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import { copilotCall, type CopilotSessionHandle } from "./sdk.ts";
 
 type PendingSignIns = Map<string, { readonly redirectUri: string; readonly state: string }>;
-
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /** Copilot runs the sign-in and takes the browser's answer on a local port of its own machine. */
 export function makeMcpSignIn(
@@ -67,7 +66,7 @@ export function makeMcpSignIn(
             "That address isn't from this sign-in. Paste the address your browser went to after you approved.",
           ),
       });
-      if (!LOOPBACK_HOSTNAMES.has(callback.hostname)) {
+      if (!isLocalLoopbackHost(callback.hostname)) {
         return yield* fail(
           server,
           `GitHub Copilot takes this sign-in at ${callback.host}. Finish it in a browser that can reach that address.`,

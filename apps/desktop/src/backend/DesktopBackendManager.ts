@@ -37,6 +37,7 @@ import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { manageTailscaleServe } from "@t3tools/tailscale";
@@ -382,7 +383,6 @@ const closeRun = (
   );
 };
 
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // Windows takes about a second to fail a refused connection to a non-loopback address such as a
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
 const STAGGERED_READINESS_POLLERS = 4;
@@ -408,7 +408,7 @@ interface HttpReadinessOptions extends BackendProcessContext {
 const waitForHttpReady = Effect.fnUntraced(function* (
   options: HttpReadinessOptions,
 ): Effect.fn.Return<void, BackendReadinessTimeoutError, HttpClient.HttpClient> {
-  if (LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname)) return yield* pollHttpReady(options);
+  if (isLocalLoopbackHost(options.httpBaseUrl.hostname)) return yield* pollHttpReady(options);
   const client = yield* HttpClient.HttpClient;
   const interval = Duration.toMillis(ANSWERING_READINESS_INTERVAL);
   const paced = Duration.toMillis(options.timeout) - Duration.toMillis(UNPACED_READINESS_TAIL);
