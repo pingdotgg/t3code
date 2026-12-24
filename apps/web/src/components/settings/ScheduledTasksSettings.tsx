@@ -1,3 +1,4 @@
+import { SCHEDULED_TASK_RUN_STATUS_LABELS } from "@t3tools/client-runtime/scheduled-task-runs";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -418,13 +419,6 @@ function deliveryOutcomeVariant(outcome: string) {
   if (outcome === "dispatch_failed" || outcome === "rejected_signature") return "error";
   return "outline";
 }
-
-const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string | Msg> = {
-  never: msg("Never run"),
-  running: msg({ context: "scheduled task run status" })`Running`,
-  succeeded: msg("Succeeded"),
-  failed: msg({ context: "scheduled task run status" })`Failed`,
-};
 
 function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   if (status === "failed") return "error";
@@ -1059,10 +1053,10 @@ function ScheduledTaskRow({
             )}
           </span>
           {runStatus === "queued" ? (
-            <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
+            <Badge variant="outline">{messages(SCHEDULED_TASK_RUN_STATUS_LABELS.queued)}</Badge>
           ) : runStatus !== "never" ? (
             <Badge variant={statusVariant(runStatus)}>
-              {messages(RUN_STATUS_LABELS[runStatus])}
+              {messages(SCHEDULED_TASK_RUN_STATUS_LABELS[runStatus])}
             </Badge>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (

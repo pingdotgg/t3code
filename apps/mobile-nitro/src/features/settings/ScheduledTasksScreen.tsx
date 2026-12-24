@@ -1,3 +1,6 @@
+import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -42,6 +45,7 @@ import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   type ScheduledTask,
+  scheduledTaskThreadMode,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts/scheduledTask";
@@ -70,12 +74,17 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
+import { alert, copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { ActionRow, Note, SettingsPage, Switch, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  type SettingsTarget,
+  settingsTargetsAtom,
+  useSettingsEnvironmentMenu,
+  useSettingsScopeFilter,
+} from "./EnvironmentPicker.tsx";
 import {
   changeDraftProject,
   createDraft,
@@ -128,24 +137,57 @@ function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>
 
 export function ScheduledTasksScreen() {
   const m = useMessages();
-  const targets = useAtomValue(settingsTargetsAtom);
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { availableTargets, selectedTargets, projectGroups, selectedProjectKey } =
+    useSettingsScopeFilter();
+  const members =
+    selectedProjectKey === null
+      ? null
+      : (projectGroups
+          .find((group) => group.key === selectedProjectKey)
+          ?.members.map((member) => member.project) ?? []);
+  const targets = selectedTargets.filter(
+    (target) =>
+      members === null || members.some((project) => project.environmentId === target.environmentId),
+  );
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
   return (
-    <SettingsPage lazy>
-      {targets.length === 0 ? (
-        <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
-      ) : null}
-      {targets.map((target) => (
-        <Fragment key={target.environmentId}>
-          <EnvironmentTasks target={target} now={now} />
-          <EnvironmentTaskTemplates target={target} />
-        </Fragment>
-      ))}
-    </SettingsPage>
+    <View layout={{ flex: 1 }}>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: m(msg("Scheduled tasks")) }}
+        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
+      />
+      <SettingsPage lazy>
+        {targets.length === 0 ? (
+          <Note>
+            {availableTargets.length === 0
+              ? m(msg("Connect an environment to view and create scheduled tasks."))
+              : m(msg("No environments match these filters. Change the filter above."))}
+          </Note>
+        ) : null}
+        {targets.map((target) => (
+          <Fragment key={target.environmentId}>
+            <EnvironmentTasks
+              target={target}
+              now={now}
+              projectIds={
+                members === null
+                  ? null
+                  : members
+                      .filter((project) => project.environmentId === target.environmentId)
+                      .map((project) => project.id)
+              }
+            />
+            <EnvironmentTaskTemplates target={target} />
+          </Fragment>
+        ))}
+      </SettingsPage>
+    </View>
   );
 }
 
@@ -165,7 +207,12 @@ function taskSummary(
     : schedule;
 }
 
-function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now: number }) {
+function EnvironmentTasks(props: {
+  readonly target: SettingsTarget;
+  readonly now: number;
+  /** The selected project's checkouts here; null shows every task. */
+  readonly projectIds: ReadonlyArray<ProjectId> | null;
+}) {
   const m = useMessages();
   const locale = useLocale();
   const theme = useTheme();
@@ -174,7 +221,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
   const result = useAtomValue(tasksAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const data = AsyncResult.getOrElse(result, () => null);
-  const tasks = data?.tasks ?? [];
+  const tasks = (data?.tasks ?? []).filter(
+    (task) => props.projectIds === null || props.projectIds.includes(task.projectId),
+  );
   const status =
     result._tag === "Failure"
       ? Cause.hasInterruptsOnly(result.cause)
@@ -183,7 +232,9 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
       : data === null
         ? m(msg("Loading tasks…"))
         : tasks.length === 0
-          ? m(msg("No scheduled tasks yet."))
+          ? props.projectIds === null
+            ? m(msg("No scheduled tasks yet."))
+            : m(msg("No tasks in this project."))
           : null;
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
@@ -224,65 +275,86 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
         />
       )}
-      {tasks.map((task) => (
-        <View
-          key={task.id}
-          layout={{
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 4,
-            paddingLeft: 18,
-            paddingRight: 10,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-              {task.title}
-            </Text>
-            <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {taskSummary(task, data?.timeZone, props.now, m, locale)}
-            </Text>
-            {task.blockedByPolicy ? (
-              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-                {task.blockedByPolicy}
-              </Text>
-            ) : null}
-            {task.lastRunError ? (
-              <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
-              </Text>
-            ) : null}
-          </Pressable>
-          <EllipsisMenu
-            accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
-            items={[
-              { id: "edit", title: m(msg("Edit")) },
-              {
-                id: "toggle",
-                title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
-                disabled: !canOperate,
-              },
-              ...(task.schedule.type === "webhook"
-                ? []
-                : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
-              { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
-            ]}
-            onSelect={(id) => {
-              if (id === "edit") edit(task);
-              else if (id === "delete") {
-                void showAlert(m(msg("Delete task?")), task.title, [
-                  { title: m(msg("Cancel")), style: "cancel" },
-                  { title: m(msg("Delete")), style: "destructive" },
-                ]).then((choice) => {
-                  if (choice === 1) void act(task, "delete");
-                });
-              } else if (id === "toggle" || id === "run") void act(task, id);
+      {tasks.map((task) => {
+        const lastRun = scheduledTaskLastRun(task);
+        return (
+          <View
+            key={task.id}
+            layout={{
+              flexDirection: "row",
+              alignItems: "flex-start",
+              gap: 4,
+              paddingLeft: 18,
+              paddingRight: 10,
+              paddingTop: 12,
+              paddingBottom: 12,
             }}
-          />
-        </View>
-      ))}
+          >
+            <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Text
+                  fontSize={17}
+                  color={theme.foreground}
+                  numberOfLines={1}
+                  iosRenderer="label"
+                  layout={{ flex: 1 }}
+                >
+                  {task.title}
+                </Text>
+                {lastRun === null ? null : (
+                  <Text fontSize={14} color={lastRun.failed ? theme.danger : theme.secondary}>
+                    {m(lastRun.label)}
+                  </Text>
+                )}
+              </View>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={1} ellipsizeMode="tail">
+                {task.blockedByPolicy ?? taskSummary(task, data?.timeZone, props.now, m, locale)}
+              </Text>
+            </Pressable>
+            <EllipsisMenu
+              accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
+              items={[
+                ...(lastRun?.error ? [{ id: "error", title: m(msg("Show last error")) }] : []),
+                ...(task.blockedByPolicy
+                  ? [{ id: "blocked", title: m(msg("Why it can't run")) }]
+                  : []),
+                { id: "edit", title: m(msg("Edit")) },
+                ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
+                  ? [{ id: "thread", title: m(msg("Open thread")) }]
+                  : []),
+                {
+                  id: "toggle",
+                  title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
+                  disabled: !canOperate,
+                },
+                ...(task.schedule.type === "webhook"
+                  ? []
+                  : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
+                { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
+              ]}
+              onSelect={(id) => {
+                if (id === "error") alert(m(msg("Last run failed")), lastRun?.error ?? "");
+                else if (id === "blocked") alert(task.title, task.blockedByPolicy ?? "");
+                else if (id === "thread" && task.threadId !== null) {
+                  openAppLink({
+                    kind: "thread",
+                    environmentId,
+                    threadId: task.threadId,
+                  });
+                } else if (id === "edit") edit(task);
+                else if (id === "delete") {
+                  void showAlert(m(msg("Delete task?")), task.title, [
+                    { title: m(msg("Cancel")), style: "cancel" },
+                    { title: m(msg("Delete")), style: "destructive" },
+                  ]).then((choice) => {
+                    if (choice === 1) void act(task, "delete");
+                  });
+                } else if (id === "toggle" || id === "run") void act(task, id);
+              }}
+            />
+          </View>
+        );
+      })}
       {canOperate ? (
         <ActionRow
           key="new"

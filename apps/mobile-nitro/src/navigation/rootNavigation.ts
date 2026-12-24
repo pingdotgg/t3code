@@ -4,7 +4,7 @@ import {
   ProjectId,
   ThreadId,
   TurnItemId,
-  type ScheduledTaskId,
+  ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
@@ -608,6 +608,13 @@ export function openAppLink(link: AppLink): void {
             route.name === "ScheduledTask" &&
             routeParams(route).environmentId === environmentId &&
             routeParams(route).taskId === null,
+        );
+        return;
+      }
+      if (link.screen.name === "ScheduledTask") {
+        openScheduledTask(
+          EnvironmentId.make(link.screen.environmentId),
+          ScheduledTaskId.make(link.screen.taskId),
         );
         return;
       }
