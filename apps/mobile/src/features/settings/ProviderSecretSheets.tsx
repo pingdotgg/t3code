@@ -188,7 +188,12 @@ function SecretCheckSection(props: {
 
 /** Where a secret comes from and its value. */
 export function SecretValueSections(props: {
-  readonly setting: ProviderSecretSetting;
+  readonly setting: Pick<
+    ProviderSecretSetting,
+    "label" | "description" | "placeholder" | "secret" | "stored"
+  >;
+  /** Names the value where the page around it doesn't. */
+  readonly title?: string;
   readonly draft: SecretSettingDraft;
   readonly sources: ReadonlyArray<SecretRequestSource>;
   readonly problem: string | undefined;
@@ -199,7 +204,7 @@ export function SecretValueSections(props: {
   return (
     <>
       <SourceSection draft={draft} sources={sources} disabled={saving} onChange={onChange} />
-      <ListSection problem={props.problem} footer={setting.description}>
+      <ListSection title={props.title} problem={props.problem} footer={setting.description}>
         <ValueRow
           name={setting.label}
           draft={draft}
