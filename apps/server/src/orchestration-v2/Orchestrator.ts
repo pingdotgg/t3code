@@ -4223,21 +4223,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message = messages[0];
     if (
       message === undefined ||
-      message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
+      // A screenshot or file beside the recording does not say what was asked either.
+      !message.attachments.some((attachment) => voiceMessageDuration(attachment) !== null)
     )
       return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
+    // The composer puts an inline chip for an attachment in the text; only those count as empty.
+    const attachmentIds = new Set(message.attachments.map((attachment) => attachment.id));
+    const attachmentChips = new Set(
       (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
+        record.kind === "file" && "attachmentId" in record && attachmentIds.has(record.attachmentId)
           ? [record.contextId]
           : [],
       ),
     );
     const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
+      reference.kind === "file" && attachmentChips.has(reference.contextId) ? "" : reference.source,
     ).trim();
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
