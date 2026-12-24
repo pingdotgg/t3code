@@ -29,6 +29,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -36,6 +37,9 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
+  moveComposerDraft,
+  readComposerDraft,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -83,9 +87,40 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   repositories: null,
 });
 
+/**
+ * Takes what is in the composer along to another environment, before the draft moves there: text,
+ * files and picks are kept by environment. A model that environment lacks stays behind.
+ */
+export function moveNewChatContent(
+  threadId: ThreadId,
+  from: EnvironmentId | null,
+  to: EnvironmentId,
+  projectId: ProjectId | null,
+): void {
+  if (from === null || from === to) return;
+  const fromKey = `${from}:${threadId}`;
+  const toKey = `${to}:${threadId}`;
+  if (!isEmptyComposerDraft(readComposerDraft(fromKey))) moveComposerDraft(fromKey, toKey);
+  moveDraftAttachments(fromKey, toKey, to);
+  forgetNewChatTarget(fromKey);
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to));
+  const { modelSelection, ...picks } = appAtomRegistry.get(
+    composerSettingsAtom({ environmentId: from, threadId }),
+  );
+  const modelMoves =
+    modelSelection !== undefined &&
+    findModelOption(config, buildModelOptions(config, null, projectId), modelSelection) !== null;
+  appAtomRegistry.set(
+    composerSettingsAtom({ environmentId: to, threadId }),
+    modelMoves ? { ...picks, modelSelection } : picks,
+  );
+}
+
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
-  if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) beginNewChat();
+  else moveNewChatContent(current.threadId, current.environmentId, environmentId, projectId);
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
