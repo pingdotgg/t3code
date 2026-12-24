@@ -21,6 +21,14 @@ describe("workspaceAssetResource", () => {
       threadId,
       path: "/repo/docs/index.html",
     });
+    expect(
+      workspaceAssetResource({
+        ...input,
+        threadId,
+        kind: "media-file",
+        absolutePath: "/repo/clip.mp4",
+      }),
+    ).toEqual({ _tag: "media-file", threadId, path: "/repo/clip.mp4" });
   });
 
   it.each([

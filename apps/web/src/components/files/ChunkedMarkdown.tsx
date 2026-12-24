@@ -450,6 +450,7 @@ export function ChunkedMarkdown(props: {
   readonly cwd: string;
   readonly relativePath: string;
   readonly threadRef: ScopedThreadRef;
+  readonly draft?: boolean | undefined;
   readonly workspaceMutationId: string | null;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
@@ -691,6 +692,7 @@ export function ChunkedMarkdown(props: {
                   cwd={props.cwd}
                   relativePath={props.relativePath}
                   threadRef={props.threadRef}
+                  draft={props.draft}
                   workspaceMutationId={props.workspaceMutationId}
                   className="mx-auto max-w-4xl px-6"
                   extensions={CHUNK_FOOTNOTES_ONLY}
@@ -730,6 +732,7 @@ export function ChunkedMarkdown(props: {
                 cwd={props.cwd}
                 relativePath={props.relativePath}
                 threadRef={props.threadRef}
+                draft={props.draft}
                 workspaceMutationId={props.workspaceMutationId}
                 className="mx-auto max-w-4xl px-6"
                 extensions={chunkExtensions(prepared.footnotesMode)}
