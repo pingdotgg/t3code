@@ -1246,10 +1246,13 @@ describe("MessagesTimeline messages", () => {
     await expect.element(actions).toHaveStyle({ opacity: "1" });
 
     await userEvent.hover(button);
+    await expect.element(button).toHaveAttribute("aria-describedby");
     const popup = await vi.waitFor(() => {
-      const id = button.getAttribute("aria-describedby");
-      const element = id ? document.getElementById(id) : null;
+      const element = document.getElementById(button.getAttribute("aria-describedby")!);
       expect(element).not.toBeNull();
+      // Before its opening transition starts, the popup has no animations either. Hovering it while
+      // it scales makes Playwright scroll the page, which moves the button away and closes it.
+      expect(element!.hasAttribute("data-starting-style")).toBe(false);
       expect(element!.getAnimations({ subtree: true })).toHaveLength(0);
       return element!;
     });
