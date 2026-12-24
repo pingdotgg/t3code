@@ -6,20 +6,30 @@ import {
   createAccessEnvironmentsAtom,
   type DeviceRevocation,
   deviceRevocationFailure,
+  hasOpenAccessLinks,
+  otherClientsRevocationCopy,
+  otherClientsRevocationFailure,
   revokeDevice,
+  revokeOnEnvironments,
+  waitingDevicesNote,
 } from "@t3tools/client-runtime/access-matrix";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
+import { reviewWaitingConnectDevice } from "../connection/ConnectDeviceApprovalCoordinator.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 
 export const CLIENT_ICONS: Record<AccessClientRow["deviceType"], string> = {
   desktop: "desktopcomputer",
@@ -35,12 +45,20 @@ const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
   accessChanges: authEnvironment.accessChanges,
 });
 
-/** Every environment's clients as one list. */
-export function useAccessClients() {
+/** The clients of the environments the Settings filter shows, or of `everywhere`, as one list. */
+export function useAccessClients(everywhere = false) {
   const m = useMessages();
-  const environments = useAtomValue(accessEnvironmentsAtom);
+  const { selectedIds } = useSettingsScopeFilter();
+  const all = useAtomValue(accessEnvironmentsAtom);
+  const environments =
+    everywhere || selectedIds === null
+      ? all
+      : all.filter(({ environmentId }) => selectedIds.has(environmentId));
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
-  const nowMs = useNowMinuteMs();
+  const minuteMs = useNowMinuteMs();
+  // Reads 0 while the page is covered or no link is counting down.
+  const secondMs = useSecondClock(useIsFocused() && hasOpenAccessLinks(environments));
+  const nowMs = secondMs || minuteMs;
   return {
     environments,
     deviceKey,
@@ -52,6 +70,14 @@ export function useAccessClients() {
 export const refreshAccess = (environmentId: EnvironmentId) =>
   appAtomRegistry.refresh(authEnvironment.accessChanges({ environmentId, input: null }));
 
+const revokeChecks = {
+  isConnected: (environmentId: EnvironmentId) =>
+    appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)?.connection
+      .phase === "connected",
+  canWrite: (environmentId: EnvironmentId) =>
+    readEnvironmentScope(environmentId, AuthAccessWriteScope),
+};
+
 /** Revokes a device on `environments`, then offers to try again only where that failed. */
 export async function runDeviceRevoke(
   revocation: DeviceRevocation,
@@ -59,10 +85,7 @@ export async function runDeviceRevoke(
   done: () => void,
 ): Promise<void> {
   const outcome = await revokeDevice(revocation, environments, {
-    isConnected: (environmentId) =>
-      appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)?.connection
-        .phase === "connected",
-    canWrite: (environmentId) => readEnvironmentScope(environmentId, AuthAccessWriteScope),
+    ...revokeChecks,
     revoke: (environmentId, proofKeyThumbprint) =>
       runAtomCommand(
         appAtomRegistry,
@@ -87,4 +110,62 @@ export async function runDeviceRevoke(
       done,
     );
   }
+}
+
+/** Asks, then signs every other client out of `environments`; what fails can be tried again. */
+export async function confirmRevokeOthers(
+  environments: ReadonlyArray<AccessEnvironment>,
+  onBusy: (busy: boolean) => void,
+): Promise<void> {
+  const confirmed = await confirmAlert({
+    ...otherClientsRevocationCopy(environments, mNow),
+    confirmTitle: mNow(msg("Revoke others")),
+    destructive: true,
+  });
+  if (!confirmed) return;
+  const run = async (targets: ReadonlyArray<AccessEnvironment>): Promise<void> => {
+    onBusy(true);
+    const outcome = await revokeOnEnvironments(targets, {
+      ...revokeChecks,
+      revoke: (environmentId) =>
+        runAtomCommand(
+          appAtomRegistry,
+          authEnvironment.revokeOtherClients,
+          { environmentId, input: null },
+          { reportFailure: false },
+        ),
+    });
+    onBusy(false);
+    const failure = otherClientsRevocationFailure(outcome, mNow);
+    if (failure === null) return;
+    const pressed = await showAlert(failure.title, failure.message, [
+      { title: mNow(msg("Close")), style: "cancel" },
+      { title: mNow(msg("Try again")), style: "default" },
+    ]);
+    if (pressed === 1) await run(outcome.failed.map(({ environment }) => environment));
+  };
+  await run(environments);
+}
+
+/** Asks about a device that waits for approval, or says why it can't be answered here. */
+export function reviewAccessRequest({ name, link, places }: AccessClientRow): void {
+  const environment = places[0]?.environment;
+  if (link === null || environment === undefined) return;
+  const { environmentId, label } = environment;
+  const note = waitingDevicesNote(environment);
+  if (note !== null) {
+    const code = link.connectDeviceRequest?.verificationCode ?? "";
+    alert(name, [mNow(msg`Code ${{ code }}`), mNow(note)].join("\n\n"));
+    return;
+  }
+  const event = AsyncResult.getOrElse(
+    appAtomRegistry.get(authEnvironment.accessChanges({ environmentId, input: null })),
+    () => null,
+  );
+  reviewWaitingConnectDevice({
+    environmentId,
+    environmentLabel: label,
+    pairingLinks: event?.type === "snapshot" ? event.payload.pairingLinks : [],
+    pairingLinkId: link.id,
+  });
 }

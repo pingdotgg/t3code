@@ -69,6 +69,10 @@ export function selectAllSettingsEnvironments(): void {
   appAtomRegistry.set(selectedEnvironmentIdsAtom, null);
 }
 
+export function selectOnlySettingsEnvironment(environmentId: EnvironmentId): void {
+  appAtomRegistry.set(selectedEnvironmentIdsAtom, new Set([environmentId]));
+}
+
 export function toggleSettingsScopeEnvironment(
   environmentId: EnvironmentId,
   availableTargets: ReadonlyArray<SettingsTarget>,

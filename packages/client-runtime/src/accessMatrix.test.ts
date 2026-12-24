@@ -20,6 +20,7 @@ import {
   createAccessEnvironmentsAtom,
   deviceRevocation,
   deviceRevocationFailure,
+  otherClientsTargets,
   revokeDevice,
   withUnansweredPlaces,
 } from "./accessMatrix.ts";
@@ -65,6 +66,7 @@ const environment = (
   canWrite: true,
   canCreateLink: true,
   approvalRequired: true,
+  scopes: [],
   lists: environmentAccessLists({
     pairingLinks: [],
     clientSessions,
@@ -157,6 +159,25 @@ describe("access clients", () => {
     // Until this device knows its own key, any key could be its own.
     const unsure = rowsOf(environments, null).filter(({ kind }) => kind === "device");
     expect(unsure.map((row) => deviceRevocation(row, environments, null))).toEqual([null, null]);
+  });
+
+  it("revokes others where only an unused pairing link is left, not where nothing is", () => {
+    const own = [session("mine", OWN, { current: true })];
+    const link = {
+      id: "link",
+      scopes: [],
+      subject: "one-time-token",
+      createdAt: "",
+      expiresAt: "",
+    };
+    const empty = environment("empty", own);
+    const linked = environment("linked", own);
+    const environments = [
+      empty,
+      { ...linked, lists: { ...linked.lists!, pairingLinks: [link] } },
+      environment("locked", [...own, session("a", "ipad")], { canWrite: false }),
+    ];
+    expect(otherClientsTargets(environments, OWN).map(({ label }) => label)).toEqual(["linked"]);
   });
 
   it("keeps a device where a revoke got no answer until that environment answers", async () => {

@@ -24,7 +24,7 @@ import {
   LicensesScreen,
 } from "./AboutScreens.tsx";
 import { AccessClientScreen } from "./AccessClientScreen.tsx";
-import { AccessEnvironmentScreen, AccessScreen } from "./AccessScreen.tsx";
+import { AccessPermissionsScreen, AccessScreen } from "./AccessScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
@@ -141,9 +141,9 @@ export function SettingsTab() {
         options={{ title: m(msg("Sharing & access")) }}
       />
       <SettingsStack.Screen
-        name="AccessEnvironment"
-        component={AccessEnvironmentScreen}
-        options={{ title: m(msg("Sharing & access")) }}
+        name="AccessPermissions"
+        component={AccessPermissionsScreen}
+        options={{ title: m(msg("Your permissions")) }}
       />
       <SettingsStack.Screen
         name="AccessClient"
