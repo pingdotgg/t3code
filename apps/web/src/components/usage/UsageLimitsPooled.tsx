@@ -413,9 +413,9 @@ function SegmentTriggers({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(
-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-  );
+  const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const [segmentRef, paceMark] = usePaceMark(pacePercent);
+  const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -501,7 +501,7 @@ function SegmentTriggers({
               <span
                 className={cn(
                   "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                  !showAccountName && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
+                  fullHeightMarker && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
                 )}
               >
                 <span className="w-0.5 rounded-full bg-foreground" />
@@ -509,7 +509,7 @@ function SegmentTriggers({
               <span
                 className={cn(
                   "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
-                  !showAccountName && "@2xl/pool:hidden",
+                  fullHeightMarker && "@2xl/pool:hidden",
                 )}
               >
                 <span className="w-0.5 rounded-full bg-foreground" />
@@ -537,7 +537,15 @@ function SegmentTriggers({
             </span>
           ) : null}
           {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
+            <span
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
+                // The marker uses physical left even in RTL. Keep the badge in the opposite half.
+                fullHeightMarker
+                  ? ["max-w-[calc(50%-0.5rem)]", pacePercent > 50 ? "mr-auto" : "ml-auto"]
+                  : "ms-auto",
+              )}
+            >
               {refillIn ?? ""}
               {credits ? (
                 <>
