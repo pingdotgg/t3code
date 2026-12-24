@@ -355,13 +355,16 @@ export function secretSettingDraftValue(
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
 
-/** What `input` submits, "" when it counts as empty. Spaces can be part of a masked value. */
+/**
+ * What `input` submits, "" when it counts as empty. Spaces can be part of a masked value; line
+ * breaks go, as in a browser's password input, because Android's one-line fields keep pasted ones.
+ */
 export function secretRequestSubmittedValue(
   values: Readonly<Record<string, string>>,
   input: Pick<SecretRequestInput, "key" | "secret">,
 ): string {
   const value = secretRequestValue(values, input.key);
-  return input.secret ? value : value.trim();
+  return input.secret ? value.replace(/[\r\n]+/g, "") : value.trim();
 }
 
 export type SecretRequestReply =

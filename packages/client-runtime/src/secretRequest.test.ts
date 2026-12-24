@@ -42,10 +42,14 @@ describe("secretRequestAnswerInput", () => {
   } as const;
   const ids = { threadId: "thread", turnItemId: "item" };
 
-  it.each([" ", "  pw  "])("keeps the spaces of a masked value exactly as typed: %j", (value) => {
+  it.each([
+    [" ", " "],
+    ["  pw  ", "  pw  "],
+    ["ghp_abc\r\n", "ghp_abc"],
+  ])("keeps the spaces of a masked value but no pasted line break: %j", (value, saved) => {
     expect(
       secretRequestAnswerInput(single as never, { type: "save", values: { "": value } }),
-    ).toEqual({ ...ids, answer: { type: "save", secret: value } });
+    ).toEqual({ ...ids, answer: { type: "save", secret: saved } });
     expect(
       secretRequestAnswerInput(login as never, {
         type: "save",
@@ -53,7 +57,7 @@ describe("secretRequestAnswerInput", () => {
       }),
     ).toEqual({
       ...ids,
-      answer: { type: "save", values: { email: "a@acme.dev", password: value } },
+      answer: { type: "save", values: { email: "a@acme.dev", password: saved } },
     });
   });
 
