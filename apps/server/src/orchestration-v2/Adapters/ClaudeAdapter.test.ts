@@ -1870,6 +1870,35 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("cancels a remembered approval that Claude withdraws while its rules are read", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      let readable = true;
+      const listPermissionRules = Effect.suspend(() =>
+        readable
+          ? Effect.succeed([ITEM_RULE])
+          : Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const h = yield* makeClaudeHarness({ query: { mcp: { listPermissionRules } } });
+      yield* h.startTurn("Create two items.");
+      const ask = { toolName: ITEM_RULE.rule, toolInput: {}, decisionReasonType: "rule" };
+      const first = yield* h.claude.requestToolPermission(ask).pipe(Effect.forkScoped);
+      const { id } = yield* h.harness.awaitRequest();
+      yield* h.runtime.respondToRuntimeRequest({ requestId: id, decision: "acceptForSession" });
+      assert.equal((yield* Fiber.join(first))?.behavior, "allow");
+
+      readable = false;
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Claude, not the test fiber, withdraws the request.
+      const withdrawal = new AbortController();
+      const second = yield* h.claude
+        .requestToolPermission({ ...ask, signal: withdrawal.signal })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(reading);
+      withdrawal.abort();
+      assert.equal((yield* Fiber.join(second))?.behavior, "deny");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("Auto-accept edits asks before a Bash command instead of allowing it", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "auto-accept-edits" } });
