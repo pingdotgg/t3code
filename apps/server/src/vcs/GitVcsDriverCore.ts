@@ -1556,6 +1556,16 @@ const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
+class IndexLockRemovalError extends Schema.TaggedError<IndexLockRemovalError>()(
+  "IndexLockRemovalError",
+  { cause: Schema.Defect() },
+) {}
+
+const isTransientLockRemovalError = ({ cause }: IndexLockRemovalError) => {
+  const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+};
+
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -4788,6 +4798,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const lockedIndexKey = (file: string) =>
     indexStampOf(NodeFS.statSync(file, { bigint: true })).key;
 
+  // Deletes the lock as soon as it is called, so the caller can stay synchronous. Windows refuses
+  // while another program, such as a virus scanner, has the file open without delete sharing. A
+  // lock left behind blocks every Git write, so callers run the returned retry uninterruptibly.
+  const releaseIndexLock = (lockPath: string): Effect.Effect<void> => {
+    const notReleased = ({ cause }: IndexLockRemovalError) =>
+      Effect.logWarning("Could not remove the Git index lock", { lockPath, cause });
+    let ownKey: string;
+    try {
+      NodeFS.rmSync(lockPath, { force: true });
+      return Effect.void;
+    } catch (cause) {
+      const error = new IndexLockRemovalError({ cause });
+      if (!isTransientLockRemovalError(error)) return notReleased(error);
+      try {
+        ownKey = lockedIndexKey(lockPath);
+      } catch {
+        return notReleased(error);
+      }
+    }
+    return Effect.try({
+      try: () => {
+        // Once ours is gone, a lock at this path belongs to another Git command.
+        const current = NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
+        if (current === undefined || indexStampOf(current).key !== ownKey) return;
+        NodeFS.rmSync(lockPath, { force: true });
+      },
+      catch: (cause) => new IndexLockRemovalError({ cause }),
+    }).pipe(
+      Effect.delay("50 millis"),
+      Effect.retry({
+        times: 6,
+        while: isTransientLockRemovalError,
+        schedule: Schedule.exponential("100 millis"),
+      }),
+      Effect.catch(notReleased),
+    );
+  };
+
   const INDEX_REFRESH_SLOW_READ_MS = 200;
   // Only stat calls already take seconds over a drive mount, so wait until a read nears its timeout.
   const DRIVE_INDEX_REFRESH_SLOW_READ_MS = 20_000;
@@ -4902,6 +4950,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
             return;
           }
+          let releaseLock = Effect.void;
           yield* Effect.try({
             // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
             try: () => {
@@ -4915,11 +4964,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   recordRefreshedIndexKey(indexPath, lockedIndexKey(indexPath), recordedAtSec);
                 }
               } finally {
-                NodeFS.rmSync(lockPath, { force: true });
+                releaseLock = releaseIndexLock(lockPath);
               }
             },
             catch: saveFailed,
-          });
+          }).pipe(Effect.ensuring(Effect.suspend(() => releaseLock)));
         }),
       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
     ).pipe(Effect.ignore({ log: "Debug" }));
@@ -6215,7 +6264,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }
             yield* fileSystem.rename(backup, indexPath).pipe(Effect.uninterruptible);
           }),
-        () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
+        () => releaseIndexLock(lockPath),
       ).pipe(Effect.ignore({ log: true }));
       return {
         // Only a rollback compares entries, so save the index file instead of listing every path.
@@ -6279,7 +6328,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               yield* fileSystem.rename(copy, indexPath).pipe(Effect.uninterruptible);
               return indexSyncFailed;
             }),
-          () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
+          () => releaseIndexLock(lockPath),
         );
       }),
     ).pipe(
@@ -10484,19 +10533,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* refresh({ GIT_INDEX_FILE: copyPath });
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
       // link fails when the lock exists; once it is ours, release it on any failure.
+      let releaseLock = Effect.void;
       yield* Effect.try({
         try: () => {
           NodeFS.linkSync(copyPath, lockPath);
           try {
             if (lockedIndexKey(indexPath) === copied.key) NodeFS.renameSync(lockPath, indexPath);
-            else NodeFS.rmSync(lockPath);
+            else releaseLock = releaseIndexLock(lockPath);
           } catch (cause) {
-            NodeFS.rmSync(lockPath, { force: true });
+            releaseLock = releaseIndexLock(lockPath);
             throw cause;
           }
         },
         catch: swapFailed,
-      });
+      }).pipe(Effect.ensuring(Effect.suspend(() => releaseLock)));
     }).pipe(
       Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
       Effect.ignore({ log: "Debug" }),
@@ -11368,9 +11418,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { headCommit: input.targetCommit, moved: true, onTarget: true };
       }).pipe(
         Effect.ensuring(
-          Effect.sync(() => {
-            if (lockHeld) NodeFS.rmSync(lockPath, { force: true });
-          }),
+          Effect.suspend(() => (lockHeld ? releaseIndexLock(lockPath) : Effect.void)),
         ),
       );
     });
