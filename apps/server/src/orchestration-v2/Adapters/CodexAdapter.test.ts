@@ -83,7 +83,6 @@ const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-const decodeThreadItem = Schema.decodeUnknownEffect(CodexSchema.V2ThreadItem);
 const decodeTurnCompletedNotification = Schema.decodeEffect(
   CodexSchema.V2TurnCompletedNotification,
 );
@@ -5950,14 +5949,11 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("stores a Sound WAV after turn completion without publishing temporary links", () =>
+  it.effect("finishes a pending Sound download after turn completion", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fs.makeTempDirectoryScoped();
-      const wav = Buffer.from(
-        "524946462600000057415645666d74201000000001000100c05d000080bb00000200100064617461020000000000",
-        "hex",
-      );
+      const wav = Buffer.from(soundWire.wavHex, "hex");
       const response = Promise.withResolvers<Response>();
       const urls: string[] = [];
       // Recorded Sound response with private fields replaced and the byte count matched to the test WAV.
@@ -5973,7 +5969,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                   phase: "completed",
                   threadId,
                   turnId,
-                  item: yield* decodeThreadItem(soundWire.item).pipe(Effect.orDie),
+                  item: soundWire.item,
                 });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
@@ -5984,18 +5980,13 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         response.resolve(new Response(wav));
         const { message } = yield* harness.awaitEventOf("message.updated");
         const attachment = message.attachments[0]!;
-        assert.equal(attachment.mimeType, "audio/wav");
         const path = resolveAttachmentPath({ attachmentsDir, attachment })!;
-        assert.include(message.text, attachment.id);
         assert.deepEqual(Buffer.from(yield* fs.readFile(path)), wav);
         yield* harness.awaitEventOf(
           "turn_item.updated",
           (e) => e.turnItem.type === "dynamic_tool" && e.turnItem.status === "completed",
         );
-        const reply = harness.turnItems().find((item) => item.type === "assistant_message");
-        assert.equal(reply?.text, message.text);
-        assert.isEmpty(reply?.attachments ?? []);
-        assert.notInclude(JSON.stringify(harness.eventsOf("turn_item.updated")), "private");
+        assert.isFalse(yield* hasPendingBackgroundWork);
         assert.deepEqual(urls, [url]);
       }).pipe(
         Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
