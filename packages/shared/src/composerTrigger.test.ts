@@ -239,6 +239,8 @@ describe("detectComposerTrigger", () => {
     "$1,000",
     "£2e6",
     "raise $10k.",
+    "予算 ￥１００",
+    "price $١٬٢٣٤٫٥٠",
     "[budget $50]",
     "*about $20/month*",
     "**Total: $5**",
